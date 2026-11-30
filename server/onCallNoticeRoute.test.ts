@@ -1,0 +1,168 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Express, RequestHandler } from "express";
+import { requireAuth, requireRole } from "./auth";
+import { mountOnCallAdmin, ON_CALL_API } from "./onCallAdmin";
+import { emptyFakeState, FakeOnCallAdminStore, type FakeOptions } from "./onCallAdmin/store.fake";
+import { createNoticeService } from "./services/onCallNotice";
+import { createFakeNoticeStore } from "../src/runtime/onCall/noticeStore.fake";
+import type { NoticeSenders } from "../src/runtime/onCall/dayBeforeNotice";
+import type { OnCallProvider, RotationData } from "../src/runtime/onCall/rotation";
+
+vi.mock("./db", () => ({ db: {} }));
+
+// Mon Nov 30 2026, 10:30 AM Pacific. Synthetic providers and 555 numbers only.
+const NOW = new Date("2026-11-30T18:30:00Z");
+const CALLER = "+15555550199";
+const TEST_PHONE = "+15555550150";
+const prov = (id: number, name: string, extra: Partial<OnCallProvider> = {}): OnCallProvider => ({
+  id,
+  fullName: name,
+  npi: null,
+  phone: `+1555555${String(100 + id).padStart(4, "0")}`,
+  email: `provider${id}@example.com`,
+  region: "Inland Empire",
+  rotationOrder: id,
+  active: true,
+  ...extra,
+});
+const rotation = (): RotationData => ({
+  providers: [prov(1, "Dr. Test Alpha"), prov(2, "Dr. Test Beta"), prov(3, "Dr. Test Off", { active: false })],
+  schedule: new Map([
+    ["2026-12-01", 1],
+    ["2026-12-08", 2],
+  ]),
+  overrides: [],
+  directors: new Map(),
+});
+
+function senders() {
+  const sms: Array<{ to: string; from: string; body: string }> = [];
+  const email: Array<{ to: string; subject: string }> = [];
+  const s: NoticeSenders = {
+    async sendSms(i) {
+      sms.push(i);
+      return { sid: `SM${sms.length}` };
+    },
+    async sendEmail(i) {
+      email.push(i);
+      return { messageId: `<m${email.length}@example.com>` };
+    },
+  };
+  return { s, sms, email };
+}
+
+function boot(mode: string, adminOpts: FakeOptions = {}) {
+  const env = { TWILIO_PHONE_NUMBER: CALLER, ON_CALL_TEST_PHONES: TEST_PHONE, ON_CALL_NOTICE_MODE: mode };
+  const noticeStore = createFakeNoticeStore(rotation());
+  const send = senders();
+  const notice = createNoticeService(env, { store: noticeStore, senders: send.s, now: () => NOW, log: () => {} });
+  const adminStore = new FakeOnCallAdminStore(emptyFakeState(), adminOpts);
+  const routes: Array<{ method: string; pattern: RegExp; keys: string[]; handlers: RequestHandler[] }> = [];
+  const reg = (method: string) => (path: string, ...handlers: RequestHandler[]) => {
+    const keys: string[] = [];
+    routes.push({ method, pattern: new RegExp(`^${path.replace(/:(\w+)/g, (_m, k) => (keys.push(k), "([^/]+)"))}$`), keys, handlers });
+  };
+  const app = { get: reg("GET"), post: reg("POST"), put: reg("PUT"), patch: reg("PATCH"), delete: reg("DELETE") } as unknown as Express;
+  mountOnCallAdmin(app, {
+    authenticate: requireAuth,
+    admin: requireRole("admin"),
+    store: () => adminStore,
+    env,
+    now: () => NOW,
+    actor: async () => ({ userId: "staff-id", email: "admin@example.test" }),
+    notice: () => notice,
+  });
+  async function request(method: string, path: string, role: string | null = "admin", body?: unknown) {
+    const chain: RequestHandler[] = [];
+    const params: Record<string, string> = {};
+    for (const r of routes.filter((x) => x.method === method)) {
+      const m = r.pattern.exec(path);
+      if (!m) continue;
+      r.keys.forEach((k, i) => (params[k] = m[i + 1]));
+      chain.push(...r.handlers);
+    }
+    if (!chain.length) throw new Error(`no route ${method} ${path}`);
+    const req = { session: role ? { userId: "staff-id", userRole: role } : {}, body, params, query: {}, headers: {} };
+    const result = { status: 200, body: undefined as any };
+    const res = {
+      status(code: number) {
+        result.status = code;
+        return res;
+      },
+      json(v: unknown) {
+        result.body = v;
+        return res;
+      },
+      setHeader() {},
+    };
+    async function run(i: number): Promise<void> {
+      const h = chain[i];
+      if (!h) return;
+      let next: Promise<void> | undefined;
+      await h(req as never, res as never, () => {
+        next = run(i + 1);
+      });
+      await next;
+    }
+    await run(0);
+    return result;
+  }
+  return { request, send, noticeStore };
+}
+
+const PATH = (id: number) => `${ON_CALL_API}/providers/${id}/notice`;
+
+describe("send the day-before notice now (admin page)", () => {
+  it("is admin-only", async () => {
+    const h = boot("test");
+    expect((await h.request("POST", PATH(1), null, { reason: "x" })).status).toBe(401);
+    expect((await h.request("POST", PATH(1), "manager", { reason: "x" })).status).toBe(403);
+    expect(h.send.sms).toHaveLength(0);
+  });
+
+  it("test mode: sends the provider's next shift to the test phone and address only, audited as the admin", async () => {
+    const h = boot("test");
+    const r = await h.request("POST", PATH(1), "admin", { reason: "first shift Tue" });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, status: "sent", mode: "test", shift: { providerName: "Dr. Test Alpha", startsAt: "2026-12-02T01:00:00.000Z" } });
+    expect(h.send.sms.map((s) => s.to)).toEqual([TEST_PHONE]);
+    expect(h.send.sms[0].body).toMatch(/^\[TEST\].*Dr\. Test Alpha.*Tue Dec 1, 5:00 PM PT/);
+    expect(h.send.email.map((e) => e.to)).toEqual(["wfabian@azulvision.com"]);
+    expect(h.noticeStore.rows[0]).toMatchObject({ actorEmail: "admin@example.test", actorUserId: "staff-id", action: "notice.sent" });
+    expect(JSON.stringify(r.body)).not.toContain(TEST_PHONE);
+  });
+
+  it("refuses a second send for the same shift unless resend", async () => {
+    const h = boot("live");
+    expect((await h.request("POST", PATH(2), "admin", { reason: "x" })).status).toBe(200);
+    const again = await h.request("POST", PATH(2), "admin", { reason: "x" });
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ alreadySent: true, status: "already_sent" });
+    expect(h.send.sms).toHaveLength(1);
+    expect((await h.request("POST", PATH(2), "admin", { reason: "lost it", resend: true })).status).toBe(200);
+    expect(h.send.sms.map((s) => s.to)).toEqual(["+15555550102", "+15555550102"]);
+  });
+
+  it("requires a reason, refuses an inactive provider, and sends nothing when notices are off", async () => {
+    const h = boot("live");
+    expect((await h.request("POST", PATH(1), "admin", {})).status).toBe(400);
+    expect((await h.request("POST", PATH(3), "admin", { reason: "x" })).status).toBe(400);
+    const off = boot("off");
+    const r = await off.request("POST", PATH(1), "admin", { reason: "x" });
+    expect(r.status).toBe(409);
+    expect(r.body.status).toBe("off");
+    expect(off.send.sms).toHaveLength(0);
+  });
+
+  it("refuses until the audit table is applied", async () => {
+    const h = boot("live", { adminTables: false });
+    expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).status).toBe(409);
+    expect(h.send.sms).toHaveLength(0);
+  });
+
+  it("status reports the notice mode", async () => {
+    const h = boot("test");
+    const r = await h.request("GET", `${ON_CALL_API}/status`);
+    expect(r.body.notice).toMatchObject({ mode: "test", sendHourPt: 10, callNumberLast4: "0199" });
+  });
+});

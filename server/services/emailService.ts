@@ -264,6 +264,31 @@ export async function sendEmail(options: EmailOptions): Promise<boolean> {
   }
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content: string;
+  contentType: string;
+}
+
+/**
+ * The same transport and sender as sendEmail, with attachments, and it THROWS
+ * on failure and returns the message id, so a caller that records what was
+ * sent (the day-before on-call notice) knows which. sendEmail is unchanged.
+ */
+export async function sendEmailWithAttachments(
+  options: EmailOptions & { attachments?: EmailAttachment[] },
+): Promise<{ messageId: string }> {
+  const info = await getTransporter().sendMail({
+    from: FROM_ADDRESS,
+    to: options.to,
+    subject: options.subject,
+    html: options.html,
+    text: options.text || options.html.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(),
+    attachments: (options.attachments ?? []).map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })),
+  });
+  return { messageId: String(info?.messageId ?? '') };
+}
+
 export async function sendInviteEmail(
   email: string,
   inviteToken: string,

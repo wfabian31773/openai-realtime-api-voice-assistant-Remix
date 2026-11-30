@@ -135,7 +135,7 @@ describe("runtime readiness", () => {
    * quietly drop it and put us back where we were.
    */
   it("carries the date it was set, so a build's age is readable from the marker", () => {
-    expect(VOICE_RUNTIME_DEPLOY_MARKER).toBe("voice-runtime-v281-only-a-true-billing-question-reaches-billing-20261130");
+    expect(VOICE_RUNTIME_DEPLOY_MARKER).toBe("voice-runtime-v282-the-day-before-on-call-notice-20261130");
     expect(VOICE_RUNTIME_DEPLOY_MARKER).toMatch(/-\d{8}$/);
     expect(markerSetOn()).not.toBeNull();
   });

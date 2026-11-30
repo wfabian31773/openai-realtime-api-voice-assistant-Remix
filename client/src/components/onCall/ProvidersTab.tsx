@@ -7,7 +7,8 @@ import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { apiError, fmtWeek, providerBody, type ProviderForm } from '@/lib/onCallView'
 import { Banner, ReasonDialog, useOnCall, useOnCallWrite } from './shared'
-import { ArrowDown, ArrowUp, ListOrdered, UserPlus } from 'lucide-react'
+import { ArrowDown, ArrowUp, ListOrdered, Send, UserPlus } from 'lucide-react'
+import apiClient from '@/lib/apiClient'
 
 interface Provider {
   id: number
@@ -37,6 +38,13 @@ export function ProvidersTab() {
   const [order, setOrder] = React.useState<number[] | null>(null)
   const [orderOpen, setOrderOpen] = React.useState(false)
   const [filter, setFilter] = React.useState('')
+  // The day-before notice (v282): its mode, and the last send-now's result.
+  const status = useOnCall<{ notice: { mode: string; sendHourPt: number; disabledBecause?: string } | null }>('/status')
+  const [notice, setNotice] = React.useState<Provider | null>(null)
+  const [noticeStart, setNoticeStart] = React.useState('')
+  const [resend, setResend] = React.useState(false)
+  const [noticeResult, setNoticeResult] = React.useState<{ tone: 'info' | 'warn' | 'error'; text: string } | null>(null)
+  const noticeMode = status.data?.notice?.mode ?? 'off'
 
   if (q.isLoading) return <p className="text-muted-foreground">Loading…</p>
   if (q.error) return <Banner tone="error">{apiError(q.error)}</Banner>
@@ -78,6 +86,16 @@ export function ProvidersTab() {
           <UserPlus className="mr-1 h-4 w-4" /> Add provider
         </Button>
       </div>
+
+      <p className="text-xs text-muted-foreground">
+        Day-before notice: <Badge variant={noticeMode === 'live' ? 'success' : 'secondary'}>{noticeMode}</Badge>{' '}
+        {noticeMode === 'test'
+          ? 'texts and emails go to the test phone and test address only.'
+          : noticeMode === 'live'
+            ? `the provider whose shift starts tomorrow gets a text and an email at ${status.data?.notice?.sendHourPt ?? 10}:00 Pacific.`
+            : `nothing is sent (ON_CALL_NOTICE_MODE)${status.data?.notice?.disabledBecause ? `: ${status.data.notice.disabledBecause}` : ''}.`}
+      </p>
+      {noticeResult && <Banner tone={noticeResult.tone}>{noticeResult.text}</Banner>}
 
       {order && (
         <Card>
@@ -160,6 +178,19 @@ export function ProvidersTab() {
                     </Button>{' '}
                     <Button size="sm" variant="ghost" onClick={() => setDel(p)}>
                       Delete
+                    </Button>{' '}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!p.active || noticeMode === 'off'}
+                      title="Send the day-before on-call notice (text and email) now"
+                      onClick={() => {
+                        setNoticeStart('')
+                        setResend(false)
+                        setNotice(p)
+                      }}
+                    >
+                      <Send className="mr-1 h-3 w-3" /> Notice
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -244,6 +275,48 @@ export function ProvidersTab() {
         confirmLabel="Delete"
         onConfirm={(reason) => write.mutateAsync({ method: 'post', path: `/providers/${del!.id}/delete`, body: { reason } })}
       />
+
+      <ReasonDialog
+        open={notice !== null}
+        onOpenChange={(o) => !o && setNotice(null)}
+        title={`Send day-before notice now: ${notice?.fullName}`}
+        description={
+          noticeMode === 'test'
+            ? 'TEST mode: the text goes to the test phone and the email to the test address, never to the provider. The words name the real provider and shift.'
+            : 'LIVE: a text to their phone and an email with the On Call Service contact card to their email. Sent once per shift unless you tick resend.'
+        }
+        confirmLabel="Send notice"
+        onConfirm={async (reason) => {
+          try {
+            const { data } = await apiClient.post(`/on-call/providers/${notice!.id}/notice`, {
+              reason,
+              resend,
+              ...(noticeStart ? { startsAt: noticeStart } : {}),
+            })
+            const when = data.shift?.startsAt ? new Date(data.shift.startsAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }) : ''
+            setNoticeResult({
+              tone: data.status === 'sent' ? 'info' : 'warn',
+              text: `${data.mode?.toUpperCase()} notice for ${data.shift?.providerName ?? notice!.fullName} (shift ${when} PT): text ${data.sms?.status ?? '?'}${data.sms?.error ? ` (${data.sms.error})` : ''}, email ${data.email?.status ?? '?'}${data.email?.error ? ` (${data.email.error})` : ''}.`,
+            })
+          } catch (e: any) {
+            if (e?.response?.data?.alreadySent) {
+              throw new Error(`${e.response.data.error}. Tick "resend" to send it again.`)
+            }
+            throw e
+          }
+        }}
+      >
+        <div className="space-y-2">
+          <div>
+            <Label>Shift start (Pacific, optional; blank = their next shift)</Label>
+            <Input type="datetime-local" value={noticeStart} onChange={(e) => setNoticeStart(e.target.value)} />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} />
+            Resend even if this shift's notice was already sent
+          </label>
+        </div>
+      </ReasonDialog>
 
       <ReasonDialog
         open={orderOpen}

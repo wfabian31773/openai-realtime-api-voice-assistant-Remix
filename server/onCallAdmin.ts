@@ -21,7 +21,9 @@
  * number, a week starts on a Tuesday, a region must already have a director
  * unless it is declared new, FINAL is not a region a provider works in).
  *
- * NOTHING HERE TOUCHES src/runtime/**, Twilio, or phone routing.
+ * NOTHING HERE TOUCHES src/runtime/**, Twilio, or phone routing. The one
+ * route that sends (the day-before notice's "send now", v282) calls the
+ * injected notice service, which owns the Twilio and email senders.
  */
 import type { Express, Request, RequestHandler, Response } from "express";
 import { readOnCallConfig, onCallHealth, readFinalFallback, rotationCallerId } from "../src/runtime/onCall/config";
@@ -67,6 +69,7 @@ import {
   type CallLogLite,
 } from "./onCallAdmin/logic";
 import type { AdminProvider, AuditEntry, DirectorRow, OnCallAdminStore, OnCallAdminTx, ProviderPatch } from "./onCallAdmin/store";
+import { NoticeRefusal, type NoticeService } from "./services/onCallNotice";
 
 export interface OnCallAdminDeps {
   authenticate: RequestHandler;
@@ -76,6 +79,11 @@ export interface OnCallAdminDeps {
   /** Who is making the change, for the audit row. */
   actor: (req: Request) => Promise<{ userId: string | null; email: string | null }>;
   now?: () => Date;
+  /**
+   * The day-before notice's "send now" (server/services/onCallNotice.ts). This
+   * module never sends anything itself; absent, the route answers 503.
+   */
+  notice?: () => Pick<NoticeService, "config" | "health" | "sendNow">;
 }
 
 export const ON_CALL_API = "/api/on-call";
@@ -497,7 +505,54 @@ export function mountOnCallAdmin(app: Express, deps: OnCallAdminDeps) {
         transferMode: (env.RUNTIME_TRANSFER_MODE ?? "").trim() || "(default)",
       },
       goLive: goLive(now()),
+      // The day-before notice (v282): its mode, send hour and why it is off.
+      notice: deps.notice ? deps.notice().health : null,
     });
+  });
+
+  // ── Day-before notice: send now ───────────────────────────────────────────
+
+  /**
+   * Sends one provider's day-before notice now, through the daily job's path
+   * and mode gate (test mode: the test phone and test address only). Their
+   * next shift unless `startsAt` names one. A notice already sent for that
+   * shift and mode is refused unless `resend: true`. The notice service
+   * writes the audit row itself (notice.sent / notice.failed / notice.skipped,
+   * actor = this admin), under the key's advisory lock.
+   */
+  app.post(`${ON_CALL_API}/providers/:id/notice`, ...guard, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const store = deps.store();
+    const notice = deps.notice?.();
+    if (!store || !notice) return void res.status(503).json({ error: "The day-before notice is not available on this server." });
+    try {
+      const t = await store.tables();
+      if (!t.rotation) return void res.status(409).json({ error: "on_call_tables_not_applied", message: TABLES_NOT_APPLIED, missing: t.missing });
+      if (!t.admin) return void res.status(409).json({ error: AUDIT_NOT_APPLIED, missing: t.missing });
+      const providerId = intOf(req.params.id, "id");
+      const reason = reasonOf(req.body);
+      let startsAt: Date | undefined;
+      if (req.body?.startsAt !== undefined && req.body?.startsAt !== null && req.body?.startsAt !== "") {
+        const at = parseInstant(req.body.startsAt);
+        if (!at) throw new AdminRefusal(400, "startsAt must be a Pacific date and time (YYYY-MM-DDTHH:MM).");
+        startsAt = at;
+      }
+      const actor = await deps.actor(req);
+      const out = await notice.sendNow({ providerId, startsAt, resend: req.body?.resend === true, actor, reason });
+      const refused = out.status === "already_sent" || out.status === "off" || out.status === "no_audit_table";
+      res.status(refused ? 409 : 200).json({
+        ok: out.status === "sent",
+        mode: notice.config.mode,
+        ...out,
+        ...(refused ? { error: out.reason } : {}),
+        ...(out.status === "already_sent" ? { alreadySent: true } : {}),
+      });
+    } catch (e) {
+      if (e instanceof AdminRefusal) return void res.status(e.status).json({ error: e.message, ...e.extra });
+      if (e instanceof NoticeRefusal) return void res.status(400).json({ error: e.message });
+      console.error("[on-call admin] notice send failed:", (e as Error)?.message);
+      res.status(500).json({ error: "The notice could not be sent; check the audit log for what was recorded." });
+    }
   });
 
   // ── Who is on call ────────────────────────────────────────────────────────
