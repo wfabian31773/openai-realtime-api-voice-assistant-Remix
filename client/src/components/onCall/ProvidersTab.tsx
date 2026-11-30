@@ -45,7 +45,7 @@ export function ProvidersTab() {
   // The exact shift a refused (409) send resolved to: a resend is bound to it,
   // so a schedule change or a shift starting in between cannot send another
   // shift's notice (review of #539, round 10). Cleared when the start changes.
-  const [boundStart, setBoundStart] = React.useState<string | null>(null)
+  const [bound, setBound] = React.useState<{ providerId: number; startsAt: string } | null>(null)
   // While a send is in flight the shift field is locked, so a 409's shift is
   // always the one the admin is looking at (review of #539, round 12).
   const [noticePending, setNoticePending] = React.useState(false)
@@ -193,7 +193,7 @@ export function ProvidersTab() {
                       title="Send the day-before on-call notice (text and email) now"
                       onClick={() => {
                         setNoticeStart('')
-                        setBoundStart(null)
+                        setBound(null)
                         setResend(false)
                         setNotice(p)
                       }}
@@ -286,7 +286,7 @@ export function ProvidersTab() {
 
       <ReasonDialog
         open={notice !== null}
-        onOpenChange={(o) => !o && setNotice(null)}
+        onOpenChange={(o) => !o && !noticePending && setNotice(null)}
         title={`Send day-before notice now: ${notice?.fullName}`}
         description={
           noticeMode === 'test'
@@ -295,12 +295,13 @@ export function ProvidersTab() {
         }
         confirmLabel="Send notice"
         onConfirm={async (reason) => {
+          const providerId = notice!.id
           setNoticePending(true)
           try {
             const { data } = await apiClient.post(`/on-call/providers/${notice!.id}/notice`, {
               reason,
               resend,
-              ...(boundStart ? { startsAt: boundStart } : noticeStart ? { startsAt: noticeStart } : {}),
+              ...(bound && bound.providerId === notice!.id ? { startsAt: bound.startsAt } : noticeStart ? { startsAt: noticeStart } : {}),
             })
             const when = data.shift?.startsAt ? new Date(data.shift.startsAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }) : ''
             setNoticeResult({
@@ -309,7 +310,8 @@ export function ProvidersTab() {
             })
           } catch (e: any) {
             if (e?.response?.data?.needsResend || e?.response?.data?.alreadySent) {
-              if (e.response.data.shift?.startsAt) setBoundStart(e.response.data.shift.startsAt)
+              // Bound to this request's provider: it is ignored for any other.
+              if (e.response.data.shift?.startsAt) setBound({ providerId, startsAt: e.response.data.shift.startsAt })
               throw new Error(`${e.response.data.error}. Tick "resend" to send it again for this same shift.`)
             }
             throw e
@@ -327,13 +329,13 @@ export function ProvidersTab() {
               disabled={noticePending}
               onChange={(e) => {
                 setNoticeStart(e.target.value)
-                setBoundStart(null)
+                setBound(null)
                 setResend(false)
               }}
             />
-            {boundStart && (
+            {bound && bound.providerId === notice?.id && (
               <p className="text-xs text-muted-foreground">
-                Resend is for the shift starting {new Date(boundStart).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT.
+                Resend is for the shift starting {new Date(bound.startsAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT.
               </p>
             )}
           </div>
