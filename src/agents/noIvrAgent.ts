@@ -55,6 +55,7 @@ import { callbackNeeded } from "../services/callbackRequested";
 import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID } from "../tools/afterHoursTaxonomy";
 import { OPTICAL_DEPARTMENT_ID } from "../tools/opticalTaxonomy";
 import { otherReasonFor } from "../tools/otherReason";
+import { billingPairFor, isAfterTheFactBillingQuestion } from "../tools/queueRouting";
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from "../services/standInName";
 import {
   decideOnCallIdentityAsk,
@@ -2629,6 +2630,10 @@ The ticket will include schedule context (last appointment info) automatically.`
         confirmedUpcoming: recordConfirmed ? enrichedContext?.upcomingAppointments : undefined,
         appointmentIntent: CATEGORY_TO_REQUEST_TYPE[params.request_category] === 'Appointment Request',
         urgent: Boolean(ahHint.classification.urgent),
+        // v281: a question about a bill that already happened files to
+        // Billing. Read over the model's own summary; its billing_question
+        // category alone never routes (a price question is one).
+        billingQuestion: isAfterTheFactBillingQuestion(routeText, AFTER_HOURS_ROUTE_DEPARTMENT_ID),
       });
       if (route.kind !== 'default') {
         console.info(`[AFTER-HOURS ROUTE] ${route.kind} -> department ${route.departmentId} on ${metadata.callSid}`);
@@ -2647,7 +2652,12 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (timeConflict) {
         console.warn(`[AFTER-HOURS ROUTE] same-day appointment time conflict on ${metadata.callSid} — filed high`);
       }
-      const opticalHint = route.kind === 'optical' ? otherReasonFor(OPTICAL_DEPARTMENT_ID) : null;
+      const routedHint =
+        route.kind === 'optical'
+          ? otherReasonFor(OPTICAL_DEPARTMENT_ID)
+          : route.kind === 'billing'
+            ? billingPairFor(routeText)
+            : null;
 
       // v186: THE OFFICE OR THE SURGEON IS ASKED ONCE. /submit-ticket refuses
       // an Optical request with no office and a Surgery request with no surgeon,
@@ -2713,11 +2723,11 @@ The ticket will include schedule context (last appointment info) automatically.`
               suggestedRequestReason: POST_PROCEDURE_REQUEST.requestReason,
               suggestedUrgent: true,
             }
-          : opticalHint
+          : routedHint
             ? {
-                suggestedRequestTypeId: opticalHint.requestTypeId,
-                suggestedRequestReasonId: opticalHint.requestReasonId,
-                suggestedRequestReason: opticalHint.requestReason,
+                suggestedRequestTypeId: routedHint.requestTypeId,
+                suggestedRequestReasonId: routedHint.requestReasonId,
+                suggestedRequestReason: routedHint.requestReason,
               }
           : ahHint.isCatchAll || route.kind === 'medical_records' || route.kind === 'scheduling'
             ? {}
