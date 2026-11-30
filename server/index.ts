@@ -500,6 +500,11 @@ async function startServer() {
     const { startToolPayloadRetention } = await import('../src/services/toolPayloads');
     startToolPayloadRetention();
 
+    // v282: the day-before on-call notice (text + email to the provider whose
+    // shift starts tomorrow). Off unless ON_CALL_NOTICE_MODE is test or live.
+    const { startOnCallNoticeJob } = await import('./services/onCallNotice');
+    startOnCallNoticeJob();
+
     // Backfill any missing reconciliation days (non-blocking)
     backfillMissingReconciliations().catch(err => {
       console.error('[STARTUP] Backfill reconciliation error:', err);

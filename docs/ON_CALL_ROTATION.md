@@ -338,6 +338,10 @@ sets them.
 | `ON_CALL_CALLER_ID` | a phone number | The number provider calls and texts come from. Defaults to `TWILIO_PHONE_NUMBER` when unset or blank. **Refused if it is the Wayne Operator Line** (`OPERATOR_LINE_FROM_NUMBER`), and refused if it is set but is not a phone number. |
 | `ON_CALL_FINAL_FALLBACK_NUMBER` | a phone number, or unset | The operations fallback (Wayne). When set, one more level is rung after the final director, on the regular and the post-op chain alike, before the chain closes `exhausted`: the details text, the call, then a second call and a reminder text, on the same timing as every level (`role` = `operations_fallback` in the attempt log, no provider id; labelled "Operations fallback (Wayne)" on texts and the admin page). In test mode it rings the next test number. A number the chain already rings is not rung twice (`operations_fallback_already_in_chain` in the plan's notes). A plan with no level at all still takes today's fixed-number path. **Unset, or not a phone number, or the rotation's own caller ID: no extra level**, and an exhausted chain only texts `URGENT_NOTIFICATION_NUMBER`, exactly as before. A bad value never turns the rotation off; `/voice/health` and the admin page say why it was not used. After the fallback is not taken either, `URGENT_NOTIFICATION_NUMBER` still gets the "nobody took it" text. |
 | `ON_CALL_POST_OP_REQUIRE_KEPT` | `1` or unset | Unset: a booked surgery in the last 7 days goes to the surgeon even if NextGen has not marked it kept yet (the note on the text says so). `1`: only a surgery marked kept goes to the surgeon. See section 8. |
+| `ON_CALL_NOTICE_MODE` | `off` (default), `test`, `live` | The day-before notice (section 10), independent of `ON_CALL_ROTATION_MODE`. `test`: every notice text goes to the first `ON_CALL_TEST_PHONES` number and every email to `ON_CALL_NOTICE_TEST_EMAIL`. `live`: the provider's own phone and email. |
+| `ON_CALL_NOTICE_SEND_HOUR_PT` | `0`–`23`, default `10` | The Pacific hour from which the daily job sends the next day's notices. Anything else reads as 10, with a warning in the boot log. |
+| `ON_CALL_NOTICE_TEST_EMAIL` | an email address, default `wfabian@azulvision.com` | Test mode only: where every notice email goes. Not an email address: notices turn off. |
+| `ON_CALL_NOTICE_CONTACT_NAME` / `ON_CALL_NOTICE_CONTACT_PHONE` | default `Wayne Fabian` / `+18455317471` | The "need anything?" contact the notice names. A phone that is not a phone number reads as the default, with a warning. |
 
 If any setting cannot be honoured (an unknown mode, no caller ID, a caller ID
 that is not a phone number, the operator line as caller ID, test mode with no
@@ -803,3 +807,158 @@ current status and the row's last update are kept). **Nothing writes it yet**;
 the page reads it and labels the section "placeholder". Wiring writes from the
 runtime (`appendOnCallCallEvent` in `server/onCallAdmin/store.ts` is the
 store method) is a follow-up.
+
+---
+
+## 10. Day-before notice
+
+Operator, 2026-11-30: "texts the provider the day before they go on call and
+gives them the number we will be calling from and the text number so they have
+them saved as "On Call Service" to their contacts, and my number as well in
+case they need anything from me. We can do this by email and text as well."
+
+### What it sends
+
+Every day, at or after `ON_CALL_NOTICE_SEND_HOUR_PT` (10 AM Pacific by
+default), each provider whose shift starts the **next** Pacific day gets one
+text and one email. A shift that starts tomorrow is:
+
+- the week that starts tomorrow (a Tuesday, 5:00 PM PT). Its holder is read
+  the way a call would read it: a cover running at 5:00 PM wins over the
+  scheduled provider, so the cover's provider is the one told.
+- each handoff at a cover's (override's) start **or end** tomorrow. The holder
+  is resolved with the rotation's own rules at each boundary: latest start
+  wins (latest id breaks a tie), and an inactive or missing cover provider
+  falls back to the week's scheduled provider. Only a change of holder is a
+  handoff. A Tuesday cover from 5–7 PM therefore notifies the cover provider
+  for 5 PM and the scheduled provider for 7 PM.
+
+Weekday daytime is not on call (`rotation.ts`'s `onCallWindow`). A boundary
+inside that window moves to 5 PM the same day, and its holder is compared to
+the holder just before 8 AM, the last on-call instant before it. A cover
+ending Thursday at 10 AM therefore notifies the incoming provider for
+Thursday at 5 PM. A cover wholly inside office hours causes no notice when
+the same provider holds the morning and evening. Weekends and closed
+holidays use the boundary's actual time.
+
+One notice per provider per day, at their earliest start. An inactive provider
+is not notified, and the boot log says who was skipped. A tick after the hour
+the same day (a restart, a deploy at 11 AM) still sends what has not been sent.
+
+The text, from the rotation's own caller ID (`ON_CALL_CALLER_ID`, or
+`TWILIO_PHONE_NUMBER`; never the operator line), the same number the rotation
+calls and texts from:
+
+```
+Azul Vision On-Call: Hi Dr. <name>, you're on call starting Tue Dec 1, 5:00 PM PT.
+Calls and texts from the on-call service will come from (XXX) XXX-XXXX. Please
+save it as a contact named "On Call Service". Need anything? Wayne Fabian:
+(845) 531-7471.
+```
+
+The email (from notifications@me.azulvision.com) has the subject
+`You're on call starting Tue Dec 1, 5:00 PM PT: save "On Call Service"`, the
+same facts, Wayne's number, and an attached contact card `On-Call-Service.vcf`
+(vCard 3.0: `FN:On Call Service`, `ORG:Azul Vision`, the number as
+`TEL;TYPE=CELL,VOICE,TEXT`). A provider with no email gets the text only; with
+no phone, the email only. No patient data is in either.
+
+### The switch
+
+`ON_CALL_NOTICE_MODE` (section 2), independent of the rotation's own switch, so
+notices can be tested before the rotation goes live. Unset is off: the job does
+not start. Anything it cannot honour turns notices off and says why (boot log
+`[ON-CALL NOTICE] day-before notice off (...)`, `/voice/health` `onCallNotice`,
+the admin page's Providers tab): an unknown mode, no usable caller ID, the
+operator line as caller ID, test mode with no `ON_CALL_TEST_PHONES`, a first
+test phone that is not a phone number or is the caller ID, a test email that is
+not an email.
+
+### Sent once per channel, and the log
+
+Each notice has a key: `<provider id>:<Pacific date of the shift start>:<mode>`,
+so a provider gets one notice per day (the exact start is in `after.shiftStartsAt`). Each
+channel has its own audit entity: `<key>:sms` or `<key>:email`. The channels
+go one at a time, text first. For each, under a Postgres advisory lock on
+that channel's entity, a short transaction checks its history and writes a
+`notice.claimed` row, and **commits right before that channel's sender is
+called** (not before the other channel's: a process that dies during the text
+leaves the email unclaimed and still sendable). The outcome is then written
+separately. No database transaction stays open during a network send. Two
+ticks, two servers or a tick and the admin page therefore cannot both claim
+the same channel unless
+the admin explicitly chooses Resend. No new table; the rows are in
+`on_call_audit_log`:
+
+| column | value |
+|---|---|
+| `actor_email` | `system (on-call notice)` for the daily job; the admin's email for "send now" |
+| `action` | `notice.claimed` (committed before send), `notice.sent` (this channel went out), `notice.failed` (the provider refused it, so nothing went out: Twilio 4xx, an SMTP reply code, auth/connection refused, an SMTP failure at a stage before DATA, or nodemailer's connection or greeting timeout (any other socket timeout stays uncertain), missing config), `notice.uncertain` (an ambiguous error such as a timeout or reset socket: it may have gone out), `notice.skipped` (this channel has no usable destination) |
+| `entity_type` / `entity_id` | `shift_notice` / `<key>:sms` or `<key>:email` |
+| `after` | provider, shift start, mode, `trigger` (`daily` or `admin`), `resend`, `channel`, and `result`: status (`claimed` on a claim row), the Twilio SID or email message id on success, the number or address masked (`…1234`, `w***@domain`, or `test …`) |
+
+A channel with a `notice.sent` row is complete. If the text went and the
+email failed (or the other way), only the failed channel is retried on later
+ticks. Each channel gets at most 3 recorded failed attempts from the daily
+job, then stops and the log points to the admin page. A skipped channel is
+recorded once and not re-logged while it stays unusable; once staff fix the
+phone or email, the next tick that day sends it (or an admin can send it now).
+A cover that began earlier and runs on through Tuesday 5 PM is one shift: its
+provider gets no second notice at the week's start.
+Because the key is the date, a change after the first notice that moves that
+provider's start within the same date (an earlier cover added, say) is not a
+new notice: the daily job reports it `already_sent`; use the admin page's
+Notice with Resend if they should hear the new time.
+
+A claim with **no sent or failed outcome** is uncertain: the send may still be in
+flight, the process may have died after the sender accepted, the sender's
+error was ambiguous (`notice.uncertain`), or the outcome write may have failed. It is logged as `uncertain` and **never automatically
+resent**, even after a restart. This biases toward at most once for texts to
+doctors. The admin's explicit **Resend** overrides that claim, a prior success,
+or the retry cap, except that a claim under 12 minutes old (longer than the SMTP socket timeout) with no outcome may
+still be in flight, so even Resend waits it out (no double send while the
+daily job is mid-send). Sender errors are stored, logged and returned with every
+email address and phone number replaced (`[email]`, `[number]`). Without `on_call_audit_log`
+(`migrations/add_on_call_admin.sql` not applied) **nothing is sent**: the
+once-only promise needs it. A test send and a live send have different keys,
+so testing never blocks the live notice.
+
+### Send now (admin page)
+
+Providers tab → **Notice** on a provider's row. It sends their next shift's
+notice now, through the same path and mode: in test mode the text and email
+go to the test phone and test address. An optional typed start (a Pacific
+minute) must fall in the same minute as one of that provider's computed notice
+starts in the next **60 Pacific days**, including cover-end handoffs and
+daytime boundaries moved to 5 PM (the exact instant, which can be inside the
+minute for a cover's handoff, is what is sent and keyed). After a refusal
+(409) the page binds Resend to the exact shift the refusal named; that exact
+instant must match to the second, anywhere in the year a blank start looks
+ahead.
+The daily job's same selection function validates it; a typo, another
+provider's start, a past start, or one beyond the window returns a clear
+**400** before claiming or sending, even with Resend. Leave it blank for
+their next shift (looked up to a year ahead).
+
+It asks for a reason (kept on every audit row, actor = you). Already completed
+channels are skipped; a failed channel can be retried. If only already-sent
+or uncertain channels remain, the API returns **409** (`needsResend: true`)
+unless you tick **Resend**, which sends both usable channels again. The API
+is `POST /api/on-call/providers/:id/notice` `{ reason, resend?, startsAt? }`.
+
+### Test, then go live
+
+1. Set `ON_CALL_NOTICE_MODE=test` (with `ON_CALL_TEST_PHONES` already set) and
+   republish. The boot log reads
+   `[ON-CALL NOTICE] day-before notice TEST: ...`.
+2. On the Providers tab, press **Notice** on the row of the provider who has
+   the first week (Tue Dec 1, 5:00 PM PT). The text reaches the first test
+   phone and the email reaches the test address, both marked `[TEST]` and
+   naming that provider's real shift. Check the number in the text, and that
+   the card adds "On Call Service".
+3. Set `ON_CALL_NOTICE_MODE=live` and republish. To send that provider's real notice
+   the same day, press **Notice** again (the test send does not block it); from
+   then on the daily job sends every provider's notice the day before.
+
+**Undo:** `ON_CALL_NOTICE_MODE=off` (or unset) and republish. Nothing else
+changes; the audit rows stay.

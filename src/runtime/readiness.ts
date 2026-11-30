@@ -2325,8 +2325,23 @@ import { callEnvironment } from "./callRecord";
  * its billing_question category. Above v280 (#536, `045e5bbf`), which it
  * contains. No migration.
  */
+/*
+ * v282 (2026-11-30): the day-before on-call notice. Operator, 2026-11-30:
+ * texts the provider the day before they go on call with the number the
+ * rotation calls and texts from, to save as "On Call Service", and Wayne's
+ * number; by email too. A daily job (server/services/onCallNotice.ts, logic in
+ * src/runtime/onCall/dayBeforeNotice.ts) sends one text and one email (with a
+ * vCard) to each provider whose shift starts the next Pacific day, at or after
+ * ON_CALL_NOTICE_SEND_HOUR_PT (10). ON_CALL_NOTICE_MODE off (default) | test |
+ * live, independent of the rotation's switch; test sends only to the first
+ * ON_CALL_TEST_PHONES number and ON_CALL_NOTICE_TEST_EMAIL. Once per provider,
+ * shift start and mode, under an advisory lock, logged in on_call_audit_log
+ * (entity_type shift_notice); nothing is sent without that table. The admin
+ * page's Providers tab sends one now. Rotation routing is unchanged. Above
+ * v281 (#538, `4f12ee5a`), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v281-only-a-true-billing-question-reaches-billing-20261130";
+  "voice-runtime-v282-the-day-before-on-call-notice-20261130";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
