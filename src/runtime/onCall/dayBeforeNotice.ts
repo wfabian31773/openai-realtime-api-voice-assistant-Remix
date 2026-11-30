@@ -585,12 +585,15 @@ export function definiteSendFailure(e: unknown): boolean {
   if (typeof x.responseCode === "number" && x.responseCode >= 400) return true;
   if (typeof x.code === "string" && ["EAUTH", "EENVELOPE", "ECONNREFUSED", "EDNS", "ENOTFOUND", "ESETUP"].includes(x.code)) return true;
   if (typeof x.message === "string" && /environment variable is not set/.test(x.message)) return true;
-  // Nodemailer names the SMTP stage that failed. Anything before DATA (the
-  // connection, greeting, TLS, login, sender or recipient) means the server
-  // never received the message, timeouts included; DATA and later stay
-  // uncertain (review of #539, round 8).
-  const stage = (e as { command?: unknown }).command;
-  if (typeof stage === "string" && /^(CONN|EHLO|HELO|LHLO|STARTTLS|AUTH|MAIL FROM|RCPT TO)\b/i.test(stage.trim())) return true;
+  // Nodemailer names the SMTP stage that failed. A named stage before DATA
+  // (greeting, TLS, login, sender or recipient) means the server never
+  // received the message. "CONN" is also used for a socket timeout at any
+  // point, including while awaiting the reply after DATA, so it is definite
+  // only for nodemailer's two pre-connection messages; every other CONN
+  // error stays uncertain (review of #539, rounds 8 and 9).
+  const stage = typeof (e as { command?: unknown }).command === "string" ? ((e as { command: string }).command).trim() : "";
+  if (/^(EHLO|HELO|LHLO|STARTTLS|AUTH|MAIL FROM|RCPT TO)\b/i.test(stage)) return true;
+  if (/^CONN$/i.test(stage) && typeof x.message === "string" && /^(Connection timeout|Greeting never received)/.test(x.message)) return true;
   return false;
 }
 

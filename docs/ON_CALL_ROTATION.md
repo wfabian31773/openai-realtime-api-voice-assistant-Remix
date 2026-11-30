@@ -893,7 +893,7 @@ the admin explicitly chooses Resend. No new table; the rows are in
 | column | value |
 |---|---|
 | `actor_email` | `system (on-call notice)` for the daily job; the admin's email for "send now" |
-| `action` | `notice.claimed` (committed before send), `notice.sent` (this channel went out), `notice.failed` (the provider refused it, so nothing went out: Twilio 4xx, an SMTP reply code, auth/connection refused, an SMTP failure before DATA such as a connection or greeting timeout, missing config), `notice.uncertain` (an ambiguous error such as a timeout or reset socket: it may have gone out), `notice.skipped` (this channel has no usable destination) |
+| `action` | `notice.claimed` (committed before send), `notice.sent` (this channel went out), `notice.failed` (the provider refused it, so nothing went out: Twilio 4xx, an SMTP reply code, auth/connection refused, an SMTP failure at a stage before DATA, or nodemailer's connection or greeting timeout (any other socket timeout stays uncertain), missing config), `notice.uncertain` (an ambiguous error such as a timeout or reset socket: it may have gone out), `notice.skipped` (this channel has no usable destination) |
 | `entity_type` / `entity_id` | `shift_notice` / `<key>:sms` or `<key>:email` |
 | `after` | provider, shift start, mode, `trigger` (`daily` or `admin`), `resend`, `channel`, and `result`: status (`claimed` on a claim row), the Twilio SID or email message id on success, the number or address masked (`…1234`, `w***@domain`, or `test …`) |
 

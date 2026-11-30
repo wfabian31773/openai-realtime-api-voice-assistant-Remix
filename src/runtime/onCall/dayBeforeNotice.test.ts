@@ -635,6 +635,7 @@ describe("sender errors (review of #539, round 2)", () => {
     expect(definiteSendFailure(Object.assign(new Error("Greeting never received"), { code: "ETIMEDOUT", command: "CONN" }))).toBe(true);
     expect(definiteSendFailure(Object.assign(new Error("timeout"), { code: "ETIMEDOUT", command: "RCPT TO" }))).toBe(true);
     expect(definiteSendFailure(Object.assign(new Error("timeout after message"), { code: "ETIMEDOUT", command: "DATA" }))).toBe(false);
+    expect(definiteSendFailure(Object.assign(new Error("Timeout"), { code: "ETIMEDOUT", command: "CONN" }))).toBe(false);
     expect(definiteSendFailure(Object.assign(new Error("twilio 503"), { status: 503 }))).toBe(false);
     expect(definiteSendFailure(new Error("socket hang up"))).toBe(false);
     expect(definiteSendFailure("weird")).toBe(false);
