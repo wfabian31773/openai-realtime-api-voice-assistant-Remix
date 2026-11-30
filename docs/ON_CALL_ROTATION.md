@@ -915,7 +915,7 @@ flight, the process may have died after the sender accepted, the sender's
 error was ambiguous (`notice.uncertain`), or the outcome write may have failed. It is logged as `uncertain` and **never automatically
 resent**, even after a restart. This biases toward at most once for texts to
 doctors. The admin's explicit **Resend** overrides that claim, a prior success,
-or the retry cap, except that a claim under 3 minutes old with no outcome may
+or the retry cap, except that a claim under 12 minutes old (longer than the SMTP socket timeout) with no outcome may
 still be in flight, so even Resend waits it out (no double send while the
 daily job is mid-send). Sender errors are stored, logged and returned with every
 email address and phone number replaced (`[email]`, `[number]`). Without `on_call_audit_log`

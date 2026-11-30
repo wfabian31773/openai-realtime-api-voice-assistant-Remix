@@ -478,10 +478,10 @@ export interface ChannelHistory {
  * A claim younger than this with no sent/failed outcome may be a send still
  * in flight; even the admin's Resend waits it out, so a Resend pressed while
  * the daily job (or another admin) is sending cannot deliver the same channel
- * twice (review of #539, round 15). A send takes seconds; Twilio and SMTP
- * time out well inside this.
+ * twice (review of #539, round 15). Longer than the slowest sender can still
+ * be waiting: nodemailer's default socket timeout is 10 minutes (round 16).
  */
-export const ACTIVE_CLAIM_SECONDS = 180;
+export const ACTIVE_CLAIM_SECONDS = 12 * 60;
 
 export interface NoticeTx {
   history(channelKey: string): Promise<ChannelHistory>;
