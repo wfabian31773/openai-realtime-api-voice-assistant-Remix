@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createDayBeforeNoticeJob,
+  definiteSendFailure,
+  errorText,
   formatShiftStart,
   formatUsPhone,
   MAX_FAILED_TRIES,
@@ -58,12 +60,12 @@ function fakeSenders(opts: { smsFails?: boolean; emailFails?: boolean } = {}) {
   const email: Array<{ to: string; subject: string; text: string; attachments: unknown[] }> = [];
   const senders: NoticeSenders = {
     async sendSms(i) {
-      if (opts.smsFails) throw new Error("twilio refused");
+      if (opts.smsFails) throw Object.assign(new Error("twilio refused"), { status: 400 });
       sms.push(i);
       return { sid: `SM${sms.length}` };
     },
     async sendEmail(i) {
-      if (opts.emailFails) throw new Error("smtp down");
+      if (opts.emailFails) throw Object.assign(new Error("smtp refused"), { responseCode: 550 });
       email.push(i);
       return { messageId: `<m${email.length}@example.com>` };
     },
@@ -325,17 +327,17 @@ describe("sending once", () => {
     const key = noticeKey(1, shift().startsAt, "live");
     expect(store.rows.map((r) => [r.action, r.entityId])).toEqual([
       ["notice.claimed", channelKey(key, "sms")],
-      ["notice.claimed", channelKey(key, "email")],
       ["notice.sent", channelKey(key, "sms")],
+      ["notice.claimed", channelKey(key, "email")],
       ["notice.sent", channelKey(key, "email")],
     ]);
-    expect(store.rows[2]).toMatchObject({ actorEmail: "system (on-call notice)" });
-    expect(store.rows[2].after).toMatchObject({ trigger: "daily", channel: "sms", result: { status: "sent", to: "…0101", sid: "SM1" } });
+    expect(store.rows[1]).toMatchObject({ actorEmail: "system (on-call notice)" });
+    expect(store.rows[1].after).toMatchObject({ trigger: "daily", channel: "sms", result: { status: "sent", to: "…0101", sid: "SM1" } });
     expect(store.rows[3].after).toMatchObject({ channel: "email", result: { status: "sent", to: "p***@example.com" } });
     expect(JSON.stringify(store.rows)).not.toContain("+15555550101");
   });
 
-  it("claims are committed before anything is sent", async () => {
+  it("each channel's claim is committed right before its own send, not before the other's", async () => {
     const store = createFakeNoticeStore(rotation());
     const seenAtSend: string[][] = [];
     const senders: NoticeSenders = {
@@ -349,8 +351,8 @@ describe("sending once", () => {
       },
     };
     await sendShiftNotice(shift(), { config: live(), store, senders, trigger: "daily", log: () => {} });
-    expect(seenAtSend[0]).toEqual(["notice.claimed", "notice.claimed"]);
-    expect(seenAtSend[1]).toEqual(["notice.claimed", "notice.claimed", "notice.sent"]);
+    expect(seenAtSend[0]).toEqual(["notice.claimed"]);
+    expect(seenAtSend[1]).toEqual(["notice.claimed", "notice.sent", "notice.claimed"]);
   });
 
   it("sends nothing if the claim transaction fails, and can retry after rollback", async () => {
@@ -426,8 +428,8 @@ describe("sending once", () => {
     expect(f.email[0].subject).toMatch(/^\[TEST\]/);
     expect(store.rows.map((r) => r.entityId)).toEqual([
       channelKey(noticeKey(1, shift().startsAt, "test"), "sms"),
-      channelKey(noticeKey(1, shift().startsAt, "test"), "email"),
       channelKey(noticeKey(1, shift().startsAt, "test"), "sms"),
+      channelKey(noticeKey(1, shift().startsAt, "test"), "email"),
       channelKey(noticeKey(1, shift().startsAt, "test"), "email"),
     ]);
   });
@@ -468,14 +470,17 @@ describe("sending once", () => {
     const first = sendShiftNotice(shift(), { ...o, trigger: "daily" });
     await started;
     try {
-      for (const trigger of ["daily", "admin"] as const) {
-        const concurrent = await sendShiftNotice(shift(), { ...o, trigger });
-        expect(concurrent).toMatchObject({ status: "uncertain", sms: { status: "uncertain" }, email: { status: "uncertain" } });
-      }
+      // The text in flight is claimed and not sent again; the email is not
+      // claimed until its own turn, so the racing caller sends it (once).
+      const daily = await sendShiftNotice(shift(), { ...o, trigger: "daily" });
+      expect(daily).toMatchObject({ sms: { status: "uncertain" }, email: { status: "sent" } });
+      const admin = await sendShiftNotice(shift(), { ...o, trigger: "admin" });
+      expect(admin).toMatchObject({ status: "uncertain", sms: { status: "uncertain" }, email: { status: "already_sent" } });
     } finally {
       release();
     }
-    expect((await first).status).toBe("sent");
+    expect(await first).toMatchObject({ status: "sent", sms: { status: "sent" }, email: { status: "already_sent" } });
+    expect(f.email).toHaveLength(1);
     expect((await sendShiftNotice(shift(), { ...o, trigger: "admin" })).status).toBe("already_sent");
     expect(f.sms).toHaveLength(1);
     const again = await sendShiftNotice(shift(), { ...o, trigger: "admin", resend: true, actor: { userId: "u1", email: "admin@example.test" }, adminReason: "lost the text" });
@@ -612,5 +617,66 @@ describe("the daily job", () => {
     const t = await job.tick();
     expect(t.results?.[0].status).toBe("already_sent");
     expect(f.sms).toHaveLength(1);
+  });
+});
+
+describe("sender errors (review of #539, round 2)", () => {
+  const live = () => readNoticeConfig({ ...ENV, ON_CALL_NOTICE_MODE: "live" });
+  const shift = () => shiftsStartingOn("2026-12-01", rotation()).shifts[0];
+
+  it("only a refusal that proves nothing went out is a retryable failure", () => {
+    expect(definiteSendFailure(Object.assign(new Error("bad To"), { status: 400 }))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("mailbox unavailable"), { responseCode: 550 }))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("auth"), { code: "EAUTH" }))).toBe(true);
+    expect(definiteSendFailure(new Error("SMTP_PASSWORD environment variable is not set"))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toBe(false);
+    expect(definiteSendFailure(Object.assign(new Error("twilio 503"), { status: 503 }))).toBe(false);
+    expect(definiteSendFailure(new Error("socket hang up"))).toBe(false);
+    expect(definiteSendFailure("weird")).toBe(false);
+  });
+
+  it("an ambiguous error is uncertain: kept claimed and never resent by the daily job", async () => {
+    const store = createFakeNoticeStore(rotation());
+    let smsCalls = 0;
+    const senders: NoticeSenders = {
+      async sendSms() {
+        smsCalls++;
+        throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      },
+      async sendEmail() {
+        return { messageId: "<m1@example.com>" };
+      },
+    };
+    const o = { config: live(), store, senders, trigger: "daily" as const, log: () => {} };
+    const out = await sendShiftNotice(shift(), o);
+    expect(out.sms).toMatchObject({ status: "uncertain" });
+    expect(out.email).toMatchObject({ status: "sent" });
+    expect(store.rows.map((r) => r.action)).toEqual(["notice.claimed", "notice.uncertain", "notice.claimed", "notice.sent"]);
+    const again = await sendShiftNotice(shift(), o);
+    expect(again.sms).toMatchObject({ status: "uncertain" });
+    expect(again.email).toMatchObject({ status: "already_sent" });
+    expect(smsCalls).toBe(1);
+  });
+
+  it("strips addresses and numbers from sender errors before they are stored, logged or returned", async () => {
+    expect(errorText(new Error("550 5.1.1 <provider1@example.com>: recipient rejected"))).toBe("550 5.1.1 <[email]>: recipient rejected");
+    expect(errorText(new Error("The 'To' number +15555550101 is not a valid phone number."))).toBe("The 'To' number [number] is not a valid phone number.");
+    expect(errorText(new Error("blocked (555) 555-0101"))).toBe("blocked [number]");
+    const store = createFakeNoticeStore(rotation());
+    const lines: string[] = [];
+    const senders: NoticeSenders = {
+      async sendSms() {
+        throw Object.assign(new Error("The 'To' number +15555550101 is not a valid phone number."), { status: 400 });
+      },
+      async sendEmail() {
+        throw Object.assign(new Error("550 <provider1@example.com> rejected"), { responseCode: 550 });
+      },
+    };
+    const out = await sendShiftNotice(shift(), { config: live(), store, senders, trigger: "daily", log: (l) => lines.push(l) });
+    const everything = JSON.stringify([out, store.rows, lines]);
+    expect(everything).not.toContain("5555550101");
+    expect(everything).not.toContain("provider1@example.com");
+    expect(out.sms).toMatchObject({ status: "failed" });
+    expect(out.email).toMatchObject({ status: "failed" });
   });
 });

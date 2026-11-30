@@ -128,7 +128,7 @@ describe("send the day-before notice now (admin page)", () => {
     expect(h.send.sms.map((s) => s.to)).toEqual([TEST_PHONE]);
     expect(h.send.sms[0].body).toMatch(/^\[TEST\].*Dr\. Test Alpha.*Tue Dec 1, 5:00 PM PT/);
     expect(h.send.email.map((e) => e.to)).toEqual(["wfabian@azulvision.com"]);
-    expect(h.noticeStore.rows.map((row) => row.action)).toEqual(["notice.claimed", "notice.claimed", "notice.sent", "notice.sent"]);
+    expect(h.noticeStore.rows.map((row) => row.action)).toEqual(["notice.claimed", "notice.sent", "notice.claimed", "notice.sent"]);
     for (const row of h.noticeStore.rows) {
       expect(row).toMatchObject({ actorEmail: "admin@example.test", actorUserId: "staff-id" });
     }

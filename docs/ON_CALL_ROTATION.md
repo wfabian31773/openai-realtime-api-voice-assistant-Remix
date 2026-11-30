@@ -877,20 +877,22 @@ not an email.
 ### Sent once per channel, and the log
 
 Each notice has a key: `<provider id>:<shift start, ISO UTC>:<mode>`. Each
-channel has its own audit entity: `<key>:sms` or `<key>:email`. Under a
-Postgres advisory lock on the notice key, a short transaction checks the
-channel history and writes a `notice.claimed` row for each channel it will
-send. It **commits before calling either sender**. Each outcome is then
-written separately as `notice.sent` or `notice.failed`. No database
-transaction stays open during a network send. Two ticks, two servers or a
-tick and the admin page therefore cannot both claim the same channel unless
+channel has its own audit entity: `<key>:sms` or `<key>:email`. The channels
+go one at a time, text first. For each, under a Postgres advisory lock on
+that channel's entity, a short transaction checks its history and writes a
+`notice.claimed` row, and **commits right before that channel's sender is
+called** (not before the other channel's: a process that dies during the text
+leaves the email unclaimed and still sendable). The outcome is then written
+separately. No database transaction stays open during a network send. Two
+ticks, two servers or a tick and the admin page therefore cannot both claim
+the same channel unless
 the admin explicitly chooses Resend. No new table; the rows are in
 `on_call_audit_log`:
 
 | column | value |
 |---|---|
 | `actor_email` | `system (on-call notice)` for the daily job; the admin's email for "send now" |
-| `action` | `notice.claimed` (committed before send), `notice.sent` (this channel went out), `notice.failed` (this channel failed), `notice.skipped` (this channel has no usable destination) |
+| `action` | `notice.claimed` (committed before send), `notice.sent` (this channel went out), `notice.failed` (the provider refused it, so nothing went out: Twilio 4xx, an SMTP reply code, auth/connection refused, missing config), `notice.uncertain` (an ambiguous error such as a timeout or reset socket: it may have gone out), `notice.skipped` (this channel has no usable destination) |
 | `entity_type` / `entity_id` | `shift_notice` / `<key>:sms` or `<key>:email` |
 | `after` | provider, shift start, mode, `trigger` (`daily` or `admin`), `resend`, `channel`, and `result`: status (`claimed` on a claim row), the Twilio SID or email message id on success, the number or address masked (`…1234`, `w***@domain`, or `test …`) |
 
@@ -900,12 +902,13 @@ ticks. Each channel gets at most 3 recorded failed attempts from the daily
 job, then stops and the log points to the admin page. A skipped channel is
 recorded once; an admin can send it after correcting the contact details.
 
-A claim with **no recorded outcome** is uncertain: the send may still be in
-flight, the process may have died after the sender accepted, or the outcome
-write may have failed. It is logged as `uncertain` and **never automatically
+A claim with **no sent or failed outcome** is uncertain: the send may still be in
+flight, the process may have died after the sender accepted, the sender's
+error was ambiguous (`notice.uncertain`), or the outcome write may have failed. It is logged as `uncertain` and **never automatically
 resent**, even after a restart. This biases toward at most once for texts to
 doctors. The admin's explicit **Resend** overrides that claim, a prior success,
-or the retry cap. Without `on_call_audit_log`
+or the retry cap. Sender errors are stored, logged and returned with every
+email address and phone number replaced (`[email]`, `[number]`). Without `on_call_audit_log`
 (`migrations/add_on_call_admin.sql` not applied) **nothing is sent**: the
 once-only promise needs it. A test send and a live send have different keys,
 so testing never blocks the live notice.

@@ -442,7 +442,7 @@ export function noticeEmail(c: NoticeContent): NoticeEmail {
 
 // ── Sending, once ───────────────────────────────────────────────────────────
 
-export type NoticeAction = "notice.claimed" | "notice.sent" | "notice.failed" | "notice.skipped";
+export type NoticeAction = "notice.claimed" | "notice.sent" | "notice.failed" | "notice.skipped" | "notice.uncertain";
 export type NoticeChannel = "sms" | "email";
 
 export interface NoticeAuditRow {
@@ -537,9 +537,39 @@ export interface SendNoticeOptions {
   log?: (line: string) => void;
 }
 
-function errorText(e: unknown): string {
+/**
+ * A sender's error, safe to store and show: an SMTP rejection can quote the
+ * address and a Twilio validation error the number, so every email address
+ * and phone-like digit run is replaced before it reaches the audit row, the
+ * log or the admin response (review of #539, round 2).
+ */
+export function errorText(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
-  return m.slice(0, 200);
+  return m
+    .replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, "[email]")
+    // A phone-like run: 7 or more digits, with the usual separators.
+    .replace(/\+?\(?\d[\d\s().-]{5,}\d/g, (run) => (run.replace(/\D/g, "").length >= 7 ? "[number]" : run))
+    .slice(0, 200);
+}
+
+/**
+ * True when a sender's error proves nothing went out, so the channel may be
+ * retried: Twilio's REST refusal (an HTTP 4xx `status`), an SMTP reply code
+ * (`responseCode` 4xx/5xx: the server refused it), an auth, envelope,
+ * connection-refused or DNS failure, or our own missing-configuration error.
+ * Anything else (a timeout, a reset socket, a 5xx from Twilio, an unknown
+ * throw) may have been accepted with the reply lost, and is recorded as
+ * uncertain: not retried automatically, admin Resend only (review of #539,
+ * round 2).
+ */
+export function definiteSendFailure(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const x = e as { status?: unknown; responseCode?: unknown; code?: unknown; message?: unknown };
+  if (typeof x.status === "number" && x.status >= 400 && x.status < 500) return true;
+  if (typeof x.responseCode === "number" && x.responseCode >= 400) return true;
+  if (typeof x.code === "string" && ["EAUTH", "EENVELOPE", "ECONNREFUSED", "EDNS", "ENOTFOUND"].includes(x.code)) return true;
+  if (typeof x.message === "string" && /environment variable is not set/.test(x.message)) return true;
+  return false;
 }
 
 /** Sends one shift's notice at most once per channel; see the module comment. */
@@ -615,52 +645,55 @@ export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): 
     reason: `${test ? "[TEST] " : ""}day-before notice (${channel === "sms" ? "text" : "email"}) for ${who}'s shift starting ${when}: ${what}${admin}`,
   });
 
-  // 1. CLAIM, under the key's lock, in a short transaction that commits
-  //    before anything is sent. A channel already sent, or claimed with no
-  //    outcome (in flight, or a process that died mid-send), is not sent
-  //    again unless the admin asks to resend.
+  // Each channel in turn: 1. CLAIM, under that channel's lock, in a short
+  //    transaction that commits before its sender is called. A channel already
+  //    sent, or claimed with no outcome (in flight, or a process that died
+  //    mid-send), is not sent again unless the admin asks to resend. Claimed
+  //    one channel at a time, right before its own send, so a process that
+  //    dies during the text leaves the email unclaimed and still sendable
+  //    (review of #539, round 2). 2. SEND, outside any transaction.
+  //    3. Record the outcome on its own. If that write fails the claim stands
+  //    with no outcome, and the daily job will not send the channel again.
   const results = {} as Record<NoticeChannel, ChannelResult>;
-  const toSend: Plan[] = [];
-  await o.store.withKeyLock(key, async (tx) => {
-    for (const plan of plans) {
-      const h = await tx.history(channelKey(key, plan.channel));
+  for (const plan of plans) {
+    const ck = channelKey(key, plan.channel);
+    let claimed = false;
+    await o.store.withKeyLock(ck, async (tx) => {
+      const h = await tx.history(ck);
       if (!resend) {
         if (h.sent > 0) {
           results[plan.channel] = { status: "already_sent" };
-          continue;
+          return;
         }
         if (h.claimed > h.sent + h.failed) {
           results[plan.channel] = {
             status: "uncertain",
             error: "a send was claimed and has no recorded outcome; it may have gone out, so it is not resent automatically",
           };
-          continue;
+          return;
         }
         if (o.trigger === "daily" && h.skipped > 0) {
           results[plan.channel] = { status: "skipped", error: "recorded as skipped earlier (no usable contact); send it from the admin page once it is fixed" };
-          continue;
+          return;
         }
         if (o.trigger === "daily" && h.failed >= MAX_FAILED_TRIES) {
           results[plan.channel] = { status: "gave_up", error: `${MAX_FAILED_TRIES} tries failed; send it from the admin page` };
-          continue;
+          return;
         }
       }
       if (!plan.dest) {
         const r: ChannelResult = { status: "skipped", error: plan.skipReason };
         results[plan.channel] = r;
         await tx.record(row(plan.channel, "notice.skipped", r, `skipped (${plan.skipReason})`));
-        continue;
+        return;
       }
       await tx.record(row(plan.channel, "notice.claimed", { status: "claimed", to: plan.to }, `claimed for sending to ${plan.to}`));
-      toSend.push(plan);
-    }
-  });
+      claimed = true;
+    });
+    if (!claimed) continue;
 
-  // 2. SEND, outside any transaction. 3. Record the outcome in its own short
-  //    transaction. If that write fails the claim stands with no outcome, and
-  //    the daily job will not send the channel again (at most once).
-  for (const plan of toSend) {
     let r: ChannelResult;
+    let action: NoticeAction;
     try {
       if (plan.channel === "sms") {
         const m = await o.senders.sendSms({ to: plan.dest!, from: cfg.textNumber, body: noticeSms(content) });
@@ -669,14 +702,22 @@ export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): 
         const m = await o.senders.sendEmail({ ...noticeEmail(content), to: plan.dest! });
         r = { status: "sent", to: plan.to, messageId: m.messageId };
       }
+      action = "notice.sent";
     } catch (e) {
-      r = { status: "failed", to: plan.to, error: errorText(e) };
+      if (definiteSendFailure(e)) {
+        r = { status: "failed", to: plan.to, error: errorText(e) };
+        action = "notice.failed";
+      } else {
+        // It may have gone out with the reply lost: the claim stays without a
+        // sent/failed outcome, so the daily job never sends it again.
+        r = { status: "uncertain", to: plan.to, error: `${errorText(e)}; it may have gone out, so it is not resent automatically` };
+        action = "notice.uncertain";
+      }
     }
     results[plan.channel] = r;
+    const what = r.status === "sent" ? `sent to ${plan.to}` : `${r.status} (${r.error})`;
     try {
-      await o.store.record(
-        row(plan.channel, r.status === "sent" ? "notice.sent" : "notice.failed", r, r.status === "sent" ? `sent to ${plan.to}` : `failed (${r.error})`),
-      );
+      await o.store.record(row(plan.channel, action, r, what));
     } catch (e) {
       results[plan.channel] = {
         ...r,
