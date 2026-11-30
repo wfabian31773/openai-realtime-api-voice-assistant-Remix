@@ -1,6 +1,7 @@
 import { correctSurgeryIntake, hasClinicalComplaint, isSurgeryRequest } from './requestClassification';
 import { SCHEDULING } from '../../shared/scheduling-cues';
 import { SURGERY_SCHEDULING_CUES } from './surgeryTaxonomy';
+import { TECH_KEYTERMS } from '../config/techKeyterms';
 
 export { SCHEDULING, type SchedulingCue } from '../../shared/scheduling-cues';
 
@@ -839,6 +840,167 @@ function hitWord(text: string, cues: string[]): boolean {
 }
 
 /**
+ * v281 — ONLY A TRUE BILLING QUESTION REACHES BILLING.
+ *
+ * Operator, 2026-11-30: "only true billing questions, billing does not take
+ * payments for surgery or any other procedure, they just collect and resolve
+ * billing questions after the fact, not a price for surgery or anything like
+ * that."
+ *
+ * Measured first, agent tickets on optical, surgery, tech and the after-hours
+ * line, 2026-10-31..12-01, whose description used a billing word (139): none
+ * was filed in Billing (department 4), and staff moved 15 of them there by
+ * hand. Nothing in this router named department 4.
+ *
+ * So a request goes to Billing only when it is about a bill, a charge, a
+ * balance, a statement, a refund, a check or an insurance claim that has
+ * ALREADY happened, and it is none of these:
+ *
+ *   - a surgery or any procedure (the operator's words: Billing does not take
+ *     payments for them; the line keeps them, as today);
+ *   - a price, an estimate, a copay or deductible, an authorization or any
+ *     other question about what something WILL cost, unless a bill already
+ *     arrived ("I was charged $80 more than the estimate" is a bill);
+ *   - a deposit, financing, a payment plan or a payment link;
+ *   - glasses, contacts or anything else Optical sells;
+ *   - a medication or a pharmacy;
+ *   - a records request;
+ *   - a vendor or supplier calling about OUR accounts payable;
+ *   - a symptom.
+ *
+ * A billing word under a negation ("no specific bill") is not a billing
+ * question. On the surgery line a refund or a payment alone is not enough,
+ * because there it is almost always the coordinator's surgery payment; it
+ * needs a bill, a statement, a charge, a balance, a claim or a check.
+ *
+ * Read by `detectCrossQueue` on optical, surgery and tech, and by the
+ * after-hours route. PCP, the records line and the HVA Hub are unchanged.
+ */
+export const BILLING = 4;
+
+const MONEY = String.raw`(?:\$\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s+dollars?\b|\b[a-z]+(?:[- ][a-z]+)?\s+dollars?\b)`;
+/** Billing words that name something already sent, charged or owed. */
+const BILL_SHAPED = [
+  String.raw`\bbilling\b`,
+  String.raw`\b(?:a|an|the|my|her|his|their|your|our|this|that|these|those|its|old|last|recent|latest|new|outstanding|unpaid|open|medical|anesthesia|anesthesiologist|hospital|office|doctor'?s?|lab|insurance|surgery|surgical)\s+bills?\b`,
+  String.raw`\bbills?\s+(?:from|received|was|were|is|came|says|shows|for|of)\b`,
+  String.raw`\b(?:pay|paid|paying)\s+(?:off\s+)?(?:the|a|my|her|his|their|this|that)?\s*bills?\b`,
+  String.raw`\b(?:copy|copies)\s+of\s+(?:the|her|his|my|a|their|an)?\s*(?:itemized\s+)?(?:bills?|statements?|invoices?|receipts?)\b`,
+  String.raw`\b(?:billing|account|patient|a|an|the|my|her|his|their|monthly|itemized|latest|last|recent)\s+statements?\b`,
+  String.raw`\binvoices?\b`,
+  String.raw`\b(?:outstanding|remaining|past[- ]due|unpaid|account|total|current|credit|open|owed?|owing)\s+balances?\b`,
+  String.raw`\bbalances?\s+(?:on|due|owed|of|remaining|left|for|from)\b`,
+  String.raw`\b(?:a|the|my|her|his|their|your)\s+balances?\b`,
+  String.raw`\b(?:charged|overcharged|double[- ]charged|billed)\b`,
+  String.raw`\b(?:a|an|the|this|that|these|those|extra|unexpected|duplicate|double|unknown)\s+charges?\b`,
+  String.raw`${MONEY}\s+charges?\b`,
+  String.raw`\bcharges?\s+(?:on|of|for|from)\b`,
+  String.raw`\bowe[sd]?\b[^.?!]{0,40}(?:${MONEY}|\bbalance\b|\bbills?\b|\bmoney\b|\bamount\b)`,
+  String.raw`${MONEY}[^.?!]{0,40}\b(?:owed?|owing|due)\b`,
+  String.raw`\b(?:payment|amount)\s+(?:owed|due)\b`,
+  String.raw`\b(?:sent\s+to|in|from|with)\s+collections\b|\bcollections?\s+(?:agency|notice|account)\b`,
+  String.raw`\beobs?\b|\bexplanation\s+of\s+benefits\b`,
+  String.raw`\bclaims?\s+(?:number|was|were|is|has|denied|rejected|status|for)\b|\b(?:the|my|her|his|their|an|insurance)\s+claims?\b`,
+  String.raw`\b(?:refund\s+)?checks?\s+(?:for|of|in\s+the\s+amount\s+of)\s+${MONEY}`,
+  String.raw`\bfacturas?\b|\bfacturacion\b|\bcobr(?:o|aron|ado|aran)\b|\bsaldo\b|\bestado\s+de\s+cuenta\b`,
+].map((p) => new RegExp(p, 'g'));
+/** Off the surgery line, a refund on its own is a billing question too. */
+const REFUND = /\b(?:refunds?|refunded|reimburse\w*|reembolsos?)\b/g;
+/** What makes a cost question a bill that already arrived. */
+const BILL_ARRIVED =
+  /\b(?:received|receiving|got|gotten|getting|sent)\b[^.?!]{0,30}\b(?:bills?|statements?|invoices?|notices?|letters?|charges?)\b|\b(?:was|were|been|got|get|getting|being|i|she|he|they|we|you|patient)\s+(?:\w+\s+)?(?:charged|overcharged|billed)\b|\b(?:charged|billed)\s+(?:me|her|him|them|us|twice|again|incorrectly|wrongly|wrong)\b|\b(?:was\s+paid|already\s+paid|paid\s+(?:it|the|her|his|my|in\s+full))\b|\b(?:bills?|statements?)\s+(?:from|says|shows|came)\b/;
+/** A question about what something WILL cost, before any bill. */
+const BEFORE_THE_FACT =
+  /\b(?:co-?pays?|co-?insurance|deductibles?|authorizations?|pre-?auth\w*|prior\s+auth\w*|costs?|how\s+much|prices?|pricing|priced|estimates?|estimated|out[- ]of[- ]pocket|self[- ]pay|cash\s+pay|quotes?|quoted|qualif\w*|afford\w*|upcoming|will\s+(?:be|cost|i|she|he|they)\b|cuanto|cuesta|precio|costo)\b/;
+const PAYING_UP_FRONT =
+  /\b(?:deposits?|financ\w*|care\s?credit|payment\s+plans?|payment\s+links?|pay\s+online|link\s+to\s+pay|installments?|pay\s+ahead|prepay\w*|down\s+payment)\b/;
+const OUR_PAYABLES =
+  /\b(?:accounts?\s+payable|credit\s+department|vendors?|suppliers?|b2b|business\s+call|remit(?:tance)?|purchase\s+orders?|p\.?o\.?\s+numbers?|our\s+invoice\s+to\s+you)\b/;
+const OPTICAL_WORDS = /\b(?:optical|optician|opticians|eyewear)\b/;
+const A_RECORDS_REQUEST = /\b(?:medical\s+records?|records\s+request|request\s+(?:for\s+)?(?:her|his|my|the|their)?\s*records|copy\s+of\s+(?:her|his|my|the|their)\s+(?:records?|chart)|chart\s+notes)\b/;
+/**
+ * A medication or pharmacy the tech line works, by the transcriber's own drug
+ * list (TECH_KEYTERMS, staff-typed ticket counts). "Dry eye" is left out: it
+ * names a condition a billed visit can be for, not a drug. A refund for a drug
+ * (VA-84101) is the tech line's, not Billing's.
+ */
+const A_MEDICATION_NAME = new RegExp(
+  `\\b(?:${TECH_KEYTERMS.filter((k) => k.toLowerCase() !== 'dry eye')
+    .map((k) => fold(k).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'))
+    .join('|')})\\b`,
+);
+/**
+ * A drop or a prescription named in the singular too ("the drop is too
+ * expensive"); `A_DRUG` reads only the plural, because "drop off" is a verb.
+ */
+const A_DROP_OR_PRESCRIPTION = /\b(?:(?:the|a|her|his|my|their|this|that|eye)\s+drops?|prescriptions?|rx)\b/;
+/**
+ * A charge that has not happened: "will I be billed", "am I going to get
+ * charged". Taken out before reading for a bill, so a question about a future
+ * charge is never read as one that arrived.
+ */
+const WILL_BE_BILLED =
+  /\b(?:will|would|won'?t|going\s+to|gonna|might|may|could)\s+(?:[a-z']+\s+){0,2}?(?:be\s+|get\s+)?(?:charged|billed)\b/g;
+/** "no specific bill", "not a billing question", "isn't about the charge". */
+const NEGATED_JUST_BEFORE = /(?:\b(?:no|not|never|without)|n['’]t)(?:\s+[^\s.,;:!?]+){0,2}\s+$/;
+
+function unnegatedHit(folded: string, patterns: readonly RegExp[]): boolean {
+  for (const p of patterns) {
+    p.lastIndex = 0;
+    for (const m of folded.matchAll(p)) {
+      if (!NEGATED_JUST_BEFORE.test(folded.slice(0, m.index))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Is this a question about a bill, a charge, a balance, a statement, a refund
+ * or a claim that already happened, and nothing a line keeps? See BILLING.
+ * `homeDepartmentId` is the line that took the call (8 for after hours).
+ */
+export function isAfterTheFactBillingQuestion(text: string, homeDepartmentId: number): boolean {
+  const t = fold(text).replace(/[‘’]/g, "'").replace(WILL_BE_BILLED, ' ');
+  if (!t.trim()) return false;
+  const billShaped = unnegatedHit(t, BILL_SHAPED);
+  const refund = homeDepartmentId !== SURGERY && unnegatedHit(t, [REFUND]);
+  if (!billShaped && !refund) return false;
+  if (namesAProcedure(text)) return false;
+  if (BEFORE_THE_FACT.test(t) && !BILL_ARRIVED.test(t)) return false;
+  if (PAYING_UP_FRONT.test(t)) return false;
+  if (OUR_PAYABLES.test(t)) return false;
+  if (EYEWEAR.test(t) || CONTACT_LENS.test(t) || OPTICAL_WORDS.test(t) || hit(t, OPTICAL_CUES)) return false;
+  if (hit(t, TECH_CUES) || A_DRUG.test(t) || A_DROP_OR_PRESCRIPTION.test(t) || A_MEDICATION_NAME.test(t)) return false;
+  if (A_RECORDS_REQUEST.test(t)) return false;
+  if (hasClinicalComplaint(text)) return false;
+  return true;
+}
+
+/** Billing's own request type and reason for the question. */
+export function billingPairFor(text: string): { requestTypeId: number; requestReasonId: number; requestReason: string } {
+  const t = fold(text);
+  if (/\b(?:refunds?|refunded|reimburse\w*|reembolsos?)\b/.test(t)) {
+    return { requestTypeId: 15, requestReasonId: 69, requestReason: 'Refund Request' };
+  }
+  if (/\b(?:collections?)\b/.test(t)) {
+    return { requestTypeId: 18, requestReasonId: 79, requestReason: 'Collections Account' };
+  }
+  if (/\b(?:eobs?|explanation\s+of\s+benefits)\b/.test(t)) {
+    return { requestTypeId: 16, requestReasonId: 72, requestReason: 'EOB Discrepancy' };
+  }
+  if (/\bclaims?\b[^.?!]{0,30}\b(?:denied|rejected)\b|\b(?:denied|rejected)\s+claims?\b/.test(t)) {
+    return { requestTypeId: 16, requestReasonId: 70, requestReason: 'Claim Denied' };
+  }
+  if (/\b(?:copy|copies)\s+of\b[^.?!]{0,20}\b(?:bills?|statements?|invoices?|receipts?)\b|\bitemized\b|\bstatements?\b|\bestado\s+de\s+cuenta\b/.test(t)) {
+    return { requestTypeId: 18, requestReasonId: 82, requestReason: 'Statement Request' };
+  }
+  if (/\bbalances?\b|\bsaldo\b/.test(t)) {
+    return { requestTypeId: 15, requestReasonId: 68, requestReason: 'Balance Question' };
+  }
+  return { requestTypeId: 78, requestReasonId: 548, requestReason: 'Other - See Description' };
+}
+
+/**
  * Where this request really belongs, or null to keep it on the queue that took
  * the call.
  *
@@ -870,6 +1032,21 @@ export function detectCrossQueue(
 ): QueueRedirect | null {
   const t = fold(text);
   if (!t.trim()) return null;
+
+  // v281: a true billing question goes to Billing from optical, surgery and
+  // tech, before the surgery intake check, which reads insurance words as the
+  // HVA Hub's. See BILLING.
+  if (
+    (homeDepartmentId === OPTICAL || homeDepartmentId === SURGERY || homeDepartmentId === TECH) &&
+    isAfterTheFactBillingQuestion(text, homeDepartmentId)
+  ) {
+    return {
+      departmentId: BILLING,
+      departmentName: 'Billing',
+      ...billingPairFor(text),
+      note: 'Billing question — taken on another line and routed here.',
+    };
+  }
 
   const corrected = correctSurgeryIntake(text, homeDepartmentId);
   if (corrected) {

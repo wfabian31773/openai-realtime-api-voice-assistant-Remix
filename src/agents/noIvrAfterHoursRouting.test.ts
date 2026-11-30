@@ -252,7 +252,11 @@ describe('a same-day request files to After Hours', () => {
       request_category: 'billing_question',
       request_summary: 'Question about a charge on the last statement',
     });
-    expect(lastSubmit().departmentId).toBeUndefined();
+    // The record's later-today appointment never makes this same-day. Since
+    // v281 a charge that already happened files in Billing (4), not After
+    // Hours (8).
+    expect(lastSubmit().departmentId).not.toBe(8);
+    expect(lastSubmit().departmentId).toBe(4);
   });
 
   it('a record that matched several people is not the caller\'s, so it routes nothing', async () => {

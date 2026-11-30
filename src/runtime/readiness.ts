@@ -2310,8 +2310,23 @@ import { callEnvironment } from "./callRecord";
  * Above v279 (#533, `26f69e74`), which it contains along with v278 (#531,
  * `5e411d95`). No migration.
  */
+/*
+ * v281 (2026-11-30): only a true billing question reaches Billing. Operator,
+ * 2026-11-30: "only true billing questions, billing does not take payments for
+ * surgery or any other procedure, they just collect and resolve billing
+ * questions after the fact, not a price for surgery or anything like that."
+ * A question about a bill, a charge, a balance, a statement, a refund or a
+ * claim that already happened, taken on optical, surgery, tech or the
+ * after-hours line, files in Billing (4) with Billing's own request pair
+ * (isAfterTheFactBillingQuestion, billingPairFor in queueRouting.ts). A named
+ * procedure, a price or estimate before any bill, a deposit, financing or a
+ * payment link, a vendor's own invoice, eyewear, a drug, a records request and
+ * a symptom stay where they are. After hours reads the model's summary, never
+ * its billing_question category. Above v280 (#536, `045e5bbf`), which it
+ * contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v280-only-a-null-retracts-on-the-retry-20261126";
+  "voice-runtime-v281-only-a-true-billing-question-reaches-billing-20261130";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

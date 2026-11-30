@@ -183,6 +183,19 @@ describe('controls', () => {
       request_category: 'billing_question',
       request_summary: 'Question about a bill for the last visit. Requests a callback.',
     });
+    // Not an appointment request, so never the HVA Hub (9). Since v281 a bill
+    // that already happened files in Billing (4).
+    expect(lastSubmit().departmentId).not.toBe(9);
+    expect(lastSubmit().departmentId).toBe(4);
+  });
+
+  it('a request that is neither an appointment nor a bill is left to the app as before', async () => {
+    const { agent } = await agentFor();
+    await call(agent, 'create_ticket', {
+      ...TICKET,
+      request_category: 'general_question',
+      request_summary: 'Caller asked whether the office is wheelchair accessible. Requests a callback.',
+    });
     expect(lastSubmit().departmentId).toBeUndefined();
   });
 });

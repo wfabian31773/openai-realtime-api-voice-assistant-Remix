@@ -50,7 +50,7 @@ import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { MEDICAL_RECORDS_DEPARTMENT_ID } from '../tools/medicalRecordsTaxonomy';
 import { OPTICAL_DEPARTMENT_ID } from '../tools/opticalTaxonomy';
 import { HUB_DEPARTMENT_ID } from '../tools/hubTaxonomy';
-import { namesAProcedure } from '../tools/queueRouting';
+import { BILLING, namesAProcedure } from '../tools/queueRouting';
 
 /** The Support Center's own pair for a post-op question in department 8. */
 export const POST_PROCEDURE_REQUEST = {
@@ -65,6 +65,7 @@ export type AfterHoursRoute =
   | { kind: 'optical'; departmentId: number }
   | { kind: 'medical_records'; departmentId: number }
   | { kind: 'scheduling'; departmentId: number }
+  | { kind: 'billing'; departmentId: number }
   | { kind: 'default' };
 
 const fold = (s: string) =>
@@ -307,6 +308,14 @@ export function routeAfterHoursTicket(input: {
    * urgent hint rather than going to the Hub as a routine booking.
    */
   urgent?: boolean;
+  /**
+   * v281: a question about a bill, a charge, a balance, a statement, a refund
+   * or a claim that already happened (`isAfterTheFactBillingQuestion`, read
+   * over the request summary). Files to Billing (operator, 2026-11-30: billing
+   * "just collect and resolve billing questions after the fact"). The model's
+   * `billing_question` category alone never routes: a price question is one.
+   */
+  billingQuestion?: boolean;
   now?: Date;
 }): AfterHoursRoute {
   const now = input.now ?? new Date();
@@ -326,6 +335,10 @@ export function routeAfterHoursTicket(input: {
   // work; same-day After Hours is for appointments, not eyewear.
   if (input.opticalRequest === true) {
     return { kind: 'optical', departmentId: OPTICAL_DEPARTMENT_ID };
+  }
+  // A bill for today's visit is still Billing's work, not a same-day ticket.
+  if (input.billingQuestion === true) {
+    return { kind: 'billing', departmentId: BILLING };
   }
   if (pacificNow(now).minutes < OFFICE_DAY_ENDS_AT) {
     // The record says WHEN the caller is due, never WHAT they are calling about:
@@ -454,6 +467,8 @@ export function afterHoursRouteNote(kind: AfterHoursRoute['kind']): string | nul
       return 'MEDICAL RECORDS: an after-hours records request. Filed to Medical Records; records requests never ring the on-call (operator ruling 2026-11-09).';
     case 'scheduling':
       return 'SCHEDULING: an appointment request that is not about today. Filed to the HVA Hub, who schedule.';
+    case 'billing':
+      return 'BILLING: a question about a bill, charge, balance, statement, refund or claim that already happened. Filed to Billing.';
     default:
       return null;
   }
