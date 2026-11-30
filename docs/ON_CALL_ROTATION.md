@@ -917,8 +917,10 @@ so testing never blocks the live notice.
 
 Providers tab → **Notice** on a provider's row. It sends their next shift's
 notice now, through the same path and mode: in test mode the text and email
-go to the test phone and test address. An optional start must exactly match
-one of that provider's computed notice starts in the next **60 Pacific
+go to the test phone and test address. An optional start (a Pacific minute) must
+fall in the same minute as one of that provider's computed notice starts
+(the exact instant, which can be inside the minute for a cover's handoff, is
+what is sent and keyed) in the next **60 Pacific
 days**, including cover-end handoffs and daytime boundaries moved to 5 PM.
 The daily job's same selection function validates it; a typo, another
 provider's start, a past start, or one beyond the window returns a clear

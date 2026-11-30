@@ -45,7 +45,18 @@ function productionSenders(env: Env): NoticeSenders {
   };
   return {
     async sendSms(input) {
-      const m = await (await twilio()).messages.create({ body: input.body, from: input.from, to: input.to });
+      // A client that cannot start (missing or malformed credentials) has
+      // sent nothing: a definite failure (code ESETUP), retried, and not
+      // cached, so a restart or a fixed credential is picked up (review of
+      // #539, round 3).
+      let c: MinimalTwilio;
+      try {
+        c = await twilio();
+      } catch (e) {
+        client = null;
+        throw Object.assign(new Error(`the Twilio client could not start: ${e instanceof Error ? e.message : String(e)}`), { code: "ESETUP" });
+      }
+      const m = await c.messages.create({ body: input.body, from: input.from, to: input.to });
       return { sid: m.sid };
     },
     async sendEmail(input) {
@@ -129,7 +140,11 @@ export function createNoticeService(env: Env, deps: NoticeServiceDeps = {}): Not
         // daily job's own computation), so a typo can neither name a false
         // start time in the text nor open a second once-only key.
         const starts = shiftStartsFor(provider.id, data, now(), ADMIN_START_LOOKAHEAD_DAYS);
-        shift = starts.find((s) => s.startsAt.getTime() === input.startsAt!.getTime()) ?? null;
+        // The page picks a Pacific minute; a cover's handoff can fall inside
+        // a minute, so a start in the same minute matches and its exact
+        // instant is what is sent and keyed (review of #539, round 3).
+        const minute = (d: Date) => Math.floor(d.getTime() / 60_000);
+        shift = starts.find((s) => minute(s.startsAt) === minute(input.startsAt!)) ?? null;
         if (!shift) {
           const listed = starts.slice(0, 5).map((s) => formatShiftStart(s.startsAt)).join("; ");
           throw new NoticeRefusal(

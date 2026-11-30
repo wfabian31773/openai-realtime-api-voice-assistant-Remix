@@ -629,6 +629,7 @@ describe("sender errors (review of #539, round 2)", () => {
     expect(definiteSendFailure(Object.assign(new Error("mailbox unavailable"), { responseCode: 550 }))).toBe(true);
     expect(definiteSendFailure(Object.assign(new Error("auth"), { code: "EAUTH" }))).toBe(true);
     expect(definiteSendFailure(new Error("SMTP_PASSWORD environment variable is not set"))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("the Twilio client could not start"), { code: "ESETUP" }))).toBe(true);
     expect(definiteSendFailure(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toBe(false);
     expect(definiteSendFailure(Object.assign(new Error("twilio 503"), { status: 503 }))).toBe(false);
     expect(definiteSendFailure(new Error("socket hang up"))).toBe(false);

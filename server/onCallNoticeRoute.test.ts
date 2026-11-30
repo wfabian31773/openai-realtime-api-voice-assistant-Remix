@@ -192,6 +192,14 @@ describe("send the day-before notice now (admin page)", () => {
     expect(h.send.sms[0].body).toContain("Tue Dec 1, 7:00 PM PT");
   });
 
+  it("a handoff inside a minute matches the minute the page submits, and sends its exact instant", async () => {
+    const h = boot("live");
+    h.noticeStore.rotation = { ...rotation(), overrides: [{ id: 1, startsAt: new Date("2026-12-02T01:00:00Z"), endsAt: new Date("2026-12-02T03:00:30Z"), providerId: 2 }] };
+    const handoff = await h.request("POST", PATH(1), "admin", { reason: "x", startsAt: "2026-12-01T19:00" });
+    expect(handoff).toMatchObject({ status: 200, body: { shift: { startsAt: "2026-12-02T03:00:30.000Z" } } });
+    expect(h.noticeStore.rows[0].entityId).toContain("2026-12-02T03:00:30.000Z");
+  });
+
   it("validates daytime cover ends against the actual 5 PM on-call start", async () => {
     const h = boot("live");
     h.noticeStore.rotation = { ...rotation(), overrides: [{ id: 1, startsAt: new Date("2026-12-03T01:00:00Z"), endsAt: new Date("2026-12-03T18:00:00Z"), providerId: 2 }] };

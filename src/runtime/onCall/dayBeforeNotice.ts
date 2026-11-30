@@ -556,7 +556,8 @@ export function errorText(e: unknown): string {
  * True when a sender's error proves nothing went out, so the channel may be
  * retried: Twilio's REST refusal (an HTTP 4xx `status`), an SMTP reply code
  * (`responseCode` 4xx/5xx: the server refused it), an auth, envelope,
- * connection-refused or DNS failure, or our own missing-configuration error.
+ * connection-refused or DNS failure, a sender client that could not start
+ * (ESETUP), or our own missing-configuration error.
  * Anything else (a timeout, a reset socket, a 5xx from Twilio, an unknown
  * throw) may have been accepted with the reply lost, and is recorded as
  * uncertain: not retried automatically, admin Resend only (review of #539,
@@ -567,7 +568,7 @@ export function definiteSendFailure(e: unknown): boolean {
   const x = e as { status?: unknown; responseCode?: unknown; code?: unknown; message?: unknown };
   if (typeof x.status === "number" && x.status >= 400 && x.status < 500) return true;
   if (typeof x.responseCode === "number" && x.responseCode >= 400) return true;
-  if (typeof x.code === "string" && ["EAUTH", "EENVELOPE", "ECONNREFUSED", "EDNS", "ENOTFOUND"].includes(x.code)) return true;
+  if (typeof x.code === "string" && ["EAUTH", "EENVELOPE", "ECONNREFUSED", "EDNS", "ENOTFOUND", "ESETUP"].includes(x.code)) return true;
   if (typeof x.message === "string" && /environment variable is not set/.test(x.message)) return true;
   return false;
 }
