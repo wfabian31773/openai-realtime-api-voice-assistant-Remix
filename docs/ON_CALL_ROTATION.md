@@ -900,7 +900,10 @@ A channel with a `notice.sent` row is complete. If the text went and the
 email failed (or the other way), only the failed channel is retried on later
 ticks. Each channel gets at most 3 recorded failed attempts from the daily
 job, then stops and the log points to the admin page. A skipped channel is
-recorded once; an admin can send it after correcting the contact details.
+recorded once and not re-logged while it stays unusable; once staff fix the
+phone or email, the next tick that day sends it (or an admin can send it now).
+A cover that began earlier and runs on through Tuesday 5 PM is one shift: its
+provider gets no second notice at the week's start.
 
 A claim with **no sent or failed outcome** is uncertain: the send may still be in
 flight, the process may have died after the sender accepted, the sender's

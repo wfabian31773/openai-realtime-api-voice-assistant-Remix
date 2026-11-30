@@ -681,3 +681,37 @@ describe("sender errors (review of #539, round 2)", () => {
     expect(out.email).toMatchObject({ status: "failed" });
   });
 });
+
+describe("review of #539, round 4", () => {
+  const live = () => readNoticeConfig({ ...ENV, ON_CALL_NOTICE_MODE: "live" });
+
+  it("a channel skipped for a missing email sends on the next tick once the email is fixed", async () => {
+    const noEmail = rotation({ providers: [prov(1, "Dr. Test Alpha", { email: null })] });
+    const store = createFakeNoticeStore(noEmail);
+    const f = fakeSenders();
+    const o = { config: live(), store, senders: f.senders, trigger: "daily" as const, log: () => {} };
+    const first = await sendShiftNotice(shiftsStartingOn("2026-12-01", noEmail).shifts[0], o);
+    expect(first.email).toMatchObject({ status: "skipped" });
+    const again = await sendShiftNotice(shiftsStartingOn("2026-12-01", noEmail).shifts[0], o);
+    expect(again.email).toMatchObject({ status: "skipped" });
+    expect(store.rows.filter((r) => r.action === "notice.skipped")).toHaveLength(1);
+    const fixed = rotation();
+    const after = await sendShiftNotice(shiftsStartingOn("2026-12-01", fixed).shifts[0], o);
+    expect(after.email).toMatchObject({ status: "sent" });
+    expect(after.sms).toMatchObject({ status: "already_sent" });
+    expect(f.email).toHaveLength(1);
+  });
+
+  it("a cover running through the week's start is one shift: no second notice at Tuesday 5 PM", () => {
+    // Provider 2 covers from Mon Nov 30 5 PM PT to Wed Dec 2 8 AM PT, across week 1's start.
+    const cover = rotation({ overrides: [{ id: 7, startsAt: new Date("2026-12-01T01:00:00Z"), endsAt: new Date("2026-12-02T16:00:00Z"), providerId: 2 }] });
+    expect(shiftsStartingOn("2026-12-01", cover).shifts).toEqual([]);
+    // The cover's own start is the day before.
+    expect(shiftsStartingOn("2026-11-30", cover).shifts.map((s) => s.provider.id)).toEqual([2]);
+  });
+
+  it("a cover that starts exactly at the week's start still gets the week-start notice", () => {
+    const cover = rotation({ overrides: [{ id: 8, startsAt: new Date("2026-12-02T01:00:00Z"), endsAt: new Date("2026-12-03T01:00:00Z"), providerId: 2 }] });
+    expect(shiftsStartingOn("2026-12-01", cover).shifts.map((s) => s.provider.id)).toEqual([2]);
+  });
+});

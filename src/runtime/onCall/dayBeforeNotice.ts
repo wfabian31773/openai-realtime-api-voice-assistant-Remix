@@ -293,8 +293,17 @@ export function shiftsStartingOn(date: string, data: RotationData): ShiftSelecti
       }
       continue;
     }
-    const before = onCallAt(lastOnCallMomentBefore(at), data).provider;
+    const prevAt = lastOnCallMomentBefore(at);
+    const before = onCallAt(prevAt, data).provider;
     if (!weekStart && before?.id === ans.provider.id) continue;
+    // A cover that began earlier and runs on through the week's start is one
+    // uninterrupted shift: no second notice at Tuesday 5 PM. The week's own
+    // notice is for a scheduled holder (review of #539, round 4).
+    if (weekStart && ans.source === "override" && before?.id === ans.provider.id) {
+      const now = activeOverride(at, data.overrides);
+      const prev = activeOverride(prevAt, data.overrides);
+      if (now && prev && now.id === prev.id) continue;
+    }
     const override = ans.source === "override" ? activeOverride(at, data.overrides) : null;
     found.push({
       provider: ans.provider,
@@ -673,7 +682,9 @@ export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): 
           };
           return;
         }
-        if (o.trigger === "daily" && h.skipped > 0) {
+        // Only while the destination is still unusable: once staff fix the
+        // phone or email, the next tick sends (review of #539, round 4).
+        if (o.trigger === "daily" && h.skipped > 0 && !plan.dest) {
           results[plan.channel] = { status: "skipped", error: "recorded as skipped earlier (no usable contact); send it from the admin page once it is fixed" };
           return;
         }
