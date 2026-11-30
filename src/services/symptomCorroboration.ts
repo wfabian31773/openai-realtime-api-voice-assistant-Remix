@@ -228,6 +228,17 @@ export interface CorroborationResult {
    * is false.
    */
   acuteStated: boolean;
+  /**
+   * The caller's own lines call it severe or sudden ("severe", "all of a
+   * sudden", "the worst", "sharp", "eight out of ten", "muy fuerte", "de
+   * repente"), and not in a negated form ("it's not severe"). Operator ruling,
+   * 2026-11-30 (gate options d and f): pain, and any symptom off the urgent
+   * list, rings the on-call provider only when the CALLER calls it severe or
+   * sudden. The model's own adjective does not count while a record of the
+   * caller speaking exists. False whenever haveSpeech is false. Optional so a
+   * hand-built result in a test stays valid; absent reads as false.
+   */
+  severityStated?: boolean;
 }
 
 /**
@@ -784,6 +795,35 @@ function affirmed(text: string, re: RegExp, acceptMatch?: (before: string, after
  * all*, not *did they use the same word*. Anything we cannot positively show
  * the agent invented is treated as supported.
  */
+/**
+ * The caller calling it severe or sudden, in their own words (operator ruling,
+ * 2026-11-30, gate options d and f). Deliberately generous: the failure this
+ * guards against is a doctor not being rung for a caller who said it was bad,
+ * so "sharp", "stabbing", "really bad" and "eight out of ten" all count.
+ */
+const CALLER_SEVERITY =
+  /\b(?:severe(?:ly)?|sudden(?:ly)?|all of a sudden|out of nowhere|worst|unbearable|excruciat\w*|extreme(?:ly)?|intense(?:ly)?|terrible|horrible|awful|agon\w*|sharp|stabbing|(?:really|very|so|real|pretty|super) (?:bad|painful|sore)|(?:a lot of|lots of|so much|too much) pain|hurts? (?:a lot|so much|really bad|so bad)|killing me|(?:can't|cannot|can not) (?:stand|take|bear|handle)|(?:[89]|10|eight|nine|ten) out of (?:10|ten)|sever[oa]s?|fuertes?|fuertisim[oa]|de repente|repentin\w*|de golpe|insoportable|mucho dolor|muchisim\w*|muchísim\w*|demasiado|intens[oa]s?|bastante dolor|duele mucho)(?![a-záéíóúñ])/g;
+
+/**
+ * A negator governing the severity word: "it's not severe", "it isn't very
+ * bad", "no es fuerte", "sin mucho dolor". Read from the words straight BEFORE
+ * the match, because the match itself carries no negation. "never" is not a
+ * negator here on purpose: "it has never been this severe" means severe, and
+ * the direction to fail in is the one that rings.
+ */
+const SEVERITY_NEGATED_BEFORE = /(?:\b(?:not|no|sin)|n't)\s+(?:[a-z']+\s+){0,2}$/;
+
+function callerStatedSeverity(spoken: string): boolean {
+  if (!spoken.trim()) return false;
+  CALLER_SEVERITY.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = CALLER_SEVERITY.exec(spoken)) !== null) {
+    const before = spoken.slice(Math.max(0, m.index - 30), m.index);
+    if (!SEVERITY_NEGATED_BEFORE.test(before)) return true;
+  }
+  return false;
+}
+
 export function corroborate(callId: string | undefined, claimText: string): CorroborationResult {
   const spoken = callerSaid(callId).toLowerCase().replace(/[’‘]/g, "'");
   const claim = (claimText ?? '').toLowerCase();
@@ -796,6 +836,7 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
       (callId ? (providerAnswers.get(callId) ?? []) : []).some(answerNamesAFacility),
     symptomStated: CALLER_SYMPTOM.test(spoken),
     acuteStated: Boolean(spoken.trim()) && describesAcuteEvent(spoken),
+    severityStated: callerStatedSeverity(spoken),
   };
 
   // No record of caller speech — a transcription gap, a very short call, or a
