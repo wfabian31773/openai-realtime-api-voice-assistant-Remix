@@ -585,6 +585,12 @@ export function definiteSendFailure(e: unknown): boolean {
   if (typeof x.responseCode === "number" && x.responseCode >= 400) return true;
   if (typeof x.code === "string" && ["EAUTH", "EENVELOPE", "ECONNREFUSED", "EDNS", "ENOTFOUND", "ESETUP"].includes(x.code)) return true;
   if (typeof x.message === "string" && /environment variable is not set/.test(x.message)) return true;
+  // Nodemailer names the SMTP stage that failed. Anything before DATA (the
+  // connection, greeting, TLS, login, sender or recipient) means the server
+  // never received the message, timeouts included; DATA and later stay
+  // uncertain (review of #539, round 8).
+  const stage = (e as { command?: unknown }).command;
+  if (typeof stage === "string" && /^(CONN|EHLO|HELO|LHLO|STARTTLS|AUTH|MAIL FROM|RCPT TO)\b/i.test(stage.trim())) return true;
   return false;
 }
 

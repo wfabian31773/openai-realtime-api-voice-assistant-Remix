@@ -631,6 +631,10 @@ describe("sender errors (review of #539, round 2)", () => {
     expect(definiteSendFailure(new Error("SMTP_PASSWORD environment variable is not set"))).toBe(true);
     expect(definiteSendFailure(Object.assign(new Error("the Twilio client could not start"), { code: "ESETUP" }))).toBe(true);
     expect(definiteSendFailure(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toBe(false);
+    expect(definiteSendFailure(Object.assign(new Error("Connection timeout"), { code: "ETIMEDOUT", command: "CONN" }))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("Greeting never received"), { code: "ETIMEDOUT", command: "CONN" }))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("timeout"), { code: "ETIMEDOUT", command: "RCPT TO" }))).toBe(true);
+    expect(definiteSendFailure(Object.assign(new Error("timeout after message"), { code: "ETIMEDOUT", command: "DATA" }))).toBe(false);
     expect(definiteSendFailure(Object.assign(new Error("twilio 503"), { status: 503 }))).toBe(false);
     expect(definiteSendFailure(new Error("socket hang up"))).toBe(false);
     expect(definiteSendFailure("weird")).toBe(false);
