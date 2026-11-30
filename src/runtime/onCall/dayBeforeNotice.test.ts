@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ACTIVE_CLAIM_SECONDS,
   createDayBeforeNoticeJob,
   definiteSendFailure,
   errorText,
@@ -393,6 +394,12 @@ describe("sending once", () => {
     expect(f.sms).toEqual([]);
     expect(f.email).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining("uncertain"));
+    // A fresh claim may still be in flight: even Resend waits it out.
+    const early = await sendShiftNotice(shift(), { ...o, trigger: "admin", resend: true });
+    expect(early).toMatchObject({ status: "uncertain", sms: { status: "uncertain", error: expect.stringContaining("may still be in flight") } });
+    expect(f.sms).toEqual([]);
+    const t0 = store.clock();
+    store.clock = () => t0 + (ACTIVE_CLAIM_SECONDS + 1) * 1000;
     expect((await sendShiftNotice(shift(), { ...o, trigger: "admin", resend: true })).status).toBe("sent");
     expect((await sendShiftNotice(shift(), { ...o, trigger: "daily" })).status).toBe("already_sent");
     expect(f.sms).toHaveLength(1);

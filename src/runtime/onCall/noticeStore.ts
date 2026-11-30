@@ -29,17 +29,21 @@ export interface NoticePgPool {
 export const NOTICE_SQL = {
   auditTable: `select 1 from information_schema.tables where table_schema = 'public' and table_name = 'on_call_audit_log'`,
   lock: `select pg_advisory_xact_lock(hashtext('on_call_notice:' || $1::text))`,
-  history: `select action, count(*)::integer as n from on_call_audit_log
+  history: `select action, count(*)::integer as n, extract(epoch from now() - max(created_at))::float8 as age_s from on_call_audit_log
              where entity_type = '${NOTICE_ENTITY_TYPE}' and entity_id = $1::text group by action`,
   record: `insert into on_call_audit_log (actor_user_id, actor_email, action, entity_type, entity_id, before, after, reason)
            values ($1::text, $2::text, $3::text, '${NOTICE_ENTITY_TYPE}', $4::text, null, $5::jsonb, $6::text)`,
 } as const;
 
-export function historyFromRows(rows: Array<{ action?: unknown; n?: unknown }>): ChannelHistory {
+export function historyFromRows(rows: Array<{ action?: unknown; n?: unknown; age_s?: unknown }>): ChannelHistory {
   const h: ChannelHistory = { claimed: 0, sent: 0, failed: 0, skipped: 0 };
   for (const r of rows) {
     const n = Number(r.n ?? 0);
-    if (r.action === "notice.claimed") h.claimed += n;
+    if (r.action === "notice.claimed") {
+      h.claimed += n;
+      const age = Number(r.age_s);
+      if (r.age_s !== null && r.age_s !== undefined && Number.isFinite(age)) h.lastClaimAgeSec = age;
+    }
     else if (r.action === "notice.sent") h.sent += n;
     else if (r.action === "notice.failed") h.failed += n;
     else if (r.action === "notice.skipped") h.skipped += n;

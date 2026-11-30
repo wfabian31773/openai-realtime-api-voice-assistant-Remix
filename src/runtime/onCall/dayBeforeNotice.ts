@@ -470,7 +470,18 @@ export interface ChannelHistory {
   sent: number;
   failed: number;
   skipped: number;
+  /** Seconds since the latest claim, by the database clock. */
+  lastClaimAgeSec?: number;
 }
+
+/**
+ * A claim younger than this with no sent/failed outcome may be a send still
+ * in flight; even the admin's Resend waits it out, so a Resend pressed while
+ * the daily job (or another admin) is sending cannot deliver the same channel
+ * twice (review of #539, round 15). A send takes seconds; Twilio and SMTP
+ * time out well inside this.
+ */
+export const ACTIVE_CLAIM_SECONDS = 180;
 
 export interface NoticeTx {
   history(channelKey: string): Promise<ChannelHistory>;
@@ -688,6 +699,14 @@ export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): 
     let claimed = false;
     await o.store.withKeyLock(ck, async (tx) => {
       const h = await tx.history(ck);
+      const unresolved = h.claimed > h.sent + h.failed;
+      if (resend && unresolved && h.lastClaimAgeSec !== undefined && h.lastClaimAgeSec < ACTIVE_CLAIM_SECONDS) {
+        results[plan.channel] = {
+          status: "uncertain",
+          error: `a send was claimed ${Math.round(h.lastClaimAgeSec)} seconds ago and may still be in flight; wait ${ACTIVE_CLAIM_SECONDS / 60} minutes before Resend`,
+        };
+        return;
+      }
       if (!resend) {
         if (h.sent > 0) {
           results[plan.channel] = { status: "already_sent" };

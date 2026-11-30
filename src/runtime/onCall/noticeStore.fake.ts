@@ -14,6 +14,9 @@ export interface FakeNoticeStore extends NoticeStore {
   recordFails: boolean;
   /** Keys whose lock was taken, in order. */
   locked: string[];
+  /** The database clock (ms) claim ages are read against. Tests move it. */
+  clock: () => number;
+  claimedAt: Map<NoticeAuditRow, number>;
 }
 
 export function createFakeNoticeStore(rotation: RotationData): FakeNoticeStore {
@@ -25,6 +28,8 @@ export function createFakeNoticeStore(rotation: RotationData): FakeNoticeStore {
     auditPresent: true,
     recordFails: false,
     locked: [],
+    clock: () => Date.now(),
+    claimedAt: new Map(),
     async auditAvailable() {
       return store.auditPresent;
     },
@@ -43,12 +48,21 @@ export function createFakeNoticeStore(rotation: RotationData): FakeNoticeStore {
         const pending: NoticeAuditRow[] = [];
         const out = await fn({
           async history(k) {
-            return { claimed: count(k, "notice.claimed"), sent: count(k, "notice.sent"), failed: count(k, "notice.failed"), skipped: count(k, "notice.skipped") };
+            const claims = store.rows.filter((r) => r.entityId === k && r.action === "notice.claimed");
+            const last = claims.length ? store.claimedAt.get(claims[claims.length - 1]) : undefined;
+            return {
+              claimed: count(k, "notice.claimed"),
+              sent: count(k, "notice.sent"),
+              failed: count(k, "notice.failed"),
+              skipped: count(k, "notice.skipped"),
+              ...(last !== undefined ? { lastClaimAgeSec: (store.clock() - last) / 1000 } : {}),
+            };
           },
           async record(r) {
             pending.push(r);
           },
         });
+        for (const r of pending) if (r.action === "notice.claimed") store.claimedAt.set(r, store.clock());
         store.rows.push(...pending);
         return out;
       });

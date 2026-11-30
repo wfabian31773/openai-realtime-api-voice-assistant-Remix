@@ -156,6 +156,10 @@ describe("send the day-before notice now (admin page)", () => {
     h.noticeStore.recordFails = false;
     expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).body).toMatchObject({ status: "uncertain", needsResend: true });
     expect(h.send.sms).toHaveLength(1);
+    // Inside the in-flight window even Resend is refused; after it, it sends.
+    expect((await h.request("POST", PATH(1), "admin", { reason: "too soon", resend: true })).status).toBe(409);
+    const t0 = h.noticeStore.clock();
+    h.noticeStore.clock = () => t0 + 181_000;
     expect((await h.request("POST", PATH(1), "admin", { reason: "checked the audit log", resend: true })).status).toBe(200);
     expect(h.send.sms).toHaveLength(2);
   });
