@@ -34,8 +34,8 @@
  * hands the night back to the scheduled provider at 7 PM, and that provider
  * is notified of 7 PM). See shiftsStartingOn.
  *
- * AT MOST ONCE PER CHANNEL. The key is `<providerId>:<shift start, ISO
- * UTC>:<mode>`, and each channel is its own audit entity, `<key>:sms` and
+ * AT MOST ONCE PER CHANNEL. The key is `<providerId>:<Pacific date of the
+ * shift start>:<mode>` (one notice per provider per day), and each channel is its own audit entity, `<key>:sms` and
  * `<key>:email`. CLAIM BEFORE SEND: under pg_advisory_xact_lock on the key, a
  * short transaction reads each channel's rows in on_call_audit_log and writes
  * and COMMITs a `notice.claimed` row for each channel it will send; only then
@@ -482,12 +482,6 @@ export interface NoticeStore {
   withKeyLock<T>(key: string, fn: (tx: NoticeTx) => Promise<T>): Promise<T>;
   /** Writes one row in its own short transaction (an outcome, after the send). */
   record(row: NoticeAuditRow): Promise<void>;
-  /**
-   * The shift starts already claimed for a notice in this mode in the last
-   * few days, by provider: the daily job's one-notice-per-provider-per-day
-   * rule across ticks.
-   */
-  recentClaims(mode: NoticeMode): Promise<Array<{ providerId: number; startsAt: string }>>;
 }
 
 export interface NoticeSenders {
@@ -495,8 +489,16 @@ export interface NoticeSenders {
   sendEmail(input: NoticeEmail & { to: string }): Promise<{ messageId: string }>;
 }
 
+/**
+ * `<providerId>:<Pacific date of the shift start>:<mode>`. Keyed by the date,
+ * not the instant, so "one notice per provider per day" holds across ticks,
+ * workers and same-day schedule edits under the same lock and the same
+ * per-channel history: a start moved within that date is not a new notice
+ * (the admin's Resend sends the new time on purpose). The exact start is in
+ * each row's `after.shiftStartsAt` (review of #539, rounds 6 and 7).
+ */
 export function noticeKey(providerId: number, startsAt: Date, mode: NoticeMode): string {
-  return `${providerId}:${startsAt.toISOString()}:${mode}`;
+  return `${providerId}:${pacificMinute(startsAt).date}:${mode}`;
 }
 
 /** The audit entity_id of one channel of one notice: `<key>:sms` or `<key>:email`. */
@@ -791,7 +793,6 @@ export function createDayBeforeNoticeJob(deps: NoticeJobDeps) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let busy = false;
   let quietLoggedFor = "";
-  const reNoticeLogged = new Set<string>();
 
   async function tick(): Promise<NoticeTick> {
     if (deps.config.mode === "off") return { status: "off" };
@@ -810,27 +811,7 @@ export function createDayBeforeNoticeJob(deps: NoticeJobDeps) {
       }
       const sel = shiftsStartingOn(tomorrow, await deps.store.loadRotation());
       const results: NoticeResult[] = [];
-      // One notice per provider per Pacific date, across ticks too: when a
-      // change after the first notice moves that provider's start on the same
-      // date (an earlier cover added, say), the daily job does not send a
-      // second one; the admin page's Notice sends the new time on purpose
-      // (review of #539, round 6).
-      const claimed = await deps.store.recentClaims(deps.config.mode);
       for (const s of sel.shifts) {
-        const other = claimed.find(
-          (c) => c.providerId === s.provider.id && c.startsAt !== s.startsAt.toISOString() && pacificMinute(new Date(c.startsAt)).date === tomorrow,
-        );
-        if (other) {
-          const said = `${tomorrow}:${s.provider.id}:${s.startsAt.toISOString()}`;
-          if (!reNoticeLogged.has(said)) {
-            reNoticeLogged.add(said);
-            log(
-              `[ON-CALL NOTICE] not re-notified: ${s.provider.fullName} already had a notice for ${formatShiftStart(new Date(other.startsAt))}; ` +
-                `their start on ${tomorrow} is now ${formatShiftStart(s.startsAt)}. Send it from the admin page if they should hear the new time.`,
-            );
-          }
-          continue;
-        }
         try {
           results.push(await sendShiftNotice(s, { config: deps.config, store: deps.store, senders: deps.senders, trigger: "daily", log }));
         } catch (e) {

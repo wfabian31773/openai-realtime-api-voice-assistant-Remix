@@ -35,11 +35,6 @@ export function createFakeNoticeStore(rotation: RotationData): FakeNoticeStore {
       if (store.recordFails) throw new Error("database unavailable");
       store.rows.push(r);
     },
-    async recentClaims(mode) {
-      return store.rows
-        .filter((r) => r.action === "notice.claimed" && r.after.mode === mode && typeof r.after.shiftStartsAt === "string")
-        .map((r) => ({ providerId: Number(r.after.providerId), startsAt: r.after.shiftStartsAt as string }));
-    },
     async withKeyLock(key, fn) {
       const before = tails.get(key) ?? Promise.resolve();
       const run = before.then(async () => {

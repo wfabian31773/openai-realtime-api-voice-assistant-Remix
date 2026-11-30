@@ -31,9 +31,6 @@ export const NOTICE_SQL = {
   lock: `select pg_advisory_xact_lock(hashtext('on_call_notice:' || $1::text))`,
   history: `select action, count(*)::integer as n from on_call_audit_log
              where entity_type = '${NOTICE_ENTITY_TYPE}' and entity_id = $1::text group by action`,
-  recentClaims: `select (after->>'providerId')::integer as provider_id, after->>'shiftStartsAt' as starts_at from on_call_audit_log
-                  where entity_type = '${NOTICE_ENTITY_TYPE}' and action = 'notice.claimed' and after->>'mode' = $1::text
-                    and created_at > now() - interval '3 days'`,
   record: `insert into on_call_audit_log (actor_user_id, actor_email, action, entity_type, entity_id, before, after, reason)
            values ($1::text, $2::text, $3::text, '${NOTICE_ENTITY_TYPE}', $4::text, null, $5::jsonb, $6::text)`,
 } as const;
@@ -74,12 +71,6 @@ export function createPgNoticeStore(
     loadRotation: () => rotation.loadRotation(),
     async record(r) {
       await query(NOTICE_SQL.record, params(r));
-    },
-    async recentClaims(mode) {
-      const rows = (await query(NOTICE_SQL.recentClaims, [mode])).rows as Array<{ provider_id?: unknown; starts_at?: unknown }>;
-      return rows
-        .filter((r) => typeof r.starts_at === "string" && Number.isInteger(Number(r.provider_id)))
-        .map((r) => ({ providerId: Number(r.provider_id), startsAt: r.starts_at as string }));
     },
     async withKeyLock(key, fn) {
       const client = await (await pool()).connect();

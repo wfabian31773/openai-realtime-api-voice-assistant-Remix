@@ -876,7 +876,8 @@ not an email.
 
 ### Sent once per channel, and the log
 
-Each notice has a key: `<provider id>:<shift start, ISO UTC>:<mode>`. Each
+Each notice has a key: `<provider id>:<Pacific date of the shift start>:<mode>`,
+so a provider gets one notice per day (the exact start is in `after.shiftStartsAt`). Each
 channel has its own audit entity: `<key>:sms` or `<key>:email`. The channels
 go one at a time, text first. For each, under a Postgres advisory lock on
 that channel's entity, a short transaction checks its history and writes a
@@ -904,10 +905,10 @@ recorded once and not re-logged while it stays unusable; once staff fix the
 phone or email, the next tick that day sends it (or an admin can send it now).
 A cover that began earlier and runs on through Tuesday 5 PM is one shift: its
 provider gets no second notice at the week's start.
-The daily job sends one notice per provider per Pacific date across ticks too:
-if a change after the first notice moves that provider's start on the same
-date (an earlier cover added, say), it logs `not re-notified` and sends
-nothing; press Notice on the admin page if they should hear the new time.
+Because the key is the date, a change after the first notice that moves that
+provider's start within the same date (an earlier cover added, say) is not a
+new notice: the daily job reports it `already_sent`; use the admin page's
+Notice with Resend if they should hear the new time.
 
 A claim with **no sent or failed outcome** is uncertain: the send may still be in
 flight, the process may have died after the sender accepted, the sender's

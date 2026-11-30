@@ -744,8 +744,9 @@ describe("review of #539, round 6", () => {
     store.rotation = rotation({ overrides: [{ id: 5, startsAt: new Date("2026-12-01T11:00:00Z"), endsAt: new Date("2026-12-01T12:00:00Z"), providerId: 1 }] });
     const again = await job.tick();
     expect(again.status).toBe("ran");
+    expect(again.results?.[0]).toMatchObject({ status: "already_sent", sms: { status: "already_sent" }, email: { status: "already_sent" } });
     expect(f.sms).toHaveLength(1);
     expect(f.email).toHaveLength(1);
-    expect(lines.join("\n")).toMatch(/not re-notified/);
+    expect(noticeKey(1, new Date("2026-12-01T11:00:00Z"), "live")).toBe(noticeKey(1, new Date("2026-12-02T01:00:00Z"), "live"));
   });
 });
