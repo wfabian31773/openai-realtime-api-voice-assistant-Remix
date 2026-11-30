@@ -46,6 +46,9 @@ export function ProvidersTab() {
   // so a schedule change or a shift starting in between cannot send another
   // shift's notice (review of #539, round 10). Cleared when the start changes.
   const [boundStart, setBoundStart] = React.useState<string | null>(null)
+  // While a send is in flight the shift field is locked, so a 409's shift is
+  // always the one the admin is looking at (review of #539, round 12).
+  const [noticePending, setNoticePending] = React.useState(false)
   const [resend, setResend] = React.useState(false)
   const [noticeResult, setNoticeResult] = React.useState<{ tone: 'info' | 'warn' | 'error'; text: string } | null>(null)
   const noticeMode = status.data?.notice?.mode ?? 'off'
@@ -292,6 +295,7 @@ export function ProvidersTab() {
         }
         confirmLabel="Send notice"
         onConfirm={async (reason) => {
+          setNoticePending(true)
           try {
             const { data } = await apiClient.post(`/on-call/providers/${notice!.id}/notice`, {
               reason,
@@ -309,6 +313,8 @@ export function ProvidersTab() {
               throw new Error(`${e.response.data.error}. Tick "resend" to send it again for this same shift.`)
             }
             throw e
+          } finally {
+            setNoticePending(false)
           }
         }}
       >
@@ -318,9 +324,11 @@ export function ProvidersTab() {
             <Input
               type="datetime-local"
               value={noticeStart}
+              disabled={noticePending}
               onChange={(e) => {
                 setNoticeStart(e.target.value)
                 setBoundStart(null)
+                setResend(false)
               }}
             />
             {boundStart && (
@@ -330,7 +338,7 @@ export function ProvidersTab() {
             )}
           </div>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} />
+            <input type="checkbox" checked={resend} disabled={noticePending} onChange={(e) => setResend(e.target.checked)} />
             Resend even if this shift's notice was already sent
           </label>
         </div>
