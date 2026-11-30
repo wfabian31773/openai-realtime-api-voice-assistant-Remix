@@ -42,6 +42,10 @@ export function ProvidersTab() {
   const status = useOnCall<{ notice: { mode: string; sendHourPt: number; disabledBecause?: string } | null }>('/status')
   const [notice, setNotice] = React.useState<Provider | null>(null)
   const [noticeStart, setNoticeStart] = React.useState('')
+  // The exact shift a refused (409) send resolved to: a resend is bound to it,
+  // so a schedule change or a shift starting in between cannot send another
+  // shift's notice (review of #539, round 10). Cleared when the start changes.
+  const [boundStart, setBoundStart] = React.useState<string | null>(null)
   const [resend, setResend] = React.useState(false)
   const [noticeResult, setNoticeResult] = React.useState<{ tone: 'info' | 'warn' | 'error'; text: string } | null>(null)
   const noticeMode = status.data?.notice?.mode ?? 'off'
@@ -186,6 +190,7 @@ export function ProvidersTab() {
                       title="Send the day-before on-call notice (text and email) now"
                       onClick={() => {
                         setNoticeStart('')
+                        setBoundStart(null)
                         setResend(false)
                         setNotice(p)
                       }}
@@ -291,7 +296,7 @@ export function ProvidersTab() {
             const { data } = await apiClient.post(`/on-call/providers/${notice!.id}/notice`, {
               reason,
               resend,
-              ...(noticeStart ? { startsAt: noticeStart } : {}),
+              ...(boundStart ? { startsAt: boundStart } : noticeStart ? { startsAt: noticeStart } : {}),
             })
             const when = data.shift?.startsAt ? new Date(data.shift.startsAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }) : ''
             setNoticeResult({
@@ -300,7 +305,8 @@ export function ProvidersTab() {
             })
           } catch (e: any) {
             if (e?.response?.data?.needsResend || e?.response?.data?.alreadySent) {
-              throw new Error(`${e.response.data.error}. Tick "resend" to send it again.`)
+              if (e.response.data.shift?.startsAt) setBoundStart(e.response.data.shift.startsAt)
+              throw new Error(`${e.response.data.error}. Tick "resend" to send it again for this same shift.`)
             }
             throw e
           }
@@ -309,7 +315,19 @@ export function ProvidersTab() {
         <div className="space-y-2">
           <div>
             <Label>Shift start (Pacific, optional; blank = their next shift)</Label>
-            <Input type="datetime-local" value={noticeStart} onChange={(e) => setNoticeStart(e.target.value)} />
+            <Input
+              type="datetime-local"
+              value={noticeStart}
+              onChange={(e) => {
+                setNoticeStart(e.target.value)
+                setBoundStart(null)
+              }}
+            />
+            {boundStart && (
+              <p className="text-xs text-muted-foreground">
+                Resend is for the shift starting {new Date(boundStart).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })} PT.
+              </p>
+            )}
           </div>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={resend} onChange={(e) => setResend(e.target.checked)} />

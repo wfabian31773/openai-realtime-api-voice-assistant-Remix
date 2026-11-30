@@ -140,9 +140,11 @@ describe("send the day-before notice now (admin page)", () => {
     expect((await h.request("POST", PATH(2), "admin", { reason: "x" })).status).toBe(200);
     const again = await h.request("POST", PATH(2), "admin", { reason: "x" });
     expect(again.status).toBe(409);
-    expect(again.body).toMatchObject({ alreadySent: true, status: "already_sent" });
+    expect(again.body).toMatchObject({ alreadySent: true, status: "already_sent", shift: { startsAt: expect.any(String) } });
     expect(h.send.sms).toHaveLength(1);
-    expect((await h.request("POST", PATH(2), "admin", { reason: "lost it", resend: true })).status).toBe(200);
+    // The page binds the resend to the exact shift the 409 named.
+    const bound = await h.request("POST", PATH(2), "admin", { reason: "lost it", resend: true, startsAt: again.body.shift.startsAt });
+    expect(bound).toMatchObject({ status: 200, body: { shift: { startsAt: again.body.shift.startsAt } } });
     expect(h.send.sms.map((s) => s.to)).toEqual(["+15555550102", "+15555550102"]);
   });
 
