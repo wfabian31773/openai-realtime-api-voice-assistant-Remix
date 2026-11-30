@@ -11,6 +11,7 @@
  */
 import {
   ADMIN_START_LOOKAHEAD_DAYS,
+  NEXT_SHIFT_LOOKAHEAD_DAYS,
   createDayBeforeNoticeJob,
   formatShiftStart,
   nextShiftStartFor,
@@ -86,6 +87,8 @@ export interface NoticeService {
   sendNow(input: {
     providerId: number;
     startsAt?: Date;
+    /** startsAt is an exact instant (the shift a refusal named): match it exactly, within the full year a blank start looks ahead. */
+    exactStart?: boolean;
     resend: boolean;
     actor: { userId: string | null; email: string | null };
     reason: string;
@@ -139,16 +142,21 @@ export function createNoticeService(env: Env, deps: NoticeServiceDeps = {}): Not
         // Only a shift start the rotation actually gives this provider (the
         // daily job's own computation), so a typo can neither name a false
         // start time in the text nor open a second once-only key.
-        const starts = shiftStartsFor(provider.id, data, now(), ADMIN_START_LOOKAHEAD_DAYS);
-        // The page picks a Pacific minute; a cover's handoff can fall inside
-        // a minute, so a start in the same minute matches and its exact
-        // instant is what is sent and keyed (review of #539, round 3).
+        const days = input.exactStart ? NEXT_SHIFT_LOOKAHEAD_DAYS : ADMIN_START_LOOKAHEAD_DAYS;
+        const starts = shiftStartsFor(provider.id, data, now(), days);
+        // A typed Pacific minute: a cover's handoff can fall inside a minute,
+        // so a start in the same minute matches and its exact instant is what
+        // is sent and keyed (review of #539, round 3). The instant a refusal
+        // named (Resend) must match exactly (round 11).
         const minute = (d: Date) => Math.floor(d.getTime() / 60_000);
-        shift = starts.find((s) => minute(s.startsAt) === minute(input.startsAt!)) ?? null;
+        shift =
+          starts.find((s) =>
+            input.exactStart ? s.startsAt.getTime() === input.startsAt!.getTime() : minute(s.startsAt) === minute(input.startsAt!),
+          ) ?? null;
         if (!shift) {
           const listed = starts.slice(0, 5).map((s) => formatShiftStart(s.startsAt)).join("; ");
           throw new NoticeRefusal(
-            `${formatShiftStart(input.startsAt)} is not one of ${provider.fullName}'s shift starts in the next ${ADMIN_START_LOOKAHEAD_DAYS} days` +
+            `${formatShiftStart(input.startsAt)} is not one of ${provider.fullName}'s shift starts in the next ${days} days` +
               (listed ? ` (their next: ${listed}).` : " (they have none on the schedule or an override).") +
               " Leave the start blank to send for their next shift.",
           );

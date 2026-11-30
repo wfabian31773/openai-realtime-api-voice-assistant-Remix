@@ -535,13 +535,18 @@ export function mountOnCallAdmin(app: Express, deps: OnCallAdminDeps) {
       const providerId = intOf(req.params.id, "id");
       const reason = reasonOf(req.body);
       let startsAt: Date | undefined;
+      let exactStart = false;
       if (req.body?.startsAt !== undefined && req.body?.startsAt !== null && req.body?.startsAt !== "") {
         const at = parseInstant(req.body.startsAt);
         if (!at) throw new AdminRefusal(400, "startsAt must be a Pacific date and time (YYYY-MM-DDTHH:MM).");
         startsAt = at;
+        // An instant with its own zone (the shift a 409 named, which the page
+        // sends back on Resend) must match exactly; a typed Pacific minute
+        // matches within its minute (review of #539, round 11).
+        exactStart = typeof req.body.startsAt === "string" && /(Z|[+-]\d\d:?\d\d)$/i.test(req.body.startsAt.trim());
       }
       const actor = await deps.actor(req);
-      const out = await notice.sendNow({ providerId, startsAt, resend: req.body?.resend === true, actor, reason });
+      const out = await notice.sendNow({ providerId, startsAt, exactStart, resend: req.body?.resend === true, actor, reason });
       const needsResend = out.status === "already_sent" || out.status === "uncertain";
       const refused = needsResend || out.status === "off" || out.status === "no_audit_table";
       res.status(refused ? 409 : 200).json({

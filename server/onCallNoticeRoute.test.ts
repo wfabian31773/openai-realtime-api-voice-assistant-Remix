@@ -220,6 +220,20 @@ describe("send the day-before notice now (admin page)", () => {
     expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).body).toMatchObject({ status: "sent", shift: { startsAt: "2027-02-03T01:00:00.000Z" } });
   });
 
+  it("a Resend bound to the exact shift a 409 named works beyond 60 days, and an exact instant must match to the second", async () => {
+    const h = boot("live");
+    h.noticeStore.rotation = { ...rotation(), schedule: new Map([["2027-02-02", 1]]) };
+    expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).status).toBe(200);
+    const refused = await h.request("POST", PATH(1), "admin", { reason: "x" });
+    expect(refused).toMatchObject({ status: 409, body: { shift: { startsAt: "2027-02-03T01:00:00.000Z" } } });
+    const bound = await h.request("POST", PATH(1), "admin", { reason: "x", resend: true, startsAt: refused.body.shift.startsAt });
+    expect(bound).toMatchObject({ status: 200, body: { status: "sent", shift: { startsAt: "2027-02-03T01:00:00.000Z" } } });
+    // The cover moved by seconds since the 409: the exact instant no longer matches.
+    h.noticeStore.rotation = { ...rotation(), overrides: [{ id: 1, startsAt: new Date("2026-12-02T01:00:00Z"), endsAt: new Date("2026-12-02T03:00:45Z"), providerId: 2 }] };
+    const moved = await h.request("POST", PATH(1), "admin", { reason: "x", resend: true, startsAt: "2026-12-02T03:00:05.000Z" });
+    expect(moved.status).toBe(400);
+  });
+
   it("requires a reason, refuses an inactive provider, and sends nothing when notices are off", async () => {
     const h = boot("live");
     expect((await h.request("POST", PATH(1), "admin", {})).status).toBe(400);

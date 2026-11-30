@@ -351,8 +351,11 @@ export function shiftStartsFor(providerId: number, data: RotationData, now: Date
  * The provider's next shift start after `now`, for the admin page's "send
  * now", looking a year ahead. Null when they have none.
  */
+/** How far ahead a blank admin start (their next shift) looks. */
+export const NEXT_SHIFT_LOOKAHEAD_DAYS = 366;
+
 export function nextShiftStartFor(providerId: number, data: RotationData, now: Date): ShiftStart | null {
-  return shiftStartsFor(providerId, data, now, 366)[0] ?? null;
+  return shiftStartsFor(providerId, data, now, NEXT_SHIFT_LOOKAHEAD_DAYS)[0] ?? null;
 }
 
 // ── The words ───────────────────────────────────────────────────────────────
