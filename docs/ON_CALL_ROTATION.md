@@ -904,6 +904,10 @@ recorded once and not re-logged while it stays unusable; once staff fix the
 phone or email, the next tick that day sends it (or an admin can send it now).
 A cover that began earlier and runs on through Tuesday 5 PM is one shift: its
 provider gets no second notice at the week's start.
+The daily job sends one notice per provider per Pacific date across ticks too:
+if a change after the first notice moves that provider's start on the same
+date (an earlier cover added, say), it logs `not re-notified` and sends
+nothing; press Notice on the admin page if they should hear the new time.
 
 A claim with **no sent or failed outcome** is uncertain: the send may still be in
 flight, the process may have died after the sender accepted, the sender's

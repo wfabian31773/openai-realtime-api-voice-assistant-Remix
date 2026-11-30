@@ -482,6 +482,12 @@ export interface NoticeStore {
   withKeyLock<T>(key: string, fn: (tx: NoticeTx) => Promise<T>): Promise<T>;
   /** Writes one row in its own short transaction (an outcome, after the send). */
   record(row: NoticeAuditRow): Promise<void>;
+  /**
+   * The shift starts already claimed for a notice in this mode in the last
+   * few days, by provider: the daily job's one-notice-per-provider-per-day
+   * rule across ticks.
+   */
+  recentClaims(mode: NoticeMode): Promise<Array<{ providerId: number; startsAt: string }>>;
 }
 
 export interface NoticeSenders {
@@ -785,6 +791,7 @@ export function createDayBeforeNoticeJob(deps: NoticeJobDeps) {
   let timer: ReturnType<typeof setInterval> | null = null;
   let busy = false;
   let quietLoggedFor = "";
+  const reNoticeLogged = new Set<string>();
 
   async function tick(): Promise<NoticeTick> {
     if (deps.config.mode === "off") return { status: "off" };
@@ -803,7 +810,27 @@ export function createDayBeforeNoticeJob(deps: NoticeJobDeps) {
       }
       const sel = shiftsStartingOn(tomorrow, await deps.store.loadRotation());
       const results: NoticeResult[] = [];
+      // One notice per provider per Pacific date, across ticks too: when a
+      // change after the first notice moves that provider's start on the same
+      // date (an earlier cover added, say), the daily job does not send a
+      // second one; the admin page's Notice sends the new time on purpose
+      // (review of #539, round 6).
+      const claimed = await deps.store.recentClaims(deps.config.mode);
       for (const s of sel.shifts) {
+        const other = claimed.find(
+          (c) => c.providerId === s.provider.id && c.startsAt !== s.startsAt.toISOString() && pacificMinute(new Date(c.startsAt)).date === tomorrow,
+        );
+        if (other) {
+          const said = `${tomorrow}:${s.provider.id}:${s.startsAt.toISOString()}`;
+          if (!reNoticeLogged.has(said)) {
+            reNoticeLogged.add(said);
+            log(
+              `[ON-CALL NOTICE] not re-notified: ${s.provider.fullName} already had a notice for ${formatShiftStart(new Date(other.startsAt))}; ` +
+                `their start on ${tomorrow} is now ${formatShiftStart(s.startsAt)}. Send it from the admin page if they should hear the new time.`,
+            );
+          }
+          continue;
+        }
         try {
           results.push(await sendShiftNotice(s, { config: deps.config, store: deps.store, senders: deps.senders, trigger: "daily", log }));
         } catch (e) {

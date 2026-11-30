@@ -725,3 +725,27 @@ describe("review of #539, round 4", () => {
     expect(shiftsStartingOn("2026-12-01", cover).shifts.map((s) => s.provider.id)).toEqual([2]);
   });
 });
+
+describe("review of #539, round 6", () => {
+  it("the daily job does not notify a provider twice for one date when a later change moves their start", async () => {
+    const store = createFakeNoticeStore(rotation());
+    const f = fakeSenders();
+    const lines: string[] = [];
+    const job = createDayBeforeNoticeJob({
+      config: readNoticeConfig({ ...ENV, ON_CALL_NOTICE_MODE: "live" }),
+      store,
+      senders: f.senders,
+      now: () => MON_1030,
+      log: (l) => lines.push(l),
+    });
+    await job.tick();
+    expect(f.sms).toHaveLength(1);
+    // Staff then add an earlier cover for the same provider on the same date.
+    store.rotation = rotation({ overrides: [{ id: 5, startsAt: new Date("2026-12-01T11:00:00Z"), endsAt: new Date("2026-12-01T12:00:00Z"), providerId: 1 }] });
+    const again = await job.tick();
+    expect(again.status).toBe("ran");
+    expect(f.sms).toHaveLength(1);
+    expect(f.email).toHaveLength(1);
+    expect(lines.join("\n")).toMatch(/not re-notified/);
+  });
+});
