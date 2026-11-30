@@ -515,10 +515,13 @@ export function mountOnCallAdmin(app: Express, deps: OnCallAdminDeps) {
   /**
    * Sends one provider's day-before notice now, through the daily job's path
    * and mode gate (test mode: the test phone and test address only). Their
-   * next shift unless `startsAt` names one. A notice already sent for that
-   * shift and mode is refused unless `resend: true`. The notice service
-   * writes the audit row itself (notice.sent / notice.failed / notice.skipped,
-   * actor = this admin), under the key's advisory lock.
+   * next shift unless `startsAt` names one, which must be one of their
+   * computed shift starts in the next 60 days (400 otherwise). A notice whose
+   * channels were already sent, or claimed with no recorded outcome
+   * (`uncertain`: it may have gone out), is refused (409, `needsResend`)
+   * unless `resend: true`. The notice service writes the audit rows itself
+   * (notice.claimed before the send, then notice.sent / notice.failed, or
+   * notice.skipped; actor = this admin).
    */
   app.post(`${ON_CALL_API}/providers/:id/notice`, ...guard, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -539,13 +542,16 @@ export function mountOnCallAdmin(app: Express, deps: OnCallAdminDeps) {
       }
       const actor = await deps.actor(req);
       const out = await notice.sendNow({ providerId, startsAt, resend: req.body?.resend === true, actor, reason });
-      const refused = out.status === "already_sent" || out.status === "off" || out.status === "no_audit_table";
+      const needsResend = out.status === "already_sent" || out.status === "uncertain";
+      const refused = needsResend || out.status === "off" || out.status === "no_audit_table";
       res.status(refused ? 409 : 200).json({
         ok: out.status === "sent",
         mode: notice.config.mode,
         ...out,
         ...(refused ? { error: out.reason } : {}),
         ...(out.status === "already_sent" ? { alreadySent: true } : {}),
+        ...(out.status === "uncertain" ? { uncertain: true } : {}),
+        ...(needsResend ? { needsResend: true } : {}),
       });
     } catch (e) {
       if (e instanceof AdminRefusal) return void res.status(e.status).json({ error: e.message, ...e.extra });

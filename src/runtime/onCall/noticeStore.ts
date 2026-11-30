@@ -3,14 +3,17 @@
  * runtime reads (createPgOnCallStore), and the once-only record in the Hub's
  * on_call_audit_log (migrations/add_on_call_admin.sql). No new table.
  *
- * A send runs on one client between BEGIN and COMMIT, holding
- * pg_advisory_xact_lock on the notice key from before the "already sent?"
- * read until its own row is written, so two ticks, two processes or a tick and
- * the admin page cannot both send one key. Transaction-scoped, so it is safe
- * through PgBouncer's transaction pooler and is released by COMMIT or
+ * CLAIM BEFORE SEND. `withKeyLock` runs a short transaction on one client,
+ * holding pg_advisory_xact_lock on the notice key from before the history read
+ * until its claim rows are written, and COMMITs before the caller sends
+ * anything, so two ticks, two processes or a tick and the admin page cannot
+ * both claim one channel, and no transaction is held open across a network
+ * send. `record` writes an outcome row afterwards, on its own (a single
+ * INSERT, its own implicit transaction). The lock is transaction-scoped, so it
+ * is safe through PgBouncer's transaction pooler and is released by COMMIT or
  * ROLLBACK. Every statement casts its parameters (the v52 lesson).
  */
-import type { NoticeStore, NoticeTx } from "./dayBeforeNotice";
+import type { ChannelHistory, NoticeStore, NoticeTx } from "./dayBeforeNotice";
 import { NOTICE_ENTITY_TYPE } from "./dayBeforeNotice";
 import { createPgOnCallStore, type Query } from "./store";
 
@@ -26,13 +29,23 @@ export interface NoticePgPool {
 export const NOTICE_SQL = {
   auditTable: `select 1 from information_schema.tables where table_schema = 'public' and table_name = 'on_call_audit_log'`,
   lock: `select pg_advisory_xact_lock(hashtext('on_call_notice:' || $1::text))`,
-  alreadySent: `select 1 from on_call_audit_log
-                 where entity_type = '${NOTICE_ENTITY_TYPE}' and entity_id = $1::text and action = 'notice.sent' limit 1`,
-  failedTries: `select count(*)::integer as n from on_call_audit_log
-                 where entity_type = '${NOTICE_ENTITY_TYPE}' and entity_id = $1::text and action = 'notice.failed'`,
+  history: `select action, count(*)::integer as n from on_call_audit_log
+             where entity_type = '${NOTICE_ENTITY_TYPE}' and entity_id = $1::text group by action`,
   record: `insert into on_call_audit_log (actor_user_id, actor_email, action, entity_type, entity_id, before, after, reason)
            values ($1::text, $2::text, $3::text, '${NOTICE_ENTITY_TYPE}', $4::text, null, $5::jsonb, $6::text)`,
 } as const;
+
+export function historyFromRows(rows: Array<{ action?: unknown; n?: unknown }>): ChannelHistory {
+  const h: ChannelHistory = { claimed: 0, sent: 0, failed: 0, skipped: 0 };
+  for (const r of rows) {
+    const n = Number(r.n ?? 0);
+    if (r.action === "notice.claimed") h.claimed += n;
+    else if (r.action === "notice.sent") h.sent += n;
+    else if (r.action === "notice.failed") h.failed += n;
+    else if (r.action === "notice.skipped") h.skipped += n;
+  }
+  return h;
+}
 
 export function createPgNoticeStore(
   pool: () => NoticePgPool | Promise<NoticePgPool>,
@@ -42,6 +55,7 @@ export function createPgNoticeStore(
   const query: Query = async (text, params) => (await pool()).query(text, params);
   const rotation = createPgOnCallStore(query, { log: deps.log });
   let auditKnown = false;
+  const params = (r: Parameters<NoticeTx["record"]>[0]) => [r.actorUserId, r.actorEmail, r.action, r.entityId, JSON.stringify(r.after), r.reason];
   return {
     async auditAvailable() {
       // Remembered once present; re-read every time while absent (one cheap
@@ -55,18 +69,18 @@ export function createPgNoticeStore(
       return auditKnown;
     },
     loadRotation: () => rotation.loadRotation(),
+    async record(r) {
+      await query(NOTICE_SQL.record, params(r));
+    },
     async withKeyLock(key, fn) {
       const client = await (await pool()).connect();
       const q = client.query.bind(client);
       const tx: NoticeTx = {
-        async alreadySent(k) {
-          return (await q(NOTICE_SQL.alreadySent, [k])).rows.length > 0;
-        },
-        async failedTries(k) {
-          return Number((await q(NOTICE_SQL.failedTries, [k])).rows[0]?.n ?? 0);
+        async history(k) {
+          return historyFromRows((await q(NOTICE_SQL.history, [k])).rows);
         },
         async record(r) {
-          await q(NOTICE_SQL.record, [r.actorUserId, r.actorEmail, r.action, r.entityId, JSON.stringify(r.after), r.reason]);
+          await q(NOTICE_SQL.record, params(r));
         },
       };
       let broken: Error | undefined;

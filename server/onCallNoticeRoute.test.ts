@@ -128,7 +128,10 @@ describe("send the day-before notice now (admin page)", () => {
     expect(h.send.sms.map((s) => s.to)).toEqual([TEST_PHONE]);
     expect(h.send.sms[0].body).toMatch(/^\[TEST\].*Dr\. Test Alpha.*Tue Dec 1, 5:00 PM PT/);
     expect(h.send.email.map((e) => e.to)).toEqual(["wfabian@azulvision.com"]);
-    expect(h.noticeStore.rows[0]).toMatchObject({ actorEmail: "admin@example.test", actorUserId: "staff-id", action: "notice.sent" });
+    expect(h.noticeStore.rows.map((row) => row.action)).toEqual(["notice.claimed", "notice.claimed", "notice.sent", "notice.sent"]);
+    for (const row of h.noticeStore.rows) {
+      expect(row).toMatchObject({ actorEmail: "admin@example.test", actorUserId: "staff-id" });
+    }
     expect(JSON.stringify(r.body)).not.toContain(TEST_PHONE);
   });
 
@@ -141,6 +144,70 @@ describe("send the day-before notice now (admin page)", () => {
     expect(h.send.sms).toHaveLength(1);
     expect((await h.request("POST", PATH(2), "admin", { reason: "lost it", resend: true })).status).toBe(200);
     expect(h.send.sms.map((s) => s.to)).toEqual(["+15555550102", "+15555550102"]);
+  });
+
+  it("refuses an uncertain claim until the admin explicitly chooses Resend", async () => {
+    const h = boot("live");
+    h.noticeStore.recordFails = true;
+    const first = await h.request("POST", PATH(1), "admin", { reason: "x" });
+    expect(first).toMatchObject({ status: 409, body: { status: "uncertain", needsResend: true, uncertain: true } });
+    h.noticeStore.recordFails = false;
+    expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).body).toMatchObject({ status: "uncertain", needsResend: true });
+    expect(h.send.sms).toHaveLength(1);
+    expect((await h.request("POST", PATH(1), "admin", { reason: "checked the audit log", resend: true })).status).toBe(200);
+    expect(h.send.sms).toHaveLength(2);
+  });
+
+  it.each(["2026-12-01T17:00", "2026-12-02T01:00:00Z"])("accepts the provider's computed shift start (%s), using the default start's dedup key", async (startsAt) => {
+    const h = boot("test");
+    const r = await h.request("POST", PATH(1), "admin", { reason: "confirmed shift", startsAt });
+    expect(r).toMatchObject({ status: 200, body: { status: "sent", shift: { startsAt: "2026-12-02T01:00:00.000Z" } } });
+    expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).status).toBe(409);
+    expect(h.send.sms).toHaveLength(1);
+  });
+
+  it.each([
+    "not a timestamp",
+    "2026-12-01T17:01", // A one-minute typo.
+    "2026-12-08T17:00", // Another provider's start.
+    "2026-11-24T17:00", // A past start.
+    "2026-11-30T09:00", // Earlier today.
+  ])("rejects an invalid start (%s) with 400 before claiming or sending, even with Resend", async (startsAt) => {
+    const h = boot("live");
+    const r = await h.request("POST", PATH(1), "admin", { reason: "x", startsAt, resend: true });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/startsAt must be|not one of .*shift starts in the next 60 days/);
+    expect(h.noticeStore.rows).toEqual([]);
+    expect(h.send.sms).toEqual([]);
+    expect(h.send.email).toEqual([]);
+  });
+
+  it("accepts a scheduled provider's start at a cover end, and refuses the covered week start", async () => {
+    const h = boot("live");
+    h.noticeStore.rotation = { ...rotation(), overrides: [{ id: 1, startsAt: new Date("2026-12-02T01:00:00Z"), endsAt: new Date("2026-12-02T03:00:00Z"), providerId: 2 }] };
+    const covered = await h.request("POST", PATH(1), "admin", { reason: "x", startsAt: "2026-12-01T17:00" });
+    expect(covered.status).toBe(400);
+    const handoff = await h.request("POST", PATH(1), "admin", { reason: "x", startsAt: "2026-12-01T19:00" });
+    expect(handoff).toMatchObject({ status: 200, body: { shift: { startsAt: "2026-12-02T03:00:00.000Z" } } });
+    expect(h.send.sms[0].body).toContain("Tue Dec 1, 7:00 PM PT");
+  });
+
+  it("validates daytime cover ends against the actual 5 PM on-call start", async () => {
+    const h = boot("live");
+    h.noticeStore.rotation = { ...rotation(), overrides: [{ id: 1, startsAt: new Date("2026-12-03T01:00:00Z"), endsAt: new Date("2026-12-03T18:00:00Z"), providerId: 2 }] };
+    expect((await h.request("POST", PATH(1), "admin", { reason: "x", startsAt: "2026-12-03T10:00" })).status).toBe(400);
+    const actual = await h.request("POST", PATH(1), "admin", { reason: "x", startsAt: "2026-12-03T17:00" });
+    expect(actual).toMatchObject({ status: 200, body: { shift: { startsAt: "2026-12-04T01:00:00.000Z" } } });
+  });
+
+  it("bounds supplied starts to 60 Pacific days while leaving the default as their next shift", async () => {
+    const h = boot("live");
+    h.noticeStore.rotation = { ...rotation(), schedule: new Map([["2027-02-02", 1]]) };
+    const beyond = await h.request("POST", PATH(1), "admin", { reason: "x", startsAt: "2027-02-02T17:00" });
+    expect(beyond.status).toBe(400);
+    expect(beyond.body.error).toContain("next 60 days");
+    expect(h.send.sms).toHaveLength(0);
+    expect((await h.request("POST", PATH(1), "admin", { reason: "x" })).body).toMatchObject({ status: "sent", shift: { startsAt: "2027-02-03T01:00:00.000Z" } });
   });
 
   it("requires a reason, refuses an inactive provider, and sends nothing when notices are off", async () => {

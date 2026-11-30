@@ -299,7 +299,7 @@ export function ProvidersTab() {
               text: `${data.mode?.toUpperCase()} notice for ${data.shift?.providerName ?? notice!.fullName} (shift ${when} PT): text ${data.sms?.status ?? '?'}${data.sms?.error ? ` (${data.sms.error})` : ''}, email ${data.email?.status ?? '?'}${data.email?.error ? ` (${data.email.error})` : ''}.`,
             })
           } catch (e: any) {
-            if (e?.response?.data?.alreadySent) {
+            if (e?.response?.data?.needsResend || e?.response?.data?.alreadySent) {
               throw new Error(`${e.response.data.error}. Tick "resend" to send it again.`)
             }
             throw e

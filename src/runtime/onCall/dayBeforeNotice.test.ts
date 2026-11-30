@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createDayBeforeNoticeJob,
   formatShiftStart,
@@ -12,7 +12,9 @@ import {
   onCallServiceVCard,
   pacificWallInstant,
   readNoticeConfig,
+  channelKey,
   sendShiftNotice,
+  shiftStartsFor,
   shiftsStartingOn,
   type NoticeConfig,
   type NoticeSenders,
@@ -144,8 +146,89 @@ describe("who starts tomorrow", () => {
     });
     const sel = shiftsStartingOn("2026-12-01", r);
     expect(sel.shifts.map((s) => s.provider.id)).toEqual([2]);
-    // The cover started that day too; one notice, at the earliest start.
-    expect(sel.shifts[0].startsAt.toISOString()).toBe("2026-12-01T20:00:00.000Z");
+    // The cover starts Tue at noon, which is weekday daytime (not on call), so
+    // its first on-call moment is 5:00 PM, the week's start: one notice, at 5 PM.
+    expect(sel.shifts[0]).toMatchObject({ source: "override", overrideId: 9, weekStartsOn: "2026-12-01" });
+    expect(sel.shifts[0].startsAt.toISOString()).toBe("2026-12-02T01:00:00.000Z");
+  });
+
+  it("a cover that ends that evening hands the night back: the scheduled provider is notified of the handoff", () => {
+    // Wed Dec 9, a cover 5-7 PM PST for provider 4; provider 2 holds the week.
+    const r = rotation({
+      overrides: [{ id: 7, startsAt: new Date("2026-12-10T01:00:00Z"), endsAt: new Date("2026-12-10T03:00:00Z"), providerId: 4 }],
+    });
+    const sel = shiftsStartingOn("2026-12-09", r);
+    expect(sel.shifts.map((s) => [s.provider.id, s.startsAt.toISOString(), s.source])).toEqual([
+      [4, "2026-12-10T01:00:00.000Z", "override"],
+      [2, "2026-12-10T03:00:00.000Z", "schedule"],
+    ]);
+    expect(formatShiftStart(sel.shifts[1].startsAt)).toBe("Wed Dec 9, 7:00 PM PT");
+  });
+
+  it("a cover ending in weekday daytime hands over at 5:00 PM, when the provider is first rung", () => {
+    // Cover Wed 5 PM to Thu 10 AM PST for provider 4; Thu Dec 10's handoff back to provider 2 is at 5 PM.
+    const r = rotation({
+      overrides: [{ id: 8, startsAt: new Date("2026-12-10T01:00:00Z"), endsAt: new Date("2026-12-10T18:00:00Z"), providerId: 4 }],
+    });
+    const thu = shiftsStartingOn("2026-12-10", r);
+    expect(thu.shifts.map((s) => [s.provider.id, s.startsAt.toISOString()])).toEqual([[2, "2026-12-11T01:00:00.000Z"]]);
+    // A cover ending at 8 AM Friday (the next day) gives Friday's notice, not Thursday's.
+    const fri = rotation({ overrides: [{ id: 4, startsAt: new Date("2026-12-11T01:00:00Z"), endsAt: new Date("2026-12-11T16:00:00Z"), providerId: 4 }] });
+    expect(shiftsStartingOn("2026-12-11", fri).shifts.map((s) => [s.provider.id, s.startsAt.toISOString()])).toEqual([[2, "2026-12-12T01:00:00.000Z"]]);
+  });
+
+  it("notifies the Tuesday cover at 5 PM and the incoming scheduled provider at the cover's end", () => {
+    const r = rotation({ overrides: [{ id: 7, startsAt: new Date("2026-12-02T01:00:00Z"), endsAt: new Date("2026-12-02T03:00:00Z"), providerId: 4 }] });
+    expect(shiftsStartingOn("2026-12-01", r).shifts.map((s) => [s.provider.id, s.startsAt.toISOString()])).toEqual([
+      [4, "2026-12-02T01:00:00.000Z"],
+      [1, "2026-12-02T03:00:00.000Z"],
+    ]);
+  });
+
+  it("resolves overlapping covers at both edges, ignoring a shadowed start and keeping each provider's earliest start", () => {
+    const r = rotation({ overrides: [
+      { id: 1, startsAt: new Date("2026-12-09T02:00:00Z"), endsAt: new Date("2026-12-10T07:00:00Z"), providerId: 4 },
+      { id: 2, startsAt: new Date("2026-12-10T03:00:00Z"), endsAt: new Date("2026-12-10T05:00:00Z"), providerId: 1 },
+      { id: 3, startsAt: new Date("2026-12-10T03:00:00Z"), endsAt: new Date("2026-12-10T04:00:00Z"), providerId: 2 },
+      { id: 4, startsAt: new Date("2026-12-10T06:00:00Z"), endsAt: new Date("2026-12-10T06:30:00Z"), providerId: 1 },
+    ] });
+    expect(shiftsStartingOn("2026-12-09", r).shifts.map((s) => [s.provider.id, s.startsAt.toISOString(), s.overrideId])).toEqual([
+      [2, "2026-12-10T03:00:00.000Z", 3],
+      [1, "2026-12-10T04:00:00.000Z", 2],
+      [4, "2026-12-10T05:00:00.000Z", 1],
+    ]);
+  });
+
+  it("does not notify a cover wholly inside weekday daytime, or a false handoff back from it", () => {
+    const r = rotation({ overrides: [{ id: 1, startsAt: new Date("2026-12-09T18:00:00Z"), endsAt: new Date("2026-12-09T20:00:00Z"), providerId: 4 }] });
+    expect(shiftsStartingOn("2026-12-09", r).shifts).toEqual([]);
+  });
+
+  it.each(["2026-12-25", "2026-12-26"])("keeps a daytime handoff on %s at its real time (closed holiday or weekend)", (date) => {
+    const start = pacificWallInstant(date, 7 * 60);
+    const end = pacificWallInstant(date, 10 * 60);
+    const r = rotation({ schedule: new Map([["2026-12-22", 2]]), overrides: [{ id: 1, startsAt: start, endsAt: end, providerId: 4 }] });
+    expect(shiftsStartingOn(date, r).shifts.map((s) => [s.provider.id, s.startsAt])).toEqual([[4, start], [2, end]]);
+  });
+
+  it("compares the holder immediately before a handoff, including covers shorter than a minute", () => {
+    const start = new Date("2026-12-10T03:00:15Z");
+    const end = new Date("2026-12-10T03:00:45Z");
+    const r = rotation({ overrides: [{ id: 1, startsAt: start, endsAt: end, providerId: 4 }] });
+    expect(shiftsStartingOn("2026-12-09", r).shifts.map((s) => [s.provider.id, s.startsAt])).toEqual([[4, start], [2, end]]);
+  });
+
+  it("an override for the provider already on call is not a handoff", () => {
+    const r = rotation({ overrides: [{ id: 3, startsAt: new Date("2026-12-10T01:00:00Z"), endsAt: new Date("2026-12-10T03:00:00Z"), providerId: 2 }] });
+    expect(shiftsStartingOn("2026-12-09", r).shifts).toEqual([]);
+  });
+
+  it("the admin page's shift starts include a handoff at a cover's end", () => {
+    const r = rotation({
+      overrides: [{ id: 7, startsAt: new Date("2026-12-10T01:00:00Z"), endsAt: new Date("2026-12-10T03:00:00Z"), providerId: 4 }],
+    });
+    expect(shiftStartsFor(2, r, MON_1030, 60).map((s) => s.startsAt.toISOString())).toEqual(["2026-12-09T01:00:00.000Z", "2026-12-10T03:00:00.000Z"]);
+    expect(shiftStartsFor(2, r, MON_1030, 5)).toEqual([]);
   });
 
   it("a cover that starts tomorrow is notified with its own start", () => {
@@ -232,17 +315,105 @@ describe("sending once", () => {
   const test = () => readNoticeConfig({ ...ENV, ON_CALL_NOTICE_MODE: "test" });
   const shift = () => shiftsStartingOn("2026-12-01", rotation()).shifts[0];
 
-  it("live: the provider's own phone and email, from the caller ID, with an audit row", async () => {
+  it("live: the provider's own phone and email, from the caller ID, claimed before sent, per channel", async () => {
     const store = createFakeNoticeStore(rotation());
     const f = fakeSenders();
     const out = await sendShiftNotice(shift(), { config: live(), store, senders: f.senders, trigger: "daily", log: () => {} });
     expect(out.status).toBe("sent");
     expect(f.sms).toEqual([{ to: "+15555550101", from: CALLER, body: expect.stringContaining("Dr. Test Alpha") }]);
     expect(f.email.map((e) => e.to)).toEqual(["provider1@example.com"]);
-    expect(store.rows).toHaveLength(1);
-    expect(store.rows[0]).toMatchObject({ action: "notice.sent", actorEmail: "system (on-call notice)", entityId: noticeKey(1, shift().startsAt, "live") });
-    expect(store.rows[0].after).toMatchObject({ trigger: "daily", sms: { status: "sent", to: "…0101", sid: "SM1" }, email: { status: "sent", to: "p***@example.com" } });
-    expect(JSON.stringify(store.rows[0].after)).not.toContain("+15555550101");
+    const key = noticeKey(1, shift().startsAt, "live");
+    expect(store.rows.map((r) => [r.action, r.entityId])).toEqual([
+      ["notice.claimed", channelKey(key, "sms")],
+      ["notice.claimed", channelKey(key, "email")],
+      ["notice.sent", channelKey(key, "sms")],
+      ["notice.sent", channelKey(key, "email")],
+    ]);
+    expect(store.rows[2]).toMatchObject({ actorEmail: "system (on-call notice)" });
+    expect(store.rows[2].after).toMatchObject({ trigger: "daily", channel: "sms", result: { status: "sent", to: "…0101", sid: "SM1" } });
+    expect(store.rows[3].after).toMatchObject({ channel: "email", result: { status: "sent", to: "p***@example.com" } });
+    expect(JSON.stringify(store.rows)).not.toContain("+15555550101");
+  });
+
+  it("claims are committed before anything is sent", async () => {
+    const store = createFakeNoticeStore(rotation());
+    const seenAtSend: string[][] = [];
+    const senders: NoticeSenders = {
+      async sendSms() {
+        seenAtSend.push(store.rows.map((r) => r.action));
+        return { sid: "SM1" };
+      },
+      async sendEmail() {
+        seenAtSend.push(store.rows.map((r) => r.action));
+        return { messageId: "<m1@example.com>" };
+      },
+    };
+    await sendShiftNotice(shift(), { config: live(), store, senders, trigger: "daily", log: () => {} });
+    expect(seenAtSend[0]).toEqual(["notice.claimed", "notice.claimed"]);
+    expect(seenAtSend[1]).toEqual(["notice.claimed", "notice.claimed", "notice.sent"]);
+  });
+
+  it("sends nothing if the claim transaction fails, and can retry after rollback", async () => {
+    const store = createFakeNoticeStore(rotation());
+    const f = fakeSenders();
+    const withKeyLock = store.withKeyLock.bind(store);
+    store.withKeyLock = (key, fn) => withKeyLock(key, async (tx) => {
+      await fn(tx);
+      throw new Error("claim transaction rolled back");
+    });
+    const o = { config: live(), store, senders: f.senders, trigger: "daily" as const, log: () => {} };
+    await expect(sendShiftNotice(shift(), o)).rejects.toThrow("claim transaction rolled back");
+    expect(store.rows).toEqual([]);
+    expect(f.sms).toEqual([]);
+    expect(f.email).toEqual([]);
+    store.withKeyLock = withKeyLock;
+    expect((await sendShiftNotice(shift(), o)).status).toBe("sent");
+  });
+
+  it("never auto-resends a committed claim with no outcome; admin Resend overrides it", async () => {
+    const store = createFakeNoticeStore(rotation());
+    const f = fakeSenders();
+    const log = vi.fn();
+    const o = { config: live(), store, senders: f.senders, log };
+    const key = noticeKey(1, shift().startsAt, "live");
+    // Simulate a process dying after COMMIT, before it can record any outcome.
+    await store.withKeyLock(key, async (tx) => {
+      for (const channel of ["sms", "email"] as const) {
+        await tx.record({ actorUserId: null, actorEmail: "system (on-call notice)", action: "notice.claimed", entityId: channelKey(key, channel), after: { channel, result: { status: "claimed" } }, reason: "claimed" });
+      }
+    });
+    for (const trigger of ["daily", "admin"] as const) {
+      expect((await sendShiftNotice(shift(), { ...o, trigger })).status).toBe("uncertain");
+    }
+    // A daily caller cannot activate the admin-only override.
+    expect((await sendShiftNotice(shift(), { ...o, trigger: "daily", resend: true })).status).toBe("uncertain");
+    expect(store.rows).toHaveLength(2);
+    expect(f.sms).toEqual([]);
+    expect(f.email).toEqual([]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("uncertain"));
+    expect((await sendShiftNotice(shift(), { ...o, trigger: "admin", resend: true })).status).toBe("sent");
+    expect((await sendShiftNotice(shift(), { ...o, trigger: "daily" })).status).toBe("already_sent");
+    expect(f.sms).toHaveLength(1);
+    expect(f.email).toHaveLength(1);
+  });
+
+  it.each([false, true])("keeps the claim uncertain if the outcome write fails (sender failed: %s)", async (senderFailed) => {
+    const store = createFakeNoticeStore(rotation());
+    store.recordFails = true;
+    const f = fakeSenders({ smsFails: senderFailed, emailFails: senderFailed });
+    const sms = vi.spyOn(f.senders, "sendSms");
+    const email = vi.spyOn(f.senders, "sendEmail");
+    const log = vi.fn();
+    const o = { config: live(), store, senders: f.senders, trigger: "daily" as const, log };
+    expect((await sendShiftNotice(shift(), o)).status).toBe("uncertain");
+    expect(store.rows.map((r) => r.action)).toEqual(["notice.claimed", "notice.claimed"]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("its claim stands"));
+    store.recordFails = false;
+    for (let i = 0; i < MAX_FAILED_TRIES + 1; i++) {
+      expect((await sendShiftNotice(shift(), o)).status).toBe("uncertain");
+    }
+    expect(sms).toHaveBeenCalledTimes(1);
+    expect(email).toHaveBeenCalledTimes(1);
   });
 
   it("test: everything goes to the test phone and test address, never the provider", async () => {
@@ -253,7 +424,12 @@ describe("sending once", () => {
     expect(f.sms[0].body).toMatch(/^\[TEST\] .*Dr\. Test Alpha.*Tue Dec 1, 5:00 PM PT/);
     expect(f.email.map((e) => e.to)).toEqual(["wfabian@azulvision.com"]);
     expect(f.email[0].subject).toMatch(/^\[TEST\]/);
-    expect(store.rows[0].entityId).toMatch(/:test$/);
+    expect(store.rows.map((r) => r.entityId)).toEqual([
+      channelKey(noticeKey(1, shift().startsAt, "test"), "sms"),
+      channelKey(noticeKey(1, shift().startsAt, "test"), "email"),
+      channelKey(noticeKey(1, shift().startsAt, "test"), "sms"),
+      channelKey(noticeKey(1, shift().startsAt, "test"), "email"),
+    ]);
   });
 
   it("off sends nothing", async () => {
@@ -277,15 +453,40 @@ describe("sending once", () => {
     const store = createFakeNoticeStore(rotation());
     const f = fakeSenders();
     const o = { config: live(), store, senders: f.senders, log: () => {} };
-    const [a, b] = await Promise.all([sendShiftNotice(shift(), { ...o, trigger: "daily" }), sendShiftNotice(shift(), { ...o, trigger: "daily" })]);
-    expect([a.status, b.status].sort()).toEqual(["already_sent", "sent"]);
+    // Keep the first send in flight: the second caller must observe its
+    // committed claim without waiting for the network request to finish.
+    const originalSms = f.senders.sendSms;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let sending!: () => void;
+    const started = new Promise<void>((resolve) => { sending = resolve; });
+    f.senders.sendSms = async (input) => {
+      sending();
+      await held;
+      return originalSms(input);
+    };
+    const first = sendShiftNotice(shift(), { ...o, trigger: "daily" });
+    await started;
+    try {
+      for (const trigger of ["daily", "admin"] as const) {
+        const concurrent = await sendShiftNotice(shift(), { ...o, trigger });
+        expect(concurrent).toMatchObject({ status: "uncertain", sms: { status: "uncertain" }, email: { status: "uncertain" } });
+      }
+    } finally {
+      release();
+    }
+    expect((await first).status).toBe("sent");
     expect((await sendShiftNotice(shift(), { ...o, trigger: "admin" })).status).toBe("already_sent");
     expect(f.sms).toHaveLength(1);
     const again = await sendShiftNotice(shift(), { ...o, trigger: "admin", resend: true, actor: { userId: "u1", email: "admin@example.test" }, adminReason: "lost the text" });
     expect(again.status).toBe("sent");
     expect(f.sms).toHaveLength(2);
-    expect(store.rows[1]).toMatchObject({ actorUserId: "u1", actorEmail: "admin@example.test", after: expect.objectContaining({ trigger: "admin", resend: true }) });
-    expect(store.rows[1].reason).toContain("lost the text");
+    const resent = store.rows.filter((r) => r.after.resend);
+    expect(resent).toHaveLength(4);
+    for (const r of resent) {
+      expect(r).toMatchObject({ actorUserId: "u1", actorEmail: "admin@example.test", after: expect.objectContaining({ trigger: "admin", resend: true }) });
+      expect(r.reason).toContain("lost the text");
+    }
   });
 
   it("a test-mode send does not block the live one (the mode is in the key)", async () => {
@@ -295,12 +496,30 @@ describe("sending once", () => {
     expect((await sendShiftNotice(shift(), { config: live(), store, senders: f.senders, trigger: "daily", log: () => {} })).status).toBe("sent");
   });
 
-  it("one channel failing still records the notice as sent, with each channel's result", async () => {
+  it.each(["sms", "email"] as const)("retries only the failed %s channel, then stops once both are sent", async (failed) => {
     const store = createFakeNoticeStore(rotation());
-    const f = fakeSenders({ emailFails: true });
-    const out = await sendShiftNotice(shift(), { config: live(), store, senders: f.senders, trigger: "daily", log: () => {} });
+    const opts = { smsFails: failed === "sms", emailFails: failed === "email" };
+    const f = fakeSenders(opts);
+    const sms = vi.spyOn(f.senders, "sendSms");
+    const email = vi.spyOn(f.senders, "sendEmail");
+    const o = { config: live(), store, senders: f.senders, trigger: "daily" as const, log: () => {} };
+    const out = await sendShiftNotice(shift(), o);
     expect(out.status).toBe("sent");
-    expect(store.rows[0].after).toMatchObject({ sms: { status: "sent" }, email: { status: "failed", error: "smtp down" } });
+    const successful = failed === "sms" ? "email" : "sms";
+    expect(out[failed]?.status).toBe("failed");
+    expect(out[successful]?.status).toBe("sent");
+    expect(store.rows.filter((r) => r.action === "notice.failed")).toEqual([
+      expect.objectContaining({ entityId: channelKey(out.key!, failed), after: expect.objectContaining({ channel: failed, result: expect.objectContaining({ status: "failed" }) }) }),
+    ]);
+    opts.smsFails = false;
+    opts.emailFails = false;
+    const retry = await sendShiftNotice(shift(), o);
+    expect(retry[failed]?.status).toBe("sent");
+    expect(retry[successful]?.status).toBe("already_sent");
+    expect((await sendShiftNotice(shift(), o)).status).toBe("already_sent");
+    expect(sms).toHaveBeenCalledTimes(failed === "sms" ? 2 : 1);
+    expect(email).toHaveBeenCalledTimes(failed === "email" ? 2 : 1);
+    expect(store.rows.filter((r) => r.action === "notice.sent")).toHaveLength(2);
   });
 
   it("all channels failing is notice.failed; the daily job gives up after the cap", async () => {
@@ -309,7 +528,27 @@ describe("sending once", () => {
     const o = { config: live(), store, senders: f.senders, trigger: "daily" as const, log: () => {} };
     for (let i = 0; i < MAX_FAILED_TRIES; i++) expect((await sendShiftNotice(shift(), o)).status).toBe("failed");
     expect((await sendShiftNotice(shift(), o)).status).toBe("gave_up");
-    expect(store.rows.filter((r) => r.action === "notice.failed")).toHaveLength(MAX_FAILED_TRIES);
+    for (const channel of ["sms", "email"] as const) {
+      expect(store.rows.filter((r) => r.action === "notice.failed" && r.after.channel === channel)).toHaveLength(MAX_FAILED_TRIES);
+      expect(store.rows.filter((r) => r.action === "notice.claimed" && r.after.channel === channel)).toHaveLength(MAX_FAILED_TRIES);
+    }
+  });
+
+  it.each(["sms", "email"] as const)("caps retries for %s while preserving the other channel's successful send; the admin can resend", async (failed) => {
+    const store = createFakeNoticeStore(rotation());
+    const opts = { smsFails: failed === "sms", emailFails: failed === "email" };
+    const f = fakeSenders(opts);
+    const sms = vi.spyOn(f.senders, "sendSms");
+    const email = vi.spyOn(f.senders, "sendEmail");
+    const o = { config: live(), store, senders: f.senders, trigger: "daily" as const, log: () => {} };
+    for (let i = 0; i < MAX_FAILED_TRIES; i++) await sendShiftNotice(shift(), o);
+    expect((await sendShiftNotice(shift(), o))[failed]?.status).toBe("gave_up");
+    expect(sms).toHaveBeenCalledTimes(failed === "sms" ? MAX_FAILED_TRIES : 1);
+    expect(email).toHaveBeenCalledTimes(failed === "email" ? MAX_FAILED_TRIES : 1);
+    opts.smsFails = false;
+    opts.emailFails = false;
+    expect((await sendShiftNotice(shift(), { ...o, trigger: "admin", resend: true })).status).toBe("sent");
+    expect((await sendShiftNotice(shift(), o)).status).toBe("already_sent");
   });
 
   it("no phone: email only; no email: text only; neither: skipped", async () => {

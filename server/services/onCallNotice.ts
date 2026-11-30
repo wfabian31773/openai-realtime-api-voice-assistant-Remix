@@ -10,11 +10,14 @@
  * use. With ON_CALL_NOTICE_MODE unset the job never starts.
  */
 import {
+  ADMIN_START_LOOKAHEAD_DAYS,
   createDayBeforeNoticeJob,
+  formatShiftStart,
   nextShiftStartFor,
   noticeHealth,
   readNoticeConfig,
   sendShiftNotice,
+  shiftStartsFor,
   type NoticeConfig,
   type NoticeResult,
   type NoticeSenders,
@@ -22,7 +25,7 @@ import {
   type ShiftStart,
 } from "../../src/runtime/onCall/dayBeforeNotice";
 import { createPgNoticeStore, type NoticePgPool } from "../../src/runtime/onCall/noticeStore";
-import { pacificMinute, type RotationData } from "../../src/runtime/onCall/rotation";
+import type { RotationData } from "../../src/runtime/onCall/rotation";
 
 type Env = Record<string, string | undefined>;
 
@@ -64,8 +67,10 @@ export interface NoticeService {
   start(): void;
   stop(): void;
   /**
-   * The admin page's send: the provider's given shift start, or their next one.
-   * Refuses a key already sent unless `resend`.
+   * The admin page's send: their next shift, or a given start, which must be
+   * one of the provider's computed shift starts in the next
+   * ADMIN_START_LOOKAHEAD_DAYS days (NoticeRefusal otherwise). A channel
+   * already sent, or claimed with no outcome, is not sent again unless `resend`.
    */
   sendNow(input: {
     providerId: number;
@@ -120,9 +125,19 @@ export function createNoticeService(env: Env, deps: NoticeServiceDeps = {}): Not
       if (!provider.active) throw new NoticeRefusal(`${provider.fullName} is inactive.`);
       let shift: ShiftStart | null;
       if (input.startsAt) {
-        shift = { provider, startsAt: input.startsAt, source: "schedule" };
-        const p = pacificMinute(input.startsAt);
-        if (p.weekday === 2 && data.schedule.has(p.date)) shift.weekStartsOn = p.date;
+        // Only a shift start the rotation actually gives this provider (the
+        // daily job's own computation), so a typo can neither name a false
+        // start time in the text nor open a second once-only key.
+        const starts = shiftStartsFor(provider.id, data, now(), ADMIN_START_LOOKAHEAD_DAYS);
+        shift = starts.find((s) => s.startsAt.getTime() === input.startsAt!.getTime()) ?? null;
+        if (!shift) {
+          const listed = starts.slice(0, 5).map((s) => formatShiftStart(s.startsAt)).join("; ");
+          throw new NoticeRefusal(
+            `${formatShiftStart(input.startsAt)} is not one of ${provider.fullName}'s shift starts in the next ${ADMIN_START_LOOKAHEAD_DAYS} days` +
+              (listed ? ` (their next: ${listed}).` : " (they have none on the schedule or an override).") +
+              " Leave the start blank to send for their next shift.",
+          );
+        }
       } else {
         shift = nextShiftStartFor(provider.id, data, now());
         if (!shift) throw new NoticeRefusal(`${provider.fullName} has no upcoming shift on the schedule or an override.`);

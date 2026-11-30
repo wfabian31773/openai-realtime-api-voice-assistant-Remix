@@ -826,7 +826,20 @@ text and one email. A shift that starts tomorrow is:
 - the week that starts tomorrow (a Tuesday, 5:00 PM PT). Its holder is read
   the way a call would read it: a cover running at 5:00 PM wins over the
   scheduled provider, so the cover's provider is the one told.
-- any cover (override) that starts tomorrow, with its own start time.
+- each handoff at a cover's (override's) start **or end** tomorrow. The holder
+  is resolved with the rotation's own rules at each boundary: latest start
+  wins (latest id breaks a tie), and an inactive or missing cover provider
+  falls back to the week's scheduled provider. Only a change of holder is a
+  handoff. A Tuesday cover from 5–7 PM therefore notifies the cover provider
+  for 5 PM and the scheduled provider for 7 PM.
+
+Weekday daytime is not on call (`rotation.ts`'s `onCallWindow`). A boundary
+inside that window moves to 5 PM the same day, and its holder is compared to
+the holder just before 8 AM, the last on-call instant before it. A cover
+ending Thursday at 10 AM therefore notifies the incoming provider for
+Thursday at 5 PM. A cover wholly inside office hours causes no notice when
+the same provider holds the morning and evening. Weekends and closed
+holidays use the boundary's actual time.
 
 One notice per provider per day, at their earliest start. An inactive provider
 is not notified, and the boot log says who was skipped. A tick after the hour
@@ -861,37 +874,59 @@ operator line as caller ID, test mode with no `ON_CALL_TEST_PHONES`, a first
 test phone that is not a phone number or is the caller ID, a test email that is
 not an email.
 
-### Sent once, and the log
+### Sent once per channel, and the log
 
-Each notice has a key: `<provider id>:<shift start, ISO UTC>:<mode>`. A send
-takes a Postgres advisory lock on the key, checks `on_call_audit_log` for a
-`notice.sent` row with that key, sends, and writes its own row before it
-commits, so two ticks, two servers or a tick and the admin page cannot both
-send it. No new table; the rows are in `on_call_audit_log`:
+Each notice has a key: `<provider id>:<shift start, ISO UTC>:<mode>`. Each
+channel has its own audit entity: `<key>:sms` or `<key>:email`. Under a
+Postgres advisory lock on the notice key, a short transaction checks the
+channel history and writes a `notice.claimed` row for each channel it will
+send. It **commits before calling either sender**. Each outcome is then
+written separately as `notice.sent` or `notice.failed`. No database
+transaction stays open during a network send. Two ticks, two servers or a
+tick and the admin page therefore cannot both claim the same channel unless
+the admin explicitly chooses Resend. No new table; the rows are in
+`on_call_audit_log`:
 
 | column | value |
 |---|---|
 | `actor_email` | `system (on-call notice)` for the daily job; the admin's email for "send now" |
-| `action` | `notice.sent` (a channel went out), `notice.failed` (every channel tried failed), `notice.skipped` (no phone and no email) |
-| `entity_type` / `entity_id` | `shift_notice` / the key |
-| `after` | provider, shift start, mode, `trigger` (`daily` or `admin`), `resend`, and each channel's result: status, the Twilio SID or email message id, the number or address masked (`…1234`, `w***@domain`, or `test …`) |
+| `action` | `notice.claimed` (committed before send), `notice.sent` (this channel went out), `notice.failed` (this channel failed), `notice.skipped` (this channel has no usable destination) |
+| `entity_type` / `entity_id` | `shift_notice` / `<key>:sms` or `<key>:email` |
+| `after` | provider, shift start, mode, `trigger` (`daily` or `admin`), `resend`, `channel`, and `result`: status (`claimed` on a claim row), the Twilio SID or email message id on success, the number or address masked (`…1234`, `w***@domain`, or `test …`) |
 
-A notice where the text went and the email failed (or the other way) is
-`notice.sent` with both results, and the daily job does not send it again. A
-notice where every channel failed is `notice.failed`; the daily job tries it on
-its next ticks, at most 3 times, then stops and the log says to send it from
-the admin page. Without `on_call_audit_log` (`migrations/add_on_call_admin.sql`
-not applied) **nothing is sent**: the once-only promise needs it. A test send
-and a live send have different keys, so testing never blocks the live notice.
+A channel with a `notice.sent` row is complete. If the text went and the
+email failed (or the other way), only the failed channel is retried on later
+ticks. Each channel gets at most 3 recorded failed attempts from the daily
+job, then stops and the log points to the admin page. A skipped channel is
+recorded once; an admin can send it after correcting the contact details.
+
+A claim with **no recorded outcome** is uncertain: the send may still be in
+flight, the process may have died after the sender accepted, or the outcome
+write may have failed. It is logged as `uncertain` and **never automatically
+resent**, even after a restart. This biases toward at most once for texts to
+doctors. The admin's explicit **Resend** overrides that claim, a prior success,
+or the retry cap. Without `on_call_audit_log`
+(`migrations/add_on_call_admin.sql` not applied) **nothing is sent**: the
+once-only promise needs it. A test send and a live send have different keys,
+so testing never blocks the live notice.
 
 ### Send now (admin page)
 
 Providers tab → **Notice** on a provider's row. It sends their next shift's
-notice now (or the shift start you enter), through the same path and the same
-mode: in test mode the text and email go to the test phone and test address. It
-asks for a reason (kept on the audit row, actor = you). A notice already sent
-for that shift and mode is refused unless you tick **Resend**. The API is
-`POST /api/on-call/providers/:id/notice` `{ reason, resend?, startsAt? }`.
+notice now, through the same path and mode: in test mode the text and email
+go to the test phone and test address. An optional start must exactly match
+one of that provider's computed notice starts in the next **60 Pacific
+days**, including cover-end handoffs and daytime boundaries moved to 5 PM.
+The daily job's same selection function validates it; a typo, another
+provider's start, a past start, or one beyond the window returns a clear
+**400** before claiming or sending, even with Resend. Leave it blank for
+their next shift (looked up to a year ahead).
+
+It asks for a reason (kept on every audit row, actor = you). Already completed
+channels are skipped; a failed channel can be retried. If only already-sent
+or uncertain channels remain, the API returns **409** (`needsResend: true`)
+unless you tick **Resend**, which sends both usable channels again. The API
+is `POST /api/on-call/providers/:id/notice` `{ reason, resend?, startsAt? }`.
 
 ### Test, then go live
 

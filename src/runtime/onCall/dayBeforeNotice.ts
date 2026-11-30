@@ -29,18 +29,26 @@
  * Any lever that cannot be honoured turns notices OFF and says why, the
  * readOnCallConfig rule.
  *
- * ONE SEND PER KEY. The key is `<providerId>:<shift start, ISO UTC>:<mode>`.
- * A send runs inside one transaction holding pg_advisory_xact_lock on the key,
- * reads on_call_audit_log for a `notice.sent` row with that key, sends, and
- * writes its own row (`notice.sent`, `notice.failed`, or `notice.skipped`)
- * before COMMIT, so two ticks or two processes cannot both send. A row is
- * `notice.sent` when either channel went out, with each channel's result in
- * `after`: a partly failed notice is not sent again by the daily job (a
- * second text because the email failed would be noise); the admin page's
- * "send now" with resend can. A notice where every channel failed is
- * `notice.failed` and the daily job tries it again on its next ticks, at most
- * MAX_FAILED_TRIES times. Without on_call_audit_log nothing is sent: the
- * once-only promise needs it.
+ * WHO. Every handoff on that date, read with the rotation's own rules: the
+ * week's start, and every override's start and end (a cover from 5 to 7 PM
+ * hands the night back to the scheduled provider at 7 PM, and that provider
+ * is notified of 7 PM). See shiftsStartingOn.
+ *
+ * AT MOST ONCE PER CHANNEL. The key is `<providerId>:<shift start, ISO
+ * UTC>:<mode>`, and each channel is its own audit entity, `<key>:sms` and
+ * `<key>:email`. CLAIM BEFORE SEND: under pg_advisory_xact_lock on the key, a
+ * short transaction reads each channel's rows in on_call_audit_log and writes
+ * and COMMITs a `notice.claimed` row for each channel it will send; only then
+ * are the text and email sent, with no transaction open; each outcome
+ * (`notice.sent` / `notice.failed`) is written afterwards in its own short
+ * transaction. A channel with a `notice.sent` row is not sent again. A claim
+ * with no outcome (a send in flight, or a process that stopped mid-send, or an
+ * outcome write that failed) is `uncertain` and is never resent by the daily
+ * job: a doctor getting a text twice is worse than once, so the admin page's
+ * "send now" with resend decides. A failed channel is retried on its own by
+ * the daily job, at most MAX_FAILED_TRIES times; the channel that went out is
+ * not repeated. A channel with no usable destination is `notice.skipped` once.
+ * Without on_call_audit_log nothing is sent: the once-only promise needs it.
  *
  * Nothing here carries patient data: the notice is about a shift.
  */
@@ -48,7 +56,9 @@ import { e164, callerIdFrom } from "./config";
 import {
   activeOverride,
   addDays,
+  DAYTIME_STARTS_AT_MINUTE,
   onCallAt,
+  onCallWindow,
   pacificMinute,
   WEEK_STARTS_AT_MINUTE,
   type OnCallProvider,
@@ -68,7 +78,7 @@ export const DEFAULT_CONTACT_NAME = "Wayne Fabian";
 export const DEFAULT_CONTACT_PHONE = "+18455317471";
 /** How often the daily job looks; the hour gate decides whether it sends. */
 export const NOTICE_TICK_MS = 15 * 60_000;
-/** The daily job stops retrying a key after this many all-failed tries. */
+/** The daily job stops retrying a channel after this many recorded failures. */
 export const MAX_FAILED_TRIES = 3;
 export const NOTICE_ENTITY_TYPE = "shift_notice";
 export const NOTICE_SYSTEM_ACTOR = "system (on-call notice)";
@@ -214,36 +224,85 @@ export interface ShiftSelection {
 }
 
 /**
- * Every shift that starts on Pacific date `date`: (a) the week starting that
- * day, whose holder at its 5:00 PM start is read with the rotation's own
- * precedence (`onCallAt`: a cover running at that moment wins over the
- * schedule), and (b) every cover that starts that day and is the one the
- * rotation would pick at its start. One notice per provider per day, at the
- * earliest of their starts. An inactive provider is not notified.
+ * The first on-call moment at or after `at`. Weekday daytime (Mon-Fri
+ * 08:00-16:59 Pacific, not a closed holiday) is not on call (rotation.ts rule
+ * 2), and it is one block inside one Pacific date, so a moment inside it moves
+ * to 17:00 the same date: that is when the provider holding it is first rung.
+ */
+export function firstOnCallMomentFrom(at: Date): Date {
+  if (onCallWindow(at).onCall) return at;
+  return pacificWallInstant(pacificMinute(at).date, WEEK_STARTS_AT_MINUTE);
+}
+
+/** The last on-call instant before `at` (just before 08:00 when the preceding instant is weekday daytime). */
+export function lastOnCallMomentBefore(at: Date): Date {
+  const prev = new Date(at.getTime() - 1);
+  if (onCallWindow(prev).onCall) return prev;
+  return new Date(pacificWallInstant(pacificMinute(prev).date, DAYTIME_STARTS_AT_MINUTE).getTime() - 1);
+}
+
+/**
+ * Every shift that starts on Pacific date `date`, read with the rotation's own
+ * rules (`onCallAt`: a cover beats the schedule, the latest-starting cover
+ * wins, a cover whose provider is inactive or gone falls back to the week's).
+ *
+ * The moments a holder can change on that date are: the week's start
+ * (Tuesday 5:00 PM, when the schedule has that week), and every override's
+ * start AND end that falls on it. A cover from 5 to 7 PM hands the night back
+ * to the scheduled provider at 7 PM, and that provider is notified of 7 PM.
+ * Each moment is moved to the first on-call moment at or after it (a cover
+ * ending at 10 AM on a weekday hands over at 5 PM, when the provider is first
+ * rung). At each moment the holder is notified when it is the week's start,
+ * or when the holder differs from the holder at the last on-call instant
+ * before it (a handoff). One notice per provider per day, at the earliest of
+ * their starts. An inactive or missing provider is not notified and is listed
+ * in `skipped`.
  */
 export function shiftsStartingOn(date: string, data: RotationData): ShiftSelection {
   const found: ShiftStart[] = [];
   const skipped: ShiftSelection["skipped"] = [];
-  const byId = (id: number) => data.providers.find((p) => p.id === id) ?? null;
+  const skippedSeen = new Set<string>();
+  const skip = (providerId: number | null, reason: string) => {
+    const k = `${providerId}:${reason}`;
+    if (skippedSeen.has(k)) return;
+    skippedSeen.add(k);
+    const p = providerId === null ? null : (data.providers.find((x) => x.id === providerId) ?? null);
+    skipped.push({ providerId, name: p?.fullName ?? null, reason });
+  };
 
-  if (data.schedule.has(date)) {
-    const startsAt = pacificWallInstant(date, WEEK_STARTS_AT_MINUTE);
-    const ans = onCallAt(startsAt, data);
-    if (ans.provider) {
-      found.push({ provider: ans.provider, startsAt, source: ans.source === "override" ? "override" : "schedule", weekStartsOn: date });
-    } else {
-      const scheduled = byId(data.schedule.get(date)!);
-      skipped.push({ providerId: scheduled?.id ?? null, name: scheduled?.fullName ?? null, reason: ans.note ?? "nobody_on_call" });
+  const moments = new Map<number, { at: Date; weekStart: boolean }>();
+  const add = (at: Date, weekStart: boolean) => {
+    const have = moments.get(at.getTime());
+    moments.set(at.getTime(), { at, weekStart: weekStart || Boolean(have?.weekStart) });
+  };
+  if (data.schedule.has(date)) add(pacificWallInstant(date, WEEK_STARTS_AT_MINUTE), true);
+  for (const o of data.overrides) {
+    for (const edge of [o.startsAt, o.endsAt]) {
+      if (pacificMinute(edge).date === date) add(firstOnCallMomentFrom(edge), false);
     }
   }
 
-  for (const o of data.overrides) {
-    if (pacificMinute(o.startsAt).date !== date) continue;
-    if (activeOverride(o.startsAt, data.overrides)?.id !== o.id) continue;
-    const p = byId(o.providerId);
-    if (!p) skipped.push({ providerId: o.providerId, name: null, reason: "override_provider_missing" });
-    else if (!p.active) skipped.push({ providerId: p.id, name: p.fullName, reason: "override_provider_inactive" });
-    else found.push({ provider: p, startsAt: o.startsAt, source: "override", overrideId: o.id });
+  for (const { at, weekStart } of [...moments.values()].sort((a, b) => a.at.getTime() - b.at.getTime())) {
+    const ans = onCallAt(at, data);
+    if (ans.note === "override_provider_inactive" || ans.note === "override_provider_missing") {
+      skip(activeOverride(at, data.overrides)?.providerId ?? null, ans.note);
+    }
+    if (!ans.provider) {
+      if (ans.note !== "override_provider_inactive" && ans.note !== "override_provider_missing") {
+        skip(data.schedule.get(ans.weekStartsOn) ?? null, ans.note ?? "nobody_on_call");
+      }
+      continue;
+    }
+    const before = onCallAt(lastOnCallMomentBefore(at), data).provider;
+    if (!weekStart && before?.id === ans.provider.id) continue;
+    const override = ans.source === "override" ? activeOverride(at, data.overrides) : null;
+    found.push({
+      provider: ans.provider,
+      startsAt: at,
+      source: ans.source === "override" ? "override" : "schedule",
+      ...(weekStart ? { weekStartsOn: date } : {}),
+      ...(override ? { overrideId: override.id } : {}),
+    });
   }
 
   const earliest = new Map<number, ShiftStart>();
@@ -254,27 +313,39 @@ export function shiftsStartingOn(date: string, data: RotationData): ShiftSelecti
   return { shifts: [...earliest.values()].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()), skipped };
 }
 
+/** How far ahead the admin page's given shift start is checked against the rotation. */
+export const ADMIN_START_LOOKAHEAD_DAYS = 60;
+
+/**
+ * Every shift start the provider has after `now`, within `days` Pacific days,
+ * earliest first: the same `shiftsStartingOn` the daily job reads, on every
+ * date a holder can change (a week start, or an override's start or end).
+ */
+export function shiftStartsFor(providerId: number, data: RotationData, now: Date, days: number): ShiftStart[] {
+  const today = pacificMinute(now).date;
+  const horizon = addDays(today, days);
+  const dates = new Set<string>();
+  for (const week of data.schedule.keys()) dates.add(week);
+  for (const o of data.overrides) {
+    dates.add(pacificMinute(o.startsAt).date);
+    dates.add(pacificMinute(o.endsAt).date);
+  }
+  const out: ShiftStart[] = [];
+  for (const date of dates) {
+    if (date < today || date > horizon) continue;
+    for (const s of shiftsStartingOn(date, data).shifts) {
+      if (s.provider.id === providerId && s.startsAt > now) out.push(s);
+    }
+  }
+  return out.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+}
+
 /**
  * The provider's next shift start after `now`, for the admin page's "send
- * now": the earliest week start they hold (by the rotation's precedence) or
- * cover they start, looking a year ahead. Null when they have none.
+ * now", looking a year ahead. Null when they have none.
  */
 export function nextShiftStartFor(providerId: number, data: RotationData, now: Date): ShiftStart | null {
-  let best: ShiftStart | null = null;
-  const consider = (s: ShiftStart) => {
-    if (s.provider.id === providerId && s.startsAt > now && (!best || s.startsAt < best.startsAt)) best = s;
-  };
-  const today = pacificMinute(now).date;
-  const horizon = addDays(today, 366);
-  for (const week of data.schedule.keys()) {
-    if (week < today || week > horizon) continue;
-    for (const s of shiftsStartingOn(week, data).shifts) consider(s);
-  }
-  for (const o of data.overrides) {
-    if (o.providerId !== providerId || o.startsAt <= now) continue;
-    for (const s of shiftsStartingOn(pacificMinute(o.startsAt).date, data).shifts) consider(s);
-  }
-  return best;
+  return shiftStartsFor(providerId, data, now, 366)[0] ?? null;
 }
 
 // ── The words ───────────────────────────────────────────────────────────────
@@ -371,7 +442,8 @@ export function noticeEmail(c: NoticeContent): NoticeEmail {
 
 // ── Sending, once ───────────────────────────────────────────────────────────
 
-export type NoticeAction = "notice.sent" | "notice.failed" | "notice.skipped";
+export type NoticeAction = "notice.claimed" | "notice.sent" | "notice.failed" | "notice.skipped";
+export type NoticeChannel = "sms" | "email";
 
 export interface NoticeAuditRow {
   actorUserId: string | null;
@@ -382,11 +454,16 @@ export interface NoticeAuditRow {
   reason: string;
 }
 
+/** How many rows of each action one channel key has. */
+export interface ChannelHistory {
+  claimed: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+}
+
 export interface NoticeTx {
-  /** A notice.sent row exists for the key. */
-  alreadySent(key: string): Promise<boolean>;
-  /** How many notice.failed rows the key has. */
-  failedTries(key: string): Promise<number>;
+  history(channelKey: string): Promise<ChannelHistory>;
   record(row: NoticeAuditRow): Promise<void>;
 }
 
@@ -394,8 +471,10 @@ export interface NoticeStore {
   /** on_call_audit_log is on the Hub. */
   auditAvailable(): Promise<boolean>;
   loadRotation(): Promise<RotationData>;
-  /** Runs `fn` in one transaction holding the key's advisory lock. */
+  /** Runs `fn` in one short transaction holding the key's advisory lock; COMMIT when it returns. */
   withKeyLock<T>(key: string, fn: (tx: NoticeTx) => Promise<T>): Promise<T>;
+  /** Writes one row in its own short transaction (an outcome, after the send). */
+  record(row: NoticeAuditRow): Promise<void>;
 }
 
 export interface NoticeSenders {
@@ -405,6 +484,11 @@ export interface NoticeSenders {
 
 export function noticeKey(providerId: number, startsAt: Date, mode: NoticeMode): string {
   return `${providerId}:${startsAt.toISOString()}:${mode}`;
+}
+
+/** The audit entity_id of one channel of one notice: `<key>:sms` or `<key>:email`. */
+export function channelKey(key: string, channel: NoticeChannel): string {
+  return `${key}:${channel}`;
 }
 
 export function maskPhone(phone: string): string {
@@ -417,7 +501,13 @@ export function maskEmail(email: string): string {
 }
 
 export interface ChannelResult {
-  status: "sent" | "failed" | "skipped";
+  /**
+   * sent / failed: this call sent, or tried and failed. skipped: no usable
+   * destination. already_sent: a notice.sent row exists. uncertain: a send was
+   * claimed and has no recorded outcome (in flight, or the process stopped
+   * mid-send): never resent automatically. gave_up: MAX_FAILED_TRIES failures.
+   */
+  status: "sent" | "failed" | "skipped" | "already_sent" | "uncertain" | "gave_up";
   /** Masked, or "test …1234". */
   to?: string;
   sid?: string;
@@ -426,7 +516,7 @@ export interface ChannelResult {
 }
 
 export interface NoticeResult {
-  status: "sent" | "failed" | "skipped" | "already_sent" | "gave_up" | "off" | "no_audit_table";
+  status: "sent" | "failed" | "skipped" | "already_sent" | "uncertain" | "gave_up" | "off" | "no_audit_table";
   key: string | null;
   sms?: ChannelResult;
   email?: ChannelResult;
@@ -440,7 +530,7 @@ export interface SendNoticeOptions {
   trigger: "daily" | "admin";
   /** The admin who pressed "send now"; the system actor otherwise. */
   actor?: { userId: string | null; email: string | null };
-  /** Admin only: send even when the key already has a notice.sent row. */
+  /** Admin only: send each channel even when it was already sent, or claimed with no outcome. */
   resend?: boolean;
   /** The admin's reason, kept on the row. */
   adminReason?: string;
@@ -452,7 +542,7 @@ function errorText(e: unknown): string {
   return m.slice(0, 200);
 }
 
-/** Sends one shift's notice at most once per key; see the module comment. */
+/** Sends one shift's notice at most once per channel; see the module comment. */
 export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): Promise<NoticeResult> {
   const log = o.log ?? ((line: string) => console.log(line));
   const cfg = o.config;
@@ -465,84 +555,159 @@ export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): 
     return { status: "no_audit_table", key: null, reason };
   }
   const test = cfg.mode === "test";
+  const resend = o.trigger === "admin" && o.resend === true;
   const key = noticeKey(shift.provider.id, shift.startsAt, cfg.mode);
   const when = formatShiftStart(shift.startsAt);
   const who = shift.provider.fullName;
 
-  return o.store.withKeyLock(key, async (tx) => {
-    if (!o.resend && (await tx.alreadySent(key))) {
-      return { status: "already_sent", key, reason: `the notice for ${who}'s shift starting ${when} (${cfg.mode}) was already sent` };
-    }
-    if (o.trigger === "daily" && (await tx.failedTries(key)) >= MAX_FAILED_TRIES) {
-      return { status: "gave_up", key, reason: `${MAX_FAILED_TRIES} tries failed for ${who}'s notice; send it from the admin page` };
-    }
-    const content: NoticeContent = {
+  const content: NoticeContent = {
+    providerName: who,
+    startsAt: shift.startsAt,
+    callNumber: cfg.callNumber,
+    textNumber: cfg.textNumber,
+    contactName: cfg.contactName,
+    contactPhone: cfg.contactPhone,
+    test,
+  };
+
+  // Where each channel goes, decided before anything is locked or sent.
+  interface Plan {
+    channel: NoticeChannel;
+    dest: string | null;
+    to?: string;
+    skipReason?: string;
+  }
+  const smsTo = test ? cfg.testPhone! : e164(shift.provider.phone);
+  const providerEmail = (shift.provider.email ?? "").trim();
+  const emailTo = test ? cfg.testEmail! : EMAIL.test(providerEmail) ? providerEmail : null;
+  const plans: Plan[] = [
+    !smsTo
+      ? { channel: "sms", dest: null, skipReason: "no phone number on file" }
+      : smsTo === cfg.textNumber
+        ? { channel: "sms", dest: null, skipReason: "the phone on file is the on-call service's own number" }
+        : { channel: "sms", dest: smsTo, to: test ? `test ${maskPhone(smsTo)}` : maskPhone(smsTo) },
+    !emailTo
+      ? { channel: "email", dest: null, skipReason: providerEmail ? "the email on file is not an email address" : "no email on file" }
+      : { channel: "email", dest: emailTo, to: test ? `test ${maskEmail(emailTo)}` : maskEmail(emailTo) },
+  ];
+
+  const actorUserId = o.trigger === "admin" ? (o.actor?.userId ?? null) : null;
+  const actorEmail = o.trigger === "admin" ? (o.actor?.email ?? "admin (on-call page)") : NOTICE_SYSTEM_ACTOR;
+  const admin = o.adminReason ? `. Admin: ${o.adminReason}` : "";
+  const row = (channel: NoticeChannel, action: NoticeAction, result: ChannelResult | { status: "claimed"; to?: string }, what: string): NoticeAuditRow => ({
+    actorUserId,
+    actorEmail,
+    action,
+    entityId: channelKey(key, channel),
+    after: {
+      providerId: shift.provider.id,
       providerName: who,
-      startsAt: shift.startsAt,
-      callNumber: cfg.callNumber,
-      textNumber: cfg.textNumber,
-      contactName: cfg.contactName,
-      contactPhone: cfg.contactPhone,
-      test,
-    };
-
-    let sms: ChannelResult;
-    const smsTo = test ? cfg.testPhone! : e164(shift.provider.phone);
-    if (!smsTo) sms = { status: "skipped", error: "no phone number on file" };
-    else if (smsTo === cfg.textNumber) sms = { status: "skipped", error: "the phone on file is the on-call service's own number" };
-    else {
-      const to = test ? `test ${maskPhone(smsTo)}` : maskPhone(smsTo);
-      try {
-        const m = await o.senders.sendSms({ to: smsTo, from: cfg.textNumber, body: noticeSms(content) });
-        sms = { status: "sent", to, sid: m.sid };
-      } catch (e) {
-        sms = { status: "failed", to, error: errorText(e) };
-      }
-    }
-
-    let email: ChannelResult;
-    const providerEmail = (shift.provider.email ?? "").trim();
-    const emailTo = test ? cfg.testEmail! : EMAIL.test(providerEmail) ? providerEmail : null;
-    if (!emailTo) email = { status: "skipped", error: providerEmail ? "the email on file is not an email address" : "no email on file" };
-    else {
-      const to = test ? `test ${maskEmail(emailTo)}` : maskEmail(emailTo);
-      try {
-        const m = await o.senders.sendEmail({ ...noticeEmail(content), to: emailTo });
-        email = { status: "sent", to, messageId: m.messageId };
-      } catch (e) {
-        email = { status: "failed", to, error: errorText(e) };
-      }
-    }
-
-    const anySent = sms.status === "sent" || email.status === "sent";
-    const anyFailed = sms.status === "failed" || email.status === "failed";
-    const action: NoticeAction = anySent ? "notice.sent" : anyFailed ? "notice.failed" : "notice.skipped";
-    const status: NoticeResult["status"] = anySent ? "sent" : anyFailed ? "failed" : "skipped";
-    const channels = `text ${sms.status}${sms.error ? ` (${sms.error})` : ""}, email ${email.status}${email.error ? ` (${email.error})` : ""}`;
-    const reason = `${test ? "[TEST] " : ""}day-before notice for ${who}'s shift starting ${when}: ${channels}${o.adminReason ? `. Admin: ${o.adminReason}` : ""}`;
-    await tx.record({
-      actorUserId: o.trigger === "admin" ? (o.actor?.userId ?? null) : null,
-      actorEmail: o.trigger === "admin" ? (o.actor?.email ?? "admin (on-call page)") : NOTICE_SYSTEM_ACTOR,
-      action,
-      entityId: key,
-      after: {
-        providerId: shift.provider.id,
-        providerName: who,
-        shiftStartsAt: shift.startsAt.toISOString(),
-        source: shift.source,
-        ...(shift.weekStartsOn ? { weekStartsOn: shift.weekStartsOn } : {}),
-        ...(shift.overrideId !== undefined ? { overrideId: shift.overrideId } : {}),
-        mode: cfg.mode,
-        trigger: o.trigger,
-        resend: Boolean(o.resend),
-        sms,
-        email,
-      },
-      reason,
-    });
-    log(`[ON-CALL NOTICE] ${action}: ${reason}`);
-    return { status, key, sms, email, reason };
+      shiftStartsAt: shift.startsAt.toISOString(),
+      source: shift.source,
+      ...(shift.weekStartsOn ? { weekStartsOn: shift.weekStartsOn } : {}),
+      ...(shift.overrideId !== undefined ? { overrideId: shift.overrideId } : {}),
+      mode: cfg.mode,
+      trigger: o.trigger,
+      resend,
+      channel,
+      result,
+    },
+    reason: `${test ? "[TEST] " : ""}day-before notice (${channel === "sms" ? "text" : "email"}) for ${who}'s shift starting ${when}: ${what}${admin}`,
   });
+
+  // 1. CLAIM, under the key's lock, in a short transaction that commits
+  //    before anything is sent. A channel already sent, or claimed with no
+  //    outcome (in flight, or a process that died mid-send), is not sent
+  //    again unless the admin asks to resend.
+  const results = {} as Record<NoticeChannel, ChannelResult>;
+  const toSend: Plan[] = [];
+  await o.store.withKeyLock(key, async (tx) => {
+    for (const plan of plans) {
+      const h = await tx.history(channelKey(key, plan.channel));
+      if (!resend) {
+        if (h.sent > 0) {
+          results[plan.channel] = { status: "already_sent" };
+          continue;
+        }
+        if (h.claimed > h.sent + h.failed) {
+          results[plan.channel] = {
+            status: "uncertain",
+            error: "a send was claimed and has no recorded outcome; it may have gone out, so it is not resent automatically",
+          };
+          continue;
+        }
+        if (o.trigger === "daily" && h.skipped > 0) {
+          results[plan.channel] = { status: "skipped", error: "recorded as skipped earlier (no usable contact); send it from the admin page once it is fixed" };
+          continue;
+        }
+        if (o.trigger === "daily" && h.failed >= MAX_FAILED_TRIES) {
+          results[plan.channel] = { status: "gave_up", error: `${MAX_FAILED_TRIES} tries failed; send it from the admin page` };
+          continue;
+        }
+      }
+      if (!plan.dest) {
+        const r: ChannelResult = { status: "skipped", error: plan.skipReason };
+        results[plan.channel] = r;
+        await tx.record(row(plan.channel, "notice.skipped", r, `skipped (${plan.skipReason})`));
+        continue;
+      }
+      await tx.record(row(plan.channel, "notice.claimed", { status: "claimed", to: plan.to }, `claimed for sending to ${plan.to}`));
+      toSend.push(plan);
+    }
+  });
+
+  // 2. SEND, outside any transaction. 3. Record the outcome in its own short
+  //    transaction. If that write fails the claim stands with no outcome, and
+  //    the daily job will not send the channel again (at most once).
+  for (const plan of toSend) {
+    let r: ChannelResult;
+    try {
+      if (plan.channel === "sms") {
+        const m = await o.senders.sendSms({ to: plan.dest!, from: cfg.textNumber, body: noticeSms(content) });
+        r = { status: "sent", to: plan.to, sid: m.sid };
+      } else {
+        const m = await o.senders.sendEmail({ ...noticeEmail(content), to: plan.dest! });
+        r = { status: "sent", to: plan.to, messageId: m.messageId };
+      }
+    } catch (e) {
+      r = { status: "failed", to: plan.to, error: errorText(e) };
+    }
+    results[plan.channel] = r;
+    try {
+      await o.store.record(
+        row(plan.channel, r.status === "sent" ? "notice.sent" : "notice.failed", r, r.status === "sent" ? `sent to ${plan.to}` : `failed (${r.error})`),
+      );
+    } catch (e) {
+      results[plan.channel] = {
+        ...r,
+        status: "uncertain",
+        error: "the send outcome could not be recorded; its claim stands, so use admin Resend if another send is needed",
+      };
+      log(
+        `[ON-CALL NOTICE] the ${plan.channel} outcome (${r.status}) for ${who}'s shift starting ${when} could not be recorded (${errorText(e)}); ` +
+          "its claim stands, so it will not be resent automatically",
+      );
+    }
+  }
+
+  const sms = results.sms;
+  const email = results.email;
+  const statuses = [sms.status, email.status];
+  const status: NoticeResult["status"] = statuses.includes("sent")
+    ? "sent"
+    : statuses.includes("failed")
+      ? "failed"
+      : statuses.includes("uncertain")
+        ? "uncertain"
+        : statuses.includes("gave_up")
+          ? "gave_up"
+          : statuses.includes("already_sent")
+            ? "already_sent"
+            : "skipped";
+  const channels = `text ${sms.status}${sms.error ? ` (${sms.error})` : ""}, email ${email.status}${email.error ? ` (${email.error})` : ""}`;
+  const reason = `${test ? "[TEST] " : ""}day-before notice for ${who}'s shift starting ${when} (${cfg.mode}): ${channels}${admin}`;
+  log(`[ON-CALL NOTICE] ${status}: ${reason}`);
+  return { status, key, sms, email, reason };
 }
 
 // ── The daily job ───────────────────────────────────────────────────────────
