@@ -293,17 +293,15 @@ export function shiftsStartingOn(date: string, data: RotationData): ShiftSelecti
       }
       continue;
     }
-    const prevAt = lastOnCallMomentBefore(at);
-    const before = onCallAt(prevAt, data).provider;
+    const prevAns = onCallAt(lastOnCallMomentBefore(at), data);
+    const before = prevAns.provider;
     if (!weekStart && before?.id === ans.provider.id) continue;
     // A cover that began earlier and runs on through the week's start is one
-    // uninterrupted shift: no second notice at Tuesday 5 PM. The week's own
-    // notice is for a scheduled holder (review of #539, round 4).
-    if (weekStart && ans.source === "override" && before?.id === ans.provider.id) {
-      const now = activeOverride(at, data.overrides);
-      const prev = activeOverride(prevAt, data.overrides);
-      if (now && prev && now.id === prev.id) continue;
-    }
+    // uninterrupted shift: no second notice at Tuesday 5 PM, whichever cover
+    // row (one, or overlapping ones for the same provider) holds each side.
+    // The week's own notice is for a scheduled holder (review of #539,
+    // rounds 4 and 5).
+    if (weekStart && ans.source === "override" && prevAns.source === "override" && before?.id === ans.provider.id) continue;
     const override = ans.source === "override" ? activeOverride(at, data.overrides) : null;
     found.push({
       provider: ans.provider,

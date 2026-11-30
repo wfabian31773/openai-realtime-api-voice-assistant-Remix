@@ -710,6 +710,16 @@ describe("review of #539, round 4", () => {
     expect(shiftsStartingOn("2026-11-30", cover).shifts.map((s) => s.provider.id)).toEqual([2]);
   });
 
+  it("overlapping covers for the same provider across the week's start are still one shift", () => {
+    const cover = rotation({
+      overrides: [
+        { id: 7, startsAt: new Date("2026-12-01T01:00:00Z"), endsAt: new Date("2026-12-02T16:00:00Z"), providerId: 2 },
+        { id: 9, startsAt: new Date("2026-12-01T20:00:00Z"), endsAt: new Date("2026-12-02T10:00:00Z"), providerId: 2 },
+      ],
+    });
+    expect(shiftsStartingOn("2026-12-01", cover).shifts).toEqual([]);
+  });
+
   it("a cover that starts exactly at the week's start still gets the week-start notice", () => {
     const cover = rotation({ overrides: [{ id: 8, startsAt: new Date("2026-12-02T01:00:00Z"), endsAt: new Date("2026-12-03T01:00:00Z"), providerId: 2 }] });
     expect(shiftsStartingOn("2026-12-01", cover).shifts.map((s) => s.provider.id)).toEqual([2]);
