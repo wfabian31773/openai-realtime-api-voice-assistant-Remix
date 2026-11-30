@@ -51,6 +51,11 @@ function productionSenders(env: Env): NoticeSenders {
       // cached, so a restart or a fixed credential is picked up (review of
       // #539, round 3).
       let c: MinimalTwilio;
+      // Missing credentials are a known pre-send failure: say so before the
+      // client is built, so it is retryable rather than uncertain (round 14).
+      if (!(env.TWILIO_ACCOUNT_SID ?? "").trim() || !(env.TWILIO_AUTH_TOKEN ?? "").trim()) {
+        throw Object.assign(new Error("the Twilio client could not start: TWILIO_ACCOUNT_SID or TWILIO_AUTH_TOKEN is not set"), { code: "ESETUP" });
+      }
       try {
         c = await twilio();
       } catch (e) {
