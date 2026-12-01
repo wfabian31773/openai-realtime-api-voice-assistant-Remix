@@ -1753,9 +1753,13 @@ ESCALATION — EXACTLY THREE CASES, NOTHING ELSE
 1. A provider's office calling about a patient
 2. A hospital, ER or urgent care calling about a patient
 3. A TRUE eye emergency happening now: vision loss, severe
-pain, injury, chemical exposure, flashes or floaters,
+pain, injury, chemical exposure, flashes,
 post-surgical trouble (a NEW symptom after surgery, never a
 medication or prescription problem on its own)
+Floaters alone, blood with no pain or vision change, a minor
+post-op symptom, or pain the caller did not call severe: a
+ticket, not a transfer. Severe pain: transfer plus the tool's
+ER advice.
 
 NOT a transfer, however the caller phrases it:
 ❌ "urgent" appointment, refill, glasses, authorization, fax

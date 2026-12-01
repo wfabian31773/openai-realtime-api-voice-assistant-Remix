@@ -246,6 +246,19 @@ describe('the ER advice for severe pain in the caller\'s own words', () => {
     expect(erAdvisoryFor(undefined, 'severe pain')).toBeNull();
   });
 
+  it('both after-hours prompt bodies gloss case 3 with the funnel and the ER advice', async () => {
+    for (const pipeline of ['runtime', undefined]) {
+      const sid = freshSid();
+      const agent = await createNoIvrAgent(vi.fn(async () => {}), {
+        callId: `call-${sid}`, callSid: sid, callerPhone: '5551230000', ...(pipeline ? { pipeline } : {}),
+      } as any);
+      const text = String(agent.instructions).replace(/\s+/g, ' ');
+      expect(text, String(pipeline)).toMatch(/Floaters alone, blood with(out| no) pain or vision change/);
+      expect(text, String(pipeline)).toMatch(/pain the caller did not call severe: a ticket/);
+      expect(text, String(pipeline)).toMatch(/Severe pain: transfer plus the (tool's )?ER advice/);
+    }
+  });
+
   it('a funnel refusal result after the spent pass tells the model not to ask again', () => {
     const r = refusedEscalationResult({
       code: 'floaters_only',

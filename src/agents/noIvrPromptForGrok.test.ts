@@ -171,6 +171,9 @@ describe('the packaging does not come back', () => {
    * tight enough that another playbook cannot land unnoticed.
    */
   it('stays inside its source budget', () => {
-    expect(promptSource().length).toBeLessThan(34_000);
+    // RAISED ONCE, v284 (2026-12-01): 34,000 to 34,200 for case 3's gloss in
+    // the legacy body (the operator's 2026-11-30 and 2026-12-01 rulings).
+    // Measured 34,165.
+    expect(promptSource().length).toBeLessThan(34_200);
   });
 });

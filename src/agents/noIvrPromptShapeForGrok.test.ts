@@ -148,7 +148,12 @@ describe("the Grok body is the shape xAI's Prompting Guide prescribes", () => {
       // overnight (v263 on main: 14,967 and 14,997; the 2026-10-28 trim: 14,767
       // and 14,797). The triage block and urgent symptoms are shared verbatim
       // with legacy. Never raise this silently.
-      expect(grok.length).toBeLessThan(15_000);
+      // RAISED ONCE, v284 (2026-12-01): 15,000 to 15,150 for case 3's gloss
+      // (floaters, blood, a minor post-op symptom and unsevere pain are a
+      // ticket; severe pain is the transfer plus the ER advice, operator
+      // rulings 2026-11-30 and 2026-12-01). Measured 15,101 by day and
+      // 15,131 overnight.
+      expect(grok.length).toBeLessThan(15_150);
     } finally {
       vi.useRealTimers();
     }
