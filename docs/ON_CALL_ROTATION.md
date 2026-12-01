@@ -86,8 +86,13 @@ second transfer request and would read it as a failed transfer.
      or reported it `failed`): nobody had a chance to answer, so the next
      level is rung at once rather than after the 3-minute gap. A dial whose
      outcome is unknown (a timeout, a reset connection, a 5xx) may have left
-     a call ringing, so it is logged `no_status` and the chain waits the
-     full gap as if it rang.
+     a call ringing, so its attempt stays open and nobody else is rung until
+     that call's own status comes back or the 6.5-minute ringing guard ends
+     it as `no_status`; the next level then waits the full gap.
+   - A level's second call that comes due more than a minute past the
+     level's 5-minute window (the runner was down or stalled) is skipped,
+     with no reminder text, and the chain moves to the next level: 3 minutes
+     after this level's last call ended, or at once if that has passed.
 5. **Every attempt is logged** in `on_call_attempts`: who, when, answered or
    not, the text sent, the level, and the caller's CallSid as the
    conversation ID.

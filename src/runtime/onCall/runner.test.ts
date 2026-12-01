@@ -1229,7 +1229,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(placeCall).toHaveBeenCalledTimes(2);
   });
 
-  it("ends a call whose create request timed out as no_status and holds the next level for the gap (review of #541, round 2)", async () => {
+  it("keeps a call whose create request timed out open, and no other provider rings until the guard (review of #541, rounds 2-3)", async () => {
     let n = 0;
     const placeCall = vi.fn(async () => {
       n += 1;
@@ -1241,33 +1241,42 @@ describe("what keeps the chain moving when something goes wrong", () => {
     h.at(esc!.nextAt!);
     await h.runner.tick();
     const unknown = [...h.store.attempts.values()].find((a) => a.kind === "call")!;
-    // Twilio may have placed it: the chain waits as if it rang
-    expect(unknown.outcome).toBe("no_status");
-    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
-    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
+    // Twilio may have placed it: the attempt stays open and the row ringing
+    expect(unknown.outcome).toBe("in_progress");
+    expect(h.escalation()).toMatchObject({ levelIndex: 0, attemptNo: 2, phase: "ringing" });
+    h.advance(RING_GUARD_MS - 1_000);
     await h.runner.tick();
     expect(placeCall).toHaveBeenCalledTimes(1);
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/may not have been placed \(socket hang up\)/);
+    // the guard ends it as no_status, and the next level waits the gap
+    h.advance(1_000);
+    await h.runner.tick();
+    expect(h.store.attempts.get(unknown.id)?.outcome).toBe("no_status");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
     h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(placeCall).toHaveBeenCalledTimes(2);
-    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/may not have been placed: socket hang up/);
   });
 
-  it("a timed-out create request on a level's first call keeps the retry gap", async () => {
+  it("a timed-out create request that Twilio did place is moved on by its own status callback", async () => {
+    let n = 0;
     const placeCall = vi.fn(async () => {
-      throw Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ETIMEDOUT" });
+      n += 1;
+      if (n === 1) throw Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ETIMEDOUT" });
+      return { sid: "CA9" + "0".repeat(31) };
     });
     const h = harness({ placeCall });
-    const plan = wedPlan();
-    const esc = await h.runner.afterInCallTransfer(inCall(plan, "no_answer"));
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
     h.at(esc!.nextAt!);
     await h.runner.tick();
+    const open = h.lastCallAttempt();
+    expect(open.outcome).toBe("in_progress");
+    h.advance(30_000);
+    await h.runner.onProviderStatus(open.id, "no-answer");
+    expect(h.store.attempts.get(open.id)?.outcome).toBe("no_answer");
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
-    h.advance(NEXT_LEVEL_GAP_MS);
-    await h.runner.tick();
-    expect(h.lastCallAttempt()).toMatchObject({ levelIndex: 1, attemptNo: 1, outcome: "no_status" });
-    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
-    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
   });
 
   it("tells a refused create request from one whose outcome is unknown", () => {
@@ -1300,6 +1309,51 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
     expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
     expect(h.escalation()!.nextAt!.getTime() - first.startedAt.getTime()).toBeLessThanOrEqual(LEVEL_RETRY_DEADLINE_MS);
+  });
+
+  /** Level 1's first call goes out at T and rings out 30 s later. */
+  async function levelOneRangOut(h: ReturnType<typeof harness>) {
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1 });
+    h.advance(30_000);
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    return first;
+  }
+
+  it("skips a level's second call claimed well past its 5-minute window, with no reminder (review of #541, round 3)", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    const texts = h.texts.length;
+    // the runner was down: it resumes ten minutes after level 1's first call
+    h.at(new Date(first.startedAt.getTime() + 10 * 60_000));
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls);
+    expect(h.texts.length).toBe(texts);
+    // level 1's last call ended long enough ago: the next level is due now
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+    expect(h.calls[calls].to).toBe(phoneOf(FINAL_DIRECTOR));
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/past its 5-minute window; skipped/);
+  });
+
+  it("still rings a second call claimed a few seconds after its deadline", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 20_000));
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+    expect(h.lastCallAttempt()).toMatchObject({ levelIndex: 1, attemptNo: 2 });
   });
 
   it("keeps a placed call open when its call sid cannot be saved, and the chain waits for its status", async () => {
@@ -1580,7 +1634,11 @@ describe("what keeps the chain moving when something goes wrong", () => {
     const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
     h.at(new Date(esc!.createdAt.getTime() + STALE_ESCALATION_MS));
     await h.runner.tick();
+    // level 0's second call is far past its 5-minute window, so it is skipped
+    // and the next level rings: the chain is not closed as stale
+    await h.runner.tick();
     expect(h.calls).toHaveLength(1);
+    expect(h.calls[0].to).toBe(phoneOf(IE_DIRECTOR));
     expect(h.escalation()).toMatchObject({ status: "active" });
   });
 
