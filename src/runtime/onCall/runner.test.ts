@@ -1374,6 +1374,37 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/would go out \d+ s past its 5-minute window; skipped/);
   });
 
+  it("does not place a second call that a slow store read pushed past its window, and keeps the gap (review of #541, round 7)", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const firstEnded = h.store.attempts.get(first.id)!.endedAt!.getTime();
+    const calls = h.calls.length;
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 30_000));
+    // the final version read before the dial takes 45 s
+    const realGet = h.store.getEscalation.bind(h.store);
+    let slow = false;
+    h.store.getEscalation = async (...args: Parameters<typeof realGet>) => {
+      if (slow) {
+        slow = false;
+        h.advance(45_000);
+      }
+      return realGet(...args);
+    };
+    const realLog = h.store.logAttempt.bind(h.store);
+    h.store.logAttempt = async (a: any) => {
+      const row = await realLog(a);
+      if (a.kind === "call") slow = true;
+      return row;
+    };
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls);
+    const unplaced = h.lastCallAttempt();
+    expect(unplaced).toMatchObject({ levelIndex: 1, attemptNo: 2, outcome: "failed" });
+    // the next level is timed from level 1's first call, which rang
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(Math.max(h.now().getTime(), firstEnded + NEXT_LEVEL_GAP_MS));
+  });
+
   it("starts a level's retry window after its first text, at the call's dial (review of #541, round 6)", async () => {
     const { h, slow } = slowTextHarness(60_000);
     const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
