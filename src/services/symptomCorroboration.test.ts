@@ -139,6 +139,12 @@ describe('a caller who really did say it goes straight through', () => {
     expect(judgeEscalation({ reason: 'red eye with severe pain', corroboration: c }).allowed).toBe(true);
   });
 
+  it('reads "very badly" as severe outside the "hurts" phrasing too', () => {
+    releaseCallerSpeech(CALL);
+    recordCallerSpeech(CALL, 'my eye is swollen very badly');
+    expect(corroborate(CALL, 'swollen eye').severityStated).toBe(true);
+  });
+
   it('accepts the words people actually use, not just the clinical ones', () => {
     // The bar is "did they raise this", not "did they use this word".
     for (const [said, label] of [
