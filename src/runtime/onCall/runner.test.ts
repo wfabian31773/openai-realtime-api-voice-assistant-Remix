@@ -1416,6 +1416,41 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.calls[1].at.getTime() - statusAt.getTime()).toBeLessThan(RING_GUARD_MS);
   });
 
+  it("keeps a failed call's gap exemption when its advance loses every race and the guard path finishes the move", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ levelIndex: 0, attemptNo: 2, phase: "ringing" });
+
+    const realUpdate = h.store.updateEscalation.bind(h.store);
+    let losing = true;
+    let lost = 0;
+    h.store.updateEscalation = async (id, version, patch) => {
+      if (losing && patch.levelIndex !== undefined) {
+        lost++;
+        return null;
+      }
+      return realUpdate(id, version, patch);
+    };
+    // The second call never rang: Twilio reports it failed.
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "failed");
+    expect(lost).toBe(3);
+    expect(h.lastCallAttempt().outcome).toBe("failed");
+    expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 0, attemptNo: 2, phase: "ringing" });
+
+    // The guard path finishes the move, and reads from the recorded "failed"
+    // that nobody was rung: the next level is due at once, not after the gap.
+    losing = false;
+    h.advance(5_000);
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
+    await h.runner.tick();
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
+  });
+
   it("closes a taken transfer whose attempt could not be logged, and rings nobody", async () => {
     const h = harness();
     const realLog = h.store.logAttempt.bind(h.store);

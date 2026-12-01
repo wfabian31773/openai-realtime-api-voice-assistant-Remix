@@ -844,14 +844,19 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
 
   /** A ringing row past its guard: the call's status never came back. */
   async function guardExpired(row: EscalationRow): Promise<void> {
-    const open = (await store.attemptsFor(row.callSid)).filter(
+    const calls = (await store.attemptsFor(row.callSid)).filter(
       (a) =>
         a.escalationId === row.id &&
         a.kind === "call" &&
         a.levelIndex === row.levelIndex &&
-        a.attemptNo === row.attemptNo &&
-        a.outcome === "in_progress",
+        a.attemptNo === row.attemptNo,
     );
+    const open = calls.filter((a) => a.outcome === "in_progress");
+    // This path also finishes a move that lost its races (advance brings the
+    // row due), so whether the call rang is read from what was recorded: no
+    // call logged, or every call logged "failed", rang nobody, and the next
+    // level is not held for the gap. A call still open did ring.
+    const neverRang = open.length === 0 && calls.every((a) => a.outcome === "failed");
     for (const a of open) {
       // The call should be over by now (its time limit is shorter than the
       // guard), but hang it up anyway so a lost status cannot leave it ringing.
@@ -860,7 +865,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       await hangUp(a.providerCallSid, a.callSid);
     }
     log(`[ON-CALL] ${row.callSid}: no status for level ${row.levelIndex} attempt ${row.attemptNo}; moving on`);
-    await advance(row.id, row.levelIndex, row.attemptNo);
+    await advance(row.id, row.levelIndex, row.attemptNo, { neverRang });
   }
 
   /** Bring an active row due now, so the next tick reads it. */
