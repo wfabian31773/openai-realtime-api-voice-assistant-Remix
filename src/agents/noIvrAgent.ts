@@ -34,7 +34,7 @@ import { keepFieldDescriptions, requireOnTheWire } from "../services/toolFieldDe
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from "../tools/dobEscape";
 // One retry per call on a ticket-API timeout; keyed on the call SID like every
 // other bounded ask in this repo.
-import { gateRefusalAgeMs, gateRefusalsSoFar, noteGateRefusal } from "../tools/gateAttempts";
+import { callValue, gateRefusalAgeMs, gateRefusalsSoFar, noteCallValue, noteGateRefusal } from "../tools/gateAttempts";
 import { missingFieldsFromRefusal, routingFieldFromRefusal, spokenFieldName, spokenMissingFields } from "../services/missingFieldsRefusal";
 import { buildCompactLocationReference } from "../config/azulVisionKnowledge";
 import { buildNoIvrGrokBody, noIvrPromptShape } from "./noIvrPromptForGrok";
@@ -64,6 +64,7 @@ import {
   hasUsableOnCallDob,
   onCallCallbackNumber,
   type RefusedIdentityField,
+  ASK_BATCH_WINDOW_MS,
 } from "../services/onCallIdentityBeforeTransfer";
 import {
   LOOKUP_UNSURE_FIX,
@@ -297,7 +298,11 @@ export type RefusedEscalationCode =
   | 'symptoms_not_stated_by_caller'
   | 'post_op_medication'
   | 'provider_not_stated_by_caller'
-  | 'records_request';
+  | 'records_request'
+  | 'post_op_minor_symptom'
+  | 'blood_only'
+  | 'floaters_only'
+  | 'symptom_not_severe';
 
 export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
   communication_failure:
@@ -316,7 +321,70 @@ export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
     '2026-10-19 and 2026-10-21)',
   records_request:
     'a medical records request is never a transfer on this line, whoever is asking (operator ruling 2026-11-09)',
+  post_op_minor_symptom:
+    'after surgery this line transfers only for new pain, a change in vision or discharge; redness, itching or ' +
+    'swelling on their own file URGENT for the After Hours team (operator ruling 2026-11-30)',
+  blood_only:
+    'blood or a red spot on the eye with no injury, pain or change in vision files URGENT for the After Hours ' +
+    'team rather than ringing the on-call provider (operator ruling 2026-11-30)',
+  floaters_only:
+    'floaters with no flashes, curtain, shadow or loss of vision file URGENT for the After Hours team rather ' +
+    'than ringing the on-call provider (operator ruling 2026-11-30)',
+  symptom_not_severe:
+    'a symptom the caller has not called severe or sudden files URGENT for the After Hours team rather than ' +
+    'ringing the on-call provider (operator ruling 2026-11-30)',
 };
+
+/**
+ * THE FUNNEL (operator ruling 2026-11-30). A symptom that is not on the urgent
+ * list files an URGENT ticket for the morning at once, and the agent asks ONE
+ * question whose yes is the only thing that re-opens the ring. The second
+ * escalate_to_human is judged with `callerWasAsked` only when the caller has
+ * spoken since the refusal (see the handler).
+ */
+export type FunnelRefusalCode =
+  | 'post_op_minor_symptom'
+  | 'blood_only'
+  | 'floaters_only'
+  | 'symptom_not_severe';
+
+export const FUNNEL_QUESTION: Record<FunnelRefusalCode, string> = {
+  floaters_only:
+    'Are you also seeing flashes of light, a curtain or shadow over part of your vision, or any loss of vision?',
+  blood_only: 'Was there an injury, or do you have pain or any change in your vision?',
+  post_op_minor_symptom:
+    'Since the surgery, do you have new pain, a change in your vision, or discharge from the eye?',
+  symptom_not_severe: 'Would you call it mild, moderate or severe?',
+};
+
+/** The staff route note, the FIRST line of additionalDetails (never the description). */
+export const FUNNEL_ROUTE_NOTE: Record<FunnelRefusalCode, string> = {
+  floaters_only:
+    'URGENT FOR THE MORNING — floaters with no flashes, curtain or vision change reported; not a reason to ' +
+    'ring the on-call provider (operator ruling 2026-11-30).',
+  blood_only:
+    'URGENT FOR THE MORNING — blood or a red spot on the eye with no injury, pain or vision change reported; ' +
+    'not a reason to ring the on-call provider (operator ruling 2026-11-30).',
+  post_op_minor_symptom:
+    'URGENT FOR THE MORNING — a post-operative symptom with no new pain, vision change or discharge reported; ' +
+    'not a reason to ring the on-call provider (operator ruling 2026-11-30).',
+  symptom_not_severe:
+    'URGENT FOR THE MORNING — a symptom the caller did not call severe or sudden; not a reason to ring the ' +
+    'on-call provider (operator ruling 2026-11-30).',
+};
+
+export function isFunnelRefusalCode(code: string): code is FunnelRefusalCode {
+  return Object.prototype.hasOwnProperty.call(FUNNEL_QUESTION, code);
+}
+
+/** Refusal codes whose caller is asked one question and may be judged again (the funnel). */
+export function isSecondPassCode(code: string): boolean {
+  return code === 'post_op_medication' || isFunnelRefusalCode(code);
+}
+
+/** gateAttempts keys for the funnel's bounded second pass. */
+export const FUNNEL_GATE_FIELD = 'escalation_funnel';
+const FUNNEL_SAID_LEN = 'funnel_said_len';
 
 /**
  * v190: who is asking for records, as create_ticket's `records_requester`
@@ -466,9 +534,16 @@ export function refusedEscalationResult(args: {
         'emergency in their own words — vision loss, severe pain, an injury, chemical exposure — ' +
         'you may call escalate_to_human once more.'
       : code === 'post_op_medication'
-        ? ' If the caller then describes a NEW SYMPTOM in their own words — pain, a change in vision, ' +
-          'redness, swelling, discharge — that is post-surgical trouble and you may call ' +
-          'escalate_to_human once more with the symptom as they said it.'
+        ? ' If the caller then describes a NEW SYMPTOM in their own words — new pain, a change in ' +
+          'vision or discharge — that is post-surgical trouble and you may call escalate_to_human ' +
+          'once more with the symptom as they said it.'
+        : isFunnelRefusalCode(code)
+          ? ' The ticket is marked URGENT for the After Hours team first thing in the morning.' +
+            ` BEFORE you say that line, ask ONE question: "${FUNNEL_QUESTION[code]}" and wait for the ` +
+            'answer. Call escalate_to_human once more, with what they said in their words, ONLY if they ' +
+            'answer yes or give an urgent detail' +
+            (code === 'symptom_not_severe' ? ' (they call it severe, or say it came on suddenly)' : '') +
+            '; otherwise say the line. Never tell the caller to call back.'
         : code === 'provider_not_stated_by_caller' && facilityAsked
           ? ' The facility question has already been asked; do not ask it again. If the caller now ' +
             'says they are calling from a doctor\'s office, a hospital, a clinic or a laboratory, call ' +
@@ -1537,10 +1612,13 @@ UNLESS the tool returned success=true AND ticketCreated=true
 ESCALATION — EXACTLY THREE CASES, NOTHING ELSE
 1. A provider's office calling about a patient
 2. A hospital, ER or urgent care calling about a patient
-3. A TRUE eye emergency happening now: vision loss, severe
-pain, injury, chemical exposure, flashes or floaters,
-post-surgical trouble (a NEW symptom after surgery, never a
-medication or prescription problem on its own)
+3. A TRUE eye emergency happening now: sudden vision loss, a
+curtain or shadow, severe pain, injury, chemical exposure, new
+flashes WITH floaters, post-surgical trouble (new pain, a change
+in vision or discharge after surgery; never a medication problem
+on its own). Floaters alone, a broken blood vessel alone, or mild
+redness or itching after surgery are an URGENT ticket for the
+morning, not a ring: call escalate_to_human and follow its answer.
 
 NOT a transfer, however the caller phrases it:
 ❌ "urgent" appointment, refill, glasses, authorization, fax
@@ -3046,8 +3124,18 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
       // A post-op medication refusal files URGENT to After Hours (operator,
       // 2026-10-02) — the same route create_ticket takes for it, so the
       // ticket lands in the same place whichever tool the model reached for.
-      const postOp = code === 'post_op_medication';
-      const routeNote = postOp ? afterHoursRouteNote('post_op_medication') : null;
+      // 2026-11-30: a symptom that is not on the urgent list (floaters alone,
+      // blood alone, a minor post-op symptom, a symptom not called severe)
+      // files URGENT to After Hours too, for the morning (operator ruling).
+      const postOp = code === 'post_op_medication' || code === 'post_op_minor_symptom';
+      const funnel = isFunnelRefusalCode(code);
+      const urgentForTheMorning = postOp || funnel;
+      const routeNote =
+        code === 'post_op_medication'
+          ? afterHoursRouteNote('post_op_medication')
+          : funnel
+            ? FUNNEL_ROUTE_NOTE[code]
+            : null;
       const result = await SyncAgentService.submitSimplifiedTicket({
         patientFullName: name,
         // 2026-11-16: the date the caller gave in answer to the ask when the
@@ -3074,6 +3162,19 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
               suggestedRequestReason: POST_PROCEDURE_REQUEST.requestReason,
               suggestedUrgent: true,
             }
+          : urgentForTheMorning
+            ? {
+                departmentId: AFTER_HOURS_ROUTE_DEPARTMENT_ID,
+                priority: 'urgent' as const,
+                suggestedUrgent: true,
+                ...(ahHint.isCatchAll
+                  ? {}
+                  : {
+                      suggestedRequestTypeId: ahHint.classification.requestTypeId,
+                      suggestedRequestReasonId: ahHint.classification.requestReasonId,
+                      suggestedRequestReason: ahHint.classification.requestReason,
+                    }),
+              }
           : ahHint.isCatchAll
             ? {}
             : {
@@ -3225,17 +3326,38 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
         callId,
         [params.reason, params.symptoms_summary].filter(Boolean).join(' '),
       );
+      // THE FUNNEL'S SECOND PASS (operator ruling 2026-11-30). A refusal for a
+      // symptom that is not on the urgent list asks the caller ONE question.
+      // The next escalate_to_human is judged as the relay of the caller's
+      // answer only when the caller has spoken since that refusal, and only
+      // once per call. A non-canonical CallSid never gets one (gateAttempts
+      // keeps nothing for it).
+      const funnelRefusals = gateRefusalsSoFar(metadata.callSid, 'escalate_to_human', FUNNEL_GATE_FIELD);
+      const saidAtRefusal = Number(callValue(metadata.callSid, FUNNEL_SAID_LEN));
+      const callerWasAsked =
+        funnelRefusals === 1 &&
+        Number.isFinite(saidAtRefusal) &&
+        callerSaid(callId).length > saidAtRefusal;
       const verdict = judgeEscalation({
         callerType: params.caller_type,
         reason: params.reason,
         symptomsSummary: params.symptoms_summary,
         providerInfo: params.provider_info,
         corroboration,
+        callerWasAsked,
       });
       if (!verdict.allowed) {
         console.warn(
           `[HANDOFF] escalation refused for ${callId} — ${verdict.code}: ${params.reason?.substring(0, 120)}`,
         );
+        if (isSecondPassCode(verdict.code)) {
+          const age = gateRefusalAgeMs(metadata.callSid, 'escalate_to_human', FUNNEL_GATE_FIELD);
+          const batchedSibling = age !== undefined && age < ASK_BATCH_WINDOW_MS;
+          if (!batchedSibling) {
+            noteGateRefusal(metadata.callSid, 'escalate_to_human', FUNNEL_GATE_FIELD);
+            noteCallValue(metadata.callSid, FUNNEL_SAID_LEN, String(callerSaid(callId).length));
+          }
+        }
         // v190: RECORDS REQUESTS NEVER RING (operator, 2026-11-09), and are not
         // filed here: the caller is still on the line, and the request needs
         // the PATIENT's details. Who is asking is noted for create_ticket and
@@ -3288,6 +3410,11 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
         });
       }
       console.info(`[HANDOFF] escalation sanctioned for ${callId} — basis: ${verdict.basis}`);
+      if (callerWasAsked) {
+        console.info(
+          `[HANDOFF] escalation sanctioned on the agent's relay of the caller's answer to the gate's question (${callId}) — basis: ${verdict.basis}`,
+        );
+      }
 
       /**
        * VA-76222: collect name and DOB in at most one quick ask before the
