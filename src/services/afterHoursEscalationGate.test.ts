@@ -352,3 +352,36 @@ describe('allow by default — the property that must never regress', () => {
     expect(v.allowed && v.basis).toBe('acute_clinical');
   });
 });
+
+describe('v284 replay — an in-office procedure counts as an operation (synthetic)', () => {
+  const callId = 'synthetic-v284-post-procedure';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+
+  it.each([
+    [['I had an injection in my eye yesterday and now it hurts.'], 'Patient reports eye pain after a recent eye injection.'],
+    [['I had the laser this morning and my eye pressure is really high now.'], 'Patient had laser iridotomy this morning and reports high eye pressure.'],
+    [['Me pusieron una inyección ayer y me duele el ojo.'], 'Patient reports eye pain after an eye injection yesterday.'],
+  ])('rings: %s', (lines, reason) => {
+    expect(judge(lines, reason)).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('a mildly sore eye with no procedure and no severity word does not ring', () => {
+    const v = judge(['My eye is a little sore.'], 'Patient reports a mild sore eye.');
+    expect(v.allowed).toBe(false);
+  });
+
+  it('blood pressure after an injection is not eye pressure', () => {
+    const v = judge(['I need to reschedule my injection appointment, my blood pressure was high.'],
+      'Caller wants to reschedule an injection appointment; mentions blood pressure.');
+    expect(v).not.toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it("the agent's paraphrase alone still refuses when the caller only asked for an appointment", () => {
+    const v = judge(['I need an appointment.'], 'Patient reports eye pain after a recent eye injection.');
+    expect(v.allowed).toBe(false);
+  });
+});

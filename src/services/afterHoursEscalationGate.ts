@@ -167,6 +167,18 @@ export const VISION_CHANGE =
 const POST_OP =
   /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)|\b(?:was|were|been) operated on\b|(?:despu[eé]s de|desde)\s+(?:la |su |mi |una )?(?:cirug[ií]a|operaci[oó]n)|postoperatori\w*/;
 
+/**
+ * v284 replay: an in-office eye procedure counts as an operation for the
+ * post-op rule. Two replayed calls that read as urgent were refused because
+ * POST_OP only knew "surgery": pain after an intravitreal injection and a
+ * pressure spike the same day as a laser iridotomy.
+ */
+const POST_PROCEDURE =
+  /\b(?:after|following|since|post|had|have had|just had|got)[\s-]+(?:(?:an?|my|the|her|his|their|this)\s+)?(?:\w+\s+){0,2}(?:injection|injections|shot|laser|lpi|iridotomy|yag|slt|capsulotomy|inyecci[oó]n|l[aá]ser)\b|\b(?:injection|laser|lpi|iridotomy|yag|slt|capsulotomy|inyecci[oó]n)\s+(?:\w+\s+){0,3}(?:today|yesterday|this (?:morning|afternoon|week)|last (?:week|night)|hoy|ayer)\b/;
+
+/** Eye pressure, as a post-procedure complaint. Not "blood pressure". */
+const EYE_PRESSURE = /\b(?<!blood\s)pressure\b|\bpresi[oó]n\b/;
+
 /** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
 const BLOOD =
   /\b(?:bleed|bleeding|bleeds|bloody|sangr\w*|hemorrhag\w*|haemorrhag\w*)\b|\bblood(?!\s+(?:pressure|sugar|thinner|thinners|test|work|glucose))\b/;
@@ -397,6 +409,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     DISCHARGE.test(text) ||
     FLOATERS.test(text) ||
     POST_OP.test(text) ||
+    POST_PROCEDURE.test(text) ||
     PROVIDER_CLINICAL_MARKER.test(text);
   if (providerClaimed && administrative && !clinicalMarker) {
     return { allowed: false, code: 'administrative_request', directive: ADMINISTRATIVE_DIRECTIVE };
@@ -547,7 +560,8 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const hardAcute = hits(text, HARD_ACUTE_TERMS) || HARD_ACUTE_PATTERNS.some((re) => re.test(text));
   const rawVision = VISION_CHANGE.test(text);
   const visionChange = rawVision && !administrative;
-  const postOp = POST_OP.test(text);
+  const postOp = POST_OP.test(text) || POST_PROCEDURE.test(text);
+  const eyePressure = EYE_PRESSURE.test(text);
   const blood = BLOOD.test(text);
   const pain = PAIN.test(text);
   const discharge = DISCHARGE.test(text);
@@ -560,7 +574,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const rings =
     hardAcute ||
     visionChange ||
-    (postOp && (pain || discharge || blood || rawVision || (minor && severe))) ||
+    (postOp && (pain || discharge || blood || rawVision || eyePressure || (minor && severe))) ||
     (blood && (pain || rawVision)) ||
     (floaters && (rawVision || severe)) ||
     (pain && (severe || nauseaVomitHalo)) ||
