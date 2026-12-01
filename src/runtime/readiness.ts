@@ -2340,8 +2340,20 @@ import { callEnvironment } from "./callRecord";
  * page's Providers tab sends one now. Rotation routing is unchanged. Above
  * v281 (#538, `4f12ee5a`), which it contains. No migration.
  */
+/*
+ * v283 (2026-11-30): the on-call rotation's calls are spaced 3 minutes apart.
+ * Operator, 2026-11-30, after a real chain whose calls felt back to back (the
+ * in-call transfer rang 69 s, the second call came 60 s later, the next level
+ * 9 s after that): 3 minutes for a level's second call and 3 minutes between
+ * levels. RETRY_GAP_MS 60 s -> 180 s; LEVEL_RETRY_DEADLINE_MS 240 s -> 300 s
+ * (the operator's original "within 5 minutes", long enough that a normal
+ * ring-out keeps the full 3 minutes); new NEXT_LEVEL_GAP_MS 180 s, skipped
+ * when the level's last call never rang. A level's clock starts when its
+ * first call rings. Full chain about 19 minutes, 26 with the operations
+ * fallback. Above v282 (#539, `a7127b82`), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v282-the-day-before-on-call-notice-20261130";
+  "voice-runtime-v283-on-call-calls-three-minutes-apart-20261130";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

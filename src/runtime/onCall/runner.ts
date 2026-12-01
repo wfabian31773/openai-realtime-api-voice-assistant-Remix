@@ -6,10 +6,11 @@
  *   a. a text with the patient's details, then a call;
  *   b. no answer is logged as no answer, not as a failure;
  *   c. within 5 minutes of the level starting, a second call and a reminder
- *      text;
+ *      text, 3 minutes after the first call ends (operator, 2026-11-30);
  *   d. a key press on any of our calls takes the patient and stops the chain;
- *   e/f. otherwise the next level (the region's medical director, then the
- *      final director) gets the same cadence.
+ *   e/f. otherwise, 3 minutes after the level's last call ends, the next level
+ *      (the region's medical director, then the final director) gets the same
+ *      cadence.
  *
  * Level 0's first attempt is the in-call warm transfer, which the caller is
  * still on the line for. Everything after it is a callback: the patient is not
@@ -46,10 +47,51 @@ import type {
   StoredDetails,
 } from "./store";
 
-/** The gap between a level's calls. */
-export const RETRY_GAP_MS = 60_000;
-/** A level's second call starts no later than this after the level started. */
-export const LEVEL_RETRY_DEADLINE_MS = 240_000;
+/**
+ * The gap from the end of a level's first call to that level's second call.
+ * Operator, 2026-11-30: 3 minutes (it was 60 s, and the calls felt back to back).
+ */
+export const RETRY_GAP_MS = 180_000;
+/**
+ * A level's second call goes out no later than this after the level's first
+ * call. 5 minutes: the operator's original rule ("a subsequent call ... with a
+ * nudge sms within 5 minutes of the original call"). It is scheduled by
+ * DEADLINE - RETRY_DIAL_SLACK_MS (4:30), so a normal ring-out still gets the
+ * full RETRY_GAP_MS: a 30 s callback ring, a pickup through both prompts, or
+ * an in-call transfer that rang up to 90 s all end before 1:30, and 1:30 +
+ * 3:00 is 4:30. Only a longer call (a provider who listened for over 90 s and
+ * pressed no key) has its gap cut short.
+ */
+export const LEVEL_RETRY_DEADLINE_MS = 300_000;
+/**
+ * The gap from the end of a level's last call that rang to the next level's
+ * first call. Operator, 2026-11-30: 3 minutes. A call that never rang (no
+ * dialable number, a dial Twilio refused) earns no gap of its own: the next
+ * level is rung at once if no call at the level rang or the gap has passed.
+ */
+export const NEXT_LEVEL_GAP_MS = 180_000;
+/**
+ * How far ahead of LEVEL_RETRY_DEADLINE_MS a level's second call is scheduled
+ * at the latest, so a tick's lag and the reminder text fit before the
+ * deadline. The deadline itself is strict: a second call that would go out
+ * after it (the runner was down or stalled, or the text was slow) is skipped,
+ * with no reminder if it is not yet sent, and the chain moves to the next
+ * level (review of #541, rounds 3 and 8).
+ */
+export const RETRY_DIAL_SLACK_MS = 30_000;
+
+/**
+ * Whether a placeCall rejection proves no call went out: Twilio answered the
+ * request with a 4xx (a validation error, a bad number, a rate limit), or the
+ * error was marked `notPlaced` before any request was sent. Anything else —
+ * a timeout, ECONNRESET, a 5xx — leaves the outcome unknown.
+ */
+export function callWasNotPlaced(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { notPlaced?: unknown; status?: unknown };
+  if (e.notPlaced === true) return true;
+  return typeof e.status === "number" && e.status >= 400 && e.status < 500;
+}
 /** A call whose status never arrives is ended this long after it was placed. */
 export const RING_GUARD_MS = 390_000;
 export const CLAIM_LEASE_MS = 60_000;
@@ -91,7 +133,7 @@ export const PROVIDER_CALL_LIMIT_SECONDS = 300;
 export const ATTEMPTS_PER_LEVEL = 2;
 /**
  * An escalation that comes due this long after it opened rings nobody. A
- * full chain takes about twenty minutes; a row this old means the runner was
+ * full chain takes about 26 minutes (four levels, 3-minute gaps); a row this old means the runner was
  * down or a close kept failing, and a provider woken now would be hours late
  * for a call another level may already have taken. The urgent number is told
  * instead.
@@ -534,11 +576,14 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     escalationId: number,
     levelIndex: number,
     attemptNo: number,
-    opts: { retryThisLevel?: boolean } = {},
+    opts: { retryThisLevel?: boolean; neverRang?: boolean; lastEndedAt?: number } = {},
   ): Promise<void> {
     // A level with no number cannot be rung on a retry either, so it goes
     // straight to the next level instead of waiting out a retry gap.
     const retryThisLevel = opts.retryThisLevel ?? true;
+    // A last call that never rang gave nobody a chance to answer, so the next
+    // level is rung at once rather than after NEXT_LEVEL_GAP_MS.
+    const nextLevelGap = opts.neverRang ? 0 : NEXT_LEVEL_GAP_MS;
     for (let i = 0; i < 3; i++) {
       const e = await store.getEscalation(escalationId);
       if (!e || e.status !== "active" || e.levelIndex !== levelIndex || e.attemptNo !== attemptNo || e.phase !== "ringing") {
@@ -556,12 +601,39 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         // The rotation is off: nobody else is rung, the urgent number is told.
         if (await closeSwitchedOff(e)) return;
       } else if (retry) {
-        const deadline = e.levelStartedAt.getTime() + LEVEL_RETRY_DEADLINE_MS;
-        const next = Math.max(t, Math.min(t + RETRY_GAP_MS, deadline));
+        // The retry window runs from the level's first call as it actually
+        // went out, not from when the level was due: a runner that resumed
+        // late would otherwise find the window spent and ring the retry the
+        // moment the first call ended (review of #541, round 2).
+        // The gap runs from when the level's last call ended: now, or, on
+        // the guard's recovery of a move that lost its races, the recorded
+        // end. If the first call's start cannot be read, the window is not
+        // known and the full gap is kept rather than cut to nothing (review
+        // of #541, round 4).
+        const ended = Math.min(t, opts.lastEndedAt ?? t);
+        const clock = await levelClockStart(e, levelIndex);
+        const gapEnd = ended + RETRY_GAP_MS;
+        const next = Math.max(t, clock == null ? gapEnd : Math.min(gapEnd, clock + LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS));
         const patch: EscalationPatch = { attemptNo: attemptNo + 1, phase: "due", nextAt: new Date(next), releaseLease: true };
         if (await store.updateEscalation(e.id, e.version, patch)) return;
       } else if (levelIndex + 1 < e.plan.levels.length) {
-        const at = new Date(t);
+        // The next level starts when it is due to ring, so its own retry
+        // deadline is measured from its first call, not from the gap.
+        // The gap runs from the end of the level's last call that rang, as
+        // recorded, whichever path moves the chain (a status, the guard's
+        // recovery, a skipped retry): a call that never rang earns no gap,
+        // and a gap that has already passed is not restarted (review of #541,
+        // rounds 4-7). If the calls cannot be read, the caller's view holds.
+        let lastRang: number | null | undefined;
+        try {
+          lastRang = await levelLastRangEnded(e, levelIndex);
+        } catch (err) {
+          log(`[ON-CALL] ${e.callSid}: could not read level ${levelIndex}'s calls: ${(err as Error)?.message ?? err}`);
+        }
+        const ended = Math.min(t, opts.lastEndedAt ?? t);
+        const at = new Date(
+          lastRang === undefined ? ended + nextLevelGap : lastRang === null ? t : Math.max(t, lastRang + NEXT_LEVEL_GAP_MS),
+        );
         const patch: EscalationPatch = {
           levelIndex: levelIndex + 1,
           attemptNo: 1,
@@ -594,9 +666,75 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     }
   }
 
+  /**
+   * When a level's retry window opens: its first call's logged start (taken
+   * just before the dial), or levelStartedAt when no such call is recorded.
+   * Never earlier than levelStartedAt. Null when the attempts cannot be read:
+   * the window is then unknown, and the callers keep the full gap or ring.
+   */
+  async function levelClockStart(e: EscalationRow, levelIndex: number): Promise<number | null> {
+    const due = e.levelStartedAt.getTime();
+    try {
+      const first = (await store.attemptsFor(e.callSid)).find(
+        (a) =>
+          a.escalationId === e.id &&
+          a.kind === "call" &&
+          a.levelIndex === levelIndex &&
+          a.attemptNo === 1 &&
+          a.dialedTo != null,
+      );
+      return first ? Math.max(due, first.startedAt.getTime()) : due;
+    } catch (err) {
+      log(`[ON-CALL] ${e.callSid}: could not read level ${levelIndex}'s first call: ${(err as Error)?.message ?? err}`);
+      return null;
+    }
+  }
+
+  /**
+   * Skip a level's second call that would go out more than
+   * after its 5-minute deadline and move the chain on, 3 minutes after
+   * the level's last call ended or now. True when it was skipped.
+   */
+  async function skippedLateRetry(row: EscalationRow, retryDeadline: number): Promise<boolean> {
+    const t = now().getTime();
+    if (!(t > retryDeadline)) return false;
+    log(
+      `[ON-CALL] ${row.callSid}: level ${row.levelIndex}'s second call would go out ${Math.round((t - retryDeadline) / 1000)} s past its 5-minute window; skipped, moving on`,
+    );
+    try {
+      // advance times the next level from the level's last call that rang.
+      await advance(row.id, row.levelIndex, row.attemptNo, { retryThisLevel: false });
+    } catch (err) {
+      log(
+        `[ON-CALL] ${row.callSid}: could not move on from level ${row.levelIndex}; the ringing guard moves it in ${Math.round(RING_GUARD_MS / 1000)} s: ${(err as Error)?.message ?? err}`,
+      );
+    }
+    return true;
+  }
+
+  /**
+   * When the level's last call that rang ended (a call or the in-call
+   * transfer, not one that ended "failed": that one never rang), or null if
+   * none did.
+   */
+  async function levelLastRangEnded(e: EscalationRow, levelIndex: number): Promise<number | null> {
+    const ends = (await store.attemptsFor(e.callSid))
+      .filter(
+        (a) =>
+          a.escalationId === e.id &&
+          a.levelIndex === levelIndex &&
+          (a.kind === "call" || a.kind === "warm_transfer") &&
+          a.outcome !== "failed",
+      )
+      .map((a) => a.endedAt?.getTime())
+      .filter((x): x is number => typeof x === "number");
+    return ends.length ? Math.max(...ends) : null;
+  }
+
   async function endAndAdvance(a: AttemptRow, outcome: Exclude<AttemptOutcome, "in_progress">) {
     const ended = await store.endAttempt(a.id, outcome, now());
-    if (ended) await advance(a.escalationId, a.levelIndex, a.attemptNo);
+    // A "failed" call never rang (Twilio refused it or could not connect it).
+    if (ended) await advance(a.escalationId, a.levelIndex, a.attemptNo, { neverRang: outcome === "failed" });
   }
 
   /** Ring the level a due row is at: the text, then the call. */
@@ -655,6 +793,18 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     });
     if (!ringing) return;
 
+    // A retry claimed well past the level's 5-minute window (the runner was
+    // down or stalled) is not rung: no reminder, no call. The chain moves to
+    // the next level, 3 minutes after this level's last call ended, or now if
+    // that is already past (review of #541, round 3). ringLevel checks again
+    // right before the dial, after the reminder text (round 6).
+    let retryDeadline = Infinity;
+    if (row.attemptNo > 1 && isPhone(level.phone)) {
+      const clock = await levelClockStart(row, row.levelIndex);
+      if (clock != null) retryDeadline = clock + LEVEL_RETRY_DEADLINE_MS;
+      if (await skippedLateRetry(row, retryDeadline)) return;
+    }
+
     // Everything from here to the placed call reads and writes the store, and
     // any of it can throw. A throw before the call is placed must not leave the
     // row "ringing" until the guard (6.5 minutes, with nobody being called):
@@ -663,7 +813,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     // status callback does.
     const state: RingState = { call: null, placed: false };
     try {
-      await ringLevel(row, level, ringing.version, t, state);
+      await ringLevel(row, level, ringing.version, t, state, retryDeadline);
     } catch (err) {
       if (state.placed) {
         log(`[ON-CALL] ${row.callSid}: level ${row.levelIndex} is ringing; a later step failed: ${(err as Error)?.message ?? err}`);
@@ -681,7 +831,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       }
       try {
         // A level with no number is not retried, as ringLevel itself decides.
-        await advance(row.id, row.levelIndex, row.attemptNo, { retryThisLevel: isPhone(level.phone) });
+        await advance(row.id, row.levelIndex, row.attemptNo, { retryThisLevel: isPhone(level.phone), neverRang: true });
       } catch (e2) {
         log(
           `[ON-CALL] ${row.callSid}: could not move on from level ${row.levelIndex}; the ringing guard moves it in ${Math.round(RING_GUARD_MS / 1000)} s: ${(e2 as Error)?.message ?? e2}`,
@@ -701,6 +851,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     ringingVersion: number,
     t: Date,
     state: RingState,
+    retryDeadline: number = Infinity,
   ): Promise<void> {
     const base = {
       escalationId: row.id,
@@ -716,7 +867,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     if (!isPhone(level.phone)) {
       const a = await store.logAttempt({ ...base, kind: "call", dialedTo: null, outcome: "failed", endedAt: t });
       log(`[ON-CALL] ${row.callSid}: level ${row.levelIndex} (${level.role}) has no phone number; moving to the next level`);
-      await advance(a.escalationId, a.levelIndex, a.attemptNo, { retryThisLevel: false });
+      await advance(a.escalationId, a.levelIndex, a.attemptNo, { retryThisLevel: false, neverRang: true });
       return;
     }
 
@@ -739,8 +890,6 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       endedAt: now(),
     });
 
-    const logged = await store.logAttempt({ ...base, kind: "call", dialedTo: level.phone });
-    state.call = logged;
     // The call says the details are in a text only when one reached this
     // number on this escalation (review of #514, round 12).
     let textSent = smsOk;
@@ -751,6 +900,14 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         log(`[ON-CALL] ${row.callSid}: could not read level ${row.levelIndex}'s earlier texts: ${(err as Error)?.message ?? err}`);
       }
     }
+    // The text and the reads above can take a while: a second call that
+    // would now go out past its window is not placed (review of #541, round 6).
+    if (row.attemptNo > 1 && (await skippedLateRetry(row, retryDeadline))) return;
+
+    // Logged last before the dial, so its start is the call's dial time to
+    // within one read: the level's retry window runs from it.
+    const logged = await store.logAttempt({ ...base, kind: "call", dialedTo: level.phone });
+    state.call = logged;
     // The text, the writes above and the earlier-texts read can each take a
     // while (Twilio's own request timeout is 30 s, and the Hub pool has
     // none), and a ringing row is due again at the ringing guard. If the
@@ -773,6 +930,18 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       );
       return;
     }
+    // The last check before the dial, with nothing awaited between it and
+    // the dial: a second call that would now go out past its window is not
+    // placed, and its unplaced attempt ends "failed" (review of #541, round 7).
+    if (row.attemptNo > 1 && now().getTime() > retryDeadline) {
+      try {
+        await store.endAttempt(logged.id, "failed", now());
+      } catch (err) {
+        log(`[ON-CALL] ${row.callSid}: could not end level ${row.levelIndex}'s unplaced call: ${(err as Error)?.message ?? err}`);
+      }
+      await skippedLateRetry(row, retryDeadline);
+      return;
+    }
     let placed: { sid: string };
     try {
       placed = await deps.placeCall({
@@ -784,8 +953,22 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         timeLimit: PROVIDER_CALL_LIMIT_SECONDS,
       });
     } catch (err) {
-      log(`[ON-CALL] ${row.callSid}: the call to level ${row.levelIndex} could not be placed: ${(err as Error)?.message ?? err}`);
-      await endAndAdvance(logged, "failed");
+      // Only a failure that proves Twilio placed nothing ("failed") moves the
+      // chain on now, without the gap. A timeout or a reset connection may
+      // have left a call ringing that Twilio accepted: the attempt stays open
+      // and the row stays "ringing", so that call's own status callback (its
+      // URL carries the attempt id) or the ringing guard moves the chain, and
+      // no other provider rings while it may still be live (review of #541,
+      // rounds 2 and 3).
+      if (callWasNotPlaced(err)) {
+        log(`[ON-CALL] ${row.callSid}: the call to level ${row.levelIndex} was refused: ${(err as Error)?.message ?? err}`);
+        await endAndAdvance(logged, "failed");
+        return;
+      }
+      state.placed = true;
+      log(
+        `[ON-CALL] ${row.callSid}: the call to level ${row.levelIndex} may not have been placed (${(err as Error)?.message ?? err}); waiting for its status or the ringing guard`,
+      );
       return;
     }
     state.placed = true;
@@ -818,14 +1001,26 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
 
   /** A ringing row past its guard: the call's status never came back. */
   async function guardExpired(row: EscalationRow): Promise<void> {
-    const open = (await store.attemptsFor(row.callSid)).filter(
+    const levelCalls = (await store.attemptsFor(row.callSid)).filter(
       (a) =>
         a.escalationId === row.id &&
-        a.kind === "call" &&
-        a.levelIndex === row.levelIndex &&
-        a.attemptNo === row.attemptNo &&
-        a.outcome === "in_progress",
+        (a.kind === "call" || a.kind === "warm_transfer") &&
+        a.levelIndex === row.levelIndex,
     );
+    const attemptCalls = levelCalls.filter((a) => a.kind === "call" && a.attemptNo === row.attemptNo);
+    // No call logged for this attempt (a retry skipped past its window, or a
+    // ring that threw before its call was logged) is judged by the level's
+    // earlier calls, so a skipped retry keeps the gap its first call earned
+    // (review of #541, round 5).
+    const calls = attemptCalls.length > 0 ? attemptCalls : levelCalls;
+    // Only this attempt's own calls are ended and hung up here, never an
+    // in-call transfer.
+    const open = attemptCalls.filter((a) => a.outcome === "in_progress");
+    // This path also finishes a move that lost its races (advance brings the
+    // row due), so whether the call rang is read from what was recorded: no
+    // call logged, or every call logged "failed", rang nobody, and the next
+    // level is not held for the gap. A call still open did ring.
+    const neverRang = open.length === 0 && calls.every((a) => a.outcome === "failed");
     for (const a of open) {
       // The call should be over by now (its time limit is shorter than the
       // guard), but hang it up anyway so a lost status cannot leave it ringing.
@@ -833,8 +1028,16 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       await store.endAttempt(a.id, "no_status", now());
       await hangUp(a.providerCallSid, a.callSid);
     }
+    // The gaps run from when the level's calls actually ended: a call whose
+    // status was saved before its move lost its races ended minutes ago, and
+    // the next call is not held for a gap that has already passed (review of
+    // #541, round 4). Calls ended just above ended now.
+    const ends = calls
+      .map((a) => (a.outcome === "in_progress" ? now().getTime() : a.endedAt?.getTime()))
+      .filter((x): x is number => typeof x === "number");
+    const lastEndedAt = ends.length ? Math.max(...ends) : undefined;
     log(`[ON-CALL] ${row.callSid}: no status for level ${row.levelIndex} attempt ${row.attemptNo}; moving on`);
-    await advance(row.id, row.levelIndex, row.attemptNo);
+    await advance(row.id, row.levelIndex, row.attemptNo, { neverRang, lastEndedAt });
   }
 
   /** Bring an active row due now, so the next tick reads it. */
@@ -921,7 +1124,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
             : new Date(
                 Math.min(
                   r.warm.endedAt.getTime() + RETRY_GAP_MS,
-                  r.levelStartedAt.getTime() + LEVEL_RETRY_DEADLINE_MS,
+                  r.levelStartedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS,
                 ),
               ),
           levelStartedAt: r.levelStartedAt,

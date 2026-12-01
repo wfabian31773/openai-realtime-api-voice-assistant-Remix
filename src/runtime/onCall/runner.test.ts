@@ -4,16 +4,20 @@ import {
   CLAIM_LEASE_MS,
   DRAIN_WINDOW_MS,
   LEVEL_RETRY_DEADLINE_MS,
+  NEXT_LEVEL_GAP_MS,
+  RETRY_DIAL_SLACK_MS,
   RETRY_GAP_MS,
   RING_GUARD_MS,
   STALE_ESCALATION_MS,
   SWITCHED_OFF_REASON,
   TICK_BUDGET_MS,
+  TICK_MS,
   MAX_LATE_TICKS,
   LATE_TICK_FORGET_MS,
   attemptNote,
   createOnCallRunner,
   exhaustedNote,
+  callWasNotPlaced,
   outcomeForCallStatus,
   type InCallTransferResult,
   type WarmOutcome,
@@ -171,6 +175,12 @@ function inCall(
 
 const wedPlan = () => planAt(WED_NIGHT, syntheticRotation());
 
+
+/** Twilio's answer to a create-call it rejected outright: an HTTP 4xx. */
+function twilioRefusal() {
+  return Object.assign(new Error("twilio said no"), { status: 400, code: 21211 });
+}
+
 describe("the cadence (success criterion: retry plus nudge within 5 minutes, then the RMD, then Dr. Logan)", () => {
   it("walks the whole chain when nobody takes it, every step logged", async () => {
     const h = harness();
@@ -193,8 +203,16 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     expect(h.texts[0].body).toContain(DETAILS.reason);
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
 
-    // e. the region's medical director, same cadence
+    // e. the region's medical director, same cadence, 3 minutes after the
+    // level's last call ended (operator, 2026-11-30)
+    await h.runner.tick();
+    expect(h.calls).toHaveLength(1); // not due until the level gap passes
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
+    h.advance(NEXT_LEVEL_GAP_MS);
     const l1Start = h.now();
+    // the new level's clock starts when it rings, not when the old level ended
+    expect(h.escalation()!.levelStartedAt.getTime()).toBe(l1Start.getTime());
     await h.runner.tick();
     expect(h.calls).toHaveLength(2);
     expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
@@ -213,6 +231,7 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "completed");
 
     // f. Dr. Logan (the final director), same cadence
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls[3].to).toBe(phoneOf(FINAL_DIRECTOR));
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "busy");
@@ -270,14 +289,55 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     expect(h.lastCallAttempt().providerCallSid).toMatch(/^CA9/);
   });
 
-  it("never waits past the level's 4-minute mark for the second call, even after a long ring", async () => {
+  it("never waits past the level's 5-minute mark for the second call, even after a long ring", async () => {
     const h = harness();
     const plan = wedPlan();
     const r = inCall(plan, "no_answer", {
       warm: { outcome: "no_answer", dialedTo: plan.levels[0].phone, endedAt: new Date(WED_NIGHT.getTime() + 210_000) },
     });
     const esc = await h.runner.afterInCallTransfer(r);
-    expect(esc!.nextAt!.getTime()).toBe(WED_NIGHT.getTime() + LEVEL_RETRY_DEADLINE_MS);
+    expect(esc!.nextAt!.getTime()).toBe(WED_NIGHT.getTime() + LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS);
+  });
+
+  it("waits the full 3 minutes after an in-call transfer that rang for 70 s (2026-11-30)", async () => {
+    // Tonight's chain: the transfer rang 69 s and the retry came 60 s later.
+    const h = harness();
+    const plan = wedPlan();
+    const endedAt = new Date(WED_NIGHT.getTime() + 70_000);
+    const esc = await h.runner.afterInCallTransfer(
+      inCall(plan, "no_answer", { warm: { outcome: "no_answer", dialedTo: plan.levels[0].phone, endedAt } }),
+    );
+    expect(esc!.nextAt!.getTime()).toBe(endedAt.getTime() + 180_000);
+  });
+
+  it("waits the full 3 minutes after a callback that rang out, and measures the next level's retry from its own first call", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    h.advance(35_000); // the 30 s ring, and the text before it
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    const levelOneDue = h.now().getTime() + 180_000;
+    expect(h.escalation()!.nextAt!.getTime()).toBe(levelOneDue);
+    h.at(new Date(levelOneDue));
+    await h.runner.tick();
+    expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
+    // a 30 s ring plus a pickup through both prompts still gets the full gap
+    h.advance(60_000);
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2 });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime() + 180_000);
+    expect(h.escalation()!.nextAt!.getTime() - levelOneDue).toBeLessThanOrEqual(LEVEL_RETRY_DEADLINE_MS);
+  });
+
+  it("goes to the next level at once when the level's last call never rang", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "failed");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
   });
 
   it("goes from a San Diego provider straight to Dr. Logan (success criterion)", async () => {
@@ -292,6 +352,7 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     await h.runner.tick();
     expect(h.calls[0].to).toBe(phoneOf(3));
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls[1].to).toBe(phoneOf(FINAL_DIRECTOR));
     expect(h.texts[1].body).toMatch(/ESCALATED — Provider 3/);
@@ -335,6 +396,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(await h.runner.onProviderAck(h.lastCallAttempt().id, "1")).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: IE_DIRECTOR, levelIndex: 1 });
@@ -373,6 +435,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     expect(await h.runner.onProviderAck(id, "")).toBe("declined");
     expect(h.store.attempts.get(id)?.outcome).toBe("declined");
     await h.runner.onProviderStatus(id, "completed"); // arrives after the gather; moves nothing
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls).toHaveLength(2);
     expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
@@ -384,6 +447,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick(); // the director's text and first call
     expect(h.calls).toHaveLength(2);
     const first = h.lastCallAttempt();
@@ -740,6 +804,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     await h.runner.tick(); // gives up on it and escalates
     expect(h.store.attempts.get(stale)?.outcome).toBe("no_status");
     expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 1 });
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick(); // rings the director
     const next = [...h.store.attempts.values()].filter((a) => a.kind === "call" && a.outcome === "in_progress");
     expect(next.map((a) => a.providerId)).toEqual([IE_DIRECTOR]);
@@ -1013,11 +1078,13 @@ describe("a key press on a call we had marked over (review of #514, round 10)", 
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     h.advance(RETRY_GAP_MS);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     h.advance(RETRY_GAP_MS);
@@ -1138,6 +1205,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.store.attempts.get(id)?.outcome).toBe("no_status");
     expect(h.hungUp).toEqual([h.store.attempts.get(id)?.providerCallSid]);
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
     // the late status for the old call changes nothing
@@ -1149,7 +1217,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     let n = 0;
     const placeCall = vi.fn(async () => {
       n += 1;
-      if (n === 1) throw new Error("twilio said no");
+      if (n === 1) throw twilioRefusal();
       return { sid: "CA9" + "0".repeat(31) };
     });
     const h = harness({ placeCall });
@@ -1162,6 +1230,337 @@ describe("what keeps the chain moving when something goes wrong", () => {
     await h.runner.tick();
     expect(placeCall).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps a call whose create request timed out open, and no other provider rings until the guard (review of #541, rounds 2-3)", async () => {
+    let n = 0;
+    const placeCall = vi.fn(async () => {
+      n += 1;
+      if (n === 1) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      return { sid: "CA9" + "0".repeat(31) };
+    });
+    const h = harness({ placeCall });
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    const unknown = [...h.store.attempts.values()].find((a) => a.kind === "call")!;
+    // Twilio may have placed it: the attempt stays open and the row ringing
+    expect(unknown.outcome).toBe("in_progress");
+    expect(h.escalation()).toMatchObject({ levelIndex: 0, attemptNo: 2, phase: "ringing" });
+    h.advance(RING_GUARD_MS - 1_000);
+    await h.runner.tick();
+    expect(placeCall).toHaveBeenCalledTimes(1);
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/may not have been placed \(socket hang up\)/);
+    // the guard ends it as no_status, and the next level waits the gap
+    h.advance(1_000);
+    await h.runner.tick();
+    expect(h.store.attempts.get(unknown.id)?.outcome).toBe("no_status");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    expect(placeCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("a timed-out create request that Twilio did place is moved on by its own status callback", async () => {
+    let n = 0;
+    const placeCall = vi.fn(async () => {
+      n += 1;
+      if (n === 1) throw Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ETIMEDOUT" });
+      return { sid: "CA9" + "0".repeat(31) };
+    });
+    const h = harness({ placeCall });
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    const open = h.lastCallAttempt();
+    expect(open.outcome).toBe("in_progress");
+    h.advance(30_000);
+    await h.runner.onProviderStatus(open.id, "no-answer");
+    expect(h.store.attempts.get(open.id)?.outcome).toBe("no_answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
+  });
+
+  it("tells a refused create request from one whose outcome is unknown", () => {
+    expect(callWasNotPlaced(twilioRefusal())).toBe(true);
+    expect(callWasNotPlaced(Object.assign(new Error("Too Many Requests"), { status: 429 }))).toBe(true);
+    expect(callWasNotPlaced(Object.assign(new Error("no credentials"), { notPlaced: true }))).toBe(true);
+    expect(callWasNotPlaced(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))).toBe(false);
+    expect(callWasNotPlaced(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toBe(false);
+    expect(callWasNotPlaced(Object.assign(new Error("Internal Server Error"), { status: 500 }))).toBe(false);
+    expect(callWasNotPlaced(new Error("twilio said no"))).toBe(false);
+    expect(callWasNotPlaced(undefined)).toBe(false);
+  });
+
+  it("starts a level's retry window when its first call goes out, not when it was due (review of #541, round 2)", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    const due = h.escalation()!.nextAt!.getTime();
+    // the runner resumes six minutes after level 1 was due
+    h.at(new Date(due + 6 * 60_000));
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1 });
+    h.advance(30_000);
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    // the retry is a full gap after the first call ended, not at once
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+    expect(h.escalation()!.nextAt!.getTime() - first.startedAt.getTime()).toBeLessThanOrEqual(LEVEL_RETRY_DEADLINE_MS);
+  });
+
+  /** Level 1's first call goes out at T and rings out 30 s later. */
+  async function levelOneRangOut(h: ReturnType<typeof harness>) {
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1 });
+    h.advance(30_000);
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    return first;
+  }
+
+  it("skips a level's second call claimed well past its 5-minute window, with no reminder (review of #541, round 3)", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    const texts = h.texts.length;
+    // the runner was down: it resumes ten minutes after level 1's first call
+    h.at(new Date(first.startedAt.getTime() + 10 * 60_000));
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls);
+    expect(h.texts.length).toBe(texts);
+    // level 1's last call ended long enough ago: the next level is due now
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+    expect(h.calls[calls].to).toBe(phoneOf(FINAL_DIRECTOR));
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/past its 5-minute window; skipped/);
+  });
+
+  /** A harness whose texts take `slowMs` to send while `slow.on` is set. */
+  function slowTextHarness(slowMs: number) {
+    const slow = { on: false };
+    let hh: ReturnType<typeof harness> | null = null;
+    let n = 0;
+    const sendSms = vi.fn(async (m: { to: string; from: string; body: string }) => {
+      if (slow.on) hh!.advance(slowMs);
+      hh!.texts.push({ ...m, at: hh!.now() });
+      return { sid: `SM${++n}` };
+    });
+    hh = harness({ sendSms });
+    return { h: hh, slow };
+  }
+
+  it("does not place a second call that a slow reminder text pushed past its window (review of #541, round 6)", async () => {
+    const { h, slow } = slowTextHarness(45_000);
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    // claimed 10 s before the deadline, but the reminder takes 45 s
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - 10_000));
+    slow.on = true;
+    await h.runner.tick();
+    slow.on = false;
+    expect(h.calls.length).toBe(calls);
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1 });
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/would go out \d+ s past its 5-minute window; skipped/);
+  });
+
+  it("does not place a second call that a slow store read pushed past its window, and keeps the gap (review of #541, round 7)", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const firstEnded = h.store.attempts.get(first.id)!.endedAt!.getTime();
+    const calls = h.calls.length;
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - 10_000));
+    // the final version read before the dial takes 45 s
+    const realGet = h.store.getEscalation.bind(h.store);
+    let slow = false;
+    h.store.getEscalation = async (...args: Parameters<typeof realGet>) => {
+      if (slow) {
+        slow = false;
+        h.advance(45_000);
+      }
+      return realGet(...args);
+    };
+    const realLog = h.store.logAttempt.bind(h.store);
+    h.store.logAttempt = async (a: any) => {
+      const row = await realLog(a);
+      if (a.kind === "call") slow = true;
+      return row;
+    };
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls);
+    const unplaced = h.lastCallAttempt();
+    expect(unplaced).toMatchObject({ levelIndex: 1, attemptNo: 2, outcome: "failed" });
+    // the next level is timed from level 1's first call, which rang
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(Math.max(h.now().getTime(), firstEnded + NEXT_LEVEL_GAP_MS));
+  });
+
+  it("starts a level's retry window after its first text, at the call's dial (review of #541, round 6)", async () => {
+    const { h, slow } = slowTextHarness(60_000);
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    const claimed = h.now().getTime();
+    slow.on = true;
+    await h.runner.tick();
+    slow.on = false;
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1 });
+    expect(first.startedAt.getTime()).toBe(claimed + 60_000);
+    // a 90-second call still gets the full 3-minute gap inside 5 minutes of its dial
+    h.advance(90_000);
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+  });
+
+  it("still rings a second call claimed a few seconds before its deadline", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - 5_000));
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+    expect(h.lastCallAttempt()).toMatchObject({ levelIndex: 1, attemptNo: 2 });
+    expect(h.calls[calls].at.getTime() - first.startedAt.getTime()).toBeLessThanOrEqual(LEVEL_RETRY_DEADLINE_MS);
+  });
+
+  it("skips a second call claimed a few seconds after its deadline: the 5 minutes are strict (review of #541, round 8)", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    const texts = h.texts.length;
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 5_000));
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls);
+    expect(h.texts.length).toBe(texts);
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1 });
+  });
+
+  it("schedules a long first call's retry ahead of the deadline, leaving room for the text and a tick", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    // the provider listened for 4 minutes and pressed nothing
+    h.advance(4 * 60_000);
+    await h.runner.onProviderStatus(first.id, "completed");
+    expect(h.escalation()!.nextAt!.getTime() - first.startedAt.getTime()).toBe(LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS);
+    h.at(h.escalation()!.nextAt!);
+    const calls = h.calls.length;
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+  });
+
+  it("keeps the full retry gap when the level's first call cannot be read (review of #541, round 4)", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    const due = h.escalation()!.nextAt!.getTime();
+    // level 1's first call goes out six minutes late
+    h.at(new Date(due + 6 * 60_000));
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    h.advance(30_000);
+    const realAttempts = h.store.attemptsFor.bind(h.store);
+    h.store.attemptsFor = async (...args: Parameters<typeof realAttempts>) => {
+      if (/levelClockStart/.test(new Error().stack ?? "")) throw new Error("hub blip");
+      return realAttempts(...args);
+    };
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+    // and the retry is rung, not skipped, while the window cannot be read
+    h.advance(RETRY_GAP_MS);
+    const calls = h.calls.length;
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+  });
+
+  it("the guard's recovery does not restart a gap that has already passed (review of #541, round 4)", async () => {
+    const h = harness();
+    const first = await levelOneRangOutForGuard(h);
+    // the retry's status was saved but its move lost every race
+    const retry = h.lastCallAttempt();
+    expect(retry).toMatchObject({ levelIndex: 1, attemptNo: 2, outcome: "in_progress" });
+    h.advance(30_000);
+    await h.store.endAttempt(retry.id, "no_answer", h.now());
+    expect(first.levelIndex).toBe(1);
+    // the guard finds it six minutes later
+    h.at(new Date(retry.startedAt.getTime() + RING_GUARD_MS));
+    await h.runner.tick();
+    // level 1's last call ended over three minutes ago: the next level is due now
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
+  });
+
+  it("a skipped retry whose move lost its races keeps the gap its first call earned (review of #541, round 5)", async () => {
+    let n = 0;
+    const placeCall = vi.fn(async () => {
+      n += 1;
+      if (n === 2) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      return { sid: "CA9" + String(n).padStart(31, "0") };
+    });
+    const h = harness({ placeCall });
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    // level 1's first call: the create request resets, the outcome is unknown
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1, outcome: "in_progress" });
+    // the guard ends it; the retry is then far past the 5-minute window
+    h.advance(RING_GUARD_MS);
+    await h.runner.tick();
+    expect(h.store.attempts.get(first.id)?.outcome).toBe("no_status");
+    const firstEnded = h.store.attempts.get(first.id)!.endedAt!.getTime();
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    // the skip's move to the next level loses every race
+    const realUpdate = h.store.updateEscalation.bind(h.store);
+    let losing = true;
+    h.store.updateEscalation = async (id, version, patch) => {
+      if (losing && patch.levelIndex !== undefined) return null;
+      return realUpdate(id, version, patch);
+    };
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "ringing" });
+    losing = false;
+    h.advance(5_000);
+    await h.runner.tick();
+    // the guard's recovery keeps the gap from the first call's end
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(firstEnded + NEXT_LEVEL_GAP_MS);
+    expect(placeCall).toHaveBeenCalledTimes(2);
+  });
+
+  /** Level 1's first call rings out and its retry is ringing. */
+  async function levelOneRangOutForGuard(h: ReturnType<typeof harness>) {
+    const first = await levelOneRangOut(h);
+    h.advance(RETRY_GAP_MS);
+    await h.runner.tick();
+    return first;
+  }
 
   it("keeps a placed call open when its call sid cannot be saved, and the chain waits for its status", async () => {
     const h = harness();
@@ -1348,10 +1747,49 @@ describe("what keeps the chain moving when something goes wrong", () => {
     h.advance(5_000);
     await h.runner.tick();
     expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 1, attemptNo: 1 });
+    // the move itself lands in seconds; the director is due a level gap after
+    // the call ended, not after the recovery (review of #541, round 4)
+    expect(h.escalation()!.nextAt!.getTime()).toBe(statusAt.getTime() + NEXT_LEVEL_GAP_MS);
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls).toHaveLength(2);
     expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
     expect(h.calls[1].at.getTime() - statusAt.getTime()).toBeLessThan(RING_GUARD_MS);
+  });
+
+  it("keeps a failed call's gap exemption when its advance loses every race and the guard path finishes the move", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ levelIndex: 0, attemptNo: 2, phase: "ringing" });
+
+    const realUpdate = h.store.updateEscalation.bind(h.store);
+    let losing = true;
+    let lost = 0;
+    h.store.updateEscalation = async (id, version, patch) => {
+      if (losing && patch.levelIndex !== undefined) {
+        lost++;
+        return null;
+      }
+      return realUpdate(id, version, patch);
+    };
+    // The second call never rang: Twilio reports it failed.
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "failed");
+    expect(lost).toBe(3);
+    expect(h.lastCallAttempt().outcome).toBe("failed");
+    expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 0, attemptNo: 2, phase: "ringing" });
+
+    // The guard path finishes the move, and reads from the recorded "failed"
+    // that nobody was rung: the next level is due at once, not after the gap.
+    losing = false;
+    h.advance(5_000);
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
+    await h.runner.tick();
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
   });
 
   it("closes a taken transfer whose attempt could not be logged, and rings nobody", async () => {
@@ -1403,7 +1841,11 @@ describe("what keeps the chain moving when something goes wrong", () => {
     const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
     h.at(new Date(esc!.createdAt.getTime() + STALE_ESCALATION_MS));
     await h.runner.tick();
+    // level 0's second call is far past its 5-minute window, so it is skipped
+    // and the next level rings: the chain is not closed as stale
+    await h.runner.tick();
     expect(h.calls).toHaveLength(1);
+    expect(h.calls[0].to).toBe(phoneOf(IE_DIRECTOR));
     expect(h.escalation()).toMatchObject({ status: "active" });
   });
 
@@ -1487,9 +1929,11 @@ describe("what keeps the chain moving when something goes wrong", () => {
     const atLevel1 = h.escalation();
     expect(atLevel1).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
     const before = h.calls.length;
+    h.at(atLevel1.nextAt!);
     await h.runner.tick(); // level 1 has no number
     // One failed attempt row for the level, and the chain is at the next level,
-    // due now: no 60-second retry of a number that does not exist.
+    // due now: no retry of a number that does not exist, and no level gap after
+    // a level nobody could be rung at.
     const level1 = [...h.store.attempts.values()].filter((a) => a.levelIndex === 1);
     expect(level1).toHaveLength(1);
     expect(level1[0]).toMatchObject({ kind: "call", outcome: "failed", dialedTo: null });
@@ -1536,6 +1980,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    h.advance(NEXT_LEVEL_GAP_MS);
     const realLog = h.store.logAttempt.bind(h.store);
     h.store.logAttempt = async (a: any) => {
       if (a.kind === "sms") {
@@ -1626,7 +2071,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     let n = 0;
     const placeCall = vi.fn(async () => {
       n += 1;
-      if (n === 1) throw new Error("twilio said no");
+      if (n === 1) throw twilioRefusal();
       return { sid: "CA9" + "0".repeat(31) };
     });
     const h = harness({ placeCall });
@@ -1666,6 +2111,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
       }
       return realGet(id);
     };
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 2, attemptNo: 1, phase: "due" });
   });
@@ -1680,9 +2126,10 @@ describe("what keeps the chain moving when something goes wrong", () => {
       return realLog(a);
     };
     h.at(esc!.nextAt!);
-    for (let i = 0; i < 40 && h.escalation().status === "active"; i++) {
+    // ticks every 10 s, as the runner does, so no retry is claimed past its window
+    for (let i = 0; i < 2_000 && h.escalation().status === "active"; i++) {
       await h.runner.tick();
-      h.advance(RETRY_GAP_MS);
+      h.advance(TICK_MS);
     }
     expect(h.escalation().status).toBe("exhausted");
     expect(h.calls).toHaveLength(0);
@@ -1714,6 +2161,7 @@ describe("test mode", () => {
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
     const before = h.calls.length;
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick(); // level 1 has no number
     expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 2, attemptNo: 1 });
     expect(h.urgent).toHaveLength(0);
@@ -1910,7 +2358,15 @@ describe("the notes on the texts", () => {
   it("asks for at most two calls a level", () => {
     expect(ATTEMPTS_PER_LEVEL).toBe(2);
     expect(RETRY_GAP_MS).toBeLessThan(LEVEL_RETRY_DEADLINE_MS);
-    expect(LEVEL_RETRY_DEADLINE_MS).toBeLessThan(5 * 60_000);
+    expect(LEVEL_RETRY_DEADLINE_MS).toBeLessThanOrEqual(5 * 60_000);
+  });
+
+  it("spaces the calls 3 minutes apart, inside a level and between levels (operator, 2026-11-30)", () => {
+    expect(RETRY_GAP_MS).toBe(3 * 60_000);
+    expect(NEXT_LEVEL_GAP_MS).toBe(3 * 60_000);
+    expect(LEVEL_RETRY_DEADLINE_MS).toBe(5 * 60_000);
+    // the longest four-level chain still sits far inside the stale guard
+    expect(4 * (LEVEL_RETRY_DEADLINE_MS + 60_000) + 3 * NEXT_LEVEL_GAP_MS).toBeLessThan(STALE_ESCALATION_MS);
   });
 });
 
@@ -2099,7 +2555,15 @@ describe("one row that never answers holds no other row (review, 2026-11-23)", (
     );
     expect(stale.every((a) => a.outcome === "failed" && a.providerCallSid == null)).toBe(true);
     const lines = h.log.mock.calls.map(([l]) => String(l));
-    expect(lines.some((l) => l.includes("chain moved on while level 0's text was being sent"))).toBe(true);
+    // By now level 0's second call is also past its 5-minute window, so the
+    // pre-dial window check stops it first (review of #541, round 6); either
+    // way it is not placed and nothing moves the chain twice.
+    expect(
+      lines.some(
+        (l) => l.includes("chain moved on while level 0's text was being sent") || /level 0's second call would go out .* skipped/.test(l),
+      ),
+    ).toBe(true);
+    expect(h.escalation()).toMatchObject({ levelIndex: moved.levelIndex, attemptNo: moved.attemptNo, version: moved.version });
   });
 
   it("still places the call when nothing touched the row while its text was sent", async () => {
@@ -2303,6 +2767,7 @@ describe("a provider call whose text did not send (review of #514, round 12)", (
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     return h.lastCallAttempt();
   }
@@ -2447,6 +2912,7 @@ describe("a provider call whose text did not send (review of #514, round 12)", (
       }
       return real(sid);
     });
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls[h.calls.length - 1].to).toBe(phoneOf(IE_DIRECTOR));
     expect(h.calls[h.calls.length - 1].twiml).toContain(PROVIDER_CALL_OPENING_NO_TEXT);
@@ -2477,6 +2943,7 @@ describe("a provider call whose text did not send (review of #514, round 12)", (
       }
       return real(sid);
     });
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls.slice(before).filter((c) => c.to === phoneOf(IE_DIRECTOR))).toHaveLength(0);
     const unplaced = [...h.store.attempts.values()].filter(
@@ -2562,6 +3029,7 @@ describe("a key press after the chain ended with nobody taking the patient (revi
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     const call = h.lastCallAttempt();
     expect(call.dialedTo).toBe(phoneOf(IE_DIRECTOR));
@@ -2722,6 +3190,7 @@ describe("the rotation switched off while a chain was open (review of #514, roun
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick(); // the region director's first call
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "ringing" });
     const d = drainerFor(h);
@@ -2738,6 +3207,7 @@ describe("the rotation switched off while a chain was open (review of #514, roun
     h.at(esc!.nextAt!);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     h.advance(RETRY_GAP_MS);
