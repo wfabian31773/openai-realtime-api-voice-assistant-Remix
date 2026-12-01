@@ -260,13 +260,14 @@ const norm = (s?: string) => ` ${(s ?? '').replace(/[’‘]/g, "'").toLowerCase
  * #543 Codex P2: a symptom the text DENIES is not evidence for the ring
  * combinations ("eye bleeding, no pain or vision changes"; "floaters with no
  * vision changes"). Removes a negated clause only when the negator governs a
- * pain or vision-change word within three words, up to the end of the clause.
+ * pain, vision-change, nausea or halo word within three words, up to the end
+ * of the clause.
  * "no longer" is not a negator ("I can no longer see"), and "can't see" is
  * untouched because "see" is not one of the governed words. Used only for the
  * ring combinations below; the refusals still read the full text.
  */
 const DENIED_SYMPTOM_CLAUSE =
-  /(?:\b(?:no(?!\s+longer)|not|without|denies|denied|sin)\b|n't)\s+(?:[a-z']+\s+){0,3}?(?:pain|painful|hurt\w*|ache\w*|aching|sore|dolor|duele\w*|vision|sight|visual|blur\w*|cambios?)\b[^.,;!?]{0,60}?(?=[.,;!?]|\bbut\b|\bpero\b|$)/g;
+  /(?:\b(?:no(?!\s+longer)|not|without|denies|denied|sin)\b|n't)\s+(?:[a-z']+\s+){0,3}?(?:pain|painful|hurt\w*|ache\w*|aching|sore|dolor|duele\w*|vision|sight|visual|blur\w*|cambios?|nausea\w*|vomit\w*|halos?|n[aá]useas?|v[oó]mitos?)\b[^.,;!?]{0,60}?(?=[.,;!?]|\bbut\b|\bpero\b|$)/g;
 export function withoutDeniedSymptoms(text: string): string {
   return text.replace(DENIED_SYMPTOM_CLAUSE, ' ');
 }
@@ -336,7 +337,8 @@ export function describesAcuteEvent(raw: string): boolean {
 /** Caller evidence for the post-op directive's change-in-vision criterion. */
 export function describesPostOpVisionChange(raw: string): boolean {
   const text = norm(raw);
-  return POST_OP.test(text) && VISION_CHANGE.test(text);
+  // #543 Codex P2: "no vision changes, just redness" is not a vision change.
+  return (POST_OP.test(text) || POST_PROCEDURE.test(text)) && VISION_CHANGE.test(withoutDeniedSymptoms(text));
 }
 
 /**
@@ -599,7 +601,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const discharge = DISCHARGE.test(text);
   const floaters = FLOATERS.test(text);
   const minor = MINOR_SYMPTOM.test(text);
-  const nauseaVomitHalo = NAUSEA_OR_HALOS.test(text);
+  const nauseaVomitHalo = NAUSEA_OR_HALOS.test(withoutDeniedSymptoms(text));
   const severe =
     Boolean(corr?.severityStated) ||
     (SEVERITY.test(text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));

@@ -419,3 +419,30 @@ describe('#543 Codex P2 — denied symptoms are not evidence (synthetic)', () =>
     expect(judge(['I have severe eye pain.'], 'Severe eye pain.')).toEqual({ allowed: true, basis: 'acute_clinical' });
   });
 });
+
+describe('#543 Codex round 2 P2s — denied post-op vision change and denied nausea or halos (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r2';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+
+  it('post-op redness with the vision change denied gets the post-op question', () => {
+    const v = judge(['I had surgery yesterday. No vision changes, just redness.'], 'Redness after surgery yesterday.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+
+  it('post-op with a vision change the caller affirms still rings', () => {
+    expect(judge(['I had surgery yesterday and my vision is blurry now.'], 'Blurry vision after surgery yesterday.').allowed).toBe(true);
+  });
+
+  it('mild pain with nausea and halos denied gets the severity question', () => {
+    const v = judge(['My eye hurts a little, no nausea or halos.'], 'Mild eye pain, no nausea or halos.');
+    expect(v).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+
+  it('pain WITH halos still rings', () => {
+    expect(judge(['My eye hurts and I see halos around lights.'], 'Eye pain with halos around lights.').allowed).toBe(true);
+  });
+});
