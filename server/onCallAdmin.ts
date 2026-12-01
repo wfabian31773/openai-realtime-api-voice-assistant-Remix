@@ -43,6 +43,7 @@ import {
 import {
   ATTEMPTS_PER_LEVEL,
   LEVEL_RETRY_DEADLINE_MS,
+  NEXT_LEVEL_GAP_MS,
   PROVIDER_RING_SECONDS,
   RETRY_GAP_MS,
   RING_GUARD_MS,
@@ -974,6 +975,7 @@ export function mountOnCallAdmin(app: Express, deps: OnCallAdminDeps) {
           "Calls per level": String(ATTEMPTS_PER_LEVEL),
           "Gap before the second call": `${RETRY_GAP_MS / 1000}s after the ring-out`,
           "Second call no later than": `${LEVEL_RETRY_DEADLINE_MS / 1000}s after the level started`,
+          "Gap before the next level": `${NEXT_LEVEL_GAP_MS / 1000}s after the level's last call ends (none when that call never rang)`,
           "A call with no status is given up after": `${RING_GUARD_MS / 1000}s`,
           "A chain older than this is stopped": `${STALE_ESCALATION_MS / 3_600_000}h`,
           "Chain step interval": `${TICK_MS / 1000}s`,

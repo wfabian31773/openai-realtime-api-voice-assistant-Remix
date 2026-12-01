@@ -62,8 +62,8 @@ second transfer request and would read it as a failed transfer.
    - a. A text with the patient's details (the same details as today's urgent
      text, in the text itself, never behind a link), then the transfer call.
    - b. No answer is logged as `no_answer`, not as a failure.
-   - c. Within 5 minutes of the original call: a second call and a reminder
-     text. The reminder says "REMINDER — this patient is still waiting for a
+   - c. 3 minutes after the first call ends, and within 5 minutes of the
+     level's first call: a second call and a reminder text. The reminder says "REMINDER — this patient is still waiting for a
      provider. We are calling you again now." when the first call was the
      in-call transfer (true whether or not that call rang), and "REMINDER —
      we are calling you again now." otherwise, followed by the patient's
@@ -71,7 +71,8 @@ second transfer request and would read it as a failed transfer.
    - d. A key press on any of our calls takes the patient and stops the chain.
      Any other call of ours still ringing for that patient is hung up and
      logged `taken_elsewhere`.
-   - e. Otherwise the region's medical director, with the same cadence.
+   - e. Otherwise, 3 minutes after the level's last call ends, the region's
+     medical director, with the same cadence.
    - f. Then Dr. Logan, with the same cadence. San Diego and Coachella Valley
      go straight from the provider to Dr. Logan, because he is their
      director.
@@ -80,7 +81,10 @@ second transfer request and would read it as a failed transfer.
      `final_director_inactive`).
    - A level whose phone number cannot be dialled (missing or malformed in
      the table) gets one `failed` attempt row and the chain moves straight to
-     the next level, with no second call and no wait.
+     the next level, with no second call and no wait. The same goes for a
+     level whose last call never rang (Twilio refused the dial, or reported it
+     `failed`): nobody had a chance to answer, so the next level is rung at
+     once rather than after the 3-minute gap.
 5. **Every attempt is logged** in `on_call_attempts`: who, when, answered or
    not, the text sent, the level, and the caller's CallSid as the
    conversation ID.
@@ -252,14 +256,34 @@ ring comes from the rotation. With the rotation off, an unset
 
 ### The levels and their timing
 
-| when (from the original call) | what |
+**Spacing (operator, 2026-11-30): 3 minutes between a level's two calls and 3
+minutes between levels.** It was 1 minute and none: on the night of 2026-11-30
+a real chain rang the in-call transfer for 69 s, the second call 60 s later,
+and the next level 9 s after that, and the calls felt back to back.
+
+| when | what |
 |---|---|
 | 0:00 | text + in-call warm transfer to the on-call provider (or the surgeon) |
-| after it rings out, at least 1:00 later, no later than 4:00 | second call + reminder text |
-| next | region director: text + call, then a second call + reminder text |
-| next | Dr. Logan: text + call, then a second call + reminder text |
-| last, only when `ON_CALL_FINAL_FALLBACK_NUMBER` is set | the operations fallback (Wayne): text + call, then a second call + reminder text |
+| 3:00 after it rings out, and no later than 5:00 after it started | second call + reminder text |
+| 3:00 after that call ends | region director: text + call |
+| 3:00 after the director's call ends, no later than 5:00 after it started | the director's second call + reminder text |
+| 3:00 after that call ends | Dr. Logan: text + call, then (same spacing) a second call + reminder text |
+| 3:00 after that, only when `ON_CALL_FINAL_FALLBACK_NUMBER` is set | the operations fallback (Wayne): text + call, then (same spacing) a second call + reminder text |
 | after the last call | the escalation is marked `exhausted` |
+
+The 5-minute cap is the operator's original rule (the second call within 5
+minutes of the level's first). It does not cut the 3 minutes short in the
+ordinary case: a 30-second callback ring, a pickup through both prompts, or an
+in-call transfer that rang up to two minutes all end before the 2:00 mark. Only
+a longer call (a provider who listened for over two minutes and pressed no key)
+gets a shorter gap, so the second call still lands inside the 5 minutes. Each
+level's clock starts when that level's first call rings, not when the previous
+level ended.
+
+A full chain with nobody answering, the in-call transfer ringing about a
+minute and each callback 30 seconds: about 19 minutes to the last call of Dr.
+Logan's level, about 26 minutes with the operations fallback (four levels,
+seven 3-minute gaps).
 
 A level with no dialable number on file (a provider, surgeon or director whose
 phone is blank or not a full number) is passed over: one failed call is logged
@@ -570,11 +594,14 @@ seen; every provider call and text goes to the test numbers.
    `HUMAN_AGENT_NUMBER`, test mode or not.) Expect:
    - the first test phone gets the text, then the transfer call. Do not press
      a key. The call rings out.
-   - within 5 minutes of the original call, the first test phone gets a
-     second call and a reminder text.
-   - then the second test phone (the region director's level), text, call,
-     second call, reminder.
-   - then the third (Dr. Logan's level).
+   - 3 minutes after the transfer rings out (and within 5 minutes of the
+     original call), the first test phone gets a second call and a reminder
+     text.
+   - 3 minutes after that call rings out, the second test phone (the region
+     director's level): text, call, then 3 minutes after it rings out, the
+     second call and reminder.
+   - then, 3 minutes later, the third (Dr. Logan's level). Leave about 20
+     minutes for the whole chain, 26 with the fallback.
    - with `ON_CALL_FINAL_FALLBACK_NUMBER` set, then the fourth (the operations
      fallback's level), so give four test numbers to hear it on its own phone.
 

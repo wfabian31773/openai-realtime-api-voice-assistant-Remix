@@ -6,10 +6,11 @@
  *   a. a text with the patient's details, then a call;
  *   b. no answer is logged as no answer, not as a failure;
  *   c. within 5 minutes of the level starting, a second call and a reminder
- *      text;
+ *      text, 3 minutes after the first call ends (operator, 2026-11-30);
  *   d. a key press on any of our calls takes the patient and stops the chain;
- *   e/f. otherwise the next level (the region's medical director, then the
- *      final director) gets the same cadence.
+ *   e/f. otherwise, 3 minutes after the level's last call ends, the next level
+ *      (the region's medical director, then the final director) gets the same
+ *      cadence.
  *
  * Level 0's first attempt is the in-call warm transfer, which the caller is
  * still on the line for. Everything after it is a callback: the patient is not
@@ -46,10 +47,29 @@ import type {
   StoredDetails,
 } from "./store";
 
-/** The gap between a level's calls. */
-export const RETRY_GAP_MS = 60_000;
-/** A level's second call starts no later than this after the level started. */
-export const LEVEL_RETRY_DEADLINE_MS = 240_000;
+/**
+ * The gap from the end of a level's first call to that level's second call.
+ * Operator, 2026-11-30: 3 minutes (it was 60 s, and the calls felt back to back).
+ */
+export const RETRY_GAP_MS = 180_000;
+/**
+ * A level's second call starts no later than this after the level started.
+ * 5 minutes: the operator's original rule ("a subsequent call ... with a nudge
+ * sms within 5 minutes of the original call"), and long enough that a normal
+ * ring-out still gets the full RETRY_GAP_MS: a 30 s callback ring, a pickup
+ * through both prompts, or an in-call transfer that rang up to two minutes all
+ * end before 2:00, and 2:00 + 3:00 is 5:00. Only a longer call (a provider who
+ * listened for over two minutes and pressed no key) has its gap cut short, so
+ * the second call still lands within 5 minutes of the level's first.
+ */
+export const LEVEL_RETRY_DEADLINE_MS = 300_000;
+/**
+ * The gap from the end of a level's last call to the next level's first call.
+ * Operator, 2026-11-30: 3 minutes. Not applied when the last call never rang
+ * (no dialable number, a dial that failed or could not be placed): nobody was
+ * given a chance to answer, so the next level is rung at once.
+ */
+export const NEXT_LEVEL_GAP_MS = 180_000;
 /** A call whose status never arrives is ended this long after it was placed. */
 export const RING_GUARD_MS = 390_000;
 export const CLAIM_LEASE_MS = 60_000;
@@ -91,7 +111,7 @@ export const PROVIDER_CALL_LIMIT_SECONDS = 300;
 export const ATTEMPTS_PER_LEVEL = 2;
 /**
  * An escalation that comes due this long after it opened rings nobody. A
- * full chain takes about twenty minutes; a row this old means the runner was
+ * full chain takes about 26 minutes (four levels, 3-minute gaps); a row this old means the runner was
  * down or a close kept failing, and a provider woken now would be hours late
  * for a call another level may already have taken. The urgent number is told
  * instead.
@@ -534,11 +554,14 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     escalationId: number,
     levelIndex: number,
     attemptNo: number,
-    opts: { retryThisLevel?: boolean } = {},
+    opts: { retryThisLevel?: boolean; neverRang?: boolean } = {},
   ): Promise<void> {
     // A level with no number cannot be rung on a retry either, so it goes
     // straight to the next level instead of waiting out a retry gap.
     const retryThisLevel = opts.retryThisLevel ?? true;
+    // A last call that never rang gave nobody a chance to answer, so the next
+    // level is rung at once rather than after NEXT_LEVEL_GAP_MS.
+    const nextLevelGap = opts.neverRang ? 0 : NEXT_LEVEL_GAP_MS;
     for (let i = 0; i < 3; i++) {
       const e = await store.getEscalation(escalationId);
       if (!e || e.status !== "active" || e.levelIndex !== levelIndex || e.attemptNo !== attemptNo || e.phase !== "ringing") {
@@ -561,7 +584,9 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         const patch: EscalationPatch = { attemptNo: attemptNo + 1, phase: "due", nextAt: new Date(next), releaseLease: true };
         if (await store.updateEscalation(e.id, e.version, patch)) return;
       } else if (levelIndex + 1 < e.plan.levels.length) {
-        const at = new Date(t);
+        // The next level starts when it is due to ring, so its own retry
+        // deadline is measured from its first call, not from the gap.
+        const at = new Date(t + nextLevelGap);
         const patch: EscalationPatch = {
           levelIndex: levelIndex + 1,
           attemptNo: 1,
@@ -596,7 +621,8 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
 
   async function endAndAdvance(a: AttemptRow, outcome: Exclude<AttemptOutcome, "in_progress">) {
     const ended = await store.endAttempt(a.id, outcome, now());
-    if (ended) await advance(a.escalationId, a.levelIndex, a.attemptNo);
+    // A "failed" call never rang (Twilio refused it or could not connect it).
+    if (ended) await advance(a.escalationId, a.levelIndex, a.attemptNo, { neverRang: outcome === "failed" });
   }
 
   /** Ring the level a due row is at: the text, then the call. */
@@ -681,7 +707,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       }
       try {
         // A level with no number is not retried, as ringLevel itself decides.
-        await advance(row.id, row.levelIndex, row.attemptNo, { retryThisLevel: isPhone(level.phone) });
+        await advance(row.id, row.levelIndex, row.attemptNo, { retryThisLevel: isPhone(level.phone), neverRang: true });
       } catch (e2) {
         log(
           `[ON-CALL] ${row.callSid}: could not move on from level ${row.levelIndex}; the ringing guard moves it in ${Math.round(RING_GUARD_MS / 1000)} s: ${(e2 as Error)?.message ?? e2}`,
@@ -716,7 +742,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     if (!isPhone(level.phone)) {
       const a = await store.logAttempt({ ...base, kind: "call", dialedTo: null, outcome: "failed", endedAt: t });
       log(`[ON-CALL] ${row.callSid}: level ${row.levelIndex} (${level.role}) has no phone number; moving to the next level`);
-      await advance(a.escalationId, a.levelIndex, a.attemptNo, { retryThisLevel: false });
+      await advance(a.escalationId, a.levelIndex, a.attemptNo, { retryThisLevel: false, neverRang: true });
       return;
     }
 

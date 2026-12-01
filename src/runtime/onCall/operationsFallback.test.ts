@@ -15,7 +15,7 @@ import {
   type RotationData,
 } from "./rotation";
 import { FINAL_DIRECTOR, IE_DIRECTOR, LA_DIRECTOR, provider, syntheticRotation } from "./testRotation";
-import { RETRY_GAP_MS, createOnCallRunner, type InCallTransferResult } from "./runner";
+import { NEXT_LEVEL_GAP_MS, RETRY_GAP_MS, createOnCallRunner, type InCallTransferResult } from "./runner";
 import { createFakeOnCallStore } from "./store.fake";
 import type { RoutingFacts } from "./store";
 
@@ -267,19 +267,24 @@ function inCall(plan: ChainPlan, mode: "live" | "test" = "live"): InCallTransfer
   };
 }
 
-/** Ring out levels 0..`through`, leaving the chain at the next level's first call. */
+/**
+ * Ring out levels 0..`through`, leaving the chain at the next level's first
+ * call, due now (the level gap waited out).
+ */
 async function ringOutThrough(h: ReturnType<typeof harness>, through: number) {
   const esc = await h.runner.afterInCallTransfer(inCall(await planFor(LIVE_FB)));
   h.at(esc!.nextAt!);
   await h.runner.tick(); // level 0, second call
   await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
   for (let level = 1; level <= through; level++) {
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick(); // first call
     await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
     h.advance(RETRY_GAP_MS);
     await h.runner.tick(); // second call
     await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
   }
+  h.advance(NEXT_LEVEL_GAP_MS);
 }
 
 describe("the runner and the operations fallback", () => {
@@ -337,6 +342,7 @@ describe("the runner and the operations fallback", () => {
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
     for (let level = 1; level <= 2; level++) {
+      h.advance(NEXT_LEVEL_GAP_MS);
       await h.runner.tick();
       await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
       h.advance(RETRY_GAP_MS);
@@ -356,12 +362,14 @@ describe("the runner and the operations fallback", () => {
     await h.runner.tick();
     await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
     for (let level = 1; level <= 2; level++) {
+      h.advance(NEXT_LEVEL_GAP_MS);
       await h.runner.tick();
       await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
       h.advance(RETRY_GAP_MS);
       await h.runner.tick();
       await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
     }
+    h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls[h.calls.length - 1].to).toBe("+15550100004");
     expect(h.calls.every((c) => c.to !== WAYNE)).toBe(true);
