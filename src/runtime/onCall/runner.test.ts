@@ -15,6 +15,7 @@ import {
   attemptNote,
   createOnCallRunner,
   exhaustedNote,
+  callWasNotPlaced,
   outcomeForCallStatus,
   type InCallTransferResult,
   type WarmOutcome,
@@ -171,6 +172,12 @@ function inCall(
 }
 
 const wedPlan = () => planAt(WED_NIGHT, syntheticRotation());
+
+
+/** Twilio's answer to a create-call it rejected outright: an HTTP 4xx. */
+function twilioRefusal() {
+  return Object.assign(new Error("twilio said no"), { status: 400, code: 21211 });
+}
 
 describe("the cadence (success criterion: retry plus nudge within 5 minutes, then the RMD, then Dr. Logan)", () => {
   it("walks the whole chain when nobody takes it, every step logged", async () => {
@@ -1208,7 +1215,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     let n = 0;
     const placeCall = vi.fn(async () => {
       n += 1;
-      if (n === 1) throw new Error("twilio said no");
+      if (n === 1) throw twilioRefusal();
       return { sid: "CA9" + "0".repeat(31) };
     });
     const h = harness({ placeCall });
@@ -1220,6 +1227,79 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
     await h.runner.tick();
     expect(placeCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends a call whose create request timed out as no_status and holds the next level for the gap (review of #541, round 2)", async () => {
+    let n = 0;
+    const placeCall = vi.fn(async () => {
+      n += 1;
+      if (n === 1) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      return { sid: "CA9" + "0".repeat(31) };
+    });
+    const h = harness({ placeCall });
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    const unknown = [...h.store.attempts.values()].find((a) => a.kind === "call")!;
+    // Twilio may have placed it: the chain waits as if it rang
+    expect(unknown.outcome).toBe("no_status");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    expect(placeCall).toHaveBeenCalledTimes(1);
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    expect(placeCall).toHaveBeenCalledTimes(2);
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/may not have been placed: socket hang up/);
+  });
+
+  it("a timed-out create request on a level's first call keeps the retry gap", async () => {
+    const placeCall = vi.fn(async () => {
+      throw Object.assign(new Error("timeout of 30000ms exceeded"), { code: "ETIMEDOUT" });
+    });
+    const h = harness({ placeCall });
+    const plan = wedPlan();
+    const esc = await h.runner.afterInCallTransfer(inCall(plan, "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    expect(h.lastCallAttempt()).toMatchObject({ levelIndex: 1, attemptNo: 1, outcome: "no_status" });
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+  });
+
+  it("tells a refused create request from one whose outcome is unknown", () => {
+    expect(callWasNotPlaced(twilioRefusal())).toBe(true);
+    expect(callWasNotPlaced(Object.assign(new Error("Too Many Requests"), { status: 429 }))).toBe(true);
+    expect(callWasNotPlaced(Object.assign(new Error("no credentials"), { notPlaced: true }))).toBe(true);
+    expect(callWasNotPlaced(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }))).toBe(false);
+    expect(callWasNotPlaced(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toBe(false);
+    expect(callWasNotPlaced(Object.assign(new Error("Internal Server Error"), { status: 500 }))).toBe(false);
+    expect(callWasNotPlaced(new Error("twilio said no"))).toBe(false);
+    expect(callWasNotPlaced(undefined)).toBe(false);
+  });
+
+  it("starts a level's retry window when its first call goes out, not when it was due (review of #541, round 2)", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 1, phase: "due" });
+    const due = h.escalation()!.nextAt!.getTime();
+    // the runner resumes six minutes after level 1 was due
+    h.at(new Date(due + 6 * 60_000));
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1 });
+    h.advance(30_000);
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    // the retry is a full gap after the first call ended, not at once
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+    expect(h.escalation()!.nextAt!.getTime() - first.startedAt.getTime()).toBeLessThanOrEqual(LEVEL_RETRY_DEADLINE_MS);
   });
 
   it("keeps a placed call open when its call sid cannot be saved, and the chain waits for its status", async () => {
@@ -1726,7 +1806,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     let n = 0;
     const placeCall = vi.fn(async () => {
       n += 1;
-      if (n === 1) throw new Error("twilio said no");
+      if (n === 1) throw twilioRefusal();
       return { sid: "CA9" + "0".repeat(31) };
     });
     const h = harness({ placeCall });

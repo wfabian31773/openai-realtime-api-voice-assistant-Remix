@@ -70,6 +70,19 @@ export const LEVEL_RETRY_DEADLINE_MS = 300_000;
  * given a chance to answer, so the next level is rung at once.
  */
 export const NEXT_LEVEL_GAP_MS = 180_000;
+
+/**
+ * Whether a placeCall rejection proves no call went out: Twilio answered the
+ * request with a 4xx (a validation error, a bad number, a rate limit), or the
+ * error was marked `notPlaced` before any request was sent. Anything else —
+ * a timeout, ECONNRESET, a 5xx — leaves the outcome unknown.
+ */
+export function callWasNotPlaced(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { notPlaced?: unknown; status?: unknown };
+  if (e.notPlaced === true) return true;
+  return typeof e.status === "number" && e.status >= 400 && e.status < 500;
+}
 /** A call whose status never arrives is ended this long after it was placed. */
 export const RING_GUARD_MS = 390_000;
 export const CLAIM_LEASE_MS = 60_000;
@@ -579,7 +592,11 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         // The rotation is off: nobody else is rung, the urgent number is told.
         if (await closeSwitchedOff(e)) return;
       } else if (retry) {
-        const deadline = e.levelStartedAt.getTime() + LEVEL_RETRY_DEADLINE_MS;
+        // The retry window runs from the level's first call as it actually
+        // went out, not from when the level was due: a runner that resumed
+        // late would otherwise find the window spent and ring the retry the
+        // moment the first call ended (review of #541, round 2).
+        const deadline = (await levelClockStart(e, levelIndex)) + LEVEL_RETRY_DEADLINE_MS;
         const next = Math.max(t, Math.min(t + RETRY_GAP_MS, deadline));
         const patch: EscalationPatch = { attemptNo: attemptNo + 1, phase: "due", nextAt: new Date(next), releaseLease: true };
         if (await store.updateEscalation(e.id, e.version, patch)) return;
@@ -616,6 +633,29 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       await dueNow(escalationId);
     } catch (err) {
       log(`[ON-CALL] escalation ${escalationId}: could not bring it due: ${(err as Error)?.message ?? err}`);
+    }
+  }
+
+  /**
+   * When a level's retry window opens: its first call's logged start (taken
+   * just before the dial), or levelStartedAt when that row cannot be read or
+   * was never placed. Never earlier than levelStartedAt.
+   */
+  async function levelClockStart(e: EscalationRow, levelIndex: number): Promise<number> {
+    const due = e.levelStartedAt.getTime();
+    try {
+      const first = (await store.attemptsFor(e.callSid)).find(
+        (a) =>
+          a.escalationId === e.id &&
+          a.kind === "call" &&
+          a.levelIndex === levelIndex &&
+          a.attemptNo === 1 &&
+          a.dialedTo != null,
+      );
+      return first ? Math.max(due, first.startedAt.getTime()) : due;
+    } catch (err) {
+      log(`[ON-CALL] ${e.callSid}: could not read level ${levelIndex}'s first call: ${(err as Error)?.message ?? err}`);
+      return due;
     }
   }
 
@@ -810,8 +850,15 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         timeLimit: PROVIDER_CALL_LIMIT_SECONDS,
       });
     } catch (err) {
-      log(`[ON-CALL] ${row.callSid}: the call to level ${row.levelIndex} could not be placed: ${(err as Error)?.message ?? err}`);
-      await endAndAdvance(logged, "failed");
+      // Only a failure that proves Twilio placed nothing ("failed") lets the
+      // next level ring without the gap. A timeout or a reset connection may
+      // have left a call ringing, so it ends as "no_status" and the chain
+      // waits as if it rang (review of #541, round 2).
+      const notPlaced = callWasNotPlaced(err);
+      log(
+        `[ON-CALL] ${row.callSid}: the call to level ${row.levelIndex} ${notPlaced ? "was refused" : "may not have been placed"}: ${(err as Error)?.message ?? err}`,
+      );
+      await endAndAdvance(logged, notPlaced ? "failed" : "no_status");
       return;
     }
     state.placed = true;

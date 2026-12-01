@@ -153,7 +153,7 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
     const drainStore =
       deps.store ?? createPgOnCallStore(deps.hubQuery, { log: drainLog, now: () => now().getTime() });
     const refuse = async (): Promise<never> => {
-      throw new Error("the on-call rotation is off; nothing is sent");
+      throw Object.assign(new Error("the on-call rotation is off; nothing is sent"), { notPlaced: true });
     };
     const runner = createOnCallRunner({
       store: drainStore,
@@ -184,7 +184,14 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
     host,
     sendSms,
     placeCall: async (input) => {
-      const call = await (await twilio()).calls.create({
+      let client: Awaited<ReturnType<typeof twilio>>;
+      try {
+        client = await twilio();
+      } catch (err) {
+        // No request was sent, so no call can be ringing (callWasNotPlaced).
+        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { notPlaced: true });
+      }
+      const call = await client.calls.create({
         to: input.to,
         from: input.from,
         twiml: input.twiml,
