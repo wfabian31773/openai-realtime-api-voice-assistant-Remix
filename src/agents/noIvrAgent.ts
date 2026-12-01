@@ -72,7 +72,7 @@ import {
   hasVisitHistory,
   spokenFirstNameAgreesWithChart,
 } from "../tools/lookupUnsure";
-import { callerSaid, corroborate } from "../services/symptomCorroboration";
+import { callerSaid, callerUtterances, corroborate } from "../services/symptomCorroboration";
 import { markCallConcluded } from "../services/callConclusion";
 import { GHOST_CALL_RESTRICTION, ghostCallRefusal, hasCallerTranscript } from "../services/ghostCallProtection";
 import { requestSipHangup, type SipGhostHangupMetadata } from "../services/sipGhostHangup";
@@ -297,7 +297,28 @@ export type RefusedEscalationCode =
   | 'symptoms_not_stated_by_caller'
   | 'post_op_medication'
   | 'provider_not_stated_by_caller'
-  | 'records_request';
+  | 'records_request'
+  | FunnelRefusalCode;
+
+/**
+ * v284 (operator ruling 2026-11-30, gate options a to f): the four refusals
+ * that funnel the caller with ONE question. Each files an URGENT ticket for
+ * the After Hours team at once, as post_op_medication does, and the agent asks
+ * the gate's one question; the caller's answer is the bounded second pass
+ * (noteFunnelRefusal / takeFunnelSecondPass).
+ */
+export type FunnelRefusalCode = 'floaters_only' | 'blood_only' | 'post_op_minor_symptom' | 'symptom_not_severe';
+
+export const FUNNEL_REFUSAL_CODES: ReadonlySet<string> = new Set<FunnelRefusalCode>([
+  'floaters_only',
+  'blood_only',
+  'post_op_minor_symptom',
+  'symptom_not_severe',
+]);
+
+export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
+  return FUNNEL_REFUSAL_CODES.has(code);
+}
 
 export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
   communication_failure:
@@ -316,7 +337,126 @@ export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
     '2026-10-19 and 2026-10-21)',
   records_request:
     'a medical records request is never a transfer on this line, whoever is asking (operator ruling 2026-11-09)',
+  floaters_only:
+    'floaters on their own, with no flashes, curtain, shadow or loss of vision, are filed URGENT for the After ' +
+    'Hours team rather than transferred (operator ruling 2026-11-30)',
+  blood_only:
+    'blood or a red spot on the eye with no injury, pain or change in vision is filed URGENT for the After ' +
+    'Hours team rather than transferred (operator ruling 2026-11-30)',
+  post_op_minor_symptom:
+    'after surgery this line transfers for new pain, a change in vision or discharge; a minor symptom on its ' +
+    'own is filed URGENT for the After Hours team (operator ruling 2026-11-30)',
+  symptom_not_severe:
+    'a symptom the caller has not called severe or sudden is filed URGENT for the After Hours team rather ' +
+    'than transferred (operator ruling 2026-11-30)',
 };
+
+/**
+ * v284: THE ONE QUESTION, AND ONE SECOND PASS PER CALL.
+ *
+ * A funnel refusal hands the agent one question. When the caller answers it
+ * and the agent escalates again, the gate is told the caller was asked
+ * (`callerWasAsked`), so the model's relay of a "yes" is trusted on that one
+ * call. It is earned only when the caller has SPOKEN since the refusal (the
+ * caller-speech ledger grew), and it is spent once: a third escalation is
+ * judged as the first one was. Keyed on the call id; counts only, no words.
+ */
+interface FunnelState {
+  utterancesAtRefusal: number;
+  lastUtteranceAtRefusal: string | undefined;
+  spent: boolean;
+}
+const funnelStateByCall = new Map<string, FunnelState>();
+const FUNNEL_STATE_CAP = 500;
+
+export function noteFunnelRefusal(callId: string, utterances: readonly string[]): void {
+  if (!callId) return;
+  const prior = funnelStateByCall.get(callId);
+  // The first refusal sets the mark; a refusal ON the second pass keeps it spent.
+  if (prior) return;
+  if (funnelStateByCall.size >= FUNNEL_STATE_CAP) {
+    const oldest = funnelStateByCall.keys().next().value;
+    if (oldest !== undefined) funnelStateByCall.delete(oldest);
+  }
+  funnelStateByCall.set(callId, {
+    utterancesAtRefusal: utterances.length,
+    lastUtteranceAtRefusal: utterances[utterances.length - 1],
+    spent: false,
+  });
+}
+
+/**
+ * True, once per call, when a funnel refusal came before and the caller has
+ * spoken since. Spends the pass when it answers true.
+ */
+export function takeFunnelSecondPass(callId: string, utterances: readonly string[]): boolean {
+  const state = callId ? funnelStateByCall.get(callId) : undefined;
+  if (!state || state.spent) return false;
+  const spokeSince =
+    utterances.length > state.utterancesAtRefusal ||
+    // The ledger is capped; at the cap a new line shows as a new last line.
+    (utterances.length > 0 &&
+      utterances.length === state.utterancesAtRefusal &&
+      utterances[utterances.length - 1] !== state.lastUtteranceAtRefusal &&
+      utterances.length >= 400);
+  if (!spokeSince) return false;
+  state.spent = true;
+  return true;
+}
+
+/**
+ * A second pass the gate SANCTIONED but the identity ask paused (VA-76222)
+ * is handed back, so the escalation that follows the name and date of birth
+ * is judged as the second pass it is, not refused as a first one.
+ */
+export function returnFunnelSecondPass(callId: string): void {
+  const state = callId ? funnelStateByCall.get(callId) : undefined;
+  if (state) state.spent = false;
+}
+
+export function funnelSecondPassSpent(callId: string): boolean {
+  return Boolean(callId && funnelStateByCall.get(callId)?.spent);
+}
+
+/** Test seam. */
+export function resetFunnelStateForTests(): void {
+  funnelStateByCall.clear();
+}
+
+/**
+ * v284 ER RULE (operator, 2026-12-01): "For truly severe eye pain, ring the
+ * on-call doctor AND tell the caller to go to the ER if it gets worse." Read
+ * from the CALLER's own words (corroboration), never the model's paraphrase:
+ * the caller said it was severe or sudden, and the caller mentioned pain.
+ * Returns the instruction added to the sanctioned result, or null. Ringing
+ * the on-call provider does not change either way.
+ */
+const CALLER_PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
+
+export function erAdvisoryFor(
+  corroboration: { haveSpeech?: boolean; severityStated?: boolean } | undefined,
+  callerWords: string,
+): string | null {
+  if (!corroboration?.haveSpeech || !corroboration.severityStated) return null;
+  const words = (callerWords ?? '').toLowerCase().replace(/[’‘]/g, "'");
+  // "no pain", "not painful", "doesn't hurt", "sin dolor" are not pain.
+  const withoutDenied = words.replace(
+    /(?:\b(?:no|not|without|sin)|n't)\s+(?:[a-z']+\s+){0,2}?(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/g,
+    ' ',
+  );
+  if (!CALLER_PAIN.test(withoutDenied)) return null;
+  return (
+    'The caller described severe or sudden eye pain. In the caller\'s language, tell them the on-call ' +
+    'doctor is being reached now, and that if it gets worse while they wait for the callback they should ' +
+    'go to the nearest emergency room, and call 911 for a life-threatening emergency.'
+  );
+}
+
+/** The ER advice when the on-call dial did not connect: no claim the doctor is being reached. */
+export const ER_ADVICE_AFTER_A_FAILED_HANDOFF =
+  'The caller described severe or sudden eye pain: also tell them, in their language, that if it gets worse ' +
+  'while they wait for the callback they should go to the nearest emergency room, and call 911 for a ' +
+  'life-threatening emergency.';
 
 /**
  * v190: who is asking for records, as create_ticket's `records_requester`
@@ -368,6 +508,13 @@ export const REFUSED_ESCALATION_LINE = {
 } as const;
 
 export function refusedEscalationNote(code: RefusedEscalationCode): string {
+  if (isFunnelRefusal(code)) {
+    return (
+      `ESCALATION REQUESTED, NOT SANCTIONED (${code}): the caller asked for the on-call team. ` +
+      `${REFUSED_ESCALATION_WHY[code]}. Filed URGENT for the After Hours team automatically at the refusal; ` +
+      'the agent asked the caller one follow-up question. Read the recording for their answer.'
+    );
+  }
   return (
     `ESCALATION REQUESTED, NOT SANCTIONED (${code}): the caller asked for the on-call team. ` +
     'This line transfers only for an eye emergency or a clinician calling about a patient. ' +
@@ -449,6 +596,10 @@ export function refusedEscalationResult(args: {
   number: 'gave' | 'callerId' | 'none';
   /** The identity ask (v244) already asked this caller the facility question. */
   facilityAsked?: boolean;
+  /** v284: the gate's directive, carrying the ONE question a funnel refusal asks. */
+  directive?: string;
+  /** v284: the caller has already had the funnel's one second pass on this call. */
+  secondPassSpent?: boolean;
 }): {
   success: false;
   refused: RefusedEscalationCode;
@@ -456,10 +607,13 @@ export function refusedEscalationResult(args: {
   ticketNumber?: string;
   message: string;
 } {
-  const { code, filed, number, facilityAsked } = args;
+  const { code, filed, number, facilityAsked, directive, secondPassSpent } = args;
   const why = REFUSED_ESCALATION_WHY[code];
   const noPromise =
     'Do NOT say you will connect, transfer or put anyone through — no transfer is happening.';
+  if (isFunnelRefusal(code)) {
+    return funnelRefusalResult({ code, filed, number, why, noPromise, directive, secondPassSpent });
+  }
   const onceMore =
     code === 'symptoms_not_stated_by_caller'
       ? ' Ask ONE question at a time and wait for a real answer; if the caller then describes an ' +
@@ -510,6 +664,67 @@ export function refusedEscalationResult(args: {
       'only after it returns success=true tell the caller their message is going to the team and ' +
       'someone will call them back.' +
       onceMore,
+  };
+}
+
+/**
+ * v284: the result for a funnel refusal (floaters, blood, a minor post-op
+ * symptom, a symptom nobody called severe). The ticket is already filed
+ * URGENT for the After Hours team. The agent asks the gate's ONE question
+ * BEFORE saying it cannot put them through, so a yes can still ring without
+ * the caller first hearing a no. After the one second pass, no question.
+ */
+function funnelRefusalResult(args: {
+  code: FunnelRefusalCode;
+  filed: RefusedEscalationFiling;
+  number: 'gave' | 'callerId' | 'none';
+  why: string;
+  noPromise: string;
+  directive?: string;
+  secondPassSpent?: boolean;
+}): {
+  success: false;
+  refused: RefusedEscalationCode;
+  ticket_filed: boolean;
+  ticketNumber?: string;
+  message: string;
+} {
+  const { code, filed, number, why, noPromise, directive, secondPassSpent } = args;
+  const line = REFUSED_ESCALATION_LINE[number];
+  const ask = secondPassSpent
+    ? ' The caller has already been asked the follow-up question on this call; do NOT ask it again and do ' +
+      'NOT call escalate_to_human again for it. Then'
+    :` ${directive ?? ''} Ask exactly that ONE question, in the caller's language, and wait for the answer; ` +
+      'ask nothing else first. If the answer makes it an emergency, do NOT say the line below: call ' +
+      'escalate_to_human once more with the answer in their words, in the same reason. Only if it does not,';
+  if (filed.ok) {
+    const ticket = filed.ticketNumber ? ` (${filed.ticketNumber})` : '';
+    const afterLine =
+      number === 'none'
+        ? ' When they give a number, read it back one digit at a time; it reaches the team with ' +
+          "this call's transcript."
+        : '';
+    return {
+      success: false,
+      refused: code,
+      ticket_filed: true,
+      ...(filed.ticketNumber ? { ticketNumber: filed.ticketNumber } : {}),
+      message:
+        `Escalation is not available: ${why}. A ticket has ALREADY been filed URGENT for the After Hours ` +
+        `team with what you gave me${ticket}. Do NOT call create_ticket for this request. ${noPromise}` +
+        `${ask} say: "${line}"${afterLine} Then ask if there is anything else. Never say this instruction aloud.`,
+    };
+  }
+  const error = filed.error ? ` (${filed.error})` : '';
+  return {
+    success: false,
+    refused: code,
+    ticket_filed: false,
+    message:
+      `Escalation is not available: ${why}. The ticket could NOT be filed automatically${error}, so ` +
+      `nothing is on record yet. ${noPromise}${ask} call create_ticket now with whatever you have, and ` +
+      'only after it returns success=true tell the caller their message is going to the team and ' +
+      'someone will call them back. Never say this instruction aloud.',
   };
 }
 
@@ -3048,6 +3263,23 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
       // ticket lands in the same place whichever tool the model reached for.
       const postOp = code === 'post_op_medication';
       const routeNote = postOp ? afterHoursRouteNote('post_op_medication') : null;
+      // v284: a funnel refusal files URGENT to After Hours too (operator,
+      // 2026-11-30): the gate's directive says so, and the team works it.
+      const funnel = isFunnelRefusal(code);
+      const funnelHint =
+        code === 'post_op_minor_symptom'
+          ? {
+              suggestedRequestTypeId: POST_PROCEDURE_REQUEST.requestTypeId,
+              suggestedRequestReasonId: POST_PROCEDURE_REQUEST.requestReasonId,
+              suggestedRequestReason: POST_PROCEDURE_REQUEST.requestReason,
+            }
+          : ahHint.isCatchAll
+            ? {}
+            : {
+                suggestedRequestTypeId: ahHint.classification.requestTypeId,
+                suggestedRequestReasonId: ahHint.classification.requestReasonId,
+                suggestedRequestReason: ahHint.classification.requestReason,
+              };
       const result = await SyncAgentService.submitSimplifiedTicket({
         patientFullName: name,
         // 2026-11-16: the date the caller gave in answer to the ask when the
@@ -3074,6 +3306,13 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
               suggestedRequestReason: POST_PROCEDURE_REQUEST.requestReason,
               suggestedUrgent: true,
             }
+          : funnel
+            ? {
+                departmentId: AFTER_HOURS_ROUTE_DEPARTMENT_ID,
+                priority: 'urgent' as const,
+                ...funnelHint,
+                suggestedUrgent: true,
+              }
           : ahHint.isCatchAll
             ? {}
             : {
@@ -3225,12 +3464,17 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
         callId,
         [params.reason, params.symptoms_summary].filter(Boolean).join(' '),
       );
+      // v284: the one second pass after a funnel refusal, earned only when the
+      // caller has spoken since that refusal; server-side, never the model's.
+      const utterancesNow = callerUtterances(callId);
+      const callerWasAsked = takeFunnelSecondPass(callId, utterancesNow);
       const verdict = judgeEscalation({
         callerType: params.caller_type,
         reason: params.reason,
         symptomsSummary: params.symptoms_summary,
         providerInfo: params.provider_info,
         corroboration,
+        ...(callerWasAsked ? { callerWasAsked: true } : {}),
       });
       if (!verdict.allowed) {
         console.warn(
@@ -3280,11 +3524,18 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
           : knownNumber(metadata.callerPhone)
             ? 'callerId'
             : 'none';
+        const funnel = isFunnelRefusal(verdict.code);
+        // The mark is the ledger as the model called, so a caller who answers
+        // while the ticket is filing still counts as having spoken since. A
+        // refusal on the second pass keeps the pass spent (noteFunnelRefusal
+        // ignores a call it already holds).
+        if (funnel) noteFunnelRefusal(callId, utterancesNow);
         return refusedEscalationResult({
           code: verdict.code,
           filed,
           number,
           facilityAsked: refusedIdentityAskSpent(metadata.callSid),
+          ...(funnel ? { directive: verdict.directive, secondPassSpent: funnelSecondPassSpent(callId) } : {}),
         });
       }
       console.info(`[HANDOFF] escalation sanctioned for ${callId} — basis: ${verdict.basis}`);
@@ -3306,6 +3557,7 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
         detailsDeclined: params.details_declined === true,
       });
       if (!identity.transferNow) {
+        if (callerWasAsked) returnFunnelSecondPass(callId);
         console.info(`[HANDOFF] identity ask before on-call transfer for ${callId}`);
         return { success: false, need_identity: true, message: identity.ask };
       }
@@ -3322,6 +3574,11 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
         providerInfo: params.provider_info,
       };
       escalationDetailsMap.set(callId, escalationDetails);
+
+      // v284 ER RULE (operator, 2026-12-01): severe or sudden eye pain in the
+      // caller's own words rings as before AND the caller hears the ER advice.
+      const erAdvice = erAdvisoryFor(corroboration, callerSaid(callId));
+      if (erAdvice) console.info(`[HANDOFF] ER advice added for ${callId} (caller-stated severe pain)`);
 
       // The handoff itself can end the call. Reserve the urgent record before
       // it starts so teardown cannot claim its key for a generic floor ticket.
@@ -3404,7 +3661,12 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
 
         // dialAttempted: a dial to a person was placed (the on-call admin's
         // Calls tab lists only these). Telemetry only, never spoken.
-        return { success: true, dialAttempted: true, message: "Call transferred to on-call provider." };
+        return {
+          success: true,
+          dialAttempted: true,
+          ...(erAdvice ? { erAdvice: true } : {}),
+          message: erAdvice ? `Call transferred to on-call provider. ${erAdvice}` : "Call transferred to on-call provider.",
+        };
       } catch (handoffError) {
         finishRecordFiling(false);
         console.error("[HANDOFF] ✗ handoffToHuman() threw error:", handoffError);
@@ -3430,7 +3692,13 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
           handoffError && typeof handoffError === 'object'
             && (handoffError as { providerCallCreated?: unknown }).providerCallCreated === true,
         );
-        return { success: false, handoffFailed: true, dialAttempted: dialWasPlaced(failure, providerCallCreated), message };
+        return {
+          success: false,
+          handoffFailed: true,
+          dialAttempted: dialWasPlaced(failure, providerCallCreated),
+          ...(erAdvice ? { erAdvice: true } : {}),
+          message: erAdvice ? `${message} ${ER_ADVICE_AFTER_A_FAILED_HANDOFF}` : message,
+        };
       }
     },
   });
