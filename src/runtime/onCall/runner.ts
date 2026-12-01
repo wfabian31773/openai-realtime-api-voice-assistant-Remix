@@ -53,7 +53,7 @@ import type {
  */
 export const RETRY_GAP_MS = 180_000;
 /**
- * A level's second call starts no later than this after the level started.
+ * A level's second call starts no later than this after the level's first call
  * 5 minutes: the operator's original rule ("a subsequent call ... with a nudge
  * sms within 5 minutes of the original call"), and long enough that a normal
  * ring-out still gets the full RETRY_GAP_MS: a 30 s callback ring, a pickup
@@ -64,10 +64,10 @@ export const RETRY_GAP_MS = 180_000;
  */
 export const LEVEL_RETRY_DEADLINE_MS = 300_000;
 /**
- * The gap from the end of a level's last call to the next level's first call.
- * Operator, 2026-11-30: 3 minutes. Not applied when the last call never rang
- * (no dialable number, a dial that failed or could not be placed): nobody was
- * given a chance to answer, so the next level is rung at once.
+ * The gap from the end of a level's last call that rang to the next level's
+ * first call. Operator, 2026-11-30: 3 minutes. A call that never rang (no
+ * dialable number, a dial Twilio refused) earns no gap of its own: the next
+ * level is rung at once if no call at the level rang or the gap has passed.
  */
 export const NEXT_LEVEL_GAP_MS = 180_000;
 /**

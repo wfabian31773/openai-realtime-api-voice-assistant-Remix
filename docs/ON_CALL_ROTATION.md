@@ -83,8 +83,9 @@ second transfer request and would read it as a failed transfer.
      the table) gets one `failed` attempt row and the chain moves straight to
      the next level, with no second call and no wait. The same goes for a
      level whose last call never rang (Twilio refused the dial with a 4xx,
-     or reported it `failed`): nobody had a chance to answer, so the next
-     level is rung at once rather than after the 3-minute gap. A dial whose
+     or reported it `failed`) earns no gap of its own: the next level is
+     rung 3 minutes after the level's last call that rang ended, or at once
+     if none rang or that gap has already passed. A dial whose
      outcome is unknown (a timeout, a reset connection, a 5xx) may have left
      a call ringing, so its attempt stays open and nobody else is rung until
      that call's own status comes back or the 6.5-minute ringing guard ends
