@@ -49,11 +49,12 @@ describe('case 1 and 2 — a provider’s office or a hospital', () => {
 });
 
 describe('case 3 — a truly urgent patient', () => {
+  // v284: "eye bleeding emergency" (blood alone) moved to the funnel tests
+  // below — operator ruling 2026-11-30 (b). "recent eye surgery with
+  // concerning symptoms" names no symptom and stays default-open (below).
   const acute = [
-    'eye bleeding emergency',
     'eye injury and pain after hitting eye',
     'blurry vision, floaters, orange tint in left eye, possible urgent eye condition',
-    'recent eye surgery with concerning symptoms',
     'post-surgery eye pain reported for patient, possible urgent medical concern',
     'severe eye pain and possible emergency',
     'sudden onset of large floater, possible urgent eye condition',
@@ -81,7 +82,7 @@ describe('case 3 — a truly urgent patient', () => {
      */
     const interposed: Array<[string, string]> = [
       ['severe EYE pain', 'severe eye pain and possible emergency'],
-      ['recent EYE surgery', 'recent eye surgery with concerning symptoms'],
+      ['recent EYE surgery with EYE pain', 'recent eye surgery and now eye pain'],
       ['large floaTER, singular', 'sudden onset of large floater, possible urgent eye condition'],
     ];
     for (const [label, reason] of interposed) {
@@ -91,6 +92,15 @@ describe('case 3 — a truly urgent patient', () => {
         expect(v.allowed && v.basis, reason).toBe('acute_clinical');
       });
     }
+
+    it('v284: recent surgery with NO symptom named is not refused — allow by default', () => {
+      // Operator ruling 2026-11-30 (e): post-op rings outright only for new
+      // pain, a vision change or discharge, and a NAMED minor symptom is the
+      // funnel. With nothing named the gate cannot classify it, so it rings.
+      const v = verdict('recent eye surgery with concerning symptoms');
+      expect(v.allowed).toBe(true);
+      expect(v.allowed && v.basis).toBe('unclassified_default_open');
+    });
 
     it('holds even when the caller also mentions an appointment', () => {
       // The exact failure mode the patterns exist to prevent.
@@ -184,8 +194,15 @@ describe('allow by default — the property that must never regress', () => {
   });
 
   it('lets an acute term beat an administrative word in the same sentence', () => {
-    // "bleeding" is unambiguous. It wins over "appointment" every time.
-    const v = verdict('eye is bleeding, caller also asked about their appointment next week');
+    // v284: "bleeding" alone is no longer acute (operator ruling 2026-11-30,
+    // b), so the property is held with a term that still is: an injury.
+    const v = verdict('eye injury, caller also asked about their appointment next week');
+    expect(v.allowed).toBe(true);
+    expect(v.allowed && v.basis).toBe('acute_clinical');
+  });
+
+  it('lets bleeding WITH pain beat an administrative word in the same sentence', () => {
+    const v = verdict('eye is bleeding and painful, caller also asked about their appointment next week');
     expect(v.allowed).toBe(true);
     expect(v.allowed && v.basis).toBe('acute_clinical');
   });

@@ -99,13 +99,22 @@ describe('the call that started this', () => {
   });
 
   it('an acute event in the caller\'s own words still lifts it', () => {
-    recordCallerSpeech(CALL, 'And my right eye. With discharge. And now it is bleeding.');
+    recordCallerSpeech(CALL, 'And my right eye. With discharge. And now a curtain came down over it.');
     const c = corroborate(CALL, 'red eye with pain and vision changes reported');
     expect(c.acuteStated).toBe(true);
     expect(
       judgeEscalation({ callerType: 'patient_urgent_medical', reason: 'red eye with pain and vision changes reported', corroboration: c })
         .allowed,
     ).toBe(true);
+  });
+
+  it('v284: discharge and bleeding alone no longer lift it (operator ruling 2026-11-30, b)', () => {
+    recordCallerSpeech(CALL, 'And my right eye. With discharge. And now it is bleeding.');
+    const c = corroborate(CALL, 'red eye with pain and vision changes reported');
+    expect(c.acuteStated).toBe(false);
+    expect(
+      judgeEscalation({ callerType: 'patient_urgent_medical', reason: 'red eye with pain and vision changes reported', corroboration: c }),
+    ).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
   });
 
   it('refuses the same write-up for a caller who said nothing symptomatic', () => {

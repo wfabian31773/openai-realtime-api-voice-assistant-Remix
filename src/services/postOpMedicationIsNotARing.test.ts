@@ -29,12 +29,17 @@ describe('the post-op medication carve-out', () => {
     for (const reason of [
       'Post-op patient ran out of drops and has pain in the eye',
       'After surgery, drops not at the pharmacy, and vision is blurry',
-      'Post-op patient, prescription missing, eye is red and swollen',
       'Después de la cirugía no tiene las gotas y le duele',
     ]) {
       const v = patient(reason);
       expect(v.allowed, reason).toBe(true);
     }
+  });
+
+  it('v284: redness or swelling after surgery, on its own, is the post-op question (operator ruling 2026-11-30, e)', () => {
+    const v = patient('Post-op patient, prescription missing, eye is red and swollen');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+    expect(!v.allowed && v.directive).toMatch(/new pain, a change in your vision, or discharge/);
   });
 
   it('a post-op complication with no medication in it still rings', () => {

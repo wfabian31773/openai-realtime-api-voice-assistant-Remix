@@ -165,7 +165,7 @@ const VISION_CHANGE =
 
 /** An operation that has happened. Generous on purpose: detection only narrows what rings. */
 const POST_OP =
-  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)/;
+  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)|(?:despu[eé]s de|desde)\s+(?:la |su |mi |una )?(?:cirug[ií]a|operaci[oó]n)|postoperatori\w*/;
 
 /** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
 const BLOOD =
@@ -198,7 +198,10 @@ const NAUSEA_OR_HALOS = /\b(?:nausea\w*|vomit\w*|halos?)\b/;
  * "exam" is deliberately absent: "schedule an eye exam" is the routine request.
  */
 const PROVIDER_CLINICAL_MARKER =
-  /\b(?:surg\w*|operat\w*|consult\w*|evaluat\w*|diagnos\w*|infect\w*|results?|labs?|laboratory|critical|stat|peer|urgent\w*|emergen\w*|admit\w*|inpatient|trauma)\b|\bpatient\s+(?:is|has|had|with|presents|presenting|reports|reported|complain\w*)\b/;
+  // v284: a hospital, an ER, an ED or an ICU calling is never a provider
+  // OFFICE's routine business (the operator's case 2 is "calling from a
+  // hospital"), so those words are clinical markers too.
+  /\b(?:surg\w*|operat\w*|consult\w*|evaluat\w*|diagnos\w*|infect\w*|results?|labs?|laboratory|critical|stat|peer|urgent\w*|emergen\w*|admit\w*|inpatient|trauma|hospital\w*|er|ed|icu)\b|\bpatient\s+(?:is|has|had|with|presents|presenting|reports|reported|complain\w*)\b/;
 
 /**
  * "I could not do my job" — never a reason to transfer on this line. The
@@ -543,7 +546,12 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     (blood && (pain || rawVision)) ||
     (floaters && (rawVision || severe)) ||
     (pain && (severe || nauseaVomitHalo)) ||
-    (minor && severe);
+    (minor && severe) ||
+    // v284: an acute event in the CALLER's own words (flashes, a curtain, a
+    // chemical, an injury, severe pain) rings even when the model's reason
+    // paraphrased it into something milder. Never beside an administrative
+    // subject, the 08-11 "cannot see ... glasses" rule.
+    (Boolean(corr?.acuteStated) && !administrative);
   if (acuteCorroborated && rings) {
     return { allowed: true, basis: 'acute_clinical' };
   }
@@ -561,8 +569,10 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     };
   }
 
-  // REFUSAL 2 — routine practice business dressed as urgent.
-  if (administrative) {
+  // REFUSAL 2 — routine practice business dressed as urgent. v284: a NAMED
+  // symptom after surgery beside a prescription word is post-surgical
+  // trouble first; it gets the post-op question below, not this refusal.
+  if (administrative && !(postOp && minor)) {
     return {
       allowed: false,
       code: 'administrative_request',
@@ -625,7 +635,10 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
         'once more with what they said, in their words. If not, take the message.',
     };
   }
-  if (postOp) {
+  // v284: only a post-op call that NAMES a minor symptom is refused here. A
+  // post-op call naming no symptom at all ("recent eye surgery with concerning
+  // symptoms") is not positively classified, so it stays default-open below.
+  if (postOp && minor) {
     return {
       allowed: false,
       code: 'post_op_minor_symptom',
