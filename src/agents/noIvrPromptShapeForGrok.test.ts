@@ -228,6 +228,10 @@ const RULINGS: Array<[string, RegExp]> = [
   ['the ticket number is not read out', /(DO NOT|Do not) read (out )?the ticket number/],
   ['the technical-issue line is a fixed sentence', /I'm sorry, I'm having a technical issue on my end right now\. I have your information and our team will call you back at \[callback number\] as soon as possible\./],
   ['the urgent-symptom list is present', /URGENT SYMPTOMS/],
+  // Operator ruling 2026-11-30: floaters alone, a broken blood vessel alone, or
+  // mild redness or itching after surgery do not ring the on-call provider;
+  // they file urgent for the morning, and the gate says so.
+  ['floaters, a broken vessel or mild post-op redness are a ticket, not a ring', /Floaters\s+alone, a broken blood vessel alone, or mild redness or itching after\s+surgery are an urgent ticket for the morning, not a ring/],
   ['the triage block is present', /Triage — ask one question, then decide/i],
 ];
 
