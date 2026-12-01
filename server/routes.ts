@@ -19,6 +19,7 @@ import { boundPluginStore } from '../src/plugin/bindings';
 import { normalizeCallLog } from './callLogShape';
 import { mountOnCallAdmin, storePerPool } from './onCallAdmin';
 import { createPgOnCallAdminStore, type OnCallAdminStore } from './onCallAdmin/store';
+import { onCallNoticeService } from './services/onCallNotice';
 import { pool } from './db';
 import { mountAccuracyCheck } from './accuracy/accuracy';
 import { mountStaleCallCleanup } from './staleCallCleanup';
@@ -74,6 +75,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     admin: requireRole('admin'),
     env: process.env,
     store: storePerPool(() => pool, (p): OnCallAdminStore => createPgOnCallAdminStore(p as any)),
+    // The day-before notice's "send now" (v282, server/services/onCallNotice.ts).
+    notice: onCallNoticeService,
     actor: async (req) => {
       const userId = (req.session?.userId ?? (req.user as any)?.claims?.sub ?? null) as string | null;
       let email: string | null = null;

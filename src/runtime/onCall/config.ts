@@ -144,9 +144,11 @@ function finalFallbackFrom(
  * TWILIO_PHONE_NUMBER when that is unset, and never the Wayne Operator Line
  * ("Never use the Wayne Operator Line number as caller ID for provider
  * calls"). A caller ID the operator chose and mistyped is not replaced by
- * another number (review of #514, round 6).
+ * another number (review of #514, round 6). Exported for the day-before
+ * notice (dayBeforeNotice.ts), which states this number to the provider and
+ * must name the one the rotation really uses.
  */
-function callerIdFrom(env: Env): { ok: true; callerId: string } | { ok: false; why: string } {
+export function callerIdFrom(env: Env): { ok: true; callerId: string } | { ok: false; why: string } {
   if ((env.ON_CALL_CALLER_ID ?? "").trim() && !e164(env.ON_CALL_CALLER_ID)) {
     return { ok: false, why: "ON_CALL_CALLER_ID is not a phone number" };
   }

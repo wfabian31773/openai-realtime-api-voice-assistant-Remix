@@ -45,6 +45,7 @@ import {
 } from "./mediaStreamBridge";
 import { urgentAlertStatus } from "./urgentTransferAlerts";
 import { buildOnCallWiring, type OnCallWiring } from "./onCall/wiring";
+import { noticeHealth, readNoticeConfig } from "./onCall/dayBeforeNotice";
 import {
   ON_CALL_ACK_PATH,
   ON_CALL_STATUS_PATH,
@@ -1014,6 +1015,10 @@ export function mountVoiceRuntime(
       // The after-hours on-call chain: off, test or live, and why it is off.
       // A count of test numbers, never a number.
       onCall: onCall.health,
+      // The day-before notice to the provider whose shift starts tomorrow
+      // (v282): off, test or live, its send hour, and why it is off. Read
+      // from the same environment the notice job reads; never a whole number.
+      onCallNotice: noticeHealth(readNoticeConfig(env)),
       // Per lane: can this deployment answer a call on it, and if not, the
       // sentence why. `transferWarning` is the second gate — a lane that IS
       // served but whose transfer has nowhere to dial, which reads as
