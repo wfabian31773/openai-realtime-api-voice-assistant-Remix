@@ -575,7 +575,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     escalationId: number,
     levelIndex: number,
     attemptNo: number,
-    opts: { retryThisLevel?: boolean; neverRang?: boolean; nextLevelAt?: number } = {},
+    opts: { retryThisLevel?: boolean; neverRang?: boolean; nextLevelAt?: number; lastEndedAt?: number } = {},
   ): Promise<void> {
     // A level with no number cannot be rung on a retry either, so it goes
     // straight to the next level instead of waiting out a retry gap.
@@ -604,14 +604,22 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         // went out, not from when the level was due: a runner that resumed
         // late would otherwise find the window spent and ring the retry the
         // moment the first call ended (review of #541, round 2).
-        const deadline = (await levelClockStart(e, levelIndex)) + LEVEL_RETRY_DEADLINE_MS;
-        const next = Math.max(t, Math.min(t + RETRY_GAP_MS, deadline));
+        // The gap runs from when the level's last call ended: now, or, on
+        // the guard's recovery of a move that lost its races, the recorded
+        // end. If the first call's start cannot be read, the window is not
+        // known and the full gap is kept rather than cut to nothing (review
+        // of #541, round 4).
+        const ended = Math.min(t, opts.lastEndedAt ?? t);
+        const clock = await levelClockStart(e, levelIndex);
+        const gapEnd = ended + RETRY_GAP_MS;
+        const next = Math.max(t, clock == null ? gapEnd : Math.min(gapEnd, clock + LEVEL_RETRY_DEADLINE_MS));
         const patch: EscalationPatch = { attemptNo: attemptNo + 1, phase: "due", nextAt: new Date(next), releaseLease: true };
         if (await store.updateEscalation(e.id, e.version, patch)) return;
       } else if (levelIndex + 1 < e.plan.levels.length) {
         // The next level starts when it is due to ring, so its own retry
         // deadline is measured from its first call, not from the gap.
-        const at = new Date(opts.nextLevelAt != null ? Math.max(t, opts.nextLevelAt) : t + nextLevelGap);
+        const ended = Math.min(t, opts.lastEndedAt ?? t);
+        const at = new Date(Math.max(t, opts.nextLevelAt ?? ended + nextLevelGap));
         const patch: EscalationPatch = {
           levelIndex: levelIndex + 1,
           attemptNo: 1,
@@ -646,10 +654,11 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
 
   /**
    * When a level's retry window opens: its first call's logged start (taken
-   * just before the dial), or levelStartedAt when that row cannot be read or
-   * was never placed. Never earlier than levelStartedAt.
+   * just before the dial), or levelStartedAt when no such call is recorded.
+   * Never earlier than levelStartedAt. Null when the attempts cannot be read:
+   * the window is then unknown, and the callers keep the full gap or ring.
    */
-  async function levelClockStart(e: EscalationRow, levelIndex: number): Promise<number> {
+  async function levelClockStart(e: EscalationRow, levelIndex: number): Promise<number | null> {
     const due = e.levelStartedAt.getTime();
     try {
       const first = (await store.attemptsFor(e.callSid)).find(
@@ -663,7 +672,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       return first ? Math.max(due, first.startedAt.getTime()) : due;
     } catch (err) {
       log(`[ON-CALL] ${e.callSid}: could not read level ${levelIndex}'s first call: ${(err as Error)?.message ?? err}`);
-      return due;
+      return null;
     }
   }
 
@@ -743,7 +752,8 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     // the next level, 3 minutes after this level's last call ended, or now if
     // that is already past (review of #541, round 3).
     if (row.attemptNo > 1 && isPhone(level.phone)) {
-      const deadline = (await levelClockStart(row, row.levelIndex)) + LEVEL_RETRY_DEADLINE_MS;
+      const clock = await levelClockStart(row, row.levelIndex);
+      const deadline = clock == null ? Infinity : clock + LEVEL_RETRY_DEADLINE_MS;
       if (t.getTime() > deadline + RETRY_LATE_GRACE_MS) {
         log(
           `[ON-CALL] ${row.callSid}: level ${row.levelIndex}'s second call came due ${Math.round((t.getTime() - deadline) / 1000)} s past its 5-minute window; skipped, moving on`,
@@ -960,8 +970,16 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       await store.endAttempt(a.id, "no_status", now());
       await hangUp(a.providerCallSid, a.callSid);
     }
+    // The gaps run from when the level's calls actually ended: a call whose
+    // status was saved before its move lost its races ended minutes ago, and
+    // the next call is not held for a gap that has already passed (review of
+    // #541, round 4). Calls ended just above ended now.
+    const ends = calls
+      .map((a) => (a.outcome === "in_progress" ? now().getTime() : a.endedAt?.getTime()))
+      .filter((x): x is number => typeof x === "number");
+    const lastEndedAt = ends.length ? Math.max(...ends) : undefined;
     log(`[ON-CALL] ${row.callSid}: no status for level ${row.levelIndex} attempt ${row.attemptNo}; moving on`);
-    await advance(row.id, row.levelIndex, row.attemptNo, { neverRang });
+    await advance(row.id, row.levelIndex, row.attemptNo, { neverRang, lastEndedAt });
   }
 
   /** Bring an active row due now, so the next tick reads it. */

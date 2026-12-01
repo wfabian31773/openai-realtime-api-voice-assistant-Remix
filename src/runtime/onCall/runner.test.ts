@@ -1356,6 +1356,58 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.lastCallAttempt()).toMatchObject({ levelIndex: 1, attemptNo: 2 });
   });
 
+  it("keeps the full retry gap when the level's first call cannot be read (review of #541, round 4)", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    const due = h.escalation()!.nextAt!.getTime();
+    // level 1's first call goes out six minutes late
+    h.at(new Date(due + 6 * 60_000));
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    h.advance(30_000);
+    const realAttempts = h.store.attemptsFor.bind(h.store);
+    h.store.attemptsFor = async (...args: Parameters<typeof realAttempts>) => {
+      if (/levelClockStart/.test(new Error().stack ?? "")) throw new Error("hub blip");
+      return realAttempts(...args);
+    };
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+    // and the retry is rung, not skipped, while the window cannot be read
+    h.advance(RETRY_GAP_MS);
+    const calls = h.calls.length;
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
+  });
+
+  it("the guard's recovery does not restart a gap that has already passed (review of #541, round 4)", async () => {
+    const h = harness();
+    const first = await levelOneRangOutForGuard(h);
+    // the retry's status was saved but its move lost every race
+    const retry = h.lastCallAttempt();
+    expect(retry).toMatchObject({ levelIndex: 1, attemptNo: 2, outcome: "in_progress" });
+    h.advance(30_000);
+    await h.store.endAttempt(retry.id, "no_answer", h.now());
+    expect(first.levelIndex).toBe(1);
+    // the guard finds it six minutes later
+    h.at(new Date(retry.startedAt.getTime() + RING_GUARD_MS));
+    await h.runner.tick();
+    // level 1's last call ended over three minutes ago: the next level is due now
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
+  });
+
+  /** Level 1's first call rings out and its retry is ringing. */
+  async function levelOneRangOutForGuard(h: ReturnType<typeof harness>) {
+    const first = await levelOneRangOut(h);
+    h.advance(RETRY_GAP_MS);
+    await h.runner.tick();
+    return first;
+  }
+
   it("keeps a placed call open when its call sid cannot be saved, and the chain waits for its status", async () => {
     const h = harness();
     const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
@@ -1541,8 +1593,9 @@ describe("what keeps the chain moving when something goes wrong", () => {
     h.advance(5_000);
     await h.runner.tick();
     expect(h.escalation()).toMatchObject({ status: "active", levelIndex: 1, attemptNo: 1 });
-    // the move itself lands in seconds; the director is then due after the level gap
-    expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime() + NEXT_LEVEL_GAP_MS);
+    // the move itself lands in seconds; the director is due a level gap after
+    // the call ended, not after the recovery (review of #541, round 4)
+    expect(h.escalation()!.nextAt!.getTime()).toBe(statusAt.getTime() + NEXT_LEVEL_GAP_MS);
     h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls).toHaveLength(2);
