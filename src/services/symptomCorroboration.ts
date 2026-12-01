@@ -40,7 +40,7 @@
 
 // The gate owns the acute lists; it imports only a TYPE from this module, so
 // this is not a runtime cycle.
-import { describesAcuteEvent } from './afterHoursEscalationGate';
+import { describesAcuteEvent, describesPostOpVisionChange, VISION_CHANGE } from './afterHoursEscalationGate';
 
 /** Caller utterances for a live call, lowercased, most recent last. */
 const callerSpeech = new Map<string, string[]>();
@@ -184,11 +184,13 @@ const CLAIM_EVIDENCE: Array<{ claim: RegExp; spoken: RegExp; label: string }> = 
     // (review r2 P2, #353).
     // "my head is pounding", "a headache", "it's on fire" (review r3 P3, #353).
     spoken:
-      /\bpain|\bhurt|\bach(e|es|ing|y)\b|\bsore\b|\bsting|\bburn|\bthrob|\bpressure\b|\bkill|\bagon|\bstab|\bsharp|\bsevere|\bworst|\bterrible|\bexcruciat|\bunbearab|\bpound|\bheadache|\bon fire\b|\bdolor|\bduele|\barde|\bardor|\bmolest/,
+      /\bpain|\bhurt|\bach(e|es|ing|y)\b|\bsore\b|\bsting|\bburn|\bthrob|\bpressure\b|\bkill|\bagon|\bstab|\bsharp|\bsevere|\bworst|\bterrible|\bexcruciat|\bunbearab|\bpound|\bheadache|\bon fire\b|\bdolor|\bdoler|\bduele|\barde|\bardor|\bmolest/,
   },
   {
     label: 'vision change',
-    claim: /vision (change|loss|blurr)|blurr(ed|y) vision|can'?t see|cannot see|losing (my )?(sight|vision)|lost (my )?(sight|vision)/,
+    // Use the gate's vision concepts too: otherwise "worsening vision" in
+    // only the agent's reason could ring as post-op trouble without evidence.
+    claim: new RegExp(`${VISION_CHANGE.source}|can'?t see|losing (my )?(sight|vision)|lost (my )?(sight|vision)`),
     // WIDE ON PURPOSE, because a miss here refuses an emergency. A caller who
     // lost their sight rarely says "vision": they say they went blind, lost
     // their EYESIGHT (`sight` takes no leading \b so it matches inside it),
@@ -222,7 +224,7 @@ export interface CorroborationResult {
   symptomStated: boolean;
   /**
    * The caller's own lines carry one of the gate's acute terms or phrases
-   * ("went blind", "curtain", "after surgery", "something in my eye"). Like
+   * ("went blind", "curtain", "eye emergency", post-op vision change). Like
    * symptomStated, it lets the caller back in on every check that would
    * otherwise refuse them for words the model wrote. False whenever haveSpeech
    * is false.
@@ -239,6 +241,10 @@ export interface CorroborationResult {
    * hand-built result in a test stays valid; absent reads as false.
    */
   severityStated?: boolean;
+  /** An eye emergency explicitly described by the caller, even beside scheduling; false without speech. */
+  eyeEmergencyStated?: boolean;
+  /** Surgery already happened AND the caller described a vision change; false without speech. */
+  postOpVisionChangeStated?: boolean;
 }
 
 /**
@@ -259,13 +265,13 @@ export interface CorroborationResult {
  */
 export const CALLER_SYMPTOM = new RegExp(
   [
-    String.raw`\b(pain|painful|hurt|hurts|hurting|ache|aching|sore|red|redness|swollen|swelling|blur|blurry|blurred|flash|flashes|floaters?|curtain|shadow|discharge|pus|bleed|bleeding|blood|pressure|itch|itchy|burning|watering|nausea|vomit\w*|fever|injur\w*|trauma|chemical|can'?t see|cannot see|can not see|vision (?:loss|change|changes|problem|problems)|lost (?:his |her |my |their )?(?:vision|sight)|dolor|duele|ardor|arde|rojo|roja|hinchad\w*|sangr\w*)\b`,
+    String.raw`\b(pain|painful|hurt|hurts|hurting|ache|aching|sore|red|redness|swollen|swelling|blur|blurry|blurred|flash|flashes|floaters?|curtain|shadow|discharge|pus|bleed|bleeding|blood|pressure|itch|itchy|burning|watering|nausea|vomit\w*|fever|injur\w*|trauma|chemical|can'?t see|cannot see|can not see|vision (?:loss|change|changes|problem|problems)|lost (?:his |her |my |their )?(?:vision|sight)|dolor|doler|duele|ardor|arde|rojo|roja|hinchad\w*|sangr\w*)\b`,
     // Every specific sight-loss word the vision evidence above counts, so the
     // two cannot drift apart again (review r2 P1, #353). The GENERIC words
     // that list also counts — "see", "vision", "dark", "gone", "ver" — are
     // left out, or "I want to see Doctor Shah" would be a symptom; they count
     // here only inside a phrase.
-    String.raw`\b(?:blind|eyesight|cieg[oa]|nubl|cortina|sombra|borros|veil\b|cloudy\b|double vision)`,
+    String.raw`\b(?:blind|eyesight|cieg[oa]|nubl|cortina|sombra|borros|veil\b|cloudy\b|foggy\b|hazy\b|double vision)`,
     String.raw`\bwent (?:black|dark)\b|\b(?:all|everything) (?:went |is |turned )?(?:black|dark)\b|\btodo (?:se puso |est[aá] )?negro\b`,
     String.raw`\bit'?s (?:all |just )?gone\b|\bno (?:veo|puedo ver|ve)\b|\bperd[ií] la vista\b`,
     // Pain and injury in the caller's words, without the word "pain".
@@ -802,7 +808,16 @@ function affirmed(text: string, re: RegExp, acceptMatch?: (before: string, after
  * so "sharp", "stabbing", "really bad" and "eight out of ten" all count.
  */
 const CALLER_SEVERITY =
-  /\b(?:severe(?:ly)?|sudden(?:ly)?|all of a sudden|out of nowhere|worst|unbearable|excruciat\w*|extreme(?:ly)?|intense(?:ly)?|terrible|horrible|awful|agon\w*|sharp|stabbing|(?:really|very|so|real|pretty|super) (?:bad(?:ly)?|painful|sore)|(?:a lot of|lots of|so much|too much) pain|hurts? (?:a lot|so much|really bad(?:ly)?|so bad(?:ly)?)|killing me|(?:can't|cannot|can not) (?:stand|take|bear|handle)|(?:[89]|10|eight|nine|ten) out of (?:10|ten)|sever[oa]s?|fuertes?|fuertisim[oa]|de repente|repentin\w*|de golpe|insoportable|mucho dolor|muchisim\w*|muchísim\w*|demasiado|intens[oa]s?|bastante dolor|duele mucho)(?![a-záéíóúñ])/g;
+  /\b(?:severe(?:ly)?|sudden(?:ly)?|all of a sudden|out of nowhere|worst|unbearable|excruciat\w*|extreme(?:ly)?|intense(?:ly)?|terrible|horrible|awful|agon\w*|sharp|stabbing|(?:really|very|so|real|pretty|super) (?:bad(?:ly)?|painful|sore)|(?:a lot of|lots of|(?:so |too )?much) pain|hurts? (?:a lot|so much|really bad(?:ly)?|so bad(?:ly)?)|killing me|(?:can't|cannot|can not) (?:stand|take|bear|handle)|(?:[89]|10|eight|nine|ten) out of (?:10|ten)|sever[oa]s?|fuertes?|fuertisim[oa]|de repente|repentin\w*|de golpe|insoportable|mucho dolor|muchisim\w*|muchísim\w*|demasiado|intens[oa]s?|bastante dolor|duele mucho)(?![a-záéíóúñ])/g;
+
+// These cues count as severity with caller-stated pain, never merely because
+// the agent wrote "photophobia" or translated ordinary pain as "severe".
+const CALLER_PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|doler|duele|duelen)\b/;
+const CALLER_PHOTOPHOBIA =
+  /\b(?:photophobia|light sensitiv\w*|sensitiv\w* to (?:the )?light|(?:can't|cannot|can not) (?:stand|tolerate) (?:the )?light|(?:can't|cannot|can not) keep (?:my |the |either )?eyes? open in (?:the )?light|no (?:aguanto|soporto)(?: ver)? (?:la )?(?:claridad|luz)|me molesta mucho la luz)\b/g;
+const CALLER_INTOLERABLE_PAIN = /\bno (?:lo )?(?:aguanto|soporto)\b/g;
+const CALLER_EYE_EMERGENCY =
+  /\b(?:eye emergency|emergency in (?:my |the |an? )?eye|emergencia (?:en (?:mi |el |un )?|del |de (?:mi |el |un )?)ojo|emergencia ocular)\b/g;
 
 /**
  * A negator governing the severity word: "it's not severe", "it isn't very
@@ -814,10 +829,15 @@ const CALLER_SEVERITY =
 const SEVERITY_NEGATED_BEFORE = /(?:\b(?:not|no|sin)|n't)\s+(?:[a-z']+\s+){0,2}$/;
 
 function callerStatedSeverity(spoken: string): boolean {
-  if (!spoken.trim()) return false;
-  CALLER_SEVERITY.lastIndex = 0;
+  return callerAffirms(spoken, CALLER_SEVERITY) ||
+    (CALLER_PAIN.test(spoken) &&
+      (callerAffirms(spoken, CALLER_PHOTOPHOBIA) || callerAffirms(spoken, CALLER_INTOLERABLE_PAIN)));
+}
+
+function callerAffirms(spoken: string, pattern: RegExp): boolean {
+  pattern.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = CALLER_SEVERITY.exec(spoken)) !== null) {
+  while ((m = pattern.exec(spoken)) !== null) {
     const before = spoken.slice(Math.max(0, m.index - 30), m.index);
     if (!SEVERITY_NEGATED_BEFORE.test(before)) return true;
   }
@@ -827,6 +847,8 @@ function callerStatedSeverity(spoken: string): boolean {
 export function corroborate(callId: string | undefined, claimText: string): CorroborationResult {
   const spoken = callerSaid(callId).toLowerCase().replace(/[’‘]/g, "'");
   const claim = (claimText ?? '').toLowerCase();
+  const eyeEmergencyStated = callerAffirms(spoken, CALLER_EYE_EMERGENCY);
+  const postOpVisionChangeStated = describesPostOpVisionChange(spoken);
   const out: CorroborationResult = {
     unsupported: [],
     supported: [],
@@ -834,9 +856,11 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
     providerStated:
       callerSaysTheyAreAProvider(callId ? (callerSpeech.get(callId) ?? []) : []) ||
       (callId ? (providerAnswers.get(callId) ?? []) : []).some(answerNamesAFacility),
-    symptomStated: CALLER_SYMPTOM.test(spoken),
-    acuteStated: Boolean(spoken.trim()) && describesAcuteEvent(spoken),
+    symptomStated: CALLER_SYMPTOM.test(spoken) || eyeEmergencyStated || postOpVisionChangeStated,
+    acuteStated: describesAcuteEvent(spoken) || eyeEmergencyStated || postOpVisionChangeStated,
     severityStated: callerStatedSeverity(spoken),
+    eyeEmergencyStated,
+    postOpVisionChangeStated,
   };
 
   // No record of caller speech — a transcription gap, a very short call, or a

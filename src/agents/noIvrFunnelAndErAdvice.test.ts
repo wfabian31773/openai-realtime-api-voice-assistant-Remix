@@ -59,7 +59,7 @@ const {
   resetFunnelStateForTests,
 } = await import('./noIvrAgent');
 const { resetGateAttempts } = await import('../tools/gateAttempts');
-const { recordCallerSpeech, corroborate } = await import('../services/symptomCorroboration');
+const { recordCallerSpeech, releaseCallerSpeech, corroborate } = await import('../services/symptomCorroboration');
 
 let n = 0;
 const freshSid = () => `CA${(0xf0000 + ++n).toString(16).padStart(32, '0')}`;
@@ -201,6 +201,49 @@ describe('the one second pass', () => {
 });
 
 describe('the ER advice for severe pain in the caller\'s own words', () => {
+  it.each([
+    "My left eye is hurting and lots of water is coming out and I can't keep my eye open in the light.",
+    "My eye hurts and I can't stand the light.",
+    "My eye hurts and I can't tolerate the light.",
+    'Me duele el ojo y no aguanto la claridad.',
+    'Me duele el ojo y no aguanto la luz.',
+    'Me duele el ojo y me molesta mucho la luz.',
+    'Me empezó a doler el ojo y no aguanto la claridad.',
+    'me empezó a doler el ojo izquierdo y tengo un dolor que no aguanto, no aguanto ver la claridad',
+    'Tengo un dolor en el ojo que no lo aguanto.',
+    'Tengo un dolor en el ojo que no soporto.',
+    'Much pain in eye.',
+    'a lot of pain in my eye',
+    'my eye hurts a lot',
+  ])('the replay severity phrases also receive ER advice: %s', (callerWords) => {
+    const callId = 'synthetic-v284-replay-er-advice';
+    try {
+      recordCallerSpeech(callId, callerWords);
+      const c = corroborate(callId, 'severe eye pain and light sensitivity');
+      expect(c.severityStated).toBe(true);
+      expect(erAdvisoryFor(c, callerWords)).toMatch(/nearest emergency room/);
+    } finally {
+      releaseCallerSpeech(callId);
+    }
+  });
+
+  it('replay severity phrases only in the agent paraphrase never earn ER advice', () => {
+    const callId = 'synthetic-v284-agent-only-er-advice';
+    const callerWords = 'I need an appointment';
+    try {
+      recordCallerSpeech(callId, callerWords);
+      for (const claim of [
+        'Severe eye pain with photophobia; cannot tolerate the light.',
+        'Intolerable eye pain: no aguanto, no lo aguanto, no soporto.',
+        'Much pain in eye.',
+      ]) {
+        expect(erAdvisoryFor(corroborate(callId, claim), callerWords)).toBeNull();
+      }
+    } finally {
+      releaseCallerSpeech(callId);
+    }
+  });
+
   it('rings AND tells the caller to go to the ER if it gets worse', async () => {
     const { handoff, escalate, caller } = await agentFor(freshSid());
     caller('the pain in my eye is severe, it came on all of a sudden');

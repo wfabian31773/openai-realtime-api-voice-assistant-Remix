@@ -11,11 +11,156 @@
  * on the after-hours line in the 14 days to 08-15. Eleven of them connected a
  * live human. Every ALLOWED case is a real one that should have.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { judgeEscalation } from './afterHoursEscalationGate';
+import { corroborate, recordCallerSpeech, releaseCallerSpeech } from './symptomCorroboration';
 
 const verdict = (reason: string, over: Record<string, unknown> = {}) =>
   judgeEscalation({ reason, ...over });
+
+describe('v284 synthetic replay regressions — caller evidence, callerType undefined', () => {
+  const callId = 'synthetic-v284-urgent-regressions';
+  afterEach(() => releaseCallerSpeech(callId));
+
+  function heard(lines: string[], reason: string) {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    const corroboration = corroborate(callId, reason);
+    return { corroboration, verdict: judgeEscalation({ reason, corroboration }) };
+  }
+
+  const severePainCases = [
+    {
+      label: '1: pain with photophobia',
+      reason: 'Patient reports severe left eye pain, tearing and light sensitivity.',
+      callers: [
+        "My left eye is hurting and lots of water is coming out and I can't keep my eye open in the light.",
+        "My eye hurts and I can't stand the light.",
+        "My eye hurts and I can't tolerate the light.",
+        'Me duele el ojo y no aguanto la claridad.',
+        'Me duele el ojo y no aguanto la luz.',
+        'Me duele el ojo y me molesta mucho la luz.',
+        'Me empezó a doler el ojo y no aguanto la claridad.',
+      ],
+    },
+    {
+      label: '2: Spanish intolerable pain',
+      reason: 'Patient reports severe eye pain and light sensitivity.',
+      callers: [
+        'me empezó a doler el ojo izquierdo y tengo un dolor que no aguanto, no aguanto ver la claridad',
+        'Tengo un dolor en el ojo que no aguanto.',
+        'Tengo un dolor en el ojo que no lo aguanto.',
+        'Tengo un dolor en el ojo que no soporto.',
+      ],
+    },
+    {
+      label: '3: much pain',
+      reason: 'Patient reports severe eye pain.',
+      callers: ['Much pain in eye.', 'a lot of pain in my eye', 'my eye hurts a lot'],
+    },
+  ];
+
+  for (const { label, reason, callers } of severePainCases) {
+    it.each(callers)(`${label} rings: %s`, (caller) => {
+      const result = heard([caller], reason);
+      expect(result.corroboration.severityStated).toBe(true);
+      expect(result.verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+    });
+
+    it(`${label}: an agent paraphrase alone still refuses`, () => {
+      const result = heard(['I need an appointment'], reason);
+      expect(result.corroboration.severityStated).toBe(false);
+      expect(result.verdict).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+    });
+  }
+
+  const emergencyReason = 'Patient reports severe eye pain and describes it as an eye emergency; advised to call for an appointment.';
+  it.each([
+    'me dijeron que llamara hoy para darme la cita porque tengo una emergencia en mi ojo',
+    'Tengo una emergencia del ojo y necesito una cita.',
+    'I need an appointment because I have an emergency in my eye.',
+    'I have an eye emergency and need an appointment.',
+  ])('4: a caller-stated eye emergency rings despite scheduling: %s', (caller) => {
+    expect(heard([caller], emergencyReason).verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('4: an eye emergency only in the agent paraphrase still refuses', () => {
+    expect(heard(['I need an appointment'], emergencyReason).verdict)
+      .toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+  });
+
+  const surgeonReason = 'Post-operative vision concern after cataract surgery with Dr. X, MD.';
+  it('5: caller-stated post-op foggy vision rings when the reason names the surgeon', () => {
+    const result = heard(['Problem after surgery.', 'Extremely foggy vision in eye that was operated on.'], surgeonReason);
+    expect(result.corroboration.providerStated).toBe(false);
+    expect(result.corroboration.symptomStated).toBe(true);
+    expect(result.verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('5: the operated-eye wording also works without a separate surgery turn', () => {
+    expect(heard(['Extremely foggy vision in eye that was operated on.'], surgeonReason).verdict)
+      .toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('5: post-op vision concern and a surgeon only in the agent paraphrase still refuses', () => {
+    expect(heard(['I need an appointment'], surgeonReason).verdict)
+      .toMatchObject({ allowed: false, code: 'provider_not_stated_by_caller' });
+  });
+
+  const rescheduleReason = 'Worsening vision after recent cataract surgery; requesting to reschedule.';
+  it('6: caller-stated worse vision after surgery rings despite a cancellation and reschedule', () => {
+    expect(heard([
+      'I need to cancel because of the rain. My vision is not good.',
+      'I need the appointment because my vision is worse after the cataract surgery.',
+    ], rescheduleReason).verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('6: worsening post-op vision only in the agent paraphrase still refuses', () => {
+    expect(heard(['I need an appointment'], rescheduleReason).verdict)
+      .toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+  });
+
+  it('an eye emergency only in the agent reason cannot override scheduling', () => {
+    expect(heard(['I need an appointment'], 'Eye emergency; requesting an appointment.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it('a negated eye emergency cannot override scheduling', () => {
+    expect(heard(['It is not an eye emergency. I need an appointment.'], 'Eye emergency; requesting an appointment.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it('a Spanish denial of an eye emergency cannot override scheduling', () => {
+    expect(heard(['No tengo una emergencia en mi ojo. Necesito una cita.'], 'Eye emergency; requesting an appointment.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it('post-op scheduling without a caller-stated vision change stays administrative', () => {
+    expect(heard(['I need to reschedule my post-op appointment.'], 'Post-op appointment reschedule.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it.each([
+    'My eye hurts a little but I have no light sensitivity.',
+    'My eye hurts, but I do not have much pain.',
+    'Me duele el ojo pero no tengo mucho dolor.',
+  ])('negated caller severity still refuses: %s', (caller) => {
+    const result = heard([caller], severePainCases[0].reason);
+    expect(result.corroboration.severityStated).toBe(false);
+    expect(result.verdict).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+
+  it('Spanish intolerance without caller-stated pain is not pain severity', () => {
+    const result = heard(['No aguanto esperar. Necesito una cita.'], severePainCases[1].reason);
+    expect(result.corroboration.severityStated).toBe(false);
+    expect(result.verdict).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+  });
+
+  it('photophobia only in the agent paraphrase does not make caller-stated mild pain severe', () => {
+    const result = heard(['My eye hurts a little.'], severePainCases[0].reason);
+    expect(result.corroboration.severityStated).toBe(false);
+    expect(result.verdict).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+});
 
 describe('case 1 and 2 — a provider’s office or a hospital', () => {
   it('lets an emergency room through', () => {

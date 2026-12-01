@@ -431,7 +431,7 @@ export function resetFunnelStateForTests(): void {
  * Returns the instruction added to the sanctioned result, or null. Ringing
  * the on-call provider does not change either way.
  */
-const CALLER_PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
+const CALLER_PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|doler|duele|duelen)\b/;
 
 export function erAdvisoryFor(
   corroboration: { haveSpeech?: boolean; severityStated?: boolean } | undefined,
@@ -441,7 +441,7 @@ export function erAdvisoryFor(
   const words = (callerWords ?? '').toLowerCase().replace(/[’‘]/g, "'");
   // "no pain", "not painful", "doesn't hurt", "sin dolor" are not pain.
   const withoutDenied = words.replace(
-    /(?:\b(?:no|not|without|sin)|n't)\s+(?:[a-z']+\s+){0,2}?(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/g,
+    /(?:\b(?:no|not|without|sin)|n't)\s+(?:[a-z']+\s+){0,2}?(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|doler|duele|duelen)\b/g,
     ' ',
   );
   if (!CALLER_PAIN.test(withoutDenied)) return null;

@@ -160,12 +160,12 @@ const HARD_ACUTE_PATTERNS: RegExp[] = [
 const SEVERE_PAIN_PATTERN = /(severe|sharp|sudden|worst|terrible)\s+(\w+\s+){0,2}pain/;
 
 /** A change in vision, in any of the ways a model or a caller writes it. */
-const VISION_CHANGE =
-  /\b(?:vision|sight|visual)\s+(?:loss|change|changes|changed|problem|problems|decrease|decreased|disturbance|disturbances|is\s+(?:gone|worse|blurry|blurred)|has\s+(?:gone|changed|worsened|decreased)|gone|worse|blurry)\b|\b(?:loss|change|changes|decrease|worsening)\s+(?:of|in)\s+(?:\w+\s+){0,2}(?:vision|sight)\b|blurr|\bblur\b|double vision|vision doble|visión doble|(?:cannot|can't|can not|couldn't|unable to) see|(?:trouble|difficulty)\s+seeing|\b(?:dark|black)\s+spot|\bblind|distort/;
+export const VISION_CHANGE =
+  /\b(?:vision|sight|visual)\s+(?:loss|change|changes|changed|problem|problems|decrease|decreased|disturbance|disturbances|is\s+(?:gone|worse|blurry|blurred|foggy|hazy|cloudy)|has\s+(?:gone|changed|worsened|decreased)|gone|worse|blurry)\b|\b(?:loss|change|changes|decrease|worsening)\s+(?:(?:of|in)\s+)?(?:\w+\s+){0,2}(?:vision|sight)\b|\b(?:foggy|hazy|cloudy)\s+(?:vision|sight)\b|blurr|\bblur\b|double vision|vision doble|visión doble|(?:cannot|can't|can not|couldn't|unable to) see|(?:trouble|difficulty)\s+seeing|\b(?:dark|black)\s+spot|\bblind|distort/;
 
 /** An operation that has happened. Generous on purpose: detection only narrows what rings. */
 const POST_OP =
-  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)|(?:despu[eé]s de|desde)\s+(?:la |su |mi |una )?(?:cirug[ií]a|operaci[oó]n)|postoperatori\w*/;
+  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)|\b(?:was|were|been) operated on\b|(?:despu[eé]s de|desde)\s+(?:la |su |mi |una )?(?:cirug[ií]a|operaci[oó]n)|postoperatori\w*/;
 
 /** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
 const BLOOD =
@@ -292,6 +292,12 @@ export function describesAcuteEvent(raw: string): boolean {
   );
 }
 
+/** Caller evidence for the post-op directive's change-in-vision criterion. */
+export function describesPostOpVisionChange(raw: string): boolean {
+  const text = norm(raw);
+  return POST_OP.test(text) && VISION_CHANGE.test(text);
+}
+
 /**
  * Decide whether this escalation is one of the operator's three cases.
  *
@@ -360,6 +366,9 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const providerClaimed = callerType === 'healthcare_provider' || hits(text, PROVIDER_TERMS);
   const corrForProvider = req.corroboration;
   const providerUnstated = providerClaimed && Boolean(corrForProvider?.haveSpeech) && !corrForProvider?.providerStated;
+  const callerClinicalEmergency = Boolean(
+    corrForProvider?.haveSpeech && (corrForProvider.eyeEmergencyStated || corrForProvider.postOpVisionChangeStated),
+  );
   const administrative = hits(text, ADMINISTRATIVE_SUBJECTS);
   const ADMINISTRATIVE_DIRECTIVE =
     'This is a routine request, however urgently the caller phrased it. Appointments, refills, glasses, ' +
@@ -378,6 +387,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
    * matches "vision" and would be defeated by the practice's own name.
    */
   const clinicalMarker =
+    callerClinicalEmergency ||
     hits(text, HARD_ACUTE_TERMS) ||
     HARD_ACUTE_PATTERNS.some((re) => re.test(text)) ||
     PAIN.test(text) ||
@@ -394,6 +404,14 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
 
   if (providerClaimed && !providerUnstated) {
     return { allowed: true, basis: 'provider_or_facility' };
+  }
+
+  // These are the CALLER's descriptions, independent of an agent's severity
+  // adjective, scheduling summary or mention of the patient's surgeon. Keep
+  // records first, but do not turn an eye emergency or post-op vision change
+  // into an administrative request or an unstated-provider question.
+  if (callerClinicalEmergency) {
+    return { allowed: true, basis: 'acute_clinical' };
   }
 
   /**
