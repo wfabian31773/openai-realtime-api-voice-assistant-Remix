@@ -90,13 +90,14 @@ second transfer request and would read it as a failed transfer.
      a call ringing, so its attempt stays open and nobody else is rung until
      that call's own status comes back or the 6.5-minute ringing guard ends
      it as `no_status`; the next level then waits the full gap.
-   - The 5-minute window allows up to a minute's grace for a late tick or a
-     slow reminder text. A level's second call that would go out later than
-     that (the runner was down or stalled) is skipped and the chain moves to
-     the next level: 3 minutes after this level's last call ended, or at once
-     if that has passed. The check runs when the call is claimed, before the
-     reminder text (then no reminder is sent), and again right before the
-     dial.
+   - The 5-minute window is strict. A level's second call is scheduled no
+     later than 4:30 after the level's first call, leaving room for a tick
+     and the reminder text. One that would go out after 5:00 (the runner was
+     down or stalled, or the text was slow) is skipped, and the chain moves
+     to the next level: 3 minutes after this level's last call that rang, or
+     at once if that has passed. The check runs when the call is claimed,
+     before the reminder text (then no reminder is sent), after the text,
+     and last right before the dial.
 5. **Every attempt is logged** in `on_call_attempts`: who, when, answered or
    not, the text sent, the level, and the caller's CallSid as the
    conversation ID.
@@ -286,9 +287,11 @@ and the next level 9 s after that, and the calls felt back to back.
 The 5-minute cap is the operator's original rule (the second call within 5
 minutes of the level's first). It does not cut the 3 minutes short in the
 ordinary case: a 30-second callback ring, a pickup through both prompts, or an
-in-call transfer that rang up to two minutes all end before the 2:00 mark. Only
-a longer call (a provider who listened for over two minutes and pressed no key)
-gets a shorter gap, so the second call still lands inside the 5 minutes. Each
+in-call transfer that rang up to 90 seconds all end before the 1:30 mark, and
+the second call is scheduled by 4:30 to leave room for a tick and the reminder
+text. Only a longer call (a provider who listened for over 90 seconds and
+pressed no key) gets a shorter gap, so the second call still lands inside the
+5 minutes. Each
 level's clock starts when that level's first call is dialled (its attempt row
 is logged after the text, right before the dial), not when
 the previous level ended or when the level was due: a runner that resumes late

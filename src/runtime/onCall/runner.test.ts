@@ -5,11 +5,13 @@ import {
   DRAIN_WINDOW_MS,
   LEVEL_RETRY_DEADLINE_MS,
   NEXT_LEVEL_GAP_MS,
+  RETRY_DIAL_SLACK_MS,
   RETRY_GAP_MS,
   RING_GUARD_MS,
   STALE_ESCALATION_MS,
   SWITCHED_OFF_REASON,
   TICK_BUDGET_MS,
+  TICK_MS,
   MAX_LATE_TICKS,
   LATE_TICK_FORGET_MS,
   attemptNote,
@@ -294,7 +296,7 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
       warm: { outcome: "no_answer", dialedTo: plan.levels[0].phone, endedAt: new Date(WED_NIGHT.getTime() + 210_000) },
     });
     const esc = await h.runner.afterInCallTransfer(r);
-    expect(esc!.nextAt!.getTime()).toBe(WED_NIGHT.getTime() + LEVEL_RETRY_DEADLINE_MS);
+    expect(esc!.nextAt!.getTime()).toBe(WED_NIGHT.getTime() + LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS);
   });
 
   it("waits the full 3 minutes after an in-call transfer that rang for 70 s (2026-11-30)", async () => {
@@ -1364,8 +1366,8 @@ describe("what keeps the chain moving when something goes wrong", () => {
     const { h, slow } = slowTextHarness(45_000);
     const first = await levelOneRangOut(h);
     const calls = h.calls.length;
-    // claimed inside the grace, but the reminder takes 45 s
-    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 30_000));
+    // claimed 10 s before the deadline, but the reminder takes 45 s
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - 10_000));
     slow.on = true;
     await h.runner.tick();
     slow.on = false;
@@ -1379,7 +1381,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     const first = await levelOneRangOut(h);
     const firstEnded = h.store.attempts.get(first.id)!.endedAt!.getTime();
     const calls = h.calls.length;
-    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 30_000));
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - 10_000));
     // the final version read before the dial takes 45 s
     const realGet = h.store.getEscalation.bind(h.store);
     let slow = false;
@@ -1425,14 +1427,46 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
   });
 
-  it("still rings a second call claimed a few seconds after its deadline", async () => {
+  it("still rings a second call claimed a few seconds before its deadline", async () => {
     const h = harness();
     const first = await levelOneRangOut(h);
     const calls = h.calls.length;
-    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 20_000));
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - 5_000));
     await h.runner.tick();
     expect(h.calls.length).toBe(calls + 1);
     expect(h.lastCallAttempt()).toMatchObject({ levelIndex: 1, attemptNo: 2 });
+    expect(h.calls[calls].at.getTime() - first.startedAt.getTime()).toBeLessThanOrEqual(LEVEL_RETRY_DEADLINE_MS);
+  });
+
+  it("skips a second call claimed a few seconds after its deadline: the 5 minutes are strict (review of #541, round 8)", async () => {
+    const h = harness();
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    const texts = h.texts.length;
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 5_000));
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls);
+    expect(h.texts.length).toBe(texts);
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1 });
+  });
+
+  it("schedules a long first call's retry ahead of the deadline, leaving room for the text and a tick", async () => {
+    const h = harness();
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    // the provider listened for 4 minutes and pressed nothing
+    h.advance(4 * 60_000);
+    await h.runner.onProviderStatus(first.id, "completed");
+    expect(h.escalation()!.nextAt!.getTime() - first.startedAt.getTime()).toBe(LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS);
+    h.at(h.escalation()!.nextAt!);
+    const calls = h.calls.length;
+    await h.runner.tick();
+    expect(h.calls.length).toBe(calls + 1);
   });
 
   it("keeps the full retry gap when the level's first call cannot be read (review of #541, round 4)", async () => {
@@ -2092,9 +2126,10 @@ describe("what keeps the chain moving when something goes wrong", () => {
       return realLog(a);
     };
     h.at(esc!.nextAt!);
-    for (let i = 0; i < 40 && h.escalation().status === "active"; i++) {
+    // ticks every 10 s, as the runner does, so no retry is claimed past its window
+    for (let i = 0; i < 2_000 && h.escalation().status === "active"; i++) {
       await h.runner.tick();
-      h.advance(RETRY_GAP_MS);
+      h.advance(TICK_MS);
     }
     expect(h.escalation().status).toBe("exhausted");
     expect(h.calls).toHaveLength(0);

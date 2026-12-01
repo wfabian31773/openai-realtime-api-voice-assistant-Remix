@@ -53,14 +53,14 @@ import type {
  */
 export const RETRY_GAP_MS = 180_000;
 /**
- * A level's second call starts no later than this after the level's first call
- * 5 minutes: the operator's original rule ("a subsequent call ... with a nudge
- * sms within 5 minutes of the original call"), and long enough that a normal
- * ring-out still gets the full RETRY_GAP_MS: a 30 s callback ring, a pickup
- * through both prompts, or an in-call transfer that rang up to two minutes all
- * end before 2:00, and 2:00 + 3:00 is 5:00. Only a longer call (a provider who
- * listened for over two minutes and pressed no key) has its gap cut short, so
- * the second call still lands within 5 minutes of the level's first.
+ * A level's second call goes out no later than this after the level's first
+ * call. 5 minutes: the operator's original rule ("a subsequent call ... with a
+ * nudge sms within 5 minutes of the original call"). It is scheduled by
+ * DEADLINE - RETRY_DIAL_SLACK_MS (4:30), so a normal ring-out still gets the
+ * full RETRY_GAP_MS: a 30 s callback ring, a pickup through both prompts, or
+ * an in-call transfer that rang up to 90 s all end before 1:30, and 1:30 +
+ * 3:00 is 4:30. Only a longer call (a provider who listened for over 90 s and
+ * pressed no key) has its gap cut short.
  */
 export const LEVEL_RETRY_DEADLINE_MS = 300_000;
 /**
@@ -71,13 +71,14 @@ export const LEVEL_RETRY_DEADLINE_MS = 300_000;
  */
 export const NEXT_LEVEL_GAP_MS = 180_000;
 /**
- * How far past LEVEL_RETRY_DEADLINE_MS a level's second call may still go
- * out. A retry is due at the deadline at the latest and a tick claims it
- * within seconds; one claimed later than this (the runner was down or stalled)
- * is skipped, with no reminder, and the chain moves to the next level instead
- * of breaking the operator's 5-minute rule (review of #541, round 3).
+ * How far ahead of LEVEL_RETRY_DEADLINE_MS a level's second call is scheduled
+ * at the latest, so a tick's lag and the reminder text fit before the
+ * deadline. The deadline itself is strict: a second call that would go out
+ * after it (the runner was down or stalled, or the text was slow) is skipped,
+ * with no reminder if it is not yet sent, and the chain moves to the next
+ * level (review of #541, rounds 3 and 8).
  */
-export const RETRY_LATE_GRACE_MS = 60_000;
+export const RETRY_DIAL_SLACK_MS = 30_000;
 
 /**
  * Whether a placeCall rejection proves no call went out: Twilio answered the
@@ -612,7 +613,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         const ended = Math.min(t, opts.lastEndedAt ?? t);
         const clock = await levelClockStart(e, levelIndex);
         const gapEnd = ended + RETRY_GAP_MS;
-        const next = Math.max(t, clock == null ? gapEnd : Math.min(gapEnd, clock + LEVEL_RETRY_DEADLINE_MS));
+        const next = Math.max(t, clock == null ? gapEnd : Math.min(gapEnd, clock + LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS));
         const patch: EscalationPatch = { attemptNo: attemptNo + 1, phase: "due", nextAt: new Date(next), releaseLease: true };
         if (await store.updateEscalation(e.id, e.version, patch)) return;
       } else if (levelIndex + 1 < e.plan.levels.length) {
@@ -691,12 +692,12 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
 
   /**
    * Skip a level's second call that would go out more than
-   * RETRY_LATE_GRACE_MS past its window and move the chain on, 3 minutes after
+   * after its 5-minute deadline and move the chain on, 3 minutes after
    * the level's last call ended or now. True when it was skipped.
    */
   async function skippedLateRetry(row: EscalationRow, retryDeadline: number): Promise<boolean> {
     const t = now().getTime();
-    if (!(t > retryDeadline + RETRY_LATE_GRACE_MS)) return false;
+    if (!(t > retryDeadline)) return false;
     log(
       `[ON-CALL] ${row.callSid}: level ${row.levelIndex}'s second call would go out ${Math.round((t - retryDeadline) / 1000)} s past its 5-minute window; skipped, moving on`,
     );
@@ -932,7 +933,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     // The last check before the dial, with nothing awaited between it and
     // the dial: a second call that would now go out past its window is not
     // placed, and its unplaced attempt ends "failed" (review of #541, round 7).
-    if (row.attemptNo > 1 && now().getTime() > retryDeadline + RETRY_LATE_GRACE_MS) {
+    if (row.attemptNo > 1 && now().getTime() > retryDeadline) {
       try {
         await store.endAttempt(logged.id, "failed", now());
       } catch (err) {
@@ -1123,7 +1124,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
             : new Date(
                 Math.min(
                   r.warm.endedAt.getTime() + RETRY_GAP_MS,
-                  r.levelStartedAt.getTime() + LEVEL_RETRY_DEADLINE_MS,
+                  r.levelStartedAt.getTime() + LEVEL_RETRY_DEADLINE_MS - RETRY_DIAL_SLACK_MS,
                 ),
               ),
           levelStartedAt: r.levelStartedAt,
