@@ -818,7 +818,11 @@ function callerStatedSeverity(spoken: string): boolean {
   CALLER_SEVERITY.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = CALLER_SEVERITY.exec(spoken)) !== null) {
-    const before = spoken.slice(Math.max(0, m.index - 30), m.index);
+    // A 30-character window can open in the middle of a word ("...piano very
+    // bad" opens at "no very"); drop that partial word, so the tail of a
+    // longer word is never read as a negator.
+    let before = spoken.slice(Math.max(0, m.index - 30), m.index);
+    if (m.index > 30) before = before.replace(/^\S*\s/, '');
     if (!SEVERITY_NEGATED_BEFORE.test(before)) return true;
   }
   return false;

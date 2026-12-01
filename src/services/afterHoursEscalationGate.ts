@@ -471,19 +471,16 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
    *
    * Operator, 2026-10-02, asked whether a patient whose post-op drops never
    * reached the pharmacy is "post-surgical trouble": "no, it should record an
-   * urgent ticket in after hours." Checked BEFORE the acute terms because
-   * "post-op" and "after surgery" ARE acute terms here — on their own they
-   * mean post-surgical trouble and ring the on-call provider, which is right
-   * when the patient describes a symptom and wrong when the subject is a
-   * prescription.
+   * urgent ticket in after hours."
    *
    * So the carve-out needs all three: the operation already happened, a
-   * medication is the subject, and NO symptom is named. Any symptom word —
-   * pain, vision, redness, swelling, discharge — and this steps aside and the
-   * acute check below rings as before. It errs toward ringing on purpose: a
-   * needless call costs the on-call provider a phone call, a wrongly refused
-   * one could cost somebody their sight. A provider or a hospital calling
-   * about a post-op patient never reaches here (case 1/2 above).
+   * medication is the subject, and NO symptom is named. Any symptom word
+   * steps it aside to case 3 below, where (since the operator's ruling of
+   * 2026-11-30, option e) an operation on its own no longer rings: only new
+   * pain, a change in vision or discharge after surgery does, and redness or
+   * itching alone after surgery is refused as post_op_minor_symptom and filed
+   * urgent for the morning. A provider or a hospital calling about a post-op
+   * patient never reaches here (case 1/2 above).
    *
    * The refusal files the ticket itself (v80), URGENT and to After Hours —
    * see the no-IVR agent's fileRefusedEscalationTicket.
