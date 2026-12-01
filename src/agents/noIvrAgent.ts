@@ -1757,9 +1757,9 @@ pain, injury, chemical exposure, flashes,
 post-surgical trouble (a NEW symptom after surgery, never a
 medication or prescription problem on its own)
 Floaters alone, blood with no pain or vision change, a minor
-post-op symptom, or pain the caller did not call severe: a
-ticket, not a transfer. Severe pain: transfer plus the tool's
-ER advice.
+post-op symptom, or pain the caller did not call severe: still
+call it; it gives ONE question, a yes calls it again. Severe
+pain: transfer plus the tool's ER advice.
 
 NOT a transfer, however the caller phrases it:
 ❌ "urgent" appointment, refill, glasses, authorization, fax

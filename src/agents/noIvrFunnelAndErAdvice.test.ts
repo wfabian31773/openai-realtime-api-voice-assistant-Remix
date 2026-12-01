@@ -297,8 +297,8 @@ describe('the ER advice for severe pain in the caller\'s own words', () => {
       } as any);
       const text = String(agent.instructions).replace(/\s+/g, ' ');
       expect(text, String(pipeline)).toMatch(/Floaters alone, blood with(out| no) pain or vision change/);
-      expect(text, String(pipeline)).toMatch(/pain the caller did not call severe: a ticket/);
-      expect(text, String(pipeline)).toMatch(/Severe pain: transfer plus the (tool's )?ER advice/);
+      expect(text, String(pipeline)).toMatch(/pain the caller did not call severe: still\s+call it; it gives ONE question, a yes calls it again/);
+      expect(text, String(pipeline)).toMatch(/Severe\s+pain: transfer plus the (tool's )?ER advice/);
     }
   });
 

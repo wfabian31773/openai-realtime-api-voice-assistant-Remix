@@ -385,3 +385,37 @@ describe('v284 replay — an in-office procedure counts as an operation (synthet
     expect(v.allowed).toBe(false);
   });
 });
+
+describe('#543 Codex P2 — denied symptoms are not evidence (synthetic)', () => {
+  const callId = 'synthetic-v284-denied';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+
+  it('blood with pain and vision change denied gets the blood question', () => {
+    const v = judge(['My eye is bleeding, no pain or vision changes.'], 'Eye bleeding, no pain or vision changes.');
+    expect(v).toMatchObject({ allowed: false, code: 'blood_only' });
+  });
+
+  it('floaters with vision change denied gets the floaters question', () => {
+    const v = judge(['I see some floaters, with no vision changes.'], 'Floaters with no vision changes.');
+    expect(v).toMatchObject({ allowed: false, code: 'floaters_only' });
+  });
+
+  it("a caller who denies severe pain has not stated an acute event", () => {
+    const v = judge(["I don't have severe eye pain, just mild irritation."], 'Mild eye irritation.');
+    expect(v.allowed).toBe(false);
+  });
+
+  it('blood WITH pain still rings, and "can no longer see" still rings', () => {
+    expect(judge(['My eye is bleeding and it hurts.'], 'Eye bleeding with pain.')).toEqual({ allowed: true, basis: 'acute_clinical' });
+    releaseCallerSpeech(callId);
+    expect(judge(['I can no longer see out of my right eye.'], 'Caller can no longer see out of the right eye, vision loss.').allowed).toBe(true);
+  });
+
+  it('severe pain stated plainly still counts', () => {
+    expect(judge(['I have severe eye pain.'], 'Severe eye pain.')).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+});

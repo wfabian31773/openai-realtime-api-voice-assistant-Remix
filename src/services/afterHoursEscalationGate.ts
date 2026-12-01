@@ -257,6 +257,35 @@ const SYMPTOM_PATTERN =
 const norm = (s?: string) => ` ${(s ?? '').replace(/[’‘]/g, "'").toLowerCase().replace(/\s+/g, ' ')} `;
 
 /**
+ * #543 Codex P2: a symptom the text DENIES is not evidence for the ring
+ * combinations ("eye bleeding, no pain or vision changes"; "floaters with no
+ * vision changes"). Removes a negated clause only when the negator governs a
+ * pain or vision-change word within three words, up to the end of the clause.
+ * "no longer" is not a negator ("I can no longer see"), and "can't see" is
+ * untouched because "see" is not one of the governed words. Used only for the
+ * ring combinations below; the refusals still read the full text.
+ */
+const DENIED_SYMPTOM_CLAUSE =
+  /(?:\b(?:no(?!\s+longer)|not|without|denies|denied|sin)\b|n't)\s+(?:[a-z']+\s+){0,3}?(?:pain|painful|hurt\w*|ache\w*|aching|sore|dolor|duele\w*|vision|sight|visual|blur\w*|cambios?)\b[^.,;!?]{0,60}?(?=[.,;!?]|\bbut\b|\bpero\b|$)/g;
+export function withoutDeniedSymptoms(text: string): string {
+  return text.replace(DENIED_SYMPTOM_CLAUSE, ' ');
+}
+
+/**
+ * #543 Codex P2: "I don't have severe eye pain" is not caller-stated severe
+ * pain. A severe-pain match counts only when no negator sits in the few words
+ * before it. "never" is not a negator here ("never had pain this severe").
+ */
+const NEGATOR_BEFORE = /(?:\b(?:no|not|without|sin)\b|n't)\s+(?:[a-z']+\s+){0,3}$/;
+function affirmedMatch(re: RegExp, text: string): boolean {
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+  for (const m of text.matchAll(g)) {
+    if (!NEGATOR_BEFORE.test(text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0))) return true;
+  }
+  return false;
+}
+
+/**
  * A MEDICAL RECORDS REQUEST. Operator ruling, 2026-11-09: "records requests
  * never ring the on-call." Whoever is asking — a provider's office, a hospital,
  * a health plan, the patient — a request for records is a message for Medical
@@ -298,9 +327,9 @@ export function describesAcuteEvent(raw: string): boolean {
   const text = norm(raw.replace(/[’‘]/g, "'"));
   return (
     hits(text, HARD_ACUTE_TERMS) ||
-    hits(text, CALLER_SEVERE_TERMS) ||
+    CALLER_SEVERE_TERMS.some((term) => affirmedMatch(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), text)) ||
     HARD_ACUTE_PATTERNS.some((re) => re.test(text)) ||
-    SEVERE_PAIN_PATTERN.test(text)
+    affirmedMatch(SEVERE_PAIN_PATTERN, text)
   );
 }
 
@@ -559,7 +588,10 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
    */
   const hardAcute = hits(text, HARD_ACUTE_TERMS) || HARD_ACUTE_PATTERNS.some((re) => re.test(text));
   const rawVision = VISION_CHANGE.test(text);
-  const visionChange = rawVision && !administrative;
+  const affirmed = withoutDeniedSymptoms(text);
+  const affirmedVision = VISION_CHANGE.test(affirmed);
+  const affirmedPain = PAIN.test(affirmed);
+  const visionChange = affirmedVision && !administrative;
   const postOp = POST_OP.test(text) || POST_PROCEDURE.test(text);
   const eyePressure = EYE_PRESSURE.test(text);
   const blood = BLOOD.test(text);
@@ -574,10 +606,10 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const rings =
     hardAcute ||
     visionChange ||
-    (postOp && (pain || discharge || blood || rawVision || eyePressure || (minor && severe))) ||
-    (blood && (pain || rawVision)) ||
-    (floaters && (rawVision || severe)) ||
-    (pain && (severe || nauseaVomitHalo)) ||
+    (postOp && (affirmedPain || discharge || blood || affirmedVision || eyePressure || (minor && severe))) ||
+    (blood && (affirmedPain || affirmedVision)) ||
+    (floaters && (affirmedVision || severe)) ||
+    (affirmedPain && (severe || nauseaVomitHalo)) ||
     (minor && severe) ||
     // v284: an acute event in the CALLER's own words (flashes, a curtain, a
     // chemical, an injury, severe pain) rings even when the model's reason
