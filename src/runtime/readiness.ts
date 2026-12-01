@@ -2352,8 +2352,22 @@ import { callEnvironment } from "./callRecord";
  * first call rings. Full chain about 19 minutes, 26 with the operations
  * fallback. Above v282 (#539, `a7127b82`), which it contains. No migration.
  */
+/*
+ * v284 (2026-12-01): the after-hours gate's funnel and the ER advice.
+ * Operator rulings 2026-11-30 (gate options a to f): floaters alone, blood
+ * with no injury, pain or vision change, a minor post-op symptom, and a
+ * symptom the caller never called severe are not on-call pages. Each is
+ * refused with ONE question (floaters_only, blood_only,
+ * post_op_minor_symptom, symptom_not_severe) and filed URGENT to After Hours
+ * with a staff note; the caller's answer earns one second pass per call
+ * (callerWasAsked). Severity is the caller's own word (severityStated).
+ * Operator, 2026-12-01: "For truly severe eye pain, ring the on-call doctor
+ * AND tell the caller to go to the ER if it gets worse" (erAdvisoryFor). Allow
+ * by default, the provider and hospital path and the hard acute terms are
+ * unchanged. Above v283 (#541), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v283-on-call-calls-three-minutes-apart-20261130";
+  "voice-runtime-v284-after-hours-gate-er-advice-20261201";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
