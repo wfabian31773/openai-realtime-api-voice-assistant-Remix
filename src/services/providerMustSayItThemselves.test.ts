@@ -623,7 +623,9 @@ describe('the gate', () => {
   it('a caller who says they are a provider still rings, whatever else the reason says', () => {
     const v = judgeEscalation({
       callerType: 'healthcare_provider',
-      reason: 'ER physician needs the on-call ophthalmologist about a patient appointment',
+      // Operator ruling 2026-11-30: a provider's administrative matter (an
+      // appointment) is taken as a message, so this reason names a clinical one.
+      reason: 'ER physician needs the on-call ophthalmologist about a patient with an eye injury',
       corroboration: corr("I'm a PA calling from Mercy General's emergency room."),
     });
     expect(v).toEqual({ allowed: true, basis: 'provider_or_facility' });
@@ -786,17 +788,18 @@ describe('the gate', () => {
   );
 
   it.each([
-    "I'm the mutual patient, my eye is bleeding.",
-    "I'm the one mutual patient, my eye is bleeding.",
-    'I am one of the mutual patients, my eye is bleeding.',
-    'Jane Smith, the mutual patient, my eye is bleeding.',
-    'The mutual patient, Jane Smith, my eye is bleeding.',
-    'My name is Jane Smith, the mutual patient, my eye is bleeding.',
+    "I'm the mutual patient, my eye is bleeding and it hurts.",
+    "I'm the one mutual patient, my eye is bleeding and it hurts.",
+    'I am one of the mutual patients, my eye is bleeding and it hurts.',
+    'Jane Smith, the mutual patient, my eye is bleeding and it hurts.',
+    'The mutual patient, Jane Smith, my eye is bleeding and it hurts.',
+    'My name is Jane Smith, the mutual patient, my eye is bleeding and it hurts.',
   ])('still allows an acute emergency described by the mutual patient: %s', (spoken) => {
+    // Operator ruling 2026-11-30: blood alone is a message; blood with pain rings.
     expect(judgeEscalation({
       callerType: 'healthcare_provider',
-      reason: 'Patient reports eye bleeding',
-      corroboration: corr(spoken, 'eye bleeding'),
+      reason: 'Patient reports eye bleeding and pain',
+      corroboration: corr(spoken, 'eye bleeding and pain'),
     })).toEqual({ allowed: true, basis: 'acute_clinical' });
   });
 

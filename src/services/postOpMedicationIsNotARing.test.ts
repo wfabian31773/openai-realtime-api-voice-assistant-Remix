@@ -29,7 +29,6 @@ describe('the post-op medication carve-out', () => {
     for (const reason of [
       'Post-op patient ran out of drops and has pain in the eye',
       'After surgery, drops not at the pharmacy, and vision is blurry',
-      'Post-op patient, prescription missing, eye is red and swollen',
       'Después de la cirugía no tiene las gotas y le duele',
     ]) {
       const v = patient(reason);
@@ -37,8 +36,18 @@ describe('the post-op medication carve-out', () => {
     }
   });
 
-  it('a post-op complication with no medication in it still rings', () => {
-    expect(patient('Post-op complication after cataract surgery yesterday').allowed).toBe(true);
+  // Operator ruling 2026-11-30: after surgery the line rings for new pain, a
+  // change in vision, discharge or blood. Redness and swelling alone, or a
+  // "complication" that names no symptom, are taken as a message (urgent,
+  // After Hours) instead of waking the on-call provider.
+  it('a post-op minor symptom, or a complication naming none, is a message (ruling 2026-11-30)', () => {
+    for (const reason of [
+      'Post-op patient, prescription missing, eye is red and swollen',
+      'Post-op complication after cataract surgery yesterday',
+    ]) {
+      expect(patient(reason), reason).toMatchObject({ allowed: false });
+    }
+    expect(patient('Post-op complication after cataract surgery yesterday, new pain').allowed).toBe(true);
   });
 
   it('a clinician calling about a post-op patient\'s medication is case 1', () => {

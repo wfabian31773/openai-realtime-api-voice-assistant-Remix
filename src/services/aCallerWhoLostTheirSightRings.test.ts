@@ -73,14 +73,17 @@ describe('P1 — every way a caller says they lost their sight is the caller say
     });
   }
 
-  it('a symptom in the caller\'s own words counts even when the claim list misses it', () => {
-    // "bleeding" is not vision evidence, but the caller described an
-    // emergency; the per-claim list must never be the only door.
+  it('blood alone in the caller\'s own words no longer lifts the invented-symptom refusal', () => {
+    // Operator ruling 2026-11-30: blood on the eye alone is a morning ticket,
+    // not a ring, so "my eye is bleeding" is no longer an acute event. Beside
+    // a "sudden vision loss" the caller never said, it is the invented-symptom
+    // refusal: one question, then an honest re-escalation.
     const c = heard('My eye is bleeding.', 'sudden vision loss');
     expect(c.unsupported).toContain('vision change');
     expect(c.symptomStated).toBe(true);
+    expect(c.acuteStated).toBe(false);
     const v = judgeEscalation({ reason: 'sudden vision loss', corroboration: c });
-    expect(v.allowed).toBe(true);
+    expect(v).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
   });
 
   it('an acute phrase in the caller\'s own words counts the same way', () => {
@@ -109,6 +112,10 @@ describe('P2 — an acute word only the model wrote does not ring an unstated pr
     'Clinician says the patient is bleeding from the eye',
     'Doctor calling about eye trauma',
   ];
+  const ACUTE_FORM: Record<string, string> = {
+    'Clinician calling about a post-op patient': 'Clinician calling about a post-op patient with new pain and flashes',
+    'Clinician says the patient is bleeding from the eye': 'Clinician says the patient is bleeding from the eye and in pain',
+  };
 
   for (const reason of REASONS) {
     it(`"${reason}" for a caller who said "Operator. Page Dr. Hart." is refusal 3, not acute`, () => {
@@ -120,11 +127,15 @@ describe('P2 — an acute word only the model wrote does not ring an unstated pr
       expect(v).toMatchObject({ allowed: false, code: 'provider_not_stated_by_caller' });
     });
 
+    // Operator ruling 2026-11-30: an operation alone, or blood alone, no
+    // longer rings, so the model's sentence names the new symptom that does
+    // (new pain after surgery, blood with pain), and the caller says it too.
+    const acute = ACUTE_FORM[reason] ?? reason;
     it(`"${reason}" rings as acute when the caller said it themselves`, () => {
       const v = judgeEscalation({
         callerType: 'healthcare_provider',
-        reason,
-        corroboration: heard('I had surgery yesterday and now I see flashes.', reason),
+        reason: acute,
+        corroboration: heard('I had surgery yesterday and now I see flashes and it hurts.', acute),
       });
       expect(v).toEqual({ allowed: true, basis: 'acute_clinical' });
     });
@@ -231,8 +242,6 @@ describe('r2 P2 — pain without the word "pain" is the caller saying it', () =>
     "It's terrible, it really is.",
     'Me duele mucho.',
     'Tengo un dolor fuerte.',
-    'Siento ardor.',
-    'Me arde el ojo.',
   ];
   for (const said of PAIN) {
     it(`"${said}" corroborates the model's "severe eye pain" and rings`, () => {
@@ -247,6 +256,25 @@ describe('r2 P2 — pain without the word "pain" is the caller saying it', () =>
           corroboration: c,
         }).allowed,
         said,
+      ).toBe(true);
+    });
+  }
+
+  // Operator ruling 2026-11-30: pain rings only when the CALLER calls it
+  // severe (or names nausea or halos). Burning still corroborates the model's
+  // "pain", but with no severity in the caller's words it is asked about
+  // first, and their answer rings on the next pass.
+  for (const said of ['Siento ardor.', 'Me arde el ojo.']) {
+    it(`"${said}" corroborates pain and, with no severity in the caller's words, asks first`, () => {
+      const c = heard(said, 'severe eye pain');
+      expect(c.supported).toContain('pain');
+      const reason = 'Caller reports severe eye pain';
+      expect(judgeEscalation({ callerType: 'patient_urgent_medical', reason, corroboration: c })).toMatchObject({
+        allowed: false,
+        code: 'symptom_not_severe',
+      });
+      expect(
+        judgeEscalation({ callerType: 'patient_urgent_medical', reason, corroboration: c, callerWasAsked: true }).allowed,
       ).toBe(true);
     });
   }

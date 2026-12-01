@@ -99,7 +99,9 @@ describe('the call that started this', () => {
   });
 
   it('an acute event in the caller\'s own words still lifts it', () => {
-    recordCallerSpeech(CALL, 'And my right eye. With discharge. And now it is bleeding.');
+    // Operator ruling 2026-11-30: bleeding alone no longer counts as an acute
+    // event; something in the eye still does.
+    recordCallerSpeech(CALL, 'And my right eye. With discharge. And now there is something in my eye.');
     const c = corroborate(CALL, 'red eye with pain and vision changes reported');
     expect(c.acuteStated).toBe(true);
     expect(
@@ -131,6 +133,9 @@ describe('a caller who really did say it goes straight through', () => {
     recordCallerSpeech(CALL, 'my eye is red and it hurts really badly');
     const c = corroborate(CALL, 'red eye with severe pain');
     expect(c.supported).toContain('pain');
+    // Operator ruling 2026-11-30: pain rings only when the caller's own words
+    // call it severe; "hurts really badly" does.
+    expect(c.severityStated).toBe(true);
     expect(judgeEscalation({ reason: 'red eye with severe pain', corroboration: c }).allowed).toBe(true);
   });
 

@@ -165,7 +165,7 @@ const VISION_CHANGE =
 
 /** An operation that has happened. Generous on purpose: detection only narrows what rings. */
 const POST_OP =
-  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)/;
+  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)|(?:despu[eé]s de|desde)\s+(?:la\s+|su\s+|mi\s+)?(?:cirug[ií]a|operaci[oó]n)|postoperatori/;
 
 /** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
 const BLOOD =

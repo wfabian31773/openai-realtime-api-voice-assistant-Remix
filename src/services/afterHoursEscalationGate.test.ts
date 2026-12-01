@@ -49,11 +49,17 @@ describe('case 1 and 2 — a provider’s office or a hospital', () => {
 });
 
 describe('case 3 — a truly urgent patient', () => {
+  // Operator ruling 2026-11-30: blood on the eye alone, and an operation with
+  // no new pain, vision change or discharge, are urgent tickets for the
+  // morning, not a ring. "eye bleeding emergency" and "recent eye surgery
+  // with concerning symptoms" are refused now (blood_only and
+  // post_op_minor_symptom, pinned in afterHoursGateRingsOnlyForEmergencies);
+  // the acute list carries the shapes that still ring.
   const acute = [
-    'eye bleeding emergency',
+    'eye bleeding after an injury, emergency',
     'eye injury and pain after hitting eye',
     'blurry vision, floaters, orange tint in left eye, possible urgent eye condition',
-    'recent eye surgery with concerning symptoms',
+    'recent eye surgery, new pain and blurry vision',
     'post-surgery eye pain reported for patient, possible urgent medical concern',
     'severe eye pain and possible emergency',
     'sudden onset of large floater, possible urgent eye condition',
@@ -81,7 +87,9 @@ describe('case 3 — a truly urgent patient', () => {
      */
     const interposed: Array<[string, string]> = [
       ['severe EYE pain', 'severe eye pain and possible emergency'],
-      ['recent EYE surgery', 'recent eye surgery with concerning symptoms'],
+      // Operator ruling 2026-11-30: an operation alone no longer rings; the
+      // interposed word still has to be read, beside a new symptom.
+      ['recent EYE surgery', 'recent eye surgery, new pain and blurry vision'],
       ['large floaTER, singular', 'sudden onset of large floater, possible urgent eye condition'],
     ];
     for (const [label, reason] of interposed) {
@@ -184,8 +192,10 @@ describe('allow by default — the property that must never regress', () => {
   });
 
   it('lets an acute term beat an administrative word in the same sentence', () => {
-    // "bleeding" is unambiguous. It wins over "appointment" every time.
-    const v = verdict('eye is bleeding, caller also asked about their appointment next week');
+    // Operator ruling 2026-11-30: blood alone is no longer acute, so the
+    // acute term here is an injury beside the bleeding. It still wins over
+    // "appointment" every time.
+    const v = verdict('eye is bleeding after an injury, caller also asked about their appointment next week');
     expect(v.allowed).toBe(true);
     expect(v.allowed && v.basis).toBe('acute_clinical');
   });
