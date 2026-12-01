@@ -950,14 +950,21 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
 
   /** A ringing row past its guard: the call's status never came back. */
   async function guardExpired(row: EscalationRow): Promise<void> {
-    const calls = (await store.attemptsFor(row.callSid)).filter(
+    const levelCalls = (await store.attemptsFor(row.callSid)).filter(
       (a) =>
         a.escalationId === row.id &&
-        a.kind === "call" &&
-        a.levelIndex === row.levelIndex &&
-        a.attemptNo === row.attemptNo,
+        (a.kind === "call" || a.kind === "warm_transfer") &&
+        a.levelIndex === row.levelIndex,
     );
-    const open = calls.filter((a) => a.outcome === "in_progress");
+    const attemptCalls = levelCalls.filter((a) => a.kind === "call" && a.attemptNo === row.attemptNo);
+    // No call logged for this attempt (a retry skipped past its window, or a
+    // ring that threw before its call was logged) is judged by the level's
+    // earlier calls, so a skipped retry keeps the gap its first call earned
+    // (review of #541, round 5).
+    const calls = attemptCalls.length > 0 ? attemptCalls : levelCalls;
+    // Only this attempt's own calls are ended and hung up here, never an
+    // in-call transfer.
+    const open = attemptCalls.filter((a) => a.outcome === "in_progress");
     // This path also finishes a move that lost its races (advance brings the
     // row due), so whether the call rang is read from what was recorded: no
     // call logged, or every call logged "failed", rang nobody, and the next

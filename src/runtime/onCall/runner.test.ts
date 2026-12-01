@@ -1400,6 +1400,47 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.escalation()!.nextAt!.getTime()).toBe(h.now().getTime());
   });
 
+  it("a skipped retry whose move lost its races keeps the gap its first call earned (review of #541, round 5)", async () => {
+    let n = 0;
+    const placeCall = vi.fn(async () => {
+      n += 1;
+      if (n === 2) throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      return { sid: "CA9" + String(n).padStart(31, "0") };
+    });
+    const h = harness({ placeCall });
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    // level 1's first call: the create request resets, the outcome is unknown
+    await h.runner.tick();
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1, outcome: "in_progress" });
+    // the guard ends it; the retry is then far past the 5-minute window
+    h.advance(RING_GUARD_MS);
+    await h.runner.tick();
+    expect(h.store.attempts.get(first.id)?.outcome).toBe("no_status");
+    const firstEnded = h.store.attempts.get(first.id)!.endedAt!.getTime();
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "due" });
+    // the skip's move to the next level loses every race
+    const realUpdate = h.store.updateEscalation.bind(h.store);
+    let losing = true;
+    h.store.updateEscalation = async (id, version, patch) => {
+      if (losing && patch.levelIndex !== undefined) return null;
+      return realUpdate(id, version, patch);
+    };
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ levelIndex: 1, attemptNo: 2, phase: "ringing" });
+    losing = false;
+    h.advance(5_000);
+    await h.runner.tick();
+    // the guard's recovery keeps the gap from the first call's end
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1, phase: "due" });
+    expect(h.escalation()!.nextAt!.getTime()).toBe(firstEnded + NEXT_LEVEL_GAP_MS);
+    expect(placeCall).toHaveBeenCalledTimes(2);
+  });
+
   /** Level 1's first call rings out and its retry is ringing. */
   async function levelOneRangOutForGuard(h: ReturnType<typeof harness>) {
     const first = await levelOneRangOut(h);
