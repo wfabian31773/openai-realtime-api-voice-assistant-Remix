@@ -1346,6 +1346,54 @@ describe("what keeps the chain moving when something goes wrong", () => {
     expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/past its 5-minute window; skipped/);
   });
 
+  /** A harness whose texts take `slowMs` to send while `slow.on` is set. */
+  function slowTextHarness(slowMs: number) {
+    const slow = { on: false };
+    let hh: ReturnType<typeof harness> | null = null;
+    let n = 0;
+    const sendSms = vi.fn(async (m: { to: string; from: string; body: string }) => {
+      if (slow.on) hh!.advance(slowMs);
+      hh!.texts.push({ ...m, at: hh!.now() });
+      return { sid: `SM${++n}` };
+    });
+    hh = harness({ sendSms });
+    return { h: hh, slow };
+  }
+
+  it("does not place a second call that a slow reminder text pushed past its window (review of #541, round 6)", async () => {
+    const { h, slow } = slowTextHarness(45_000);
+    const first = await levelOneRangOut(h);
+    const calls = h.calls.length;
+    // claimed inside the grace, but the reminder takes 45 s
+    h.at(new Date(first.startedAt.getTime() + LEVEL_RETRY_DEADLINE_MS + 30_000));
+    slow.on = true;
+    await h.runner.tick();
+    slow.on = false;
+    expect(h.calls.length).toBe(calls);
+    expect(h.escalation()).toMatchObject({ levelIndex: 2, attemptNo: 1 });
+    expect(h.log.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/would go out \d+ s past its 5-minute window; skipped/);
+  });
+
+  it("starts a level's retry window after its first text, at the call's dial (review of #541, round 6)", async () => {
+    const { h, slow } = slowTextHarness(60_000);
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    const claimed = h.now().getTime();
+    slow.on = true;
+    await h.runner.tick();
+    slow.on = false;
+    const first = h.lastCallAttempt();
+    expect(first).toMatchObject({ levelIndex: 1, attemptNo: 1 });
+    expect(first.startedAt.getTime()).toBe(claimed + 60_000);
+    // a 90-second call still gets the full 3-minute gap inside 5 minutes of its dial
+    h.advance(90_000);
+    await h.runner.onProviderStatus(first.id, "no-answer");
+    expect(h.escalation()!.nextAt!.getTime() - h.now().getTime()).toBe(RETRY_GAP_MS);
+  });
+
   it("still rings a second call claimed a few seconds after its deadline", async () => {
     const h = harness();
     const first = await levelOneRangOut(h);
@@ -2441,7 +2489,15 @@ describe("one row that never answers holds no other row (review, 2026-11-23)", (
     );
     expect(stale.every((a) => a.outcome === "failed" && a.providerCallSid == null)).toBe(true);
     const lines = h.log.mock.calls.map(([l]) => String(l));
-    expect(lines.some((l) => l.includes("chain moved on while level 0's text was being sent"))).toBe(true);
+    // By now level 0's second call is also past its 5-minute window, so the
+    // pre-dial window check stops it first (review of #541, round 6); either
+    // way it is not placed and nothing moves the chain twice.
+    expect(
+      lines.some(
+        (l) => l.includes("chain moved on while level 0's text was being sent") || /level 0's second call would go out .* skipped/.test(l),
+      ),
+    ).toBe(true);
+    expect(h.escalation()).toMatchObject({ levelIndex: moved.levelIndex, attemptNo: moved.attemptNo, version: moved.version });
   });
 
   it("still places the call when nothing touched the row while its text was sent", async () => {

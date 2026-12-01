@@ -89,10 +89,13 @@ second transfer request and would read it as a failed transfer.
      a call ringing, so its attempt stays open and nobody else is rung until
      that call's own status comes back or the 6.5-minute ringing guard ends
      it as `no_status`; the next level then waits the full gap.
-   - A level's second call that comes due more than a minute past the
-     level's 5-minute window (the runner was down or stalled) is skipped,
-     with no reminder text, and the chain moves to the next level: 3 minutes
-     after this level's last call ended, or at once if that has passed.
+   - The 5-minute window allows up to a minute's grace for a late tick or a
+     slow reminder text. A level's second call that would go out later than
+     that (the runner was down or stalled) is skipped and the chain moves to
+     the next level: 3 minutes after this level's last call ended, or at once
+     if that has passed. The check runs when the call is claimed, before the
+     reminder text (then no reminder is sent), and again right before the
+     dial.
 5. **Every attempt is logged** in `on_call_attempts`: who, when, answered or
    not, the text sent, the level, and the caller's CallSid as the
    conversation ID.
@@ -285,7 +288,8 @@ ordinary case: a 30-second callback ring, a pickup through both prompts, or an
 in-call transfer that rang up to two minutes all end before the 2:00 mark. Only
 a longer call (a provider who listened for over two minutes and pressed no key)
 gets a shorter gap, so the second call still lands inside the 5 minutes. Each
-level's clock starts when that level's first call actually goes out, not when
+level's clock starts when that level's first call is dialled (its attempt row
+is logged after the text, right before the dial), not when
 the previous level ended or when the level was due: a runner that resumes late
 still gives the second call the full 3-minute gap.
 
