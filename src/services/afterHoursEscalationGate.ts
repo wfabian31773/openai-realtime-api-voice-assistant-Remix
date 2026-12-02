@@ -259,16 +259,26 @@ const norm = (s?: string) => ` ${(s ?? '').replace(/[’‘]/g, "'").toLowerCase
 /**
  * #543 Codex P2: a symptom the text DENIES is not evidence for the ring
  * combinations ("eye bleeding, no pain or vision changes"; "floaters with no
- * vision changes"). Removes a negated clause only when the negator governs a
- * pain, vision-change, nausea, halo, discharge or bleeding word within three
- * words, up to the end of the clause, or to an "and I / and my / and it ..."
- * that starts a new affirmed statement (#543 Codex round 4).
- * "no longer" is not a negator ("I can no longer see"), and "can't see" is
- * untouched because "see" is not one of the governed words. Used only for the
- * ring combinations below; the refusals still read the full text.
+ * vision changes"). "no longer" is not a negator ("I can no longer see"), and
+ * "can't see" is untouched because "see" is not a governed word.
  */
-const DENIED_SYMPTOM_CLAUSE =
-  /(?:\b(?:no(?!\s+longer)|not|without|denies|denied|sin)\b|n't)\s+(?:[a-z']+\s+){0,3}?(?:pain|painful|hurt\w*|ache\w*|aching|sore|dolor|duele\w*|vision|sight|visual|blur\w*|cambios?|nausea\w*|vomit\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\w*|bleeding|blood|sangr\w*|secreci[oó]n)\b[^.,;!?]{0,60}?(?=[.,;!?]|\bbut\b|\bpero\b|\band\s+(?:i|i'm|i've|my|it|it's|she|he|they|there|now|the)\b|\by\s+(?:tengo|me|mi|ahora)\b|$)/g;
+const DENIED_GOVERNED =
+  "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n)";
+const DENIED_FILLER =
+  "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|change|changes|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
+/**
+ * #543 Codex round 5: only the DENIED WORDS are removed, never the rest of the
+ * clause, so "no pain and seeing flashes" keeps its flashes. A negator, at most
+ * three filler words from a closed list ("no new eye pain", "doesn't have any
+ * discharge"), the governed word, then any "or X" / "nor X" / "ni X" / "o X"
+ * the same negator covers ("no pain or vision changes"). "and" never extends a
+ * denial ("no pain and vision loss" keeps the vision loss).
+ */
+const DENIED_SYMPTOM_CLAUSE = new RegExp(
+  `(?:\\b(?:no(?!\\s+longer)|not|without|denies|denied|sin)\\b|n't)\\s+${DENIED_FILLER}${DENIED_GOVERNED}\\b` +
+    `(?:\\s+(?:or|nor|o|ni)\\s+${DENIED_FILLER}${DENIED_GOVERNED}\\b)*`,
+  'g',
+);
 export function withoutDeniedSymptoms(text: string): string {
   return text.replace(DENIED_SYMPTOM_CLAUSE, ' ');
 }
@@ -603,7 +613,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const affirmedBlood = BLOOD.test(affirmed);
   const visionChange = affirmedVision && !administrative;
   const postOp = POST_OP.test(text) || POST_PROCEDURE.test(text);
-  const eyePressure = EYE_PRESSURE.test(text);
+  const eyePressure = EYE_PRESSURE.test(withoutDeniedSymptoms(text));
   const blood = BLOOD.test(text);
   const pain = PAIN.test(text);
   const discharge = DISCHARGE.test(text);

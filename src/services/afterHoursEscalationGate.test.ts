@@ -12,7 +12,7 @@
  * live human. Every ALLOWED case is a real one that should have.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { judgeEscalation } from './afterHoursEscalationGate';
+import { judgeEscalation, withoutDeniedSymptoms } from './afterHoursEscalationGate';
 import { corroborate, recordCallerSpeech, releaseCallerSpeech } from './symptomCorroboration';
 
 const verdict = (reason: string, over: Record<string, unknown> = {}) =>
@@ -481,5 +481,28 @@ describe('#543 Codex round 4 — the denial stops at a new affirmed statement; d
   });
   it('post-op discharge the caller affirms still rings', () => {
     expect(judge(['I had surgery last week and there is discharge from my eye.'], 'Post-op discharge from the eye.').allowed).toBe(true);
+  });
+});
+
+describe('#543 Codex round 5 — a denial removes only the denied words (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r5';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('"post-op redness, no pain and seeing flashes" rings', () => {
+    expect(judge(['I had surgery last week, my eye is red, no pain and seeing flashes.'],
+      'Post-op redness, no pain and seeing flashes.').allowed).toBe(true);
+  });
+  it('"no pain and vision loss" keeps the vision loss', () => {
+    expect(judge(['There is no pain and vision loss in my left eye.'], 'No pain and vision loss in the left eye.').allowed).toBe(true);
+  });
+  it('"not sure if it hurts" is not a denial of pain', () => {
+    expect(withoutDeniedSymptoms(" i'm not sure if it hurts ")).toMatch(/hurts/);
+  });
+  it('redness after an eye injection with eye pressure denied gets the post-op question', () => {
+    const v = judge(['I had an injection in my eye yesterday, it is red, no eye pressure.'], 'Redness after an eye injection, no eye pressure.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
   });
 });
