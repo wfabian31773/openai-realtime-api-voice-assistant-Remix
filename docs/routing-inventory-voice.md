@@ -70,6 +70,7 @@ tech 3, records 16 (`requestSweep.ts:63`).
 
 | # | rule | file:line | condition | outcome |
 |---|---|---|---|---|
+| A0 | question answered on the call | :197 (`answeredWithoutTicket`, src/services/answeredCallDisposition.ts:13) | the agent recorded the question as answered (no ticket, no callback owed) and nothing later on the call looks like a new request or an escalation | no ticket; the floor stops before reading the request |
 | A1 | records request | :38-44, :221-226 | refused / records request on the call (v190) | **files** to Medical Records 16, reader not consulted |
 | A2 | no request read | :235 | reader returns an explicit null | no ticket |
 | A3 | patient not identified | :251-253, :295 | only the stand-in name "Unnamed Caller" | no ticket (records excepted) |
@@ -118,7 +119,7 @@ once, v186) have the same shape. A full list per tool is a follow-up.
 
 | # | rule | file:line | condition | outcome |
 |---|---|---|---|---|
-| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | a clinical transfer was not taken: it rang out, or an on-call rotation run returned `UNAVAILABLE` after texting the provider (runtimeTransfer.ts:1332); a configuration refusal with no rotation run files nothing | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
+| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | any unsuccessful transfer outcome on a non-PCP lane: it rang out, the dial FAILED (the phone may never have rung), or an on-call rotation run returned `UNAVAILABLE` after texting the provider (runtimeTransfer.ts:1332-1349). Only an `UNAVAILABLE` refusal with no rotation run files nothing | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
 | O2 | NPX outreach: patient asks for a person | src/tools/npxOutreachTools.ts:2412-2457 (`fileStaffCallback`) | on an NPX recall call the patient asks to speak with someone | **files to 9** (HVA Hub, type 32, reason from the request), first line "NPX Recall" |
 
 ---
