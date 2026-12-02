@@ -398,6 +398,38 @@ describe('a held filing counts as filed', () => {
   });
 });
 
+describe('the other PCP doors', () => {
+  it('the records tool, re-filing on the PCP endpoint after a filing, holds a transient failure', async () => {
+    const sid = freshSid();
+    const agent = agentFor(sid);
+    await call(agent, 'record_pcp_intake', INTAKE);
+    await call(agent, 'create_pcp_task', { narrative: NARRATIVE });
+    ticketing.createPcpTicket.mockImplementationOnce(async () => UNAVAILABLE);
+    const out = await call(agent, 'handle_patient_medical_records_request', {
+      narrative: 'Office also asking for the visit notes to be faxed.',
+      patientFirstName: 'Testa',
+      patientLastName: 'Lake',
+      patientDob: '1950-03-04',
+      recordsDeliveryMethod: 'fax',
+      recordsDeliveryDestination: '9515550199',
+    });
+    expect(out.filed_pending).toBe(true);
+    expect(heldRows(sid)).toHaveLength(1);
+  });
+
+  it('the teardown floor holds a transient failure instead of losing the request', async () => {
+    const sid = freshSid();
+    const agent = agentFor(sid);
+    await call(agent, 'record_pcp_intake', INTAKE);
+    ticketing.createPcpTicket.mockImplementationOnce(async () => TIMEOUT);
+    markPcpCallEnded(sid);
+    await sweepPcpUnfiledCall(sid, { outcome: 'dead_air' });
+    expect(heldRows(sid)).toHaveLength(1);
+    await TicketOutboxService.processRetries();
+    expect(heldRows(sid)[0].status).toBe('sent');
+  });
+});
+
 describe('a hang-up while a filing is held', () => {
   it('asks the app to withdraw again once the held filing lands', async () => {
     const sid = freshSid();
