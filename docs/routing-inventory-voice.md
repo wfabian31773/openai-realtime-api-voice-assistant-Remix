@@ -56,7 +56,8 @@ tech 3, records 16 (`requestSweep.ts:63`).
 
 | # | rule | file:line | condition | outcome |
 |---|---|---|---|---|
-| P1 | hang-up / transfer | pcpAgent.ts:3255-3307 | call ended `caller_hangup` or `transferred` | nothing new filed; a ticket that names no patient is withdrawn, unless the caller was told it was recorded (:3300, v102) |
+| P1 | hang-up / transfer | pcpAgent.ts:3255-3307 | call ended `caller_hangup` or `transferred` | nothing new filed |
+| P1a | hang-up withdrawal | pcpAgent.ts:3262-3304 | `caller_hangup` only (not `transferred`) | asks the ticketing app to withdraw the call's ticket; the app decides (it checks whether a staffer has touched it before archiving). Skipped when the caller was told the request was recorded (:3300, v102) |
 | P2 | already durable | :3309 | a disposition was recorded | nothing |
 | P3 | reached a person | :3324 | handoff CONNECTED | nothing |
 | P4 | chose the live queue | :3345 | caller chose the queue over a ticket | nothing |
@@ -95,6 +96,13 @@ no-IVR agent files itself go through `fileRefusedEscalationTicket`
 | E10 | provider claim the caller never made | :757 | no ring; ask once "are you calling from a doctor's office…" |
 | E11 | floaters only / blood only / post-op minor / symptom not severe | :782-832 | no ring; one funnel question, then files **URGENT to 8** |
 | E12 | anything not classified | :834 | **rings** (allow by default) |
+
+### 2e. Other paths that file a ticket
+
+| # | rule | file:line | condition | outcome |
+|---|---|---|---|---|
+| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | a clinical transfer rang and nobody took it (not a configuration refusal that rang nobody) | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
+| O2 | NPX outreach: patient asks for a person | src/tools/npxOutreachTools.ts:2412-2457 (`fileStaffCallback`) | on an NPX recall call the patient asks to speak with someone | **files to 9** (HVA Hub, type 32, reason from the request), first line "NPX Recall" |
 
 ---
 
@@ -208,8 +216,10 @@ observation from the code; none is measured here.
    unstated provider, communication failure) send no department either, so
    they also fall to the app's hints (`noIvrAgent.ts:3320-3328`).
 
-Not read for this pass, and worth adding: `src/tools/npxOutreachTools.ts:758`
-(NPX outreach, home 9), the urgent-transfer alert tickets
-(`src/runtime/urgentTransferAlerts.ts`), the v279 "held Optical or Surgery
+10. **One call can produce two tickets in two departments (O1).** A caller's
+   request filed in, say, Optical, plus an urgent After Hours record for the
+   ring-out beside it. The master table should say whether that is intended.
+
+Not read for this pass, and worth adding: the v279 "held Optical or Surgery
 request refused on replay files unassigned" path, and the per-lane office /
 surgeon assignment ladders (who inside a department gets it).

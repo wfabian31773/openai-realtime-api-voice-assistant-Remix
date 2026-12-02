@@ -142,11 +142,11 @@ const versionsClaimingToBeOnMain = () => claims().map((c) => `v${c.version}`);
 const cited = (c: { version: number; sha?: string }) =>
   `v${c.version} (${c.sha ?? 'no commit cited'})`;
 
-describe("CLAUDE.md's claim about what `main` carries", () => {
+describe("docs/DEPLOY-MARKERS.md's claim about what `main` carries", () => {
   it('is stated at least once, in the form this guard can read', () => {
     expect(
       versionsClaimingToBeOnMain(),
-      'nothing in CLAUDE.md asserts `v<N> IS WHAT `main` CARRIES` — either the ' +
+      'nothing in docs/DEPLOY-MARKERS.md asserts `v<N> IS WHAT `main` CARRIES` — either the ' +
         'claim was deleted or it was reworded out of the form this guard reads',
     ).not.toEqual([]);
   });
@@ -162,7 +162,7 @@ describe("CLAUDE.md's claim about what `main` carries", () => {
     const ahead = claims().filter((c) => c.version > Number(marker));
     expect(
       ahead.map((c) => `v${c.version}`),
-      `this build's marker is v${marker} and CLAUDE.md says \`main\` carries something ` +
+      `this build's marker is v${marker} and docs/DEPLOY-MARKERS.md says \`main\` carries something ` +
         'newer, which cannot be true — the marker was not bumped, or the claim names the ' +
         'wrong version',
     ).toEqual([]);
@@ -185,7 +185,7 @@ describe("CLAUDE.md's claim about what `main` carries", () => {
 
     expect(
       disagreeing,
-      'CLAUDE.md states what `main` carries more than once and the statements DISAGREE — ' +
+      'docs/DEPLOY-MARKERS.md states what `main` carries more than once and the statements DISAGREE — ' +
         'one was updated after a merge and the other was left behind, which is the exact ' +
         'defect this guard exists for. Neither the ceiling nor the citation check can see ' +
         'it: both versions sit below the branch marker, and a stale claim carries a stale ' +
