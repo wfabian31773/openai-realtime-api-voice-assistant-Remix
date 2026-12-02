@@ -29,10 +29,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-const CLAUDE_MD = readFileSync('CLAUDE.md', 'utf8');
+const CLAUDE_MD = readFileSync('docs/DEPLOY-MARKERS.md', 'utf8');
 const ROW = /^\| \*\*(v\d+)\*\* or earlier/gm;
 
-describe("CLAUDE.md's marker table survived the merge", () => {
+describe("docs/DEPLOY-MARKERS.md's marker table survived the merge", () => {
   it('names each version exactly once', () => {
     const seen = [...CLAUDE_MD.matchAll(ROW)].map((m) => m[1]);
     const duplicated = seen.filter((v, i) => seen.indexOf(v) !== i);
