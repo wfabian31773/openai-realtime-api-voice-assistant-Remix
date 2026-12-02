@@ -226,7 +226,7 @@ describe('the corpus: placeholder tickets of 2026-11-12/13 whose caller asked fo
   it.each(CORPUS)('$ticket: a second answer that fails too files what main files', async (row) => {
     // What main files when the reader gives nothing usable: the taxonomy
     // label where the lane classifies one, else the placeholder. The baseline
-    // reader is down, not answering null: since v287 a null on optical, surgery
+    // reader is down, not answering null: since v288 a null on optical, surgery
     // and tech files nothing when only the placeholder would go, and a reader
     // that could not run still files what main files.
     const baseline = filer();

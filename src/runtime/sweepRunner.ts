@@ -56,7 +56,7 @@ const noRequestFromTheRecording: RequestAsker = async () => null;
 const noReadingNote: SweepReadingNote = () => undefined;
 
 /**
- * v287, HELD FOR THE OPERATOR'S RULING: THE LANES WHOSE SWEEP FILES ONLY A
+ * v288, APPROVED BY THE OPERATOR 2026-12-02: THE LANES WHOSE SWEEP FILES ONLY A
  * REQUEST. On these, when nothing was drafted, no reason was captured and the
  * request reader answers that the caller asked nothing, the swept ticket would
  * be the bare placeholder ("reason not captured"), and the sweep files nothing.
@@ -68,7 +68,7 @@ export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["o
 
 /**
  * The revert lever, read at teardown so it needs no deploy: set to `1`,
- * `true` or `on` and the queue sweep files exactly as it did before v287.
+ * `true` or `on` and the queue sweep files exactly as it did before v288.
  */
 export const SWEEP_FILES_WITHOUT_A_REQUEST_ENV = "REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST";
 
@@ -319,7 +319,7 @@ export async function runRequestSweep(
    */
   askRequest: RequestAsker = noRequestFromTheRecording,
   /**
-   * v287: where the request reader's verdict goes (`request` / `none` /
+   * v288: where the request reader's verdict goes (`request` / `none` /
    * `unavailable`, and whether the sweep filed), so it
    * is countable in SQL. The default writes nothing; production writes one
    * PHI-free `call_events` row.
@@ -491,7 +491,7 @@ export async function runRequestSweep(
       const reading: RequestReading = await readTheRequest(record.transcript, askRequest, held, record.callSid);
       const asked = reading.kind === "request" ? reading.sentence : undefined;
       /**
-       * v287, HELD FOR THE OPERATOR: the reader said the caller asked nothing.
+       * v288 (operator approved 2026-12-02): the reader said the caller asked nothing.
        * On optical, surgery and tech, with no reason captured either, the
        * ticket would carry only the placeholder, so nothing is filed. A reader
        * that could not run (`unavailable`) files as before: a request is never

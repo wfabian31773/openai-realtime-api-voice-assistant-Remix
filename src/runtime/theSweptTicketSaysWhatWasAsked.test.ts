@@ -256,16 +256,16 @@ describe('the corpus: the swept "reason not captured" tickets of 2026-11-10', ()
     expect(String(t.staffNote)).toContain(String(row.reads));
   });
 
-  // v287 (HELD for the operator): where the reader finds nothing specific on
+  // v288 (operator approved 2026-12-02): where the reader finds nothing specific on
   // optical, surgery or tech, the ticket would carry only the placeholder, so
   // nothing is filed. The lever puts back what main filed: the placeholder.
-  it.each(VAGUE)('$sid ($lane) — nothing specific was asked, so nothing is filed (v287)', async (row) => {
+  it.each(VAGUE)('$sid ($lane) — nothing specific was asked, so nothing is filed (v288)', async (row) => {
     const { out, f } = await sweep(row);
     expect(out).toEqual({ filed: false, reason: 'no-request-read' });
     expect(f.calls).toHaveLength(0);
   });
 
-  it.each(VAGUE)('$sid ($lane) — with the v287 lever on, the placeholder stays, as on main', async (row) => {
+  it.each(VAGUE)('$sid ($lane) — with the v288 lever on, the placeholder stays, as on main', async (row) => {
     const prev = process.env.REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST;
     process.env.REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST = '1';
     try {
@@ -279,7 +279,7 @@ describe('the corpus: the swept "reason not captured" tickets of 2026-11-10', ()
     }
   });
 
-  it(`${NOTHING_SAID.sid} — background noise: nothing is filed (v287)`, async () => {
+  it(`${NOTHING_SAID.sid} — background noise: nothing is filed (v288)`, async () => {
     const { out, f } = await sweep(NOTHING_SAID);
     expect(out).toEqual({ filed: false, reason: 'no-request-read' });
     expect(f.calls).toHaveLength(0);
@@ -384,12 +384,12 @@ describe('a sentence that fails a check is dropped, never trimmed into shape', (
   });
 
   // These three read as no request at all (never asked again, v241). Since
-  // v287, on a queue lane with only the placeholder to send, nothing is filed.
+  // v288, on a queue lane with only the placeholder to send, nothing is filed.
   it.each([
     ['the model saying nothing was asked', 'Caller did not state a specific request.'],
     ['a no-topic sentence', 'Requesting a call back from someone.'],
     ['the placeholder itself', 'Callback request taken during your call.'],
-  ])('%s: read as no request, so nothing is filed (v287)', async (_what, sentence) => {
+  ])('%s: read as no request, so nothing is filed (v288)', async (_what, sentence) => {
     expect(usableRequest(sentence, ['Testa', 'Lake'])).toBeUndefined();
     const { out, f } = await sweep(row, answers(sentence));
     expect(out).toEqual({ filed: false, reason: 'no-request-read' });

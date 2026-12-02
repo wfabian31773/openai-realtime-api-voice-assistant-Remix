@@ -2367,17 +2367,49 @@ import { callEnvironment } from "./callRecord";
  * unchanged. Above v283 (#541), which it contains. No migration.
  */
 /*
- * v287 (2026-12-02): the queue sweep files only a request. HELD for the
- * operator. On optical, surgery and tech, a teardown-swept ticket that would
+ * v285 (2026-12-02): a PCP filing that fails in transit is held and replayed.
+ * `/api/voice-agent/pcp-ticket` had no outbox; on 2026-12-01 ten PCP calls
+ * ended with no ticket of any provenance, eight after a filing POST that
+ * timed out or answered 5xx. `submitPcpTicketDurable` (src/pcp/
+ * durablePcpFiling.ts) posts first and, on a failure with no status, a 5xx or
+ * a 429, holds the payload in the ticket outbox (`pcp_ticket_v1`) and answers
+ * `filed_pending` with no number; the worker replays it, oldest first per
+ * call, writes the number back to the call row and re-asks a withdrawal asked
+ * while it was held. A 400/422 or a local refusal is never held. Above v284
+ * (#543, `929323cf`), which it contains. No migration.
+ */
+/*
+ * v286 (2026-12-02): the records delivery question is for records. PCP's
+ * create_pcp_task asked "how would you like to receive the records" on calls
+ * that were not records requests (the model's own notes said "records"), and
+ * asked it on every attempt: 16 calls and 26 refusals 2026-11-18..12-02, 4
+ * with no ticket. The question now needs a records request (asksForRecords)
+ * and is asked once per call (deliveryAskTurn; two calls inside 2 s are one
+ * ask); the next attempt files with the gap written. Above v285 (#547), which
+ * it contains along with v284 (#543). No migration.
+ */
+/*
+ * v287 (2026-12-02): blurry vision is not an urgent call (operator,
+ * 2026-12-01 5:42 PM PT). After hours, only an acute vision change (loss,
+ * decrease, cannot see, blind, dark spot, double vision) rings the on-call
+ * provider outright; plain blur rings only with severity, suddenness, recent
+ * surgery or another ringing combination, else the severity funnel. Blur tied
+ * to a medication is a side-effect question; new wavy lines with wet AMD still
+ * ring. Above v286 (#545), which it contains along with v285 (#547). No
+ * migration.
+ */
+/*
+ * v288 (2026-12-02): the queue sweep files only a request. Approved by the
+ * operator 2026-12-02. On optical, surgery and tech, a teardown-swept ticket that would
  * carry only the placeholder description is not filed when the request reader
  * answers that the caller asked nothing (an explicit null or a no-topic
  * answer). A reader that could not run files as before; records is unchanged.
  * Every reading writes one request_sweep_reading call_events row (lane,
  * verdict, filed). Revert lever REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
- * Above v284 (#543, `929323cf`), which it contains. No migration.
+ * Above v287 (#548, `ddb9baa7`), which it contains along with v285 and v286. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v287-the-queue-sweep-files-only-a-request-20261202";
+  "voice-runtime-v288-the-queue-sweep-files-only-a-request-20261202";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

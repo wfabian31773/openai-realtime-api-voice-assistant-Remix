@@ -1,5 +1,5 @@
 /**
- * THE QUEUE SWEEP FILES ONLY A REQUEST — v287, HELD FOR THE OPERATOR.
+ * THE QUEUE SWEEP FILES ONLY A REQUEST — v288, APPROVED BY THE OPERATOR 2026-12-02.
  *
  * Optical, surgery and tech: when the agent drafted nothing and the request
  * reader answers that the caller asked for nothing (an explicit null, or an

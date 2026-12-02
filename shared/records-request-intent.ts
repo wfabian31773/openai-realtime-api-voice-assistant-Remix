@@ -55,8 +55,8 @@ export const RECORDS_CANCELLATION = /\bcancel\w*\b[^.!?]{0,50}\b(?:(?:my|the|thi
  *    The app splits first and drops only the refused part.
  * `WANT` is the same in both copies.
  */
-const APP_DELIVERY = String.raw`get|copy|copies|fax(?:ed|ing)?|send|sent|transfer(?:red|ring)?|email(?:ed)?|mail(?:ed)?|forward|release|obtain|retrieve|provide|inspect|inspection|pick(?:ing)? up|collect(?:ed|ing|ion)?|copia|copias|envi\w*|mand\w*`;
-const APP_WANT = String.raw`need|want|request(?:ing|s|ed)?|would like|asking for|necesit\w*|solicit\w*|quiero`;
+export const APP_DELIVERY = String.raw`get|copy|copies|fax(?:ed|ing)?|send|sent|transfer(?:red|ring)?|email(?:ed)?|mail(?:ed)?|forward|release|obtain|retrieve|provide|inspect|inspection|pick(?:ing)? up|collect(?:ed|ing|ion)?|copia|copias|envi\w*|mand\w*`;
+export const APP_WANT = String.raw`need|want|request(?:ing|s|ed)?|would like|asking for|necesit\w*|solicit\w*|quiero`;
 export const APP_ACTION_BOUNDARY = new RegExp(
   String.raw`[.!?;\n]+|\bbut\b|,\s*(?=(?:please|just|only)\b)`
   + String.raw`|(?:,\s*|\band\s+)(?=(?:(?:please|just|only)\s+)?(?:(?:i|we|he|she|they)\s+)?(?:do not|don't|does not|doesn't|no longer (?:need|want)|not requesting|not asking for|no need to|\b(?:${APP_WANT})\b|\b(?:${APP_DELIVERY})\b|reschedul\w*|schedul\w*|cancel\w*|confirm\w*|book\w*)\b)`

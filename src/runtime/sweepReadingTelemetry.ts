@@ -1,8 +1,8 @@
 /**
- * v287: THE REQUEST READER'S VERDICT ON A SWEPT CALL, COUNTABLE IN SQL.
+ * v288: THE REQUEST READER'S VERDICT ON A SWEPT CALL, COUNTABLE IN SQL.
  *
  * The teardown sweep asks the request reader (v201, v241) what the caller
- * asked when the agent drafted nothing. Until v287 the reader's verdict was a
+ * asked when the agent drafted nothing. Until v288 the reader's verdict was a
  * console line only, so how often it read "no request", and how often it could
  * not run, could not be counted. One PHI-free `call_events` row per reading
  * (`category = 'tool'`, `message = 'request_sweep_reading'`): the lane, the

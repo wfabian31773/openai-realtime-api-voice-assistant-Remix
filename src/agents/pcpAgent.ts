@@ -46,7 +46,9 @@ import { callerLines, saidMoreThanTheirOwnIdentity } from '../runtime/requestSwe
 import { NARRATIVE_MAX_CHARS } from '../pcp/pcpTicketing';
 import { persistSettlement, trimToBudget } from '../pcp/queueDialSettlement';
 import {
+  asksForRecords,
   deliveryAskFor,
+  deliveryAskTurn,
   isRecordsRequest,
   spokenDeliveryLine,
   syncDirectorFactsToLedger,
@@ -55,7 +57,8 @@ import {
 import { ticketReadiness, nextRequiredAsk, annotationFor, MAX_BLOCKS } from '../pcp/ticketRequirements';
 import { recordsAskFor, recordsAskGuidance, recordsDobGap, recordsIdentityGaps } from '../pcp/recordsIntakeGate';
 import { ownDobAskGuidance, ownDobBeforeAnotherTeam } from '../pcp/ownDobBeforeAnotherTeam';
-import { namesAPatient, submitPcpTicket, submitPcpWithdrawal, type PcpTicketPayload } from '../pcp/pcpTicketing';
+import { namesAPatient, submitPcpTicket, type PcpTicketPayload } from '../pcp/pcpTicketing';
+import { heldFilingMessage, submitPcpTicketDurable, submitPcpWithdrawalMarkingHeld } from '../pcp/durablePcpFiling';
 import { toldTheCallerItWasRecorded } from '../pcp/toldItWasRecorded';
 import { answerToTheNoRequestAsk, type TeardownTurn } from '../pcp/answerToTheAsk';
 import { intakeReplyForTheModel } from '../pcp/intakeNextStep';
@@ -657,6 +660,8 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
    * Per call, so it cannot leak between callers.
    */
   let ticketBlocksUsed = 0;
+  /** When `create_pcp_task` first asked each records delivery question (v286). */
+  const deliveryAskedAt = new Map<string, number>();
   /**
    * WHEN EACH RECORDS QUESTION WAS FIRST ASKED ON THIS CALL (v197).
    *
@@ -1379,11 +1384,16 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
        * plan. Literal "peer-to-peer" appears in 2 — which is why the rule
        * reads the CALLER rather than the phrase.
        */
-      const recordsByNarrative =
-        (await import('../tools/medicalRecordsTaxonomy')).mentionsRecordsIntent(narrative);
+      const recordsByNarrative = asksForRecords(narrative);
       const deliveryAsk = enrichingTheTicket ? undefined : deliveryAskFor(state, recordsByNarrative);
-      if (deliveryAsk && ticketBlocksUsed < MAX_BLOCKS) {
-        ticketBlocksUsed += 1;
+      const deliveryTurn = deliveryAsk && deliveryAskTurn(deliveryAskedAt.get(deliveryAsk.field), Date.now());
+      // A sibling call inside the batch window gets the same question whatever the strike
+      // budget reads: the ask that spent the last strike has not been answered yet.
+      if (deliveryAsk && deliveryTurn !== 'spent' && (deliveryTurn === 'sibling' || ticketBlocksUsed < MAX_BLOCKS)) {
+        if (deliveryTurn === 'ask') {
+          ticketBlocksUsed += 1;
+          deliveryAskedAt.set(deliveryAsk.field, Date.now());
+        }
         return refusePcp(`missing_required_field:${deliveryAsk.field}`, {
           say: deliveryAsk.prompt,
           guidance:
@@ -1431,12 +1441,15 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         if (provenance) narrative = `${narrative}\n\n${provenance}`;
       }
       if (isRecordsRequest(state, recordsByNarrative)) narrative = `${narrative}${ticketDeliveryNote(state)}`;
-      const response = await submitPcpTicket(
+      const filed = await submitPcpTicketDurable(
         buildPayload(metadata, state, disposition, narrative, urgency, undefined, failureInformation, missing),
       );
-      if (!response.success) return response;
+      if (!filed.success) return filed;
       pcpDirector.recordDisposition(callId, disposition);
-      pcpDirector.markTicketFiled(callId, 'pcp', response.ticketNumber);
+      pcpDirector.markTicketFiled(callId, 'pcp', filed.ticketNumber);
+      // HELD IN THE OUTBOX (v285): the request is kept and will be sent; there
+      // is no number to read back yet.
+      const response = filed.filed_pending ? { ...filed, message: heldFilingMessage() } : filed;
       /**
        * THE REQUEST IS SAFE, SO NOW WE MAY ASK FOR THE CREDENTIALS — and this
        * tool has to hand the question over, because nothing else will.
@@ -1489,7 +1502,8 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         ...(decision.askBudgetSpent ? { askBudgetSpent: decision.askBudgetSpent } : {}),
         say: enrich.prompt,
         guidance:
-          'The ticket is FILED — nothing is wrong, do not apologise, and do not tell the caller to wait. '
+          (response.filed_pending ? `${heldFilingMessage()} ` : '')
+          + 'The ticket is FILED — nothing is wrong, do not apologise, and do not tell the caller to wait. '
           + `Ask them: "${enrich.prompt}" Then record the answer with record_pcp_intake, and when it stops `
           + 'naming a field call create_pcp_task once more so the answer lands on the SAME ticket. '
           + 'If they have already hung up, their request is recorded and nothing more is needed.',
@@ -1614,7 +1628,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
             askLatched: askedForAPerson,
           });
         }
-        const fallback = await submitPcpTicket(
+        const fallback = await submitPcpTicketDurable(
           buildPayload(metadata, state, 'CREATE_TASK', narrative, urgency, undefined, 'handoff_not_eligible', missing),
         );
         if (fallback.success) {
@@ -1634,6 +1648,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           handoffStatus: 'HANDOFF_UNAVAILABLE',
           ticketNumber: fallback.ticketNumber,
           fallbackRecorded: fallback.success,
+          ...(fallback.filed_pending ? { filed_pending: true } : {}),
           askLatched: askedForAPerson,
         });
       }
@@ -1977,7 +1992,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
                  * answers after the caller was told it is recorded.
                  */
                 if (filedBeforeTheDial && !(settlement.outcome === 'queue_answered' && callerWasToldItWasRecorded)) {
-                  await submitPcpWithdrawal(callId, 'sent_to_queue');
+                  await submitPcpWithdrawalMarkingHeld(callId, 'sent_to_queue');
                 }
                 console.info(
                   `[PCP] queue dial on the caller's own choice settled ${settlement.outcome}` +
@@ -2029,7 +2044,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
                * the caller was already told it is recorded.
                */
               if (!queueChoiceOwesATicket(settlement) && !(settlement.outcome === 'queue_answered' && callerWasToldItWasRecorded)) {
-                await submitPcpWithdrawal(callId, 'sent_to_queue');
+                await submitPcpWithdrawalMarkingHeld(callId, 'sent_to_queue');
               }
               console.info(
                 `[PCP] queue dial settled ${settlement.outcome} after ${settlement.ringSeconds}s ringing` +
@@ -2451,7 +2466,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           });
       if (toMedicalRecords) return toMedicalRecords as never;
 
-      const response = await submitPcpTicket(
+      const response = await submitPcpTicketDurable(
         buildPayload(metadata, state, 'CREATE_TASK', narrative, 'high', undefined, 'patient_medical_records_request_isolated', missing),
       );
       if (response.success) {
@@ -2472,6 +2487,14 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         return { ...response, recordsPathwayUsed: false, isolatedFromPcpPurposes: true };
       }
       const deliveryLine = spokenDeliveryLine(state);
+      if (response.filed_pending) {
+        return {
+          ...response,
+          recordsPathwayUsed: false,
+          isolatedFromPcpPurposes: true,
+          message: `${heldFilingMessage('our medical records team')}${deliveryLine} Ask if there is anything else before ending the call.`,
+        };
+      }
       return {
         ...response,
         recordsPathwayUsed: false,
@@ -3019,10 +3042,7 @@ async function fileToMedicalRecords(
       filed_pending: true,
       routed_to: 'Medical Records',
       ...recovered,
-      message:
-        'Their request has been recorded and our medical records team will follow up. Say that. There is no ' +
-        'ticket number yet — do not read one back, do not invent one, and do not ask them to call back. ' +
-        'Do not promise a date.',
+      message: heldFilingMessage('our medical records team'),
     };
   }
 
@@ -3157,7 +3177,7 @@ function trackPcpFiling(
       if (calls.size === 0 && inFlightPcpFilings.get(callId) === calls) inFlightPcpFilings.delete(callId);
       if (hangUpWithdrawals.get(callId) === 'sent') {
         console.info(`[PCP] ${toolName} settled after ${callId}'s hang-up withdrawal — asking the app to withdraw again`);
-        void submitPcpWithdrawal(callId, 'caller_hung_up');
+        void submitPcpWithdrawalMarkingHeld(callId, 'caller_hung_up');
       }
     }
   };
@@ -3281,7 +3301,7 @@ export async function sweepPcpUnfiledCall(callId: string, ctx: PcpTeardownContex
           return;
         }
         markHangUpWithdrawal(callId, 'sent');
-        await submitPcpWithdrawal(callId, 'caller_hung_up');
+        await submitPcpWithdrawalMarkingHeld(callId, 'caller_hung_up');
       }
       console.info(`[PCP] SWEEP: ${callId} ended ${ctx.outcome} — nothing filed after the caller left, by ruling`);
       return;
@@ -3514,12 +3534,16 @@ export async function sweepPcpUnfiledCall(callId: string, ctx: PcpTeardownContex
     const sweptState = routeByHand
       ? { ...state, callPurpose: 'unclassified_call' as const }
       : state;
-    const response = await submitPcpTicket(
+    const response = await submitPcpTicketDurable(
       buildPayload(metadata, sweptState, 'CREATE_TASK', narrative, 'high', undefined, routeByHand ? 'call_not_classified' : 'caller_hung_up_before_completion', missing),
     );
     if (response.success) {
       pcpDirector.recordDisposition(callId, 'CREATE_TASK');
-      console.info(`[PCP] SWEEP: filed ${response.ticketNumber} for the incomplete call`);
+      console.info(
+        response.filed_pending
+          ? `[PCP] SWEEP: the filing for the incomplete call is held in the outbox (${callId})`
+          : `[PCP] SWEEP: filed ${response.ticketNumber} for the incomplete call`,
+      );
     } else {
       console.error(`[PCP] SWEEP: could not file for ${callId}: ${response.error ?? 'unknown'}`);
     }
