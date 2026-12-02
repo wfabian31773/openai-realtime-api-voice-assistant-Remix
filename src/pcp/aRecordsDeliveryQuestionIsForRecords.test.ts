@@ -308,6 +308,33 @@ describe('a records request is asked the delivery method once, then files with t
     expect(filed.success, `must file: ${JSON.stringify(filed)}`).toBe(true);
     pcpDirector.clear(callId);
   });
+
+  it('with every strike already spent, the delivery question is not asked: the request files with the gap', async () => {
+    const [sid, shape, purpose] = RECORDS_CORPUS[1];
+    const { agent, callId } = agentFor(sid);
+    await call(agent, 'record_pcp_intake', {
+      callerOrganization: OFFICE.callerOrganization,
+      callerFacilityType: OFFICE.callerFacilityType,
+      callbackNumber: OFFICE.callbackNumber,
+      callPurpose: purpose,
+    });
+    // Three strikes spent by the records tool's own asks, each more than 2 s after the last.
+    const asked: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(new Date(NOT_LUNCH.getTime() + i * 5_000));
+      const r = await call(agent, 'handle_patient_medical_records_request', { narrative: RECORDS.requesting });
+      asked.push(String(r.error));
+    }
+    expect(asked.every((e) => e.startsWith('missing_required_field:')), asked.join(', ')).toBe(true);
+    expect(new Set(asked).size, `three different questions: ${asked.join(', ')}`).toBe(3);
+    expect(asked.join(' ')).not.toContain('recordsDelivery');
+
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 20_000));
+    const filed = await call(agent, 'create_pcp_task', { narrative: RECORDS[shape], callerStatedARequest: true });
+    expect(isDeliveryRefusal(filed), `a fourth question was asked: ${JSON.stringify(filed)}`).toBe(false);
+    expect(filed.success, `must file: ${JSON.stringify(filed)}`).toBe(true);
+    pcpDirector.clear(callId);
+  });
 });
 
 describe('the reader', () => {
