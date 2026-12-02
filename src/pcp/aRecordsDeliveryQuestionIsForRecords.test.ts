@@ -216,6 +216,42 @@ describe('a records request is asked the delivery method once, then files with t
     pcpDirector.clear(callId);
   });
 
+  it('a sibling inside 2 s does not restart the window: the next turn after it still files', async () => {
+    const [sid, shape, purpose] = RECORDS_CORPUS[1];
+    const { agent, callId } = agentFor(sid);
+    await call(agent, 'record_pcp_intake', { ...OFFICE, callPurpose: purpose, ...PATIENT });
+    const args = { narrative: RECORDS[shape], callerStatedARequest: true };
+    expect(isDeliveryRefusal(await call(agent, 'create_pcp_task', args))).toBe(true);
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 1_500));
+    expect(isDeliveryRefusal(await call(agent, 'create_pcp_task', args))).toBe(true);
+    // 2.5 s after the ask, 1 s after the sibling: the ask is spent.
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 2_500));
+    const filed = await call(agent, 'create_pcp_task', args);
+    expect(isDeliveryRefusal(filed), `a sibling restarted the window: ${JSON.stringify(filed)}`).toBe(false);
+    expect(filed.success).toBe(true);
+    pcpDirector.clear(callId);
+  });
+
+  it('once the method is answered, the destination is still asked once', async () => {
+    const [sid, shape, purpose] = RECORDS_CORPUS[0];
+    const { agent, callId } = agentFor(sid);
+    await call(agent, 'record_pcp_intake', { ...OFFICE, callPurpose: purpose, ...PATIENT });
+    const args = { narrative: RECORDS[shape], callerStatedARequest: true };
+    const first = await call(agent, 'create_pcp_task', args);
+    expect(JSON.stringify(first)).toContain('recordsDeliveryMethod');
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 10_000));
+    await call(agent, 'record_pcp_intake', { recordsDeliveryMethod: 'fax' });
+    const second = await call(agent, 'create_pcp_task', args);
+    expect(JSON.stringify(second), `the destination was not asked: ${JSON.stringify(second)}`).toContain(
+      'recordsDeliveryDestination',
+    );
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 20_000));
+    const filed = await call(agent, 'create_pcp_task', args);
+    expect(JSON.stringify(filed)).not.toContain('recordsDeliveryDestination');
+    expect(filed.success).toBe(true);
+    pcpDirector.clear(callId);
+  });
+
   it('a delivery method the caller gave is not asked again and reaches the ticket', async () => {
     const [sid, shape, purpose] = RECORDS_CORPUS[0];
     const { agent, callId } = agentFor(sid);
