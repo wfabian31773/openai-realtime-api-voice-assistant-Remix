@@ -267,6 +267,47 @@ describe('a records request is asked the delivery method once, then files with t
     expect(filed.success).toBe(true);
     pcpDirector.clear(callId);
   });
+
+  // Review of #545: the strike budget is shared by every PCP gate. When the delivery ask
+  // spends the LAST strike, the model's batched sibling call used to file at once, before
+  // the caller had answered the question the first call had just handed back.
+  it('a sibling of the ask that spent the last strike still gets the question, then the next turn files', async () => {
+    const [sid, shape, purpose] = RECORDS_CORPUS[1];
+    const { agent, callId } = agentFor(sid);
+    // No caller name and no patient: the records tool has two questions of its own to ask.
+    await call(agent, 'record_pcp_intake', {
+      callerOrganization: OFFICE.callerOrganization,
+      callerFacilityType: OFFICE.callerFacilityType,
+      callbackNumber: OFFICE.callbackNumber,
+      callPurpose: purpose,
+    });
+    // Two strikes spent by the records tool's own asks, more than 2 s apart.
+    const one = await call(agent, 'handle_patient_medical_records_request', { narrative: RECORDS.requesting });
+    expect(one.error, JSON.stringify(one)).toBe('missing_required_field:callerName');
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 5_000));
+    const two = await call(agent, 'handle_patient_medical_records_request', { narrative: RECORDS.requesting });
+    expect(two.error, JSON.stringify(two)).toBe('missing_required_field:patientName');
+
+    // The third and last strike: create_pcp_task's delivery ask.
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 10_000));
+    const args = { narrative: RECORDS[shape], callerStatedARequest: true };
+    const ask = await call(agent, 'create_pcp_task', args);
+    expect(isDeliveryRefusal(ask), `the last strike is the delivery ask: ${JSON.stringify(ask)}`).toBe(true);
+
+    // The model's batched sibling, 1 s later: the same question, never a filing.
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 11_000));
+    const sibling = await call(agent, 'create_pcp_task', args);
+    expect(isDeliveryRefusal(sibling), `the sibling filed before the caller answered: ${JSON.stringify(sibling)}`).toBe(true);
+    expect(ticketing.createPcpTicket).not.toHaveBeenCalled();
+    expect(ticketing.createTicket).not.toHaveBeenCalled();
+
+    // The caller did not answer: the next turn files with the gap written.
+    vi.setSystemTime(new Date(NOT_LUNCH.getTime() + 13_000));
+    const filed = await call(agent, 'create_pcp_task', args);
+    expect(isDeliveryRefusal(filed), `asked again after the window: ${JSON.stringify(filed)}`).toBe(false);
+    expect(filed.success, `must file: ${JSON.stringify(filed)}`).toBe(true);
+    pcpDirector.clear(callId);
+  });
 });
 
 describe('the reader', () => {

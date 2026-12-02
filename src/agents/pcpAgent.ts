@@ -1386,7 +1386,9 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
       const recordsByNarrative = asksForRecords(narrative);
       const deliveryAsk = enrichingTheTicket ? undefined : deliveryAskFor(state, recordsByNarrative);
       const deliveryTurn = deliveryAsk && deliveryAskTurn(deliveryAskedAt.get(deliveryAsk.field), Date.now());
-      if (deliveryAsk && ticketBlocksUsed < MAX_BLOCKS && deliveryTurn !== 'spent') {
+      // A sibling call inside the batch window gets the same question whatever the strike
+      // budget reads: the ask that spent the last strike has not been answered yet.
+      if (deliveryAsk && deliveryTurn !== 'spent' && (deliveryTurn === 'sibling' || ticketBlocksUsed < MAX_BLOCKS)) {
         if (deliveryTurn === 'ask') {
           ticketBlocksUsed += 1;
           deliveryAskedAt.set(deliveryAsk.field, Date.now());
