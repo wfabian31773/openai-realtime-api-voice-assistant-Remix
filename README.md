@@ -67,6 +67,26 @@ This project demonstrates how to use OpenAI's SIP Connector to the Realtime API 
 
 6. Follow the logs to ensure the service is running.
 
+## Ticket routing table
+
+`ROUTING_TABLE_MODE` is read on each filing decision. Unset, `off`, or an
+unrecognized value preserves local routing and makes no routing-table request.
+`shadow` files and speaks using local routing while a background request logs
+only local/table department, type and reason IDs, intent and ruleset version.
+`live` uses the table's department/type/reason and `spokenTeamName` when supplied.
+Optical, surgery and tech retain `detectCrossQueue` as their fallback. Records
+uses its existing `recordsLineRedirect` and document holds as its local fallback;
+its no-name filing safeguard still keeps unnamed requests in Medical Records.
+
+The client posts to `${TICKETING_SYSTEM_URL}/api/voice-agent/route` using the
+same `X-API-Key` authentication as create-ticket (`TICKETING_API_KEY`). It bounds
+the fetch and response body at 1,500 ms and falls back locally on any failure.
+Successful decisions are cached in process for five minutes (up to 500 entries),
+keyed by line, normalized description, original reason and location/provider IDs.
+No request description is logged. Ticketing re-resolves routing at create-ticket;
+this advisory lookup never prevents filing. Roll back by setting
+`ROUTING_TABLE_MODE=off`; local taxonomies and detectors stay in place.
+
 ## Fleet MCP plugin
 
 The fleet API includes a stateless Streamable HTTP MCP route at

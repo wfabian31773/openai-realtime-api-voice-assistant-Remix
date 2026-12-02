@@ -425,14 +425,14 @@ const NOT_ACCESS_WORK: Record<RecordsWorkNotAccess, string> = {
   cancellation: 'withdrawing a records request',
 };
 /** For the model (`fix`, never `message`, v43). */
-export function notAccessFix(work: RecordsWorkNotAccess, filed: boolean): string {
+export function notAccessFix(work: RecordsWorkNotAccess, filed: boolean, spokenTeamName = 'Medical Records'): string {
   return (
     `This is ${NOT_ACCESS_WORK[work]}: Medical Records work, but not a request for copies, so no signing ` +
     'form applies and it is not on the records clock. Do not offer a link, do not ask text or email, do ' +
     'not call send_records_form, and do not ask how or where records should be sent or which dates. ' +
     (filed
       ? 'If you already offered a link, tell the caller no form is needed for this request and that the ' +
-        'Medical Records team will follow up.'
+        `${spokenTeamName} team will follow up.`
       : "File it with file_records_ticket, with the caller's own words in the description.")
   );
 }
@@ -873,7 +873,25 @@ registerTool({
           `${lineRedirect.requestReason} reading (${cap.pathway})`,
       );
     }
-    const redirect = thirdPartyRecordsHold ? null : lineRedirect;
+    const named = input.request_reason_id ? Number(input.request_reason_id) : NaN;
+    // A correction or cancellation keeps the records catch-all, never an access reason.
+    const cls = notAccess
+      ? RECORDS_CATCHALL
+      : (Number.isFinite(named) ? recordsReasonById(named) : null) ??
+        classifyRecordsRequest(description).classification;
+    const { decideRoute } = await import('./routeDecision');
+    const localRedirect = thirdPartyRecordsHold ? null : lineRedirect;
+    const localRoutedAway = first && last ? localRedirect : null;
+    const route = await decideRoute({ line: 'records', homeDepartmentId: MEDICAL_RECORDS_DEPARTMENT_ID,
+      homeRequestTypeId: cls.requestTypeId, homeRequestReasonId: cls.requestReasonId,
+      description, requestReasonId: Number.isFinite(named) ? named : undefined,
+      localDecision: {
+        redirect: localRedirect,
+        departmentId: localRoutedAway?.departmentId ?? MEDICAL_RECORDS_DEPARTMENT_ID,
+        requestTypeId: localRoutedAway?.requestTypeId ?? cls.requestTypeId,
+        requestReasonId: localRoutedAway?.requestReasonId ?? cls.requestReasonId,
+      } });
+    const { redirect } = route;
     /**
      * BELT AND BRACES: A REQUEST WITH NO NAME CANNOT LEAVE MEDICAL RECORDS —
      * v127.
@@ -1188,16 +1206,6 @@ registerTool({
       }
     }
 
-    // The reason must be one of THIS department's, whatever we were handed.
-    const named = input.request_reason_id ? Number(input.request_reason_id) : NaN;
-    // A correction or a cancellation never files under an access reason
-    // ("Copies of Records"), whatever the model names: this side holds no
-    // reason for either, so it is the department's own catch-all (v225).
-    const cls = notAccess
-      ? RECORDS_CATCHALL
-      : (Number.isFinite(named) ? recordsReasonById(named) : null) ??
-        classifyRecordsRequest(description).classification;
-
     // Who is asking and where it goes are the two facts this queue turns on.
     // On their own lines so a records clerk reads them rather than hunting
     // through a paragraph for a fax number.
@@ -1425,9 +1433,10 @@ registerTool({
     // and wants an appointment.
     // `redirect` was decided above the channel ask, on these same words;
     // `routedAway` is that redirect unless it was kept here for want of a name.
-    const filedDepartmentId = routedAway?.departmentId ?? MEDICAL_RECORDS_DEPARTMENT_ID;
-    const filedTypeId = routedAway?.requestTypeId ?? cls.requestTypeId;
-    const filedReasonId = routedAway?.requestReasonId ?? cls.requestReasonId;
+    const filedDepartmentId = heldForNoName ? MEDICAL_RECORDS_DEPARTMENT_ID : route.departmentId;
+    const filedTypeId = heldForNoName ? cls.requestTypeId : route.requestTypeId;
+    const filedReasonId = heldForNoName ? cls.requestReasonId : route.requestReasonId;
+    const spokenTeamName = !heldForNoName ? route.spokenTeamName : undefined;
     const filedDescription = routedAway
       ? `${routedAway.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -1754,7 +1763,7 @@ registerTool({
           `Do not promise a date.`
         : sendForm
           ? `Filed as ${res.ticketNumber}. The link could NOT be sent just now. Tell them the request is ` +
-            `logged and the records team will send them the authorization form. Read the ticket number back.`
+            `logged and the ${spokenTeamName ? `${spokenTeamName} team` : 'records team'} will send them the authorization form. Read the ticket number back.`
           : spokenDirections
             ? `Filed as ${res.ticketNumber}. Tell them: your request is logged; to sign the authorization, ` +
               `${WEBSITE_DIRECTIONS}. Read the ticket number back. Do not promise a date.`
@@ -1790,7 +1799,7 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: routedAway ? routedAway.requestReason : cls.requestReason,
+      request_reason: !heldForNoName && route.requestReason ? route.requestReason : routedAway ? routedAway.requestReason : cls.requestReason,
       request_reason_id: filedReasonId,
       // Say plainly what is missing, so the agent can still ask before the call
       // ends rather than a clerk chasing it tomorrow.
@@ -1828,12 +1837,13 @@ registerTool({
                 'a link, tell the caller no form is needed for this request and that the team will follow up.',
             }
           : notAccess
-            ? { form_applies: false, fix: notAccessFix(notAccess, true) }
+            ? { form_applies: false, fix: notAccessFix(notAccess, true, spokenTeamName) }
             : {}),
       message: routedAway
-        ? `Filed as ${res.ticketNumber} with our ${routedAway.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : formMessage ??
-          `Filed as ${res.ticketNumber}. Read the ticket number back to the caller. Do not promise a date or say the records have been sent.`,
+        ? `Filed as ${res.ticketNumber} with our ${spokenTeamName || routedAway.departmentName} team. Read the ticket number back and say that team will follow up.`
+        : (formMessage ??
+          `Filed as ${res.ticketNumber}. Read the ticket number back to the caller. Do not promise a date or say the records have been sent.`)
+          + (spokenTeamName ? ` Say that our ${spokenTeamName} team will follow up.` : ''),
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res, repeatFormNote),
     };

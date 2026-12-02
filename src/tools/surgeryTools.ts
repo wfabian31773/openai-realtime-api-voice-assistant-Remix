@@ -274,14 +274,17 @@ registerTool({
 
     // Lead with the bucket when there is no reason id to carry the meaning.
     // A coordinator scanning a queue reads the first three words.
-    const { detectCrossQueue } = await import('./queueRouting');
+    const { decideRoute } = await import('./routeDecision');
     // v240: a surgery date the caller gave keeps a new patient's request
     // home — it is a surgery being arranged, not a first consult. A
     // placeholder ("unknown", "not yet") is not a date.
-    const redirect = detectCrossQueue(description, SURGERY_DEPARTMENT_ID, {
+    const route = await decideRoute({ line: 'surgery', homeDepartmentId: SURGERY_DEPARTMENT_ID,
+      homeRequestTypeId: cls.requestTypeId, homeRequestReasonId: cls.requestReasonId,
+      description, requestReasonId: Number.isFinite(named) ? named : undefined,
       surgeryDateGiven: namesADate(str(input.surgery_date)),
     });
-    const filedDepartmentId = redirect?.departmentId ?? SURGERY_DEPARTMENT_ID;
+    const { redirect, departmentId: filedDepartmentId } = route;
+    const followUpTeam = route.spokenTeamName || redirect?.departmentName;
     const filedOnSurgeryQueue = filedDepartmentId === SURGERY_DEPARTMENT_ID;
     // Logistics already recognized by this queue carry their surgery date.
     // A generic callback/status chase or a supplied reason id alone cannot
@@ -508,8 +511,8 @@ registerTool({
     const surgeonAskExhausted = gateRefusalsSoFar(callSid, SURGERY_FILE_TOOL, 'surgeon') >= 1;
     const officeAskExhausted = filedDepartmentId === 1
       && gateRefusalsSoFar(callSid, SURGERY_FILE_TOOL, 'location') >= 1;
-    const filedTypeId = redirect?.requestTypeId ?? cls.requestTypeId;
-    const filedReasonId = redirect?.requestReasonId ?? cls.requestReasonId;
+    const filedTypeId = route.requestTypeId;
+    const filedReasonId = route.requestReasonId;
     const filedDescription = redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -929,7 +932,7 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: redirect ? redirect.requestReason : cls.requestReason,
+      request_reason: route.requestReason ?? (redirect ? redirect.requestReason : cls.requestReason),
       request_reason_id: filedReasonId,
       priority,
       location_id: lookup.locationId ?? null,
@@ -949,8 +952,8 @@ registerTool({
       ...(redirect
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
-      message: redirect
-        ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: followUpTeam
+        ? `Filed as ${res.ticketNumber} with our ${followUpTeam} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res),

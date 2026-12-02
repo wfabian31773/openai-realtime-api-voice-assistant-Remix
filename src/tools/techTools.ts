@@ -411,11 +411,13 @@ registerTool({
     // The detector stays silent unless the misroute is obvious — the line that
     // rang is better evidence than a keyword, and a redirect on a guess would
     // be worse than none.
-    const { detectCrossQueue } = await import('./queueRouting');
-    const redirect = detectCrossQueue(description, TECH_DEPARTMENT_ID);
-    const filedDepartmentId = redirect?.departmentId ?? TECH_DEPARTMENT_ID;
-    const filedTypeId = redirect?.requestTypeId ?? cls.requestTypeId;
-    const filedReasonId = redirect?.requestReasonId ?? cls.requestReasonId;
+    const { decideRoute } = await import('./routeDecision');
+    const route = await decideRoute({ line: 'tech', homeDepartmentId: TECH_DEPARTMENT_ID,
+      homeRequestTypeId: cls.requestTypeId, homeRequestReasonId: cls.requestReasonId,
+      description, requestReasonId: Number.isFinite(named) ? named : undefined,
+      locationId: lookup.locationId ?? undefined, providerId: lookup.providerId ?? undefined });
+    const { redirect, departmentId: filedDepartmentId, requestTypeId: filedTypeId, requestReasonId: filedReasonId } = route;
+    const followUpTeam = route.spokenTeamName || redirect?.departmentName;
     const filedDescription = redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -546,7 +548,7 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: redirect ? redirect.requestReason : cls.requestReason,
+      request_reason: route.requestReason ?? (redirect ? redirect.requestReason : cls.requestReason),
       request_reason_id: filedReasonId,
       priority: filedPriority ?? 'unknown',
       marked_urgent: markedUrgent,
@@ -561,8 +563,8 @@ registerTool({
       ...(redirect
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
-      message: redirect
-        ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: followUpTeam
+        ? `Filed as ${res.ticketNumber} with our ${followUpTeam} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res, urgencyFix),
