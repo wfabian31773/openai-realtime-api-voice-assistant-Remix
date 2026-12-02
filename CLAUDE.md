@@ -170,6 +170,7 @@ Full wording: `docs/CLAUDE-full.md`, grep `standing instructions`.
 | things that already exist (do not rebuild) | `docs/CLAUDE-full.md`, `## What already exists` |
 | the latest merged versions on `main` | `docs/CLAUDE-full.md`, the `## \`main\` base — …` sections |
 | measurement rules, the census, cost | `docs/CLAUDE-full.md`, `## HOW TO MEASURE…`, `### THE CENSUS`, `## WHAT A CALL COSTS` |
+| ticket routing rules (file / don't file, destination) | `docs/routing-inventory-voice.md` |
 | running history and open items | `docs/observatory/STATE-OF-PLAY.md` |
 | topic notes | `.agents/memory/MEMORY.md` |
 
