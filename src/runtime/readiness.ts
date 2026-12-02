@@ -2388,8 +2388,18 @@ import { callEnvironment } from "./callRecord";
  * ask); the next attempt files with the gap written. Above v285 (#547), which
  * it contains along with v284 (#543). No migration.
  */
+/*
+ * v287 (2026-12-02): blurry vision is not an urgent call (operator,
+ * 2026-12-01 5:42 PM PT). After hours, only an acute vision change (loss,
+ * decrease, cannot see, blind, dark spot, double vision) rings the on-call
+ * provider outright; plain blur rings only with severity, suddenness, recent
+ * surgery or another ringing combination, else the severity funnel. Blur tied
+ * to a medication is a side-effect question; new wavy lines with wet AMD still
+ * ring. Above v286 (#545), which it contains along with v285 (#547). No
+ * migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v286-the-records-delivery-question-is-for-records-20261202";
+  "voice-runtime-v287-blurry-vision-is-not-an-urgent-call-20261202";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
