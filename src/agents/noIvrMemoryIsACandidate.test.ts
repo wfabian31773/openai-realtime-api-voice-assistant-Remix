@@ -106,9 +106,17 @@ const BASE = {
   precontext: { matched: true, firstName: 'Zelda' },
 };
 
+// The prompt carries the clock ("Current date and time: … at 9:40 PM PST. It is
+// currently night."), so at 9:40 Pacific the fixture appointment's time is in it
+// with nothing leaked; this went red in CI on 2026-12-02 at 05:40 UTC. The
+// absence checks read the prompt without that one sentence, the rule
+// noIvrPhoneMatchIsACandidate.test.ts already applies; nothing else is removed.
+const withoutClock = (prompt: string) =>
+  prompt.replace(/Current date and time: [^\n]*?\. It is currently [a-z]+\./g, '');
+
 async function builtPrompt(meta: Record<string, unknown>): Promise<string> {
   const agent = await createNoIvrAgent(async () => {}, { ...BASE, ...meta } as any);
-  return String((agent as any).instructions);
+  return withoutClock(String((agent as any).instructions));
 }
 
 beforeEach(() => {
