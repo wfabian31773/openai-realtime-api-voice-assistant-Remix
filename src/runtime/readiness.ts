@@ -2366,8 +2366,18 @@ import { callEnvironment } from "./callRecord";
  * by default, the provider and hospital path and the hard acute terms are
  * unchanged. Above v283 (#541), which it contains. No migration.
  */
+/*
+ * v287 (2026-12-02): the queue sweep files only a request. HELD for the
+ * operator. On optical, surgery and tech, a teardown-swept ticket that would
+ * carry only the placeholder description is not filed when the request reader
+ * answers that the caller asked nothing (an explicit null or a no-topic
+ * answer). A reader that could not run files as before; records is unchanged.
+ * Every reading writes one request_sweep_reading call_events row (lane,
+ * verdict, filed). Revert lever REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
+ * Above v284 (#543, `929323cf`), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v284-after-hours-gate-er-advice-20261201";
+  "voice-runtime-v287-the-queue-sweep-files-only-a-request-20261202";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
