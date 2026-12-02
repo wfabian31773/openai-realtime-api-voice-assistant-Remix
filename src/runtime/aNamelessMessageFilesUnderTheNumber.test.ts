@@ -275,7 +275,7 @@ describe('the production lookup', () => {
 
   it('the runtime sweep passes it', () => {
     const runner = readFileSync(new URL('./sweepRunner.ts', import.meta.url), 'utf8');
-    expect(runner).toMatch(/runRequestSweep\(record, defaultFiler, askModelForThePatientName, lookUpTheCallingNumber, askModelForTheRequest\)/);
+    expect(runner).toMatch(/runRequestSweep\(\s*record,\s*defaultFiler,\s*askModelForThePatientName,\s*lookUpTheCallingNumber,\s*askModelForTheRequest,\s*logSweepRequestReading,\s*\)/);
     const runtime = readFileSync(new URL('./voiceRuntime.ts', import.meta.url), 'utf8');
     expect(runtime).toMatch(/options\.sweepCall \?\? runProductionSweep/);
   });

@@ -46,12 +46,35 @@ import { callerSaidTheName } from "./callerSaidTheName";
 import { statedNameFor } from "../tools/statedName";
 import { askModelForThePatientName, nameFromTheRecording, type NameAsker } from "./nameFromTheRecording";
 
-import { askModelForTheRequest, requestFromTheRecording, type RequestAsker } from "./requestFromTheRecording";
+import { askModelForTheRequest, readTheRequest, type RequestAsker, type RequestReading } from "./requestFromTheRecording";
+import { logSweepRequestReading, type SweepReadingNote } from "./sweepReadingTelemetry";
 
 /** Reads nothing — the default for any caller that did not choose the model. */
 const noNameFromTheRecording: NameAsker = async () => null;
 /** v201: reads nothing — the default, so no test that calls `runRequestSweep` directly reaches the network. */
 const noRequestFromTheRecording: RequestAsker = async () => null;
+const noReadingNote: SweepReadingNote = () => undefined;
+
+/**
+ * v287, HELD FOR THE OPERATOR'S RULING: THE LANES WHOSE SWEEP FILES ONLY A
+ * REQUEST. On these, when nothing was drafted, no reason was captured and the
+ * request reader answers that the caller asked nothing, the swept ticket would
+ * be the bare placeholder ("reason not captured"), and the sweep files nothing.
+ * The rule the operator gave the PCP line (v204) and the after-hours floor
+ * (v276). Records is not here: the Medical Records CAP SOP requires every
+ * access request logged, and a swept records request opens a case (v203).
+ */
+export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech"]);
+
+/**
+ * The revert lever, read at teardown so it needs no deploy: set to `1`,
+ * `true` or `on` and the queue sweep files exactly as it did before v287.
+ */
+export const SWEEP_FILES_WITHOUT_A_REQUEST_ENV = "REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST";
+
+export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env): boolean {
+  return /^(1|true|on)$/i.test((env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] ?? "").trim());
+}
 import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobFromCallerAnswer } from "../tools/spokenDob";
 
@@ -161,7 +184,7 @@ export const lookUpTheCallingNumber: NumberLookup = async (phone) => {
 export interface SweepOutcome {
   filed: boolean;
   /** Present when nothing was filed — why, in the decision's own words. */
-  reason?: SweepSkipReason | "create-failed" | "threw";
+  reason?: SweepSkipReason | "no-request-read" | "create-failed" | "threw";
   ticketNumber?: string;
 }
 
@@ -295,6 +318,13 @@ export async function runRequestSweep(
    * the model through `runProductionSweep`.
    */
   askRequest: RequestAsker = noRequestFromTheRecording,
+  /**
+   * v287: where the request reader's verdict goes (`request` / `none` /
+   * `unavailable`, and whether the sweep filed), so it
+   * is countable in SQL. The default writes nothing; production writes one
+   * PHI-free `call_events` row.
+   */
+  noteReading: SweepReadingNote = noReadingNote,
 ): Promise<SweepOutcome> {
   try {
     const identity = verifiedIdentityFor(record.callSid);
@@ -458,7 +488,27 @@ export async function runRequestSweep(
         stated?.firstName, stated?.lastName,
         candidate?.firstName, candidate?.lastName,
       ].filter((n): n is string => typeof n === "string" && n.trim().length > 0);
-      const asked = await requestFromTheRecording(record.transcript, askRequest, held, record.callSid);
+      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, held, record.callSid);
+      const asked = reading.kind === "request" ? reading.sentence : undefined;
+      /**
+       * v287, HELD FOR THE OPERATOR: the reader said the caller asked nothing.
+       * On optical, surgery and tech, with no reason captured either, the
+       * ticket would carry only the placeholder, so nothing is filed. A reader
+       * that could not run (`unavailable`) files as before: a request is never
+       * dropped because the reader was down. The lever puts back the old rule.
+       */
+      const skip =
+        reading.kind === "none" &&
+        SWEEP_FILES_ONLY_A_REQUEST_LANES.has(record.slug) &&
+        !sweepFilesWithoutARequest() &&
+        buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION;
+      noteReading(record, { verdict: reading.kind, filed: !skip });
+      if (skip) {
+        console.info(
+          `[REQUEST SWEEP] ${record.slug}: not filed — no request read from the recording (${record.callSid})`,
+        );
+        return { filed: false, reason: "no-request-read" };
+      }
       if (asked) {
         input = { ...input, requestFromRecording: asked };
         console.info(
@@ -575,5 +625,12 @@ export async function runRequestSweep(
  * `voiceRuntime` uses this as its default; `sweepRunner.wiring` pins it.
  */
 export function runProductionSweep(record: VoiceCallRecord): Promise<SweepOutcome> {
-  return runRequestSweep(record, defaultFiler, askModelForThePatientName, lookUpTheCallingNumber, askModelForTheRequest);
+  return runRequestSweep(
+    record,
+    defaultFiler,
+    askModelForThePatientName,
+    lookUpTheCallingNumber,
+    askModelForTheRequest,
+    logSweepRequestReading,
+  );
 }
