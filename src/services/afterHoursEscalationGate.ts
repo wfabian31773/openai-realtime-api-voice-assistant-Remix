@@ -190,6 +190,33 @@ export const URGENT_EVENT_PATTERNS: RegExp[] = [
   /\b(?:pain\w*|hurt\w*|ache\w*|dolor|duele\w*)\b[^.]{0,80}\b(?:can't|cannot|couldn't|could not)\s+(?:keep|stand|tolerate|take|handle|open\s+\w+\s+in)\s+(?:\w+\s+){0,3}?(?:the\s+)?(?:light|lights|brightness)\b/,
 ];
 
+/**
+ * v285 (operator, 2026-12-01 5:42 PM PT: "Blurry vision is not an urgent
+ * call"). VA-92221 rang the on-call provider because the caller said "blurry"
+ * once, beside a red eye and lightheadedness when taking a medication, and
+ * VISION_CHANGE rang outright on any vision word. Now only an ACUTE change
+ * rings outright: a loss, a decrease or worsening, cannot see, blindness, a
+ * dark spot, double vision (the urgent list's "sudden vision loss / sudden
+ * decrease / curtain / sudden double vision"; curtain, flashes and the like
+ * are hard-acute terms). Plain blurry, foggy, hazy, "a vision change" or
+ * "trouble seeing" rings only with severity or suddenness, after surgery, or
+ * beside another ringing combination; otherwise it is the severity funnel.
+ */
+export const ACUTE_VISION_CHANGE =
+  /\b(?:vision|sight)\s+(?:loss|is\s+gone|has\s+gone|gone|decrease|decreased|is\s+(?:much\s+)?worse|(?:much\s+)?worse|has\s+(?:worsened|decreased))\b|\b(?:loss|decrease|worsening)\s+(?:(?:of|in)\s+)?(?:\w+\s+){0,2}(?:vision|sight)\b|\b(?:lost|losing)\s+(?:(?:the|my|his|her|their|all|some)\s+)?(?:\w+\s+){0,1}(?:vision|sight)\b|\bblind|(?:cannot|can't|can not|couldn't|could not|unable to)\s+see\b|\b(?:dark|black)\s+spot|double vision|vision doble|visi[oó]n doble|\bno\s+(?:puedo\s+ver|veo)\b/;
+
+/**
+ * New distortion with wet macular degeneration (wavy or bent lines) is the
+ * classic sign of active bleeding and stays a ring; plain blur does not
+ * (v285 replay, the VA-61970 shape: only seeing eye, new wavy lines).
+ */
+const MACULAR_DISTORTION =
+  /\b(?:macular\s+degeneration|amd|wet\s+macular)\b[\s\S]*\b(?:wavy|bent|crooked|distort\w*|warp\w*)\b|\b(?:wavy|bent|crooked|distort\w*|warp\w*)\b[\s\S]*\b(?:macular\s+degeneration|amd|wet\s+macular)\b/;
+
+/** A medication context: blur tied to it is a side-effect question (v285). */
+const MEDICATION_CONTEXT =
+  /\b(?:medication|medications|medicine|meds|drops?|eye\s?drops|prescription|prescribed|side\s+effects?|dose|dosage|ointment|pills?|tablets?|when\s+(?:i|she|he)\s+takes?|taking\s+(?:the|my|her|his)\s+\w+|medicamentos?|gotas|pastillas?)\b/;
+
 export const VISION_CHANGE =
   /\b(?:vision|sight|visual)\s+(?:loss|change|changes|changed|problem|problems|decrease|decreased|disturbance|disturbances|is\s+(?:gone|worse|blurry|blurred|foggy|hazy|cloudy)|has\s+(?:gone|changed|worsened|decreased)|gone|worse|blurry)\b|\b(?:loss|change|changes|decrease|worsening)\s+(?:(?:of|in)\s+)?(?:\w+\s+){0,2}(?:vision|sight)\b|\b(?:foggy|hazy|cloudy)\s+(?:vision|sight)\b|blurr|\bblur\b|double vision|vision doble|visión doble|(?:cannot|can't|can not|couldn't|unable to) see|(?:trouble|difficulty)\s+seeing|\b(?:dark|black)\s+spot|\bblind|distort/;
 
@@ -659,7 +686,9 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const affirmedPain = PAIN.test(affirmed);
   const affirmedDischarge = DISCHARGE.test(affirmed);
   const affirmedBlood = BLOOD.test(affirmed);
-  const visionChange = affirmedVision && !administrative;
+  const acuteVision = ACUTE_VISION_CHANGE.test(affirmed) || (affirmedVision && MACULAR_DISTORTION.test(affirmed));
+  const plainVision = affirmedVision && !acuteVision;
+  const medicationTied = MEDICATION_CONTEXT.test(text);
   const postOp = POST_OP.test(text) || POST_PROCEDURE.test(text);
   const eyePressure = EYE_PRESSURE.test(withoutDeniedSymptoms(text));
   const blood = BLOOD.test(text);
@@ -671,6 +700,11 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const severe =
     Boolean(corr?.severityStated) ||
     (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));
+  // v285: plain blur rings only with severity or suddenness; tied to a
+  // medication it needs the CALLER's own word for it, never the model's relay.
+  const visionChange =
+    !administrative &&
+    (acuteVision || (plainVision && (medicationTied ? Boolean(corr?.severityStated) : severe)));
   const rings =
     hardAcute ||
     visionChange ||
@@ -783,7 +817,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
         'not, take the message.',
     };
   }
-  if (pain || minor) {
+  if (pain || minor || plainVision) {
     return {
       allowed: false,
       code: 'symptom_not_severe',
