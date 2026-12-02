@@ -808,7 +808,7 @@ function affirmed(text: string, re: RegExp, acceptMatch?: (before: string, after
  * so "sharp", "stabbing", "really bad" and "eight out of ten" all count.
  */
 const CALLER_SEVERITY =
-  /\b(?:severe(?:ly)?|sudden(?:ly)?|all of a sudden|out of nowhere|worst|unbearable|excruciat\w*|extreme(?:ly)?|intense(?:ly)?|terrible|horrible|awful|agon\w*|sharp|stabbing|(?:really|very|so|real|pretty|super) (?:bad(?:ly)?|painful|sore)|(?:a lot of|lots of|(?:so |too )?much) pain|hurts? (?:a lot|so much|really bad(?:ly)?|so bad(?:ly)?)|killing me|(?:can't|cannot|can not) (?:stand|take|bear|handle)|(?:[89]|10|eight|nine|ten) out of (?:10|ten)|sever[oa]s?|fuertes?|fuertisim[oa]|de repente|repentin\w*|de golpe|insoportable|mucho dolor|muchisim\w*|muchísim\w*|demasiado|intens[oa]s?|bastante dolor|duele mucho)(?![a-záéíóúñ])/g;
+  /\b(?:severe(?:ly)?|sudden(?:ly)?|all of a sudden|out of nowhere|worst|unbearable|excruciat\w*|major(?=(?:,?\s+major)?\s+(?:\w+\s+){0,2}(?:pain|dolor))|extreme(?:ly)?|intense(?:ly)?|terrible|horrible|awful|agon\w*|sharp|stabbing|(?:really|very|so|real|pretty|super) (?:bad(?:ly)?|painful|sore)|(?:a lot of|lots of|(?:so |too )?much) pain|hurts? (?:a lot|so much|really bad(?:ly)?|so bad(?:ly)?)|killing me|(?:can't|cannot|can not) (?:stand|take|bear|handle)|(?:[89]|10|eight|nine|ten) out of (?:10|ten)|sever[oa]s?|fuertes?|fuertisim[oa]|de repente|repentin\w*|de golpe|insoportable|mucho dolor|muchisim\w*|muchísim\w*|demasiado|intens[oa]s?|bastante dolor|duele mucho)(?![a-záéíóúñ])/g;
 
 // These cues count as severity with caller-stated pain, never merely because
 // the agent wrote "photophobia" or translated ordinary pain as "severe".

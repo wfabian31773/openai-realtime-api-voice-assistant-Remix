@@ -527,3 +527,32 @@ describe('#543 Codex round 6 — caller-stated post-op pain or discharge; "no lo
     expect(judge(['I have some floaters, no loss of vision.'], 'Floaters, no loss of vision.')).toMatchObject({ allowed: false, code: 'floaters_only' });
   });
 });
+
+describe('v284 patient-safety pass — urgent events the replay found refused (synthetic)', () => {
+  const callId = 'synthetic-v284-safety';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it.each([
+    [['I woke up with a new floater and I think I may have a tear in my retina.', "It's a dark floater."], 'New dark floater, possible retinal tear.'],
+    [['I have a new floater and I think my retina is torn.'], 'New floater, possible retinal tear.'],
+    [['My eye is red and swollen and I cannot see well.'], 'Redness, swelling and decreased vision.'],
+    [['Redness, very dry, and cloudiness of the vision.'], 'Redness, dry eye and cloudy vision.'],
+    [["My left eye is hurting and water is coming out and I couldn't keep the light."], 'Eye pain, tearing and light sensitivity.'],
+    [["I'm having major eye pain in my left eye."], 'Major eye pain in the left eye.'],
+    [['My mom has a white spot near the center of her eye since yesterday. She had a corneal transplant.'], 'White spot on the eye, corneal transplant history.'],
+    [['No veo bien del ojo derecho.'], 'Decreased vision in the right eye.'],
+  ])('rings: %s', (lines, reason) => {
+    expect(judge(lines, reason).allowed).toBe(true);
+  });
+  it.each([
+    [['I have some floaters, no new floaters and no flashes.'], 'Floaters, no new floaters, no flashes.'],
+    [['My eye is bleeding, there was no injury.'], 'Eye bleeding without injury.'],
+    [['My eye hurts a little.'], 'Eye pain, not severe.'],
+    [['I had major surgery last year and my eye is a bit red.'], 'Eye redness.'],
+  ])('still gets the funnel question: %s', (lines, reason) => {
+    expect(judge(lines, reason).allowed).toBe(false);
+  });
+});

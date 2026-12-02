@@ -160,6 +160,36 @@ const HARD_ACUTE_PATTERNS: RegExp[] = [
 const SEVERE_PAIN_PATTERN = /(severe|sharp|sudden|worst|terrible)\s+(\w+\s+){0,2}pain/;
 
 /** A change in vision, in any of the ways a model or a caller writes it. */
+/**
+ * v284 patient-safety pass (operator, 2026-12-01: "a new floater with a
+ * possible tear, or a decrease in vision, must ring"). Caller- or model-worded
+ * urgent events the replay of 2026-10-01..12-01 found refused:
+ *  - a sudden / dark / large floater, a shower of floaters, or a suspected
+ *    retinal tear or detachment (VA-91485);
+ *  - decreased vision in plain words: "I cannot see well", "no veo bien",
+ *    "cloudiness of the vision", "decreased vision" (VA-85382, VA-76163);
+ *  - eye pain with light intolerance: "couldn't keep the light" (VA-77461);
+ *  - a white spot on the eye, or a new symptom on a corneal transplant (VA-74590).
+ * Read on the affirmed text, so "no new floaters" and "no tear" do not ring.
+ */
+export const URGENT_EVENT_PATTERNS: RegExp[] = [
+  // "new floaters" ALONE stays the floaters question (operator ruling
+  // 2026-11-30, option a); sudden, dark, large or a shower of them rings.
+  /\b(?:sudden(?:ly)?|dark|big|large)\s+(?:\w+\s+){0,1}floaters?\b/,
+  /\b(?:shower|lots|bunch|burst)\s+of\s+(?:\w+\s+){0,1}floaters?\b/,
+  /\bfloaters?\b[^.]{0,60}\b(?:retina\w*\s+)?(?:tear|torn|detach\w*)\b/,
+  /\b(?:retina\w*|retinal)\s+(?:tear|detach\w*)\b|\btear\s+in\s+(?:my|the|his|her|their)\s+retina\b|\bdesprendimiento\b/,
+  /\b(?:can't|cannot|can not|couldn't|could not)\s+see\s+(?:well|good|clearly|right|anything|very well|out of)\b/,
+  /\bno\s+(?:puedo\s+ver|veo)(?:\s+bien|\s+nada)?\b/,
+  /\b(?:decreased|reduced|diminished|poor|worse|worsening|cloudy|cloudiness\s+of(?:\s+the|\s+my)?|loss\s+of(?:\s+the|\s+my)?)\s+(?:\w+\s+){0,1}?(?:vision|sight)\b/,
+  /\b(?:vision|sight)\s+(?:is\s+|got\s+)?(?:not\s+good|bad|worse|much\s+worse|going|dim|dimmer)\b/,
+  // A white spot on the eye (possible corneal ulcer), or any new symptom on a
+  // corneal-transplant eye (possible graft rejection) (VA-74590).
+  /\bwhite\s+(?:spot|patch|dot|area)\b[^.]{0,40}\b(?:eye|cornea\w*|pupil)\b|\bmancha\s+blanca\b/,
+  /\b(?:cornea\w*\s+transplant|corneal\s+graft|transplanted\s+cornea|dsek|dmek|keratoplasty)\b[^.]{0,80}\b(?:spot|red\w*|pain\w*|hurt\w*|blur\w*|cloud\w*|vision|sight|discharge)\b|\b(?:spot|red\w*|pain\w*|hurt\w*|blur\w*|cloud\w*)\b[^.]{0,80}\b(?:cornea\w*\s+transplant|corneal\s+graft|keratoplasty)\b/,
+  /\b(?:pain\w*|hurt\w*|ache\w*|dolor|duele\w*)\b[^.]{0,80}\b(?:can't|cannot|couldn't|could not)\s+(?:keep|stand|tolerate|take|handle|open\s+\w+\s+in)\s+(?:\w+\s+){0,3}?(?:the\s+)?(?:light|lights|brightness)\b/,
+];
+
 export const VISION_CHANGE =
   /\b(?:vision|sight|visual)\s+(?:loss|change|changes|changed|problem|problems|decrease|decreased|disturbance|disturbances|is\s+(?:gone|worse|blurry|blurred|foggy|hazy|cloudy)|has\s+(?:gone|changed|worsened|decreased)|gone|worse|blurry)\b|\b(?:loss|change|changes|decrease|worsening)\s+(?:(?:of|in)\s+)?(?:\w+\s+){0,2}(?:vision|sight)\b|\b(?:foggy|hazy|cloudy)\s+(?:vision|sight)\b|blurr|\bblur\b|double vision|vision doble|visión doble|(?:cannot|can't|can not|couldn't|unable to) see|(?:trouble|difficulty)\s+seeing|\b(?:dark|black)\s+spot|\bblind|distort/;
 
@@ -263,7 +293,7 @@ const norm = (s?: string) => ` ${(s ?? '').replace(/[’‘]/g, "'").toLowerCase
  * "can't see" is untouched because "see" is not a governed word.
  */
 const DENIED_GOVERNED =
-  "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n)";
+  "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n|flash\\w*|destellos?|injur\\w*|trauma|golpe|floaters?|tear|tears|torn)";
 const DENIED_FILLER =
   "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|to|change|changes|loss|decrease|decreased|worsening|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
 /**
@@ -343,6 +373,7 @@ export function describesAcuteEvent(raw: string): boolean {
     hits(affirmed, HARD_ACUTE_TERMS) ||
     CALLER_SEVERE_TERMS.some((term) => affirmedMatch(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), text)) ||
     HARD_ACUTE_PATTERNS.some((re) => re.test(affirmed)) ||
+    URGENT_EVENT_PATTERNS.some((re) => re.test(affirmed)) ||
     affirmedMatch(SEVERE_PAIN_PATTERN, text)
   );
 }
@@ -617,7 +648,9 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   // #543 Codex round 3: "post-op redness, no vision loss" is not vision loss.
   const affirmedForAcute = withoutDeniedSymptoms(text);
   const hardAcute =
-    hits(affirmedForAcute, HARD_ACUTE_TERMS) || HARD_ACUTE_PATTERNS.some((re) => re.test(affirmedForAcute));
+    hits(affirmedForAcute, HARD_ACUTE_TERMS) ||
+    HARD_ACUTE_PATTERNS.some((re) => re.test(affirmedForAcute)) ||
+    URGENT_EVENT_PATTERNS.some((re) => re.test(affirmedForAcute));
   const rawVision = VISION_CHANGE.test(text);
   const affirmed = withoutDeniedSymptoms(text);
   const affirmedVision = VISION_CHANGE.test(affirmed);
@@ -635,7 +668,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const nauseaVomitHalo = NAUSEA_OR_HALOS.test(withoutDeniedSymptoms(text));
   const severe =
     Boolean(corr?.severityStated) ||
-    (SEVERITY.test(text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));
+    (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));
   const rings =
     hardAcute ||
     visionChange ||
