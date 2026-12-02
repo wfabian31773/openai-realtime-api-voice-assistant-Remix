@@ -1289,7 +1289,14 @@ export class TicketingApiClient {
 
       return response;
     } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : 'pcp_ticket_request_failed' };
+      // The status travels with the failure (v285): a 5xx is held and
+      // replayed, a 400 or 422 is the app's refusal and is not.
+      const statusCode = (error as { statusCode?: number } | null)?.statusCode;
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'pcp_ticket_request_failed',
+        ...(typeof statusCode === 'number' ? { statusCode } : {}),
+      };
     }
   }
 

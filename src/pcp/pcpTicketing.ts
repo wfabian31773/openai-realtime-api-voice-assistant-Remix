@@ -118,9 +118,18 @@ export const PcpTicketPayloadSchema = z.object({
 }).strict();
 
 export type PcpTicketPayload = z.infer<typeof PcpTicketPayloadSchema>;
-export type PcpTicketResponse = { success: boolean; ticketId?: number; ticketNumber?: string; cached?: boolean; error?: string };
+export type PcpTicketResponse = {
+  success: boolean;
+  ticketId?: number;
+  ticketNumber?: string;
+  cached?: boolean;
+  error?: string;
+  /** HTTP status of a failed POST; absent on a timeout, a network failure or a local refusal. */
+  statusCode?: number;
+};
 
-type Client = { createPcpTicket(payload: PcpTicketPayload): Promise<PcpTicketResponse> };
+export type PcpTicketClient = { createPcpTicket(payload: PcpTicketPayload): Promise<PcpTicketResponse> };
+type Client = PcpTicketClient;
 
 /**
  * HOW A PCP CALL ENDED, WHEN THAT ENDING TAKES ITS EMPTY TICKETS WITH IT.
@@ -224,7 +233,15 @@ export function sanitizePcpPayload(payload: PcpTicketPayload): PcpTicketPayload 
   return out as PcpTicketPayload;
 }
 
-export async function submitPcpTicket(payload: PcpTicketPayload, client?: Client): Promise<PcpTicketResponse> {
+/**
+ * The local half of `submitPcpTicket`: sanitise, parse, check the disposition.
+ * Either the payload that would go on the wire, or the refusal that means
+ * nothing was sent. Shared with the held path (v285) so a held row stores
+ * exactly the bytes a live POST would have sent.
+ */
+export function preparePcpTicket(
+  payload: PcpTicketPayload,
+): { ok: true; payload: PcpTicketPayload } | { ok: false; response: PcpTicketResponse } {
   // safeParse, not parse. A throw here surfaces to the model as a tool error
   // and it improvises — telling the caller the system is broken. A structured
   // failure lets the agent take the fallback path it already has.
@@ -232,7 +249,7 @@ export async function submitPcpTicket(payload: PcpTicketPayload, client?: Client
   if (!parsed.success) {
     const fields = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || '(root)'))];
     console.error(`[PCP-TICKET] payload rejected, ticket NOT filed — fields: ${fields.join(', ')}`);
-    return { success: false, error: `invalid_payload: ${fields.join(', ')}` };
+    return { ok: false, response: { success: false, error: `invalid_payload: ${fields.join(', ')}` } };
   }
   if (parsed.data.dispositionGrantedByExplicitAsk && parsed.data.disposition === 'HAND_OFF') {
     // The operator's ruling outranks the purpose's own list. Logged, never
@@ -247,9 +264,15 @@ export async function submitPcpTicket(payload: PcpTicketPayload, client?: Client
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       console.error(`[PCP-TICKET] disposition rejected for ${parsed.data.callPurpose}: ${detail}`);
-      return { success: false, error: `disposition_not_allowed: ${detail}` };
+      return { ok: false, response: { success: false, error: `disposition_not_allowed: ${detail}` } };
     }
   }
+  return { ok: true, payload: parsed.data };
+}
+
+export async function submitPcpTicket(payload: PcpTicketPayload, client?: Client): Promise<PcpTicketResponse> {
+  const prepared = preparePcpTicket(payload);
+  if (!prepared.ok) return prepared.response;
   const effectiveClient = client ?? (await import('../../server/services/ticketingApiClient')).ticketingApiClient;
-  return effectiveClient.createPcpTicket(parsed.data);
+  return effectiveClient.createPcpTicket(prepared.payload);
 }
