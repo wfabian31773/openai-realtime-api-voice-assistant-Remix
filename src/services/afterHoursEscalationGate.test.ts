@@ -11,11 +11,156 @@
  * on the after-hours line in the 14 days to 08-15. Eleven of them connected a
  * live human. Every ALLOWED case is a real one that should have.
  */
-import { describe, it, expect } from 'vitest';
-import { judgeEscalation } from './afterHoursEscalationGate';
+import { describe, it, expect, afterEach } from 'vitest';
+import { judgeEscalation, withoutDeniedSymptoms } from './afterHoursEscalationGate';
+import { corroborate, recordCallerSpeech, releaseCallerSpeech } from './symptomCorroboration';
 
 const verdict = (reason: string, over: Record<string, unknown> = {}) =>
   judgeEscalation({ reason, ...over });
+
+describe('v284 synthetic replay regressions — caller evidence, callerType undefined', () => {
+  const callId = 'synthetic-v284-urgent-regressions';
+  afterEach(() => releaseCallerSpeech(callId));
+
+  function heard(lines: string[], reason: string) {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    const corroboration = corroborate(callId, reason);
+    return { corroboration, verdict: judgeEscalation({ reason, corroboration }) };
+  }
+
+  const severePainCases = [
+    {
+      label: '1: pain with photophobia',
+      reason: 'Patient reports severe left eye pain, tearing and light sensitivity.',
+      callers: [
+        "My left eye is hurting and lots of water is coming out and I can't keep my eye open in the light.",
+        "My eye hurts and I can't stand the light.",
+        "My eye hurts and I can't tolerate the light.",
+        'Me duele el ojo y no aguanto la claridad.',
+        'Me duele el ojo y no aguanto la luz.',
+        'Me duele el ojo y me molesta mucho la luz.',
+        'Me empezó a doler el ojo y no aguanto la claridad.',
+      ],
+    },
+    {
+      label: '2: Spanish intolerable pain',
+      reason: 'Patient reports severe eye pain and light sensitivity.',
+      callers: [
+        'me empezó a doler el ojo izquierdo y tengo un dolor que no aguanto, no aguanto ver la claridad',
+        'Tengo un dolor en el ojo que no aguanto.',
+        'Tengo un dolor en el ojo que no lo aguanto.',
+        'Tengo un dolor en el ojo que no soporto.',
+      ],
+    },
+    {
+      label: '3: much pain',
+      reason: 'Patient reports severe eye pain.',
+      callers: ['Much pain in eye.', 'a lot of pain in my eye', 'my eye hurts a lot'],
+    },
+  ];
+
+  for (const { label, reason, callers } of severePainCases) {
+    it.each(callers)(`${label} rings: %s`, (caller) => {
+      const result = heard([caller], reason);
+      expect(result.corroboration.severityStated).toBe(true);
+      expect(result.verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+    });
+
+    it(`${label}: an agent paraphrase alone still refuses`, () => {
+      const result = heard(['I need an appointment'], reason);
+      expect(result.corroboration.severityStated).toBe(false);
+      expect(result.verdict).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+    });
+  }
+
+  const emergencyReason = 'Patient reports severe eye pain and describes it as an eye emergency; advised to call for an appointment.';
+  it.each([
+    'me dijeron que llamara hoy para darme la cita porque tengo una emergencia en mi ojo',
+    'Tengo una emergencia del ojo y necesito una cita.',
+    'I need an appointment because I have an emergency in my eye.',
+    'I have an eye emergency and need an appointment.',
+  ])('4: a caller-stated eye emergency rings despite scheduling: %s', (caller) => {
+    expect(heard([caller], emergencyReason).verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('4: an eye emergency only in the agent paraphrase still refuses', () => {
+    expect(heard(['I need an appointment'], emergencyReason).verdict)
+      .toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+  });
+
+  const surgeonReason = 'Post-operative vision concern after cataract surgery with Dr. X, MD.';
+  it('5: caller-stated post-op foggy vision rings when the reason names the surgeon', () => {
+    const result = heard(['Problem after surgery.', 'Extremely foggy vision in eye that was operated on.'], surgeonReason);
+    expect(result.corroboration.providerStated).toBe(false);
+    expect(result.corroboration.symptomStated).toBe(true);
+    expect(result.verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('5: the operated-eye wording also works without a separate surgery turn', () => {
+    expect(heard(['Extremely foggy vision in eye that was operated on.'], surgeonReason).verdict)
+      .toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('5: post-op vision concern and a surgeon only in the agent paraphrase still refuses', () => {
+    expect(heard(['I need an appointment'], surgeonReason).verdict)
+      .toMatchObject({ allowed: false, code: 'provider_not_stated_by_caller' });
+  });
+
+  const rescheduleReason = 'Worsening vision after recent cataract surgery; requesting to reschedule.';
+  it('6: caller-stated worse vision after surgery rings despite a cancellation and reschedule', () => {
+    expect(heard([
+      'I need to cancel because of the rain. My vision is not good.',
+      'I need the appointment because my vision is worse after the cataract surgery.',
+    ], rescheduleReason).verdict).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('6: worsening post-op vision only in the agent paraphrase still refuses', () => {
+    expect(heard(['I need an appointment'], rescheduleReason).verdict)
+      .toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+  });
+
+  it('an eye emergency only in the agent reason cannot override scheduling', () => {
+    expect(heard(['I need an appointment'], 'Eye emergency; requesting an appointment.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it('a negated eye emergency cannot override scheduling', () => {
+    expect(heard(['It is not an eye emergency. I need an appointment.'], 'Eye emergency; requesting an appointment.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it('a Spanish denial of an eye emergency cannot override scheduling', () => {
+    expect(heard(['No tengo una emergencia en mi ojo. Necesito una cita.'], 'Eye emergency; requesting an appointment.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it('post-op scheduling without a caller-stated vision change stays administrative', () => {
+    expect(heard(['I need to reschedule my post-op appointment.'], 'Post-op appointment reschedule.').verdict)
+      .toMatchObject({ allowed: false, code: 'administrative_request' });
+  });
+
+  it.each([
+    'My eye hurts a little but I have no light sensitivity.',
+    'My eye hurts, but I do not have much pain.',
+    'Me duele el ojo pero no tengo mucho dolor.',
+  ])('negated caller severity still refuses: %s', (caller) => {
+    const result = heard([caller], severePainCases[0].reason);
+    expect(result.corroboration.severityStated).toBe(false);
+    expect(result.verdict).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+
+  it('Spanish intolerance without caller-stated pain is not pain severity', () => {
+    const result = heard(['No aguanto esperar. Necesito una cita.'], severePainCases[1].reason);
+    expect(result.corroboration.severityStated).toBe(false);
+    expect(result.verdict).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
+  });
+
+  it('photophobia only in the agent paraphrase does not make caller-stated mild pain severe', () => {
+    const result = heard(['My eye hurts a little.'], severePainCases[0].reason);
+    expect(result.corroboration.severityStated).toBe(false);
+    expect(result.verdict).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+});
 
 describe('case 1 and 2 — a provider’s office or a hospital', () => {
   it('lets an emergency room through', () => {
@@ -49,11 +194,12 @@ describe('case 1 and 2 — a provider’s office or a hospital', () => {
 });
 
 describe('case 3 — a truly urgent patient', () => {
+  // v284: "eye bleeding emergency" (blood alone) moved to the funnel tests
+  // below — operator ruling 2026-11-30 (b). "recent eye surgery with
+  // concerning symptoms" names no symptom and stays default-open (below).
   const acute = [
-    'eye bleeding emergency',
     'eye injury and pain after hitting eye',
     'blurry vision, floaters, orange tint in left eye, possible urgent eye condition',
-    'recent eye surgery with concerning symptoms',
     'post-surgery eye pain reported for patient, possible urgent medical concern',
     'severe eye pain and possible emergency',
     'sudden onset of large floater, possible urgent eye condition',
@@ -81,7 +227,7 @@ describe('case 3 — a truly urgent patient', () => {
      */
     const interposed: Array<[string, string]> = [
       ['severe EYE pain', 'severe eye pain and possible emergency'],
-      ['recent EYE surgery', 'recent eye surgery with concerning symptoms'],
+      ['recent EYE surgery with EYE pain', 'recent eye surgery and now eye pain'],
       ['large floaTER, singular', 'sudden onset of large floater, possible urgent eye condition'],
     ];
     for (const [label, reason] of interposed) {
@@ -91,6 +237,15 @@ describe('case 3 — a truly urgent patient', () => {
         expect(v.allowed && v.basis, reason).toBe('acute_clinical');
       });
     }
+
+    it('v284: recent surgery with NO symptom named is not refused — allow by default', () => {
+      // Operator ruling 2026-11-30 (e): post-op rings outright only for new
+      // pain, a vision change or discharge, and a NAMED minor symptom is the
+      // funnel. With nothing named the gate cannot classify it, so it rings.
+      const v = verdict('recent eye surgery with concerning symptoms');
+      expect(v.allowed).toBe(true);
+      expect(v.allowed && v.basis).toBe('unclassified_default_open');
+    });
 
     it('holds even when the caller also mentions an appointment', () => {
       // The exact failure mode the patterns exist to prevent.
@@ -184,9 +339,235 @@ describe('allow by default — the property that must never regress', () => {
   });
 
   it('lets an acute term beat an administrative word in the same sentence', () => {
-    // "bleeding" is unambiguous. It wins over "appointment" every time.
-    const v = verdict('eye is bleeding, caller also asked about their appointment next week');
+    // v284: "bleeding" alone is no longer acute (operator ruling 2026-11-30,
+    // b), so the property is held with a term that still is: an injury.
+    const v = verdict('eye injury, caller also asked about their appointment next week');
     expect(v.allowed).toBe(true);
     expect(v.allowed && v.basis).toBe('acute_clinical');
+  });
+
+  it('lets bleeding WITH pain beat an administrative word in the same sentence', () => {
+    const v = verdict('eye is bleeding and painful, caller also asked about their appointment next week');
+    expect(v.allowed).toBe(true);
+    expect(v.allowed && v.basis).toBe('acute_clinical');
+  });
+});
+
+describe('v284 replay — an in-office procedure counts as an operation (synthetic)', () => {
+  const callId = 'synthetic-v284-post-procedure';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+
+  it.each([
+    [['I had an injection in my eye yesterday and now it hurts.'], 'Patient reports eye pain after a recent eye injection.'],
+    [['I had the laser this morning and my eye pressure is really high now.'], 'Patient had laser iridotomy this morning and reports high eye pressure.'],
+    [['Me pusieron una inyección ayer y me duele el ojo.'], 'Patient reports eye pain after an eye injection yesterday.'],
+  ])('rings: %s', (lines, reason) => {
+    expect(judge(lines, reason)).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('a mildly sore eye with no procedure and no severity word does not ring', () => {
+    const v = judge(['My eye is a little sore.'], 'Patient reports a mild sore eye.');
+    expect(v.allowed).toBe(false);
+  });
+
+  it('blood pressure after an injection is not eye pressure', () => {
+    const v = judge(['I need to reschedule my injection appointment, my blood pressure was high.'],
+      'Caller wants to reschedule an injection appointment; mentions blood pressure.');
+    expect(v).not.toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it("the agent's paraphrase alone still refuses when the caller only asked for an appointment", () => {
+    const v = judge(['I need an appointment.'], 'Patient reports eye pain after a recent eye injection.');
+    expect(v.allowed).toBe(false);
+  });
+});
+
+describe('#543 Codex P2 — denied symptoms are not evidence (synthetic)', () => {
+  const callId = 'synthetic-v284-denied';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+
+  it('blood with pain and vision change denied gets the blood question', () => {
+    const v = judge(['My eye is bleeding, no pain or vision changes.'], 'Eye bleeding, no pain or vision changes.');
+    expect(v).toMatchObject({ allowed: false, code: 'blood_only' });
+  });
+
+  it('floaters with vision change denied gets the floaters question', () => {
+    const v = judge(['I see some floaters, with no vision changes.'], 'Floaters with no vision changes.');
+    expect(v).toMatchObject({ allowed: false, code: 'floaters_only' });
+  });
+
+  it("a caller who denies severe pain has not stated an acute event", () => {
+    const v = judge(["I don't have severe eye pain, just mild irritation."], 'Mild eye irritation.');
+    expect(v.allowed).toBe(false);
+  });
+
+  it('blood WITH pain still rings, and "can no longer see" still rings', () => {
+    expect(judge(['My eye is bleeding and it hurts.'], 'Eye bleeding with pain.')).toEqual({ allowed: true, basis: 'acute_clinical' });
+    releaseCallerSpeech(callId);
+    expect(judge(['I can no longer see out of my right eye.'], 'Caller can no longer see out of the right eye, vision loss.').allowed).toBe(true);
+  });
+
+  it('severe pain stated plainly still counts', () => {
+    expect(judge(['I have severe eye pain.'], 'Severe eye pain.')).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+});
+
+describe('#543 Codex round 2 P2s — denied post-op vision change and denied nausea or halos (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r2';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+
+  it('post-op redness with the vision change denied gets the post-op question', () => {
+    const v = judge(['I had surgery yesterday. No vision changes, just redness.'], 'Redness after surgery yesterday.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+
+  it('post-op with a vision change the caller affirms still rings', () => {
+    expect(judge(['I had surgery yesterday and my vision is blurry now.'], 'Blurry vision after surgery yesterday.').allowed).toBe(true);
+  });
+
+  it('mild pain with nausea and halos denied gets the severity question', () => {
+    const v = judge(['My eye hurts a little, no nausea or halos.'], 'Mild eye pain, no nausea or halos.');
+    expect(v).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+
+  it('pain WITH halos still rings', () => {
+    expect(judge(['My eye hurts and I see halos around lights.'], 'Eye pain with halos around lights.').allowed).toBe(true);
+  });
+});
+
+describe('#543 Codex round 3 — a denied acute term is not acute (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r3';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('post-op redness with vision loss denied gets the post-op question', () => {
+    const v = judge(['I had surgery last week and my eye is red, no vision loss.'], 'Post-op redness, no vision loss.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+  it('affirmed sudden vision loss still rings', () => {
+    expect(judge(['I suddenly lost the vision in my right eye.'], 'Sudden vision loss in the right eye.').allowed).toBe(true);
+  });
+});
+
+describe('#543 Codex round 4 — the denial stops at a new affirmed statement; denied discharge or bleeding (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r4';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('"no vision changes and I have new eye pain" after surgery rings', () => {
+    const v = judge(['I had surgery last week, my eye is red, no vision changes and I have new eye pain.'],
+      'Post-op redness, no vision changes and I have new eye pain.');
+    expect(v.allowed).toBe(true);
+  });
+  it('post-op redness with discharge and bleeding denied gets the post-op question', () => {
+    const v = judge(['I had surgery last week and my eye is red, no discharge or bleeding.'], 'Post-op redness, no discharge or bleeding.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+  it('post-op discharge the caller affirms still rings', () => {
+    expect(judge(['I had surgery last week and there is discharge from my eye.'], 'Post-op discharge from the eye.').allowed).toBe(true);
+  });
+});
+
+describe('#543 Codex round 5 — a denial removes only the denied words (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r5';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('"post-op redness, no pain and seeing flashes" rings', () => {
+    expect(judge(['I had surgery last week, my eye is red, no pain and seeing flashes.'],
+      'Post-op redness, no pain and seeing flashes.').allowed).toBe(true);
+  });
+  it('"no pain and vision loss" keeps the vision loss', () => {
+    expect(judge(['There is no pain and vision loss in my left eye.'], 'No pain and vision loss in the left eye.').allowed).toBe(true);
+  });
+  it('"not sure if it hurts" is not a denial of pain', () => {
+    expect(withoutDeniedSymptoms(" i'm not sure if it hurts ")).toMatch(/hurts/);
+  });
+  it('redness after an eye injection with eye pressure denied gets the post-op question', () => {
+    const v = judge(['I had an injection in my eye yesterday, it is red, no eye pressure.'], 'Redness after an eye injection, no eye pressure.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+});
+
+describe('#543 Codex round 6 — caller-stated post-op pain or discharge; "no loss of vision" (synthetic)', () => {
+  const callId = 'synthetic-v284-r6';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('caller says post-op pain, model writes only "post-op redness": rings', () => {
+    expect(judge(['I had cataract surgery yesterday and now my eye hurts.'], 'Post-op redness.').allowed).toBe(true);
+  });
+  it('caller says post-op discharge, model writes only "post-op redness": rings', () => {
+    expect(judge(['I had surgery two days ago and there is discharge coming out.'], 'Post-op redness.').allowed).toBe(true);
+  });
+  it('caller denies post-op pain: the post-op question, not a ring', () => {
+    expect(judge(['I had surgery yesterday, my eye is red, no pain.'], 'Post-op redness, no pain.')).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+  it('"floaters, no loss of vision" gets the floaters question', () => {
+    expect(judge(['I have some floaters, no loss of vision.'], 'Floaters, no loss of vision.')).toMatchObject({ allowed: false, code: 'floaters_only' });
+  });
+});
+
+describe('v284 patient-safety pass — urgent events the replay found refused (synthetic)', () => {
+  const callId = 'synthetic-v284-safety';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it.each([
+    [['I woke up with a new floater and I think I may have a tear in my retina.', "It's a dark floater."], 'New dark floater, possible retinal tear.'],
+    [['I have a new floater and I think my retina is torn.'], 'New floater, possible retinal tear.'],
+    [['My eye is red and swollen and I cannot see well.'], 'Redness, swelling and decreased vision.'],
+    [['Redness, very dry, and cloudiness of the vision.'], 'Redness, dry eye and cloudy vision.'],
+    [["My left eye is hurting and water is coming out and I couldn't keep the light."], 'Eye pain, tearing and light sensitivity.'],
+    [["I'm having major eye pain in my left eye."], 'Major eye pain in the left eye.'],
+    [['My mom has a white spot near the center of her eye since yesterday. She had a corneal transplant.'], 'White spot on the eye, corneal transplant history.'],
+    [['No veo bien del ojo derecho.'], 'Decreased vision in the right eye.'],
+  ])('rings: %s', (lines, reason) => {
+    expect(judge(lines, reason).allowed).toBe(true);
+  });
+  it.each([
+    [['I have some floaters, no new floaters and no flashes.'], 'Floaters, no new floaters, no flashes.'],
+    [['My eye is bleeding, there was no injury.'], 'Eye bleeding without injury.'],
+    [['My eye hurts a little.'], 'Eye pain, not severe.'],
+    [['I had major surgery last year and my eye is a bit red.'], 'Eye redness.'],
+  ])('still gets the funnel question: %s', (lines, reason) => {
+    expect(judge(lines, reason).allowed).toBe(false);
+  });
+});
+
+describe('#543 Codex round 8 (synthetic)', () => {
+  const callId = 'synthetic-v284-r8';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it("\"can't see well without my glasses, when will they be ready\" is the glasses question, not a ring", () => {
+    expect(judge(["I can't see well without my glasses. When will my glasses be ready?"], "Caller can't see well without glasses; asking when glasses will be ready.").allowed).toBe(false);
+  });
+  it('"mild eye pain, no bleeding" is not blood with pain', () => {
+    expect(judge(['My eye hurts a little, no bleeding.'], 'Mild eye pain, no bleeding.').allowed).toBe(false);
   });
 });

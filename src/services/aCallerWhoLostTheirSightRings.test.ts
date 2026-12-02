@@ -73,14 +73,24 @@ describe('P1 — every way a caller says they lost their sight is the caller say
     });
   }
 
-  it('a symptom in the caller\'s own words counts even when the claim list misses it', () => {
-    // "bleeding" is not vision evidence, but the caller described an
+  it('an acute event in the caller\'s own words counts even when the claim list misses it', () => {
+    // A chemical splash is not vision evidence, but the caller described an
     // emergency; the per-claim list must never be the only door.
-    const c = heard('My eye is bleeding.', 'sudden vision loss');
+    const c = heard('I splashed bleach in my eye.', 'sudden vision loss');
     expect(c.unsupported).toContain('vision change');
-    expect(c.symptomStated).toBe(true);
+    expect(c.acuteStated).toBe(true);
     const v = judgeEscalation({ reason: 'sudden vision loss', corroboration: c });
     expect(v.allowed).toBe(true);
+  });
+
+  it('v284: blood alone in the caller\'s words does not license the vision loss the model wrote', () => {
+    // Operator ruling 2026-11-30 (b): blood with no injury, pain or vision
+    // change is not a page, so it no longer lifts the invented-symptom refusal.
+    const c = heard('My eye is bleeding.', 'sudden vision loss');
+    expect(c.symptomStated).toBe(true);
+    expect(c.acuteStated).toBe(false);
+    const v = judgeEscalation({ reason: 'sudden vision loss', corroboration: c });
+    expect(v).toMatchObject({ allowed: false, code: 'symptoms_not_stated_by_caller' });
   });
 
   it('an acute phrase in the caller\'s own words counts the same way', () => {
@@ -231,9 +241,20 @@ describe('r2 P2 — pain without the word "pain" is the caller saying it', () =>
     "It's terrible, it really is.",
     'Me duele mucho.',
     'Tengo un dolor fuerte.',
-    'Siento ardor.',
-    'Me arde el ojo.',
   ];
+
+  // v284 (operator ruling 2026-11-30, f): burning with no word for how bad is
+  // still the caller's pain, so the model's claim is corroborated, but it no
+  // longer rings on the model's "severe": it gets the one severity question.
+  for (const said of ['Siento ardor.', 'Me arde el ojo.']) {
+    it(`"${said}" corroborates "pain" and gets the severity question, not a ring`, () => {
+      const c = heard(said, 'severe eye pain');
+      expect(c.supported).toContain('pain');
+      expect(c.severityStated).toBe(false);
+      const v = judgeEscalation({ callerType: 'patient_urgent_medical', reason: 'Caller reports severe eye pain', corroboration: c });
+      expect(v).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+    });
+  }
   for (const said of PAIN) {
     it(`"${said}" corroborates the model's "severe eye pain" and rings`, () => {
       const c = heard(said, 'severe eye pain');

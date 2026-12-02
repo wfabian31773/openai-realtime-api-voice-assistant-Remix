@@ -62,6 +62,16 @@ export interface EscalationRequest {
    * live transcript — absent means "cannot check", never "fabricated".
    */
   corroboration?: import('./symptomCorroboration').CorroborationResult;
+  /**
+   * True on the escalation that follows a funnel refusal (floaters, blood, a
+   * post-op minor symptom, a symptom nobody called severe) once the caller has
+   * spoken again. The agent was told to ask ONE question and escalate once
+   * more with the answer, so on that second pass the model's relay of the
+   * answer is trusted: a "yes" is not the caller's own word for anything, and
+   * without this the second pass could never succeed on a yes/no question.
+   * Set by the agent from server-side state, never by the model.
+   */
+  callerWasAsked?: boolean;
 }
 
 export type EscalationVerdict =
@@ -74,7 +84,11 @@ export type EscalationVerdict =
         | 'symptoms_not_stated_by_caller'
         | 'post_op_medication'
         | 'provider_not_stated_by_caller'
-        | 'records_request';
+        | 'records_request'
+        | 'post_op_minor_symptom'
+        | 'blood_only'
+        | 'floaters_only'
+        | 'symptom_not_severe';
       directive: string;
     };
 
@@ -101,15 +115,26 @@ const PROVIDER_TERMS = [
  * below instead: acute unless the same sentence names an administrative
  * subject.
  */
-const ACUTE_TERMS = [
-  'bleeding', 'blood in', 'injury', 'injured', 'trauma', 'hit in the eye',
+const HARD_ACUTE_TERMS = [
+  'injury', 'injured', 'trauma', 'hit in the eye',
   'chemical', 'splash', 'burn', 'foreign body', 'something in my eye',
-  'intense pain', 'excruciating', 'unbearable',
   'vision loss', 'lost vision', 'losing vision', 'went blind', 'sudden blur',
-  'curtain', 'shadow over', 'flash', 'floater', 'detach',
-  'post-op', 'post op',
-  'urgente', 'sangrado', 'dolor severo', 'perdida de vision', 'pérdida de visión',
+  'curtain', 'shadow over', 'flash', 'detach',
+  'perdida de vision', 'pérdida de visión',
 ];
+
+/**
+ * Operator ruling, 2026-11-30 (options a to f): these no longer ring on their
+ * own. Each rings only in the combination named beside it in judgeEscalation:
+ *   floaters      with flashes, a curtain, a vision change, or sudden/severe (a)
+ *   blood         with an injury, recent surgery, pain or a vision change   (b)
+ *   after surgery with new pain, a vision change or discharge               (e)
+ *   pain          when the caller calls it severe or sudden                 (f)
+ *   "urgente"     never by itself                                           (d)
+ * Measured before the change: about 20 of the 59 rings of 2026-11-14..30 did
+ * not need a doctor at night, and these terms are what let them through.
+ */
+const CALLER_SEVERE_TERMS = ['intense pain', 'excruciating', 'unbearable', 'dolor severo'];
 
 /**
  * Acute phrases with a word allowed to sit in the middle.
@@ -122,12 +147,103 @@ const ACUTE_TERMS = [
  * "appointment" it would have been refused. An acute case must be recognised
  * as acute, not merely survive by default.
  */
-const ACUTE_PATTERNS: RegExp[] = [
-  /(severe|sharp|sudden|worst|terrible)\s+(\w+\s+){0,2}pain/,
-  /(recent|after|following|post)[\s-]*(\w+\s+){0,2}(surgery|surgical|operation|procedure)/,
+const HARD_ACUTE_PATTERNS: RegExp[] = [
   /(sudden|complete|total)\s+(\w+\s+){0,2}(vision|sight)\s+(loss|change)/,
   /(cannot|can't|can not)\s+(\w+\s+){0,2}(see|open)\s+(\w+\s+){0,2}eye/,
 ];
+
+/**
+ * Severe pain in one phrase. Read only on the CALLER's own words
+ * (describesAcuteEvent); on the model's text, pain needs the caller's severity
+ * (see `severe` in judgeEscalation).
+ */
+const SEVERE_PAIN_PATTERN = /(severe|sharp|sudden|worst|terrible)\s+(\w+\s+){0,2}pain/;
+
+/** A change in vision, in any of the ways a model or a caller writes it. */
+/**
+ * v284 patient-safety pass (operator, 2026-12-01: "a new floater with a
+ * possible tear, or a decrease in vision, must ring"). Caller- or model-worded
+ * urgent events the replay of 2026-10-01..12-01 found refused:
+ *  - a sudden / dark / large floater, a shower of floaters, or a suspected
+ *    retinal tear or detachment (VA-91485);
+ *  - decreased vision in plain words: "I cannot see well", "no veo bien",
+ *    "cloudiness of the vision", "decreased vision" (VA-85382, VA-76163);
+ *  - eye pain with light intolerance: "couldn't keep the light" (VA-77461);
+ *  - a white spot on the eye, or a new symptom on a corneal transplant (VA-74590).
+ * Read on the affirmed text, so "no new floaters" and "no tear" do not ring.
+ */
+export const URGENT_EVENT_PATTERNS: RegExp[] = [
+  // "new floaters" ALONE stays the floaters question (operator ruling
+  // 2026-11-30, option a); sudden, dark, large or a shower of them rings.
+  /\b(?:sudden(?:ly)?|dark|big|large)\s+(?:\w+\s+){0,1}floaters?\b/,
+  /\b(?:shower|lots|bunch|burst)\s+of\s+(?:\w+\s+){0,1}floaters?\b/,
+  /\bfloaters?\b[^.]{0,60}\b(?:retina\w*\s+)?(?:tear|torn|detach\w*)\b/,
+  /\b(?:retina\w*|retinal)\s+(?:tear|detach\w*)\b|\btear\s+in\s+(?:my|the|his|her|their)\s+retina\b|\bdesprendimiento\b/,
+  /\b(?:can't|cannot|can not|couldn't|could not)\s+see\s+(?:well|good|clearly|right|anything|very well|out of)\b/,
+  /\bno\s+(?:puedo\s+ver|veo)(?:\s+bien|\s+nada)?\b/,
+  /\b(?:decreased|reduced|diminished|poor|worse|worsening|cloudy|cloudiness\s+of(?:\s+the|\s+my)?|loss\s+of(?:\s+the|\s+my)?)\s+(?:\w+\s+){0,1}?(?:vision|sight)\b/,
+  /\b(?:vision|sight)\s+(?:is\s+|got\s+)?(?:not\s+good|bad|worse|much\s+worse|going|dim|dimmer)\b/,
+  // A white spot on the eye (possible corneal ulcer), or any new symptom on a
+  // corneal-transplant eye (possible graft rejection) (VA-74590).
+  /\bwhite\s+(?:spot|patch|dot|area)\b[^.]{0,40}\b(?:eye|cornea\w*|pupil)\b|\bmancha\s+blanca\b/,
+  /\b(?:cornea\w*\s+transplant|corneal\s+graft|transplanted\s+cornea|dsek|dmek|keratoplasty)\b[^.]{0,80}\b(?:spot|red\w*|pain\w*|hurt\w*|blur\w*|cloud\w*|vision|sight|discharge)\b|\b(?:spot|red\w*|pain\w*|hurt\w*|blur\w*|cloud\w*)\b[^.]{0,80}\b(?:cornea\w*\s+transplant|corneal\s+graft|keratoplasty)\b/,
+  /\b(?:pain\w*|hurt\w*|ache\w*|dolor|duele\w*)\b[^.]{0,80}\b(?:can't|cannot|couldn't|could not)\s+(?:keep|stand|tolerate|take|handle|open\s+\w+\s+in)\s+(?:\w+\s+){0,3}?(?:the\s+)?(?:light|lights|brightness)\b/,
+];
+
+export const VISION_CHANGE =
+  /\b(?:vision|sight|visual)\s+(?:loss|change|changes|changed|problem|problems|decrease|decreased|disturbance|disturbances|is\s+(?:gone|worse|blurry|blurred|foggy|hazy|cloudy)|has\s+(?:gone|changed|worsened|decreased)|gone|worse|blurry)\b|\b(?:loss|change|changes|decrease|worsening)\s+(?:(?:of|in)\s+)?(?:\w+\s+){0,2}(?:vision|sight)\b|\b(?:foggy|hazy|cloudy)\s+(?:vision|sight)\b|blurr|\bblur\b|double vision|vision doble|visión doble|(?:cannot|can't|can not|couldn't|unable to) see|(?:trouble|difficulty)\s+seeing|\b(?:dark|black)\s+spot|\bblind|distort/;
+
+/** An operation that has happened. Generous on purpose: detection only narrows what rings. */
+const POST_OP =
+  /(recent|after|following|post|since|had|have had|just had)[\s-]*(\w+\s+){0,3}(surgery|surgical|operation|procedure)|post[\s-]?op|(surgery|operation|procedure)\s+(\w+\s+){0,2}(today|yesterday|this (?:morning|week)|last (?:week|night)|\d+ days? ago|(?:two|three|four|five|six) days ago|a (?:few|couple) (?:of )?days ago)|\b(?:was|were|been) operated on\b|(?:despu[eé]s de|desde)\s+(?:la |su |mi |una )?(?:cirug[ií]a|operaci[oó]n)|postoperatori\w*/;
+
+/**
+ * v284 replay: an in-office eye procedure counts as an operation for the
+ * post-op rule. Two replayed calls that read as urgent were refused because
+ * POST_OP only knew "surgery": pain after an intravitreal injection and a
+ * pressure spike the same day as a laser iridotomy.
+ */
+const POST_PROCEDURE =
+  /\b(?:after|following|since|post|had|have had|just had|got)[\s-]+(?:(?:an?|my|the|her|his|their|this)\s+)?(?:\w+\s+){0,2}(?:injection|injections|shot|laser|lpi|iridotomy|yag|slt|capsulotomy|inyecci[oó]n|l[aá]ser)\b|\b(?:injection|laser|lpi|iridotomy|yag|slt|capsulotomy|inyecci[oó]n)\s+(?:\w+\s+){0,3}(?:today|yesterday|this (?:morning|afternoon|week)|last (?:week|night)|hoy|ayer)\b/;
+
+/** Eye pressure, as a post-procedure complaint. Not "blood pressure". */
+const EYE_PRESSURE = /\b(?<!blood\s)pressure\b|\bpresi[oó]n\b/;
+
+/** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
+const BLOOD =
+  /\b(?:bleed|bleeding|bleeds|bloody|sangr\w*|hemorrhag\w*|haemorrhag\w*)\b|\bblood(?!\s+(?:pressure|sugar|thinner|thinners|test|work|glucose))\b/;
+
+const PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
+
+/** Word-bounded, so "a discharged patient" is not discharge from an eye. */
+const DISCHARGE = /\b(?:discharge|pus|oozing|ooze)\b|secreci[oó]n/;
+
+const FLOATERS = /floater|moscas volantes/;
+
+/**
+ * A symptom that is not on the urgent list by itself. Narrow on purpose: the
+ * broad SYMPTOM_PATTERN below also matches "see", "vision" and "light", which
+ * appear in requests that describe no symptom at all.
+ */
+const MINOR_SYMPTOM =
+  /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|red|redness|pink eye|swollen|swelling|discharge|pus|crust\w*|pressure|itch\w*|burning|sting\w*|watering|watery|tearing|dry|dryness|irritat\w*|gritty|light sensitiv\w*|sensitiv\w* to light|photophobia|nausea\w*|vomit\w*|fever|headache\w*|twitch\w*|stye|bump|lump|dolor|duele|rojo|roja|hinchad\w*|comez[oó]n|picaz[oó]n|lagrim\w*|ardor|arde)\b/;
+
+/** A severity word in the model's text. Counts only under the rule at `severe`. */
+const SEVERITY =
+  /\b(?:severe|severely|sudden|suddenly|sharp|stabbing|worst|unbearable|excruciating|intense|extreme|extremely|terrible|acute|severo|severa|fuerte|de repente|insoportable)\b/;
+
+/** What turns pain into the urgent list's "halos around lights with pain/nausea". */
+const NAUSEA_OR_HALOS = /\b(?:nausea\w*|vomit\w*|halos?)\b/;
+
+/**
+ * What makes a provider's call clinical rather than routine business (c).
+ * "exam" is deliberately absent: "schedule an eye exam" is the routine request.
+ */
+const PROVIDER_CLINICAL_MARKER =
+  // v284: a hospital, an ER, an ED or an ICU calling is never a provider
+  // OFFICE's routine business (the operator's case 2 is "calling from a
+  // hospital"), so those words are clinical markers too.
+  /\b(?:surg\w*|operat\w*|consult\w*|evaluat\w*|diagnos\w*|infect\w*|results?|labs?|laboratory|critical|stat|peer|urgent\w*|emergen\w*|admit\w*|inpatient|trauma|hospital\w*|er|ed|icu)\b|\bpatient\s+(?:is|has|had|with|presents|presenting|reports|reported|complain\w*)\b/;
 
 /**
  * "I could not do my job" — never a reason to transfer on this line. The
@@ -171,6 +287,47 @@ const SYMPTOM_PATTERN =
 const norm = (s?: string) => ` ${(s ?? '').replace(/[’‘]/g, "'").toLowerCase().replace(/\s+/g, ' ')} `;
 
 /**
+ * #543 Codex P2: a symptom the text DENIES is not evidence for the ring
+ * combinations ("eye bleeding, no pain or vision changes"; "floaters with no
+ * vision changes"). "no longer" is not a negator ("I can no longer see"), and
+ * "can't see" is untouched because "see" is not a governed word.
+ */
+const DENIED_GOVERNED =
+  "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n|flash\\w*|destellos?|injur\\w*|trauma|golpe|floaters?|tear|tears|torn)";
+const DENIED_FILLER =
+  "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|to|change|changes|loss|decrease|decreased|worsening|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
+/**
+ * #543 Codex round 5: only the DENIED WORDS are removed, never the rest of the
+ * clause, so "no pain and seeing flashes" keeps its flashes. A negator, at most
+ * three filler words from a closed list ("no new eye pain", "doesn't have any
+ * discharge"), the governed word, then any "or X" / "nor X" / "ni X" / "o X"
+ * the same negator covers ("no pain or vision changes"). "and" never extends a
+ * denial ("no pain and vision loss" keeps the vision loss).
+ */
+const DENIED_SYMPTOM_CLAUSE = new RegExp(
+  `(?:\\b(?:no(?!\\s+longer)|not|without|denies|denied|sin)\\b|n't)\\s+${DENIED_FILLER}${DENIED_GOVERNED}\\b` +
+    `(?:\\s+(?:or|nor|o|ni)\\s+${DENIED_FILLER}${DENIED_GOVERNED}\\b)*`,
+  'g',
+);
+export function withoutDeniedSymptoms(text: string): string {
+  return text.replace(DENIED_SYMPTOM_CLAUSE, ' ');
+}
+
+/**
+ * #543 Codex P2: "I don't have severe eye pain" is not caller-stated severe
+ * pain. A severe-pain match counts only when no negator sits in the few words
+ * before it. "never" is not a negator here ("never had pain this severe").
+ */
+const NEGATOR_BEFORE = /(?:\b(?:no|not|without|sin)\b|n't)\s+(?:[a-z']+\s+){0,3}$/;
+function affirmedMatch(re: RegExp, text: string): boolean {
+  const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+  for (const m of text.matchAll(g)) {
+    if (!NEGATOR_BEFORE.test(text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0))) return true;
+  }
+  return false;
+}
+
+/**
  * A MEDICAL RECORDS REQUEST. Operator ruling, 2026-11-09: "records requests
  * never ring the on-call." Whoever is asking — a provider's office, a hospital,
  * a health plan, the patient — a request for records is a message for Medical
@@ -210,7 +367,35 @@ const hits = (haystack: string, needles: string[]) => needles.some((n) => haysta
  */
 export function describesAcuteEvent(raw: string): boolean {
   const text = norm(raw.replace(/[’‘]/g, "'"));
-  return hits(text, ACUTE_TERMS) || ACUTE_PATTERNS.some((re) => re.test(text));
+  // #543 Codex round 3: "no vision loss" is not vision loss.
+  const affirmed = withoutDeniedSymptoms(text);
+  return (
+    hits(affirmed, HARD_ACUTE_TERMS) ||
+    CALLER_SEVERE_TERMS.some((term) => affirmedMatch(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), text)) ||
+    HARD_ACUTE_PATTERNS.some((re) => re.test(affirmed)) ||
+    URGENT_EVENT_PATTERNS.some((re) => re.test(affirmed)) ||
+    affirmedMatch(SEVERE_PAIN_PATTERN, text)
+  );
+}
+
+/**
+ * #543 Codex round 6: caller evidence for the whole post-op transfer rule, not
+ * just its vision criterion. "I had cataract surgery yesterday and now my eye
+ * hurts" is acute in the caller's own words even when the model's summary says
+ * only "post-op redness"; the v283 gate rang it and v284 must too.
+ */
+export function describesPostOpNewSymptom(raw: string): boolean {
+  const text = norm(raw);
+  if (!(POST_OP.test(text) || POST_PROCEDURE.test(text))) return false;
+  const affirmed = withoutDeniedSymptoms(text);
+  return VISION_CHANGE.test(affirmed) || PAIN.test(affirmed) || DISCHARGE.test(affirmed) || BLOOD.test(affirmed);
+}
+
+/** Caller evidence for the post-op directive's change-in-vision criterion. */
+export function describesPostOpVisionChange(raw: string): boolean {
+  const text = norm(raw);
+  // #543 Codex P2: "no vision changes, just redness" is not a vision change.
+  return (POST_OP.test(text) || POST_PROCEDURE.test(text)) && VISION_CHANGE.test(withoutDeniedSymptoms(text));
 }
 
 /**
@@ -281,8 +466,53 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const providerClaimed = callerType === 'healthcare_provider' || hits(text, PROVIDER_TERMS);
   const corrForProvider = req.corroboration;
   const providerUnstated = providerClaimed && Boolean(corrForProvider?.haveSpeech) && !corrForProvider?.providerStated;
+  const callerClinicalEmergency = Boolean(
+    corrForProvider?.haveSpeech && (corrForProvider.eyeEmergencyStated || corrForProvider.postOpVisionChangeStated),
+  );
+  const administrative = hits(text, ADMINISTRATIVE_SUBJECTS);
+  const ADMINISTRATIVE_DIRECTIVE =
+    'This is a routine request, however urgently the caller phrased it. Appointments, refills, glasses, ' +
+    'authorizations, faxes and billing are never transfers on this line. Call create_ticket now and tell ' +
+    'the caller the team will follow up. Transfer only for an eye emergency, or a provider or hospital ' +
+    'calling about a patient.';
+
+  /**
+   * ROUTINE BUSINESS IS CHECKED BEFORE THE PROVIDER CASE (operator ruling
+   * 2026-11-30, option c). A provider's office calling about a fax, an
+   * authorization, a refill or an appointment is routine business from a
+   * provider, and it rang because the provider case was read first. It is the
+   * administrative refusal now, unless the reason carries anything clinical:
+   * a symptom, an operation, or one of the provider-side clinical words. The
+   * narrow concept patterns are read here, never SYMPTOM_PATTERN, which
+   * matches "vision" and would be defeated by the practice's own name.
+   */
+  const clinicalMarker =
+    callerClinicalEmergency ||
+    hits(text, HARD_ACUTE_TERMS) ||
+    HARD_ACUTE_PATTERNS.some((re) => re.test(text)) ||
+    PAIN.test(text) ||
+    MINOR_SYMPTOM.test(text) ||
+    VISION_CHANGE.test(text) ||
+    BLOOD.test(text) ||
+    DISCHARGE.test(text) ||
+    FLOATERS.test(text) ||
+    POST_OP.test(text) ||
+    POST_PROCEDURE.test(text) ||
+    PROVIDER_CLINICAL_MARKER.test(text);
+  if (providerClaimed && administrative && !clinicalMarker) {
+    return { allowed: false, code: 'administrative_request', directive: ADMINISTRATIVE_DIRECTIVE };
+  }
+
   if (providerClaimed && !providerUnstated) {
     return { allowed: true, basis: 'provider_or_facility' };
+  }
+
+  // These are the CALLER's descriptions, independent of an agent's severity
+  // adjective, scheduling summary or mention of the patient's surgeon. Keep
+  // records first, but do not turn an eye emergency or post-op vision change
+  // into an administrative request or an unstated-provider question.
+  if (callerClinicalEmergency) {
+    return { allowed: true, basis: 'acute_clinical' };
   }
 
   /**
@@ -339,7 +569,12 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     corr.haveSpeech &&
     corr.unsupported.length > 0 &&
     corr.supported.length === 0 &&
-    !corr.acuteStated
+    !corr.acuteStated &&
+    // The caller was asked one funnel question after a refusal and SPOKE
+    // since (the agent's bounded second pass). CLAIM_EVIDENCE accepts only the
+    // caller's own symptom words, so a "Yes" to that question relayed by the
+    // model would otherwise be refused here as invented.
+    !req.callerWasAsked
   ) {
     return {
       allowed: false,
@@ -382,11 +617,9 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
       directive:
         'A post-operative medication or prescription problem with no new symptom is not a transfer on this ' +
         'line. It files URGENT for the After Hours team. If the caller then describes a symptom in their own ' +
-        'words — pain, a change in vision, redness, swelling, discharge — that is post-surgical trouble.',
+        'words — new pain, a change in vision or discharge — that is post-surgical trouble.',
     };
   }
-
-  const administrative = hits(text, ADMINISTRATIVE_SUBJECTS);
 
   /**
    * A PROVIDER CLAIM THE CALLER NEVER MADE MUST NOT RING THROUGH THE ACUTE
@@ -402,20 +635,57 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
    */
   const acuteCorroborated = !providerUnstated || callerDescribedSomething;
 
-  // CASE 3 — a truly urgent patient. An unambiguous acute term wins outright.
-  if (acuteCorroborated && (hits(text, ACUTE_TERMS) || ACUTE_PATTERNS.some((re) => re.test(text)))) {
-    return { allowed: true, basis: 'acute_clinical' };
-  }
-
   /**
-   * The ambiguous middle: "cannot see". Acute on its own, and the everyday
-   * phrasing for "my new glasses have not arrived". It counts as acute ONLY
-   * when nothing administrative is named alongside it — which is exactly the
-   * distinction the 08-11 07:47 escalation got wrong ("cannot see and
-   * urgently needs to know when their glasses will be ready").
+   * CASE 3 — a truly urgent patient (operator ruling 2026-11-30, options a–f).
+   * A hard acute term or a change in vision rings outright; floaters, blood,
+   * a post-operative symptom and pain ring only in the combinations below.
+   * "cannot see" beside an administrative subject ("when will my glasses be
+   * ready") is still the administrative refusal (the 08-11 07:47 escalation).
+   * Severity must be the CALLER's word when a record of their speech exists;
+   * the model's relay counts only with no record, or after one funnel
+   * question the caller answered (callerWasAsked).
    */
-  const softVision = /(cannot|can't|can not|couldn't|unable to) see|blurr|double vision|vision (is |has )?(gone|worse|blurry)/.test(text);
-  if (softVision && !administrative && acuteCorroborated) {
+  // #543 Codex round 3: "post-op redness, no vision loss" is not vision loss.
+  const affirmedForAcute = withoutDeniedSymptoms(text);
+  const hardAcute =
+    hits(affirmedForAcute, HARD_ACUTE_TERMS) ||
+    HARD_ACUTE_PATTERNS.some((re) => re.test(affirmedForAcute));
+  // Never beside an administrative subject: "I can't see well without my
+  // glasses, when will they be ready?" is the glasses question (#543 r8).
+  const urgentEvent = URGENT_EVENT_PATTERNS.some((re) => re.test(affirmedForAcute));
+  const rawVision = VISION_CHANGE.test(text);
+  const affirmed = withoutDeniedSymptoms(text);
+  const affirmedVision = VISION_CHANGE.test(affirmed);
+  const affirmedPain = PAIN.test(affirmed);
+  const affirmedDischarge = DISCHARGE.test(affirmed);
+  const affirmedBlood = BLOOD.test(affirmed);
+  const visionChange = affirmedVision && !administrative;
+  const postOp = POST_OP.test(text) || POST_PROCEDURE.test(text);
+  const eyePressure = EYE_PRESSURE.test(withoutDeniedSymptoms(text));
+  const blood = BLOOD.test(text);
+  const pain = PAIN.test(text);
+  const discharge = DISCHARGE.test(text);
+  const floaters = FLOATERS.test(text);
+  const minor = MINOR_SYMPTOM.test(text);
+  const nauseaVomitHalo = NAUSEA_OR_HALOS.test(withoutDeniedSymptoms(text));
+  const severe =
+    Boolean(corr?.severityStated) ||
+    (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));
+  const rings =
+    hardAcute ||
+    visionChange ||
+    (postOp && (affirmedPain || affirmedDischarge || affirmedBlood || affirmedVision || eyePressure || (minor && severe))) ||
+    (affirmedBlood && (affirmedPain || affirmedVision)) ||
+    (urgentEvent && !administrative) ||
+    (floaters && (affirmedVision || severe)) ||
+    (affirmedPain && (severe || nauseaVomitHalo)) ||
+    (minor && severe) ||
+    // v284: an acute event in the CALLER's own words (flashes, a curtain, a
+    // chemical, an injury, severe pain) rings even when the model's reason
+    // paraphrased it into something milder. Never beside an administrative
+    // subject, the 08-11 "cannot see ... glasses" rule.
+    (Boolean(corr?.acuteStated) && !administrative);
+  if (acuteCorroborated && rings) {
     return { allowed: true, basis: 'acute_clinical' };
   }
 
@@ -432,16 +702,14 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     };
   }
 
-  // REFUSAL 2 — routine practice business dressed as urgent.
-  if (administrative) {
+  // REFUSAL 2 — routine practice business dressed as urgent. v284: a NAMED
+  // symptom after surgery beside a prescription word is post-surgical
+  // trouble first; it gets the post-op question below, not this refusal.
+  if (administrative && !(postOp && minor)) {
     return {
       allowed: false,
       code: 'administrative_request',
-      directive:
-        'This is a routine request, however urgently the caller phrased it. Appointments, refills, glasses, ' +
-        'authorizations, faxes and billing are never transfers on this line. Call create_ticket now and tell ' +
-        'the caller the team will follow up. Transfer only for an eye emergency, or a provider or hospital ' +
-        'calling about a patient.',
+      directive: ADMINISTRATIVE_DIRECTIVE,
     };
   }
 
@@ -466,6 +734,68 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     };
   }
 
-  // Anything else goes through. Deliberate.
+  /**
+   * DEFAULT-CLOSED FOR A SYMPTOM THAT IS NOT ON THE URGENT LIST (operator
+   * ruling 2026-11-30, options a, b, d, e and f). Everything that reaches
+   * here named a symptom and none of the combinations that ring above. Each
+   * refusal files an URGENT ticket for the After Hours team (the no-IVR
+   * agent's fileRefusedEscalationTicket) and hands the agent ONE question; a
+   * yes in the caller's own words re-opens the ring on the next call.
+   *
+   * They sit AFTER refusal 3 on purpose: an unstated provider with a minor
+   * symptom still gets the provider question first, as on v99.
+   */
+  if (floaters) {
+    return {
+      allowed: false,
+      code: 'floaters_only',
+      directive:
+        'Floaters on their own are not a transfer on this line; they file URGENT for the After Hours team. ' +
+        'Ask ONE question: "Are you also seeing flashes of light, a curtain or shadow over part of your ' +
+        'vision, or any loss of vision?" If they say yes to any of those, or say a shower of new floaters ' +
+        'came on suddenly, call escalate_to_human once more with what they said, in their words. If not, ' +
+        'take the message.',
+    };
+  }
+  if (affirmedBlood) {
+    return {
+      allowed: false,
+      code: 'blood_only',
+      directive:
+        'Blood or a red spot on the eye with no injury, pain or change in vision is not a transfer on this ' +
+        'line; it files URGENT for the After Hours team. Ask ONE question: "Was there an injury, or do you ' +
+        'have pain or any change in your vision?" If they say yes to any of those, call escalate_to_human ' +
+        'once more with what they said, in their words. If not, take the message.',
+    };
+  }
+  // v284: only a post-op call that NAMES a minor symptom is refused here. A
+  // post-op call naming no symptom at all ("recent eye surgery with concerning
+  // symptoms") is not positively classified, so it stays default-open below.
+  if (postOp && minor) {
+    return {
+      allowed: false,
+      code: 'post_op_minor_symptom',
+      directive:
+        'After surgery this line transfers for new pain, a change in vision or discharge. Redness, itching ' +
+        'or swelling on their own file URGENT for the After Hours team. Ask ONE question: "Since the ' +
+        'surgery, do you have new pain, a change in your vision, or discharge from the eye?" If they say ' +
+        'yes to any of those, call escalate_to_human once more with what they said, in their words. If ' +
+        'not, take the message.',
+    };
+  }
+  if (pain || minor) {
+    return {
+      allowed: false,
+      code: 'symptom_not_severe',
+      directive:
+        'This symptom rings the on-call provider only when the caller calls it severe or says it came on ' +
+        'suddenly; otherwise it files URGENT for the After Hours team. Ask ONE question: "Would you call ' +
+        'it mild, moderate or severe?" If they say severe, or that it came on suddenly, call ' +
+        'escalate_to_human once more with what they said, in their words. If not, take the message.',
+    };
+  }
+
+  // Anything else goes through. Deliberate: a reason that names no symptom at
+  // all, and an empty reason, stay default-open.
   return { allowed: true, basis: 'unclassified_default_open' };
 }

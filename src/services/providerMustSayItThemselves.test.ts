@@ -785,19 +785,29 @@ describe('the gate', () => {
     },
   );
 
+  // v284: "bleeding" alone is no longer acute (operator ruling 2026-11-30, b),
+  // so the emergency here is bleeding WITH pain, which still rings.
   it.each([
-    "I'm the mutual patient, my eye is bleeding.",
-    "I'm the one mutual patient, my eye is bleeding.",
-    'I am one of the mutual patients, my eye is bleeding.',
-    'Jane Smith, the mutual patient, my eye is bleeding.',
-    'The mutual patient, Jane Smith, my eye is bleeding.',
-    'My name is Jane Smith, the mutual patient, my eye is bleeding.',
+    "I'm the mutual patient, my eye is bleeding and it hurts.",
+    "I'm the one mutual patient, my eye is bleeding and it hurts.",
+    'I am one of the mutual patients, my eye is bleeding and it hurts.',
+    'Jane Smith, the mutual patient, my eye is bleeding and it hurts.',
+    'The mutual patient, Jane Smith, my eye is bleeding and it hurts.',
+    'My name is Jane Smith, the mutual patient, my eye is bleeding and it hurts.',
   ])('still allows an acute emergency described by the mutual patient: %s', (spoken) => {
     expect(judgeEscalation({
       callerType: 'healthcare_provider',
-      reason: 'Patient reports eye bleeding',
-      corroboration: corr(spoken, 'eye bleeding'),
+      reason: 'Patient reports eye bleeding with pain',
+      corroboration: corr(spoken, 'eye bleeding with pain'),
     })).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
+
+  it('v284: the mutual patient describing bleeding alone gets the blood question', () => {
+    expect(judgeEscalation({
+      callerType: 'healthcare_provider',
+      reason: 'Patient reports eye bleeding',
+      corroboration: corr("I'm the mutual patient, my eye is bleeding.", 'eye bleeding'),
+    })).toMatchObject({ allowed: false, code: 'blood_only' });
   });
 
   it('a patient who describes an emergency in their own words still rings, whatever the agent called them', () => {

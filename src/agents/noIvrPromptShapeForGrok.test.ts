@@ -148,7 +148,17 @@ describe("the Grok body is the shape xAI's Prompting Guide prescribes", () => {
       // overnight (v263 on main: 14,967 and 14,997; the 2026-10-28 trim: 14,767
       // and 14,797). The triage block and urgent symptoms are shared verbatim
       // with legacy. Never raise this silently.
-      expect(grok.length).toBeLessThan(15_000);
+      // RAISED ONCE, v284 (2026-12-01): 15,000 to 15,150 for case 3's gloss
+      // (floaters, blood, a minor post-op symptom and unsevere pain are a
+      // ticket; severe pain is the transfer plus the ER advice, operator
+      // rulings 2026-11-30 and 2026-12-01). Measured 15,101 by day and
+      // 15,131 overnight. Then 15,150 to 15,200 in the same PR (#543 Codex
+      // P2): the funnel cases must still CALL escalate_to_human so the gate
+      // can file the ticket and hand back its one question. Measured 15,151
+      // by day and 15,181 overnight. Then 15,200 to 15,250 (#543 r8): severe
+      // pain says the ER advice BEFORE the tool call, so the dial never waits
+      // on it. Measured 15,202 by day and 15,232 overnight.
+      expect(grok.length).toBeLessThan(15_250);
     } finally {
       vi.useRealTimers();
     }
