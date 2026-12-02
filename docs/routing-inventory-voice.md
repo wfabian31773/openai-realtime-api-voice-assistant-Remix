@@ -98,6 +98,14 @@ no-IVR agent files itself go through `fileRefusedEscalationTicket`
 | E11 | floaters only / blood only / post-op minor / symptom not severe | :782-832 | no ring; one funnel question, then files **URGENT to 8** |
 | E12 | anything not classified | :834 | **rings** (allow by default) |
 
+### 2e. Other paths that file a ticket
+
+| # | rule | file:line | condition | outcome |
+|---|---|---|---|---|
+| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | any unsuccessful transfer outcome on a non-PCP lane: it rang out, the dial FAILED (the phone may never have rung), or an on-call rotation run returned `UNAVAILABLE` after texting the provider (runtimeTransfer.ts:1332-1349). Only an `UNAVAILABLE` refusal with no rotation run files nothing | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
+| O2 | NPX outreach: patient asks for a person | src/tools/npxOutreachTools.ts:2412-2457 (`fileStaffCallback`) | on an NPX recall call the patient asks to speak with someone | **files to 9** (HVA Hub, type 32, reason from the request), first line "NPX Recall" |
+| O3 | NPX outreach: a sooner exam booked on the call cannot be undone | npxOutreachTools.ts:2773 | the caller backs out of a booking and the cancel fails on the call | **files to 9** asking staff to cancel it; can be a second ticket after an earlier O2 ticket on the same call |
+
 ### 2f. Ask-before-file gates inside the filing tools (not exhaustive)
 
 Every filing tool can refuse and ask the caller for something first. These do
@@ -114,13 +122,6 @@ ticket if the caller hangs up before answering. Examples on optical:
 
 Surgery (surgeon), tech, records (who and whose) and no-IVR (office or surgeon,
 once, v186) have the same shape. A full list per tool is a follow-up.
-
-### 2e. Other paths that file a ticket
-
-| # | rule | file:line | condition | outcome |
-|---|---|---|---|---|
-| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | any unsuccessful transfer outcome on a non-PCP lane: it rang out, the dial FAILED (the phone may never have rung), or an on-call rotation run returned `UNAVAILABLE` after texting the provider (runtimeTransfer.ts:1332-1349). Only an `UNAVAILABLE` refusal with no rotation run files nothing | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
-| O2 | NPX outreach: patient asks for a person | src/tools/npxOutreachTools.ts:2412-2457 (`fileStaffCallback`) | on an NPX recall call the patient asks to speak with someone | **files to 9** (HVA Hub, type 32, reason from the request), first line "NPX Recall" |
 
 ---
 
@@ -234,7 +235,11 @@ observation from the code; none is measured here.
    unstated provider, communication failure) send no department either, so
    they also fall to the app's hints (`noIvrAgent.ts:3320-3328`).
 
-10. **One call can produce two tickets in two departments (O1).** A caller's
+10. **The after-hours answered-question exit (A0) reads tool events only.** If
+   the caller raises a new request after the agent records an answered
+   question, and hangs up before another tool runs, the floor exits without
+   reading the request: a possible lost request. Not measured.
+11. **One call can produce two tickets in two departments (O1).** A caller's
    request filed in, say, Optical, plus an urgent After Hours record for the
    ring-out beside it. The master table should say whether that is intended.
 
