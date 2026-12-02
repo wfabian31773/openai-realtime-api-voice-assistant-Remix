@@ -2367,14 +2367,26 @@ import { callEnvironment } from "./callRecord";
  * unchanged. Above v283 (#541), which it contains. No migration.
  */
 /*
+ * v285 (2026-12-02): a PCP filing that fails in transit is held and replayed.
+ * `/api/voice-agent/pcp-ticket` had no outbox; on 2026-12-01 ten PCP calls
+ * ended with no ticket of any provenance, eight after a filing POST that
+ * timed out or answered 5xx. `submitPcpTicketDurable` (src/pcp/
+ * durablePcpFiling.ts) posts first and, on a failure with no status, a 5xx or
+ * a 429, holds the payload in the ticket outbox (`pcp_ticket_v1`) and answers
+ * `filed_pending` with no number; the worker replays it, oldest first per
+ * call, writes the number back to the call row and re-asks a withdrawal asked
+ * while it was held. A 400/422 or a local refusal is never held. Above v284
+ * (#543, `929323cf`), which it contains. No migration.
+ */
+/*
  * v286 (2026-12-02): the records delivery question is for records. PCP's
  * create_pcp_task asked "how would you like to receive the records" on calls
  * that were not records requests (the model's own notes said "records"), and
  * asked it on every attempt: 16 calls and 26 refusals 2026-11-18..12-02, 4
  * with no ticket. The question now needs a records request (asksForRecords)
  * and is asked once per call (deliveryAskTurn; two calls inside 2 s are one
- * ask); the next attempt files with the gap written. Above v284 (#543), which
- * it contains; v285 is a sibling it does not contain. No migration.
+ * ask); the next attempt files with the gap written. Above v285 (#547), which
+ * it contains along with v284 (#543). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v286-the-records-delivery-question-is-for-records-20261202";

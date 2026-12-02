@@ -8,6 +8,7 @@ import { getValidatedTicketIds } from '../config/answeringServiceTicketing';
 import type { SyncAgentTicketParams } from './syncAgentService';
 import { storage } from '../../server/storage';
 import { bareReplay, type TicketPriority } from './ticketPriority';
+import type { PcpTicketPayload, PcpWithdrawReason } from '../pcp/pcpTicketing';
 
 const RETRY_BACKOFF_BASE_MS = 30_000;
 /**
@@ -183,7 +184,36 @@ export interface CreateTicketOutboxPayload {
   priorityUnconfirmed?: boolean;
 }
 
-export type OutboxPayload = SyncAgentTicketParams | CreateTicketOutboxPayload;
+/**
+ * A PCP ENDPOINT FILING HELD BECAUSE ITS POST FAILED IN TRANSIT (v285).
+ *
+ * `/api/voice-agent/pcp-ticket` had no outbox: a timeout or a 5xx on a PCP
+ * filing left nothing to retry, and on 2026-12-01 ten PCP calls ended with no
+ * ticket of any provenance while the ticketing app answered 500 and 503 and
+ * timed out. The payload is the one `submitPcpTicket` would have sent, already
+ * sanitised, parsed and disposition-checked, and it is sent to the PCP endpoint
+ * exactly as stored, never to create-ticket. `withdrawAfterSend` is written
+ * when the caller hung up or went to the queue while the row was still held,
+ * so the worker asks the app to withdraw once the ticket exists; the app still
+ * decides from its own rows which tickets go.
+ */
+export const PCP_TICKET_PAYLOAD_KIND = 'pcp_ticket_v1';
+
+export interface PcpTicketOutboxPayload {
+  kind: typeof PCP_TICKET_PAYLOAD_KIND;
+  payload: PcpTicketPayload;
+  withdrawAfterSend?: PcpWithdrawReason;
+}
+
+export function isPcpTicketPayload(payload: unknown): payload is PcpTicketOutboxPayload {
+  const p = payload as { kind?: unknown; payload?: unknown } | null;
+  return Boolean(p) && p?.kind === PCP_TICKET_PAYLOAD_KIND && Boolean(p?.payload);
+}
+
+/** Statuses the worker still owns: the row has not been sent and is not dead. */
+const UNSENT_STATUSES = ['pending', 'failed', 'sending'] as const;
+
+export type OutboxPayload = SyncAgentTicketParams | CreateTicketOutboxPayload | PcpTicketOutboxPayload;
 
 export function wrapCreateTicketPayload(
   params: CreateTicketParams,
@@ -277,8 +307,11 @@ export class TicketOutboxService {
     params: OutboxPayload,
     callSid?: string,
     callLogId?: string,
+    /** A PCP filing is keyed on its own payload, never `call-<sid>`, which a
+     *  create-ticket filing on the same call owns. */
+    opts: { idempotencyKey?: string } = {},
   ): Promise<OutboxWriteResult> {
-    const idempotencyKey = callSid ? `call-${callSid}` : undefined;
+    const idempotencyKey = opts.idempotencyKey ?? (callSid ? `call-${callSid}` : undefined);
 
     if (idempotencyKey) {
       const [entry] = await db
@@ -421,6 +454,133 @@ export class TicketOutboxService {
     return { params, priority: priorityUnconfirmed === false ? params.priority : undefined };
   }
 
+  /** The PCP filings held for a call and not yet sent, oldest first. */
+  static async unsentPcpRowsFor(callSid: string): Promise<Array<{ id: string; createdAt: Date; nextRetryAt: Date | null; status: string; payload: unknown }>> {
+    const rows = await db
+      .select({
+        id: ticketOutbox.id,
+        createdAt: ticketOutbox.createdAt,
+        nextRetryAt: ticketOutbox.nextRetryAt,
+        status: ticketOutbox.status,
+        payload: ticketOutbox.payload,
+      })
+      .from(ticketOutbox)
+      .where(and(eq(ticketOutbox.callSid, callSid), inArray(ticketOutbox.status, [...UNSENT_STATUSES])));
+    return rows
+      .filter((r) => isPcpTicketPayload(r.payload))
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
+
+  /**
+   * The caller hung up or went to the queue while a PCP filing for the call
+   * was still held. Each such row is marked so the worker asks for the
+   * withdrawal again once the ticket exists; the ask made now reached an app
+   * that had no ticket to withdraw. Guarded on the row still being unsent: a
+   * row sent meanwhile already exists on the app side, where the ask made now
+   * reaches it. Returns how many rows were marked.
+   */
+  static async markPcpWithdrawAfterSend(callSid: string, reason: PcpWithdrawReason): Promise<number> {
+    let marked = 0;
+    for (const row of await TicketOutboxService.unsentPcpRowsFor(callSid)) {
+      const payload = { ...(row.payload as PcpTicketOutboxPayload), withdrawAfterSend: reason };
+      const updated = await db
+        .update(ticketOutbox)
+        .set({ payload: payload as any, updatedAt: new Date() })
+        .where(and(eq(ticketOutbox.id, row.id), inArray(ticketOutbox.status, [...UNSENT_STATUSES])))
+        .returning({ id: ticketOutbox.id });
+      marked += updated.length;
+    }
+    return marked;
+  }
+
+  /**
+   * Send one held PCP filing. A later filing for the same call waits for an
+   * earlier one still unsent, because the app's enrichment replaces fields and
+   * the later payload must land last. The number reaches the call row through
+   * `createPcpTicket`'s own write-back, which keeps a number already there.
+   */
+  private static async sendHeldPcp(
+    entry: { id: string; callSid: string | null; createdAt: Date; retryCount: number },
+    stored: PcpTicketOutboxPayload,
+  ): Promise<OutboxSendResult> {
+    const outboxId = entry.id;
+    const callSid = entry.callSid ?? stored.payload.callSid;
+    const earlier = (await TicketOutboxService.unsentPcpRowsFor(callSid)).filter(
+      (r) => r.id !== outboxId && new Date(r.createdAt).getTime() < new Date(entry.createdAt).getTime(),
+    );
+    if (earlier.length > 0) {
+      const first = earlier[0];
+      const wait = first.nextRetryAt && new Date(first.nextRetryAt).getTime() > Date.now()
+        ? new Date(first.nextRetryAt)
+        : new Date(Date.now() + RETRY_BACKOFF_BASE_MS);
+      await db
+        .update(ticketOutbox)
+        .set({ status: 'pending', nextRetryAt: wait, updatedAt: new Date() })
+        .where(and(eq(ticketOutbox.id, outboxId), eq(ticketOutbox.status, 'sending')));
+      console.info(`[TICKET OUTBOX] ${outboxId} waits for the earlier PCP filing ${first.id} on ${callSid}`);
+      return { success: false, error: 'Held behind an earlier filing for this call', outboxId };
+    }
+
+    let response: { success: boolean; ticketNumber?: string; ticketId?: number; error?: string; statusCode?: number };
+    try {
+      response = await ticketingApiClient.createPcpTicket(stored.payload);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      return await TicketOutboxService.markFailed(outboxId, entry.retryCount, error);
+    }
+
+    if (response.success && response.ticketNumber) {
+      const now = new Date();
+      if (/^CA[0-9a-f]{32}$/i.test(callSid)) {
+        await db.update(callLogs).set({ callDataSynced: false, ticketingSyncRetries: 0 })
+          .where(and(eq(callLogs.callSid, callSid), eq(callLogs.status, 'completed')));
+      }
+      await db
+        .update(ticketOutbox)
+        .set({
+          status: 'sent',
+          ticketNumber: response.ticketNumber,
+          externalTicketId: response.ticketId ?? null,
+          sentAt: now,
+          updatedAt: now,
+        })
+        .where(eq(ticketOutbox.id, outboxId));
+      console.info(`[TICKET OUTBOX] ✓ Sent held PCP filing: ${outboxId} → ${response.ticketNumber}`);
+      // Read the mark AFTER the row reads sent: a withdrawal asked after this
+      // point finds the ticket on the app side, and one asked before it left
+      // the mark on the row.
+      const [row] = await db
+        .select({ payload: ticketOutbox.payload })
+        .from(ticketOutbox)
+        .where(eq(ticketOutbox.id, outboxId))
+        .limit(1);
+      const reason = isPcpTicketPayload(row?.payload) ? row.payload.withdrawAfterSend : undefined;
+      if (reason) {
+        try {
+          const res = await ticketingApiClient.withdrawPcpTickets({ callSid, reason });
+          console.info(
+            `[TICKET OUTBOX] ${reason}: withdrawal asked again after ${outboxId} landed — ` +
+              (res.success ? `withdrew ${res.withdrawn?.length ?? 0}` : 'not applied'),
+          );
+        } catch (e) {
+          console.warn(`[TICKET OUTBOX] ${reason}: withdrawal after ${outboxId} failed — the ticket stays`);
+        }
+      }
+      return { success: true, ticketNumber: response.ticketNumber, ticketId: response.ticketId, outboxId };
+    }
+
+    const error = response.error || 'PCP endpoint returned success=false with no ticket number';
+    if (isTerminalRefusal(response.statusCode)) {
+      console.error(
+        `[TICKET OUTBOX] ☠ REFUSED (HTTP ${response.statusCode}) — dead-lettering held PCP filing ${outboxId}: ` +
+          loggableTicketingError(error, response.statusCode),
+      );
+      const refused = await TicketOutboxService.markFailed(outboxId, entry.retryCount, error, true, response.statusCode);
+      return { ...refused, statusCode: response.statusCode };
+    }
+    return await TicketOutboxService.markFailed(outboxId, entry.retryCount, error);
+  }
+
   static async attemptSend(outboxId: string, options: { liveCaller?: boolean } = {}): Promise<OutboxSendResult> {
     /**
      * THE BACKOFF HAS TO BE PART OF THE CLAIM — Codex, PR #244.
@@ -485,6 +645,7 @@ export class TicketOutboxService {
 
     const entry = claimed[0];
     const stored = entry.payload as unknown;
+    if (isPcpTicketPayload(stored)) return await TicketOutboxService.sendHeldPcp(entry, stored);
     /**
      * Legacy payloads only. The verbatim shape is deliberately NOT coerced into
      * this type — nothing below may read a field off a queue payload, because
@@ -833,7 +994,7 @@ export class TicketOutboxService {
      * only to say which rows are due.
      */
     const due = await db
-      .select({ id: ticketOutbox.id })
+      .select({ id: ticketOutbox.id, createdAt: ticketOutbox.createdAt })
       .from(ticketOutbox)
       .where(
         and(
@@ -851,6 +1012,9 @@ export class TicketOutboxService {
           ),
         ),
       );
+    // Oldest first, so an earlier PCP filing for a call is sent before a
+    // later one in the same pass (v285). A row with no time keeps its place.
+    due.sort((a, b) => (a.createdAt?.getTime?.() ?? 0) - (b.createdAt?.getTime?.() ?? 0));
 
     if (due.length === 0) return 0;
 
@@ -881,7 +1045,7 @@ export class TicketOutboxService {
       `[TICKET OUTBOX] Starting retry worker (every ${WORKER_INTERVAL_MS / 1000}s; ` +
         `up to ${MAX_RETRIES} attempts, backoff ${RETRY_BACKOFF_BASE_MS / 1000}s → ` +
         `${RETRY_BACKOFF_CAP_MS / 60_000}m; queue payloads re-sent verbatim; ` +
-        `a 400/422 writes refusal_status_code)`,
+        `a 400/422 writes refusal_status_code; held PCP filings re-sent to the PCP endpoint, oldest first)`,
     );
     TicketOutboxService.workerTimer = setInterval(async () => {
       try {

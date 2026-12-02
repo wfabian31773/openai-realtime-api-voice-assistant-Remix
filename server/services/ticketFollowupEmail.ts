@@ -40,6 +40,13 @@ export function followupFactsFromPayload(payload: unknown): {
     return { departmentId: 'unknown', agentUsed: 'unknown' };
   }
   const raw = payload as Record<string, unknown>;
+  // A held PCP filing (v285) goes to the PCP endpoint, which files to PCP
+  // Support; the payload names the agent but no department id.
+  if (raw.kind === 'pcp_ticket_v1') {
+    const pcp = raw.payload && typeof raw.payload === 'object' ? (raw.payload as Record<string, unknown>) : {};
+    const slug = typeof pcp.agentSlug === 'string' && pcp.agentSlug.trim() ? pcp.agentSlug.trim() : 'pcp';
+    return { departmentId: 'PCP Support', agentUsed: slug };
+  }
   const params =
     raw.kind === 'create_ticket_v1' && raw.params && typeof raw.params === 'object'
       ? (raw.params as Record<string, unknown>)
