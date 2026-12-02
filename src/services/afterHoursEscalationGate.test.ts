@@ -446,3 +446,19 @@ describe('#543 Codex round 2 P2s — denied post-op vision change and denied nau
     expect(judge(['My eye hurts and I see halos around lights.'], 'Eye pain with halos around lights.').allowed).toBe(true);
   });
 });
+
+describe('#543 Codex round 3 — a denied acute term is not acute (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r3';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('post-op redness with vision loss denied gets the post-op question', () => {
+    const v = judge(['I had surgery last week and my eye is red, no vision loss.'], 'Post-op redness, no vision loss.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+  it('affirmed sudden vision loss still rings', () => {
+    expect(judge(['I suddenly lost the vision in my right eye.'], 'Sudden vision loss in the right eye.').allowed).toBe(true);
+  });
+});

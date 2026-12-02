@@ -326,10 +326,12 @@ const hits = (haystack: string, needles: string[]) => needles.some((n) => haysta
  */
 export function describesAcuteEvent(raw: string): boolean {
   const text = norm(raw.replace(/[’‘]/g, "'"));
+  // #543 Codex round 3: "no vision loss" is not vision loss.
+  const affirmed = withoutDeniedSymptoms(text);
   return (
-    hits(text, HARD_ACUTE_TERMS) ||
+    hits(affirmed, HARD_ACUTE_TERMS) ||
     CALLER_SEVERE_TERMS.some((term) => affirmedMatch(new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), text)) ||
-    HARD_ACUTE_PATTERNS.some((re) => re.test(text)) ||
+    HARD_ACUTE_PATTERNS.some((re) => re.test(affirmed)) ||
     affirmedMatch(SEVERE_PAIN_PATTERN, text)
   );
 }
@@ -588,7 +590,10 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
    * the model's relay counts only with no record, or after one funnel
    * question the caller answered (callerWasAsked).
    */
-  const hardAcute = hits(text, HARD_ACUTE_TERMS) || HARD_ACUTE_PATTERNS.some((re) => re.test(text));
+  // #543 Codex round 3: "post-op redness, no vision loss" is not vision loss.
+  const affirmedForAcute = withoutDeniedSymptoms(text);
+  const hardAcute =
+    hits(affirmedForAcute, HARD_ACUTE_TERMS) || HARD_ACUTE_PATTERNS.some((re) => re.test(affirmedForAcute));
   const rawVision = VISION_CHANGE.test(text);
   const affirmed = withoutDeniedSymptoms(text);
   const affirmedVision = VISION_CHANGE.test(affirmed);
