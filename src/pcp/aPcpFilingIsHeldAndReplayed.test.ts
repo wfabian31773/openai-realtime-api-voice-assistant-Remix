@@ -40,7 +40,7 @@ process.env.OPENAI_API_KEY ||= 'test-unused';
  * dialect and evaluated against the rows, so the service's real WHERE clauses
  * decide what is claimed, held and sent. Every other table reads empty.
  */
-const store = vi.hoisted(() => ({ rows: [] as Array<Record<string, any>>, seq: 0 }));
+const store = vi.hoisted(() => ({ rows: [] as Array<Record<string, any>>, seq: 0, otherUpdates: [] as Array<{ table: any; set: any }> }));
 
 vi.mock('../../server/db', async () => {
   const schema = await import('../../shared/schema');
@@ -132,7 +132,10 @@ vi.mock('../../server/db', async () => {
     },
     update: (table: any) =>
       chain((s) => {
-        if (table !== outbox) return [];
+        if (table !== outbox) {
+          store.otherUpdates.push({ table, set: s.set });
+          return [];
+        }
         const hit = store.rows.filter(predicate(s.where));
         for (const r of hit) Object.assign(r, s.set);
         return s.returning ? hit.map((r) => project(r, s.returning === true ? undefined : s.returning)) : [];
@@ -188,6 +191,7 @@ const REFUSED = { success: false, error: 'Validation failed', statusCode: 400 };
 
 beforeEach(() => {
   store.rows.length = 0;
+  store.otherUpdates.length = 0;
   forgetHeldPcpCalls();
   for (const f of Object.values(ticketing)) f.mockReset();
   ticketing.createPcpTicket.mockImplementation(async () => ({ success: true, ticketNumber: 'PCP-91001' }));
@@ -234,6 +238,11 @@ function expectHeldAndReplayed(callSid: string, out: any, refusedTransfer = fals
     expect(ticketing.createTicket, 'a PCP row is never sent to create-ticket').not.toHaveBeenCalled();
     expect(rows[0].status).toBe('sent');
     expect(rows[0].ticketNumber).toBe('PCP-91001');
+    const { callLogs } = await import('../../shared/schema');
+    expect(
+      store.otherUpdates.some((u) => u.table === callLogs && u.set?.callDataSynced === false),
+      'the call row is re-opened so the post-call sync writes the number back',
+    ).toBe(true);
 
     await TicketOutboxService.processRetries();
     expect(ticketing.createPcpTicket, 'a second pass sends nothing').toHaveBeenCalledTimes(2);
@@ -372,6 +381,20 @@ describe('a held filing counts as filed', () => {
     expect(sent).toHaveLength(2);
     expect(sent[0], 'the first filing lands first').toEqual(rows[0].payload.payload);
     expect(sent[1]).toEqual(rows[1].payload.payload);
+  });
+  it('a later filing waits while the first one fails again, and is not sent ahead of it', async () => {
+    const sid = freshSid();
+    const { agent } = await fileThroughThePcpDoor(sid, TIMEOUT);
+    await call(agent, 'record_pcp_intake', { callerRole: 'referral coordinator' });
+    await call(agent, 'create_pcp_task', { narrative: `${NARRATIVE} Caller is the referral coordinator.` });
+    const rows = heldRows(sid);
+    expect(rows).toHaveLength(2);
+    ticketing.createPcpTicket.mockImplementationOnce(async () => UNAVAILABLE);
+    await TicketOutboxService.processRetries();
+    const sent = ticketing.createPcpTicket.mock.calls.slice(1).map((c: any[]) => c[0]);
+    expect(sent, 'only the first filing was tried').toHaveLength(1);
+    expect(sent[0]).toEqual(rows[0].payload.payload);
+    expect(rows[1].status, 'the later filing still waits').not.toBe('sent');
   });
 });
 
