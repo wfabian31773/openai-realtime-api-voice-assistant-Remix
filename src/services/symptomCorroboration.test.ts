@@ -170,7 +170,7 @@ describe('a caller who really did say it goes straight through', () => {
     const c = corroborate(CALL, 'red eye with pain and vision changes');
     expect(c.supported).toContain('pain');
     expect(c.unsupported).toContain('vision change');
-    // v285: plain "vision changes" with unrated pain is the severity funnel,
+    // v287: plain "vision changes" with unrated pain is the severity funnel,
     // not a ring; the point here is that the corroboration refusal does not fire.
     const v = judgeEscalation({ reason: 'red eye with pain and vision changes', corroboration: c });
     expect(v.allowed ? 'allowed' : v.code).toBe('symptom_not_severe');

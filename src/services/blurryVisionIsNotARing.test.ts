@@ -1,5 +1,5 @@
 /**
- * BLURRY VISION IS NOT AN URGENT CALL (v285).
+ * BLURRY VISION IS NOT AN URGENT CALL (v287).
  *
  * Operator, 2026-12-01 5:42 PM PT: "Blurry vision is not an urgent call."
  * VA-92221 rang the on-call provider for a red eye with blurry vision and
@@ -32,7 +32,7 @@ function judge(spoken: string[], reason: string, callerWasAsked = false) {
   } as any);
 }
 
-describe('v285: blurry vision is not an urgent call', () => {
+describe('v287: blurry vision is not an urgent call', () => {
   it('the VA-92221 shape (red eye, blur and lightheadedness on a medication) is the funnel', () => {
     const v = judge(
       [

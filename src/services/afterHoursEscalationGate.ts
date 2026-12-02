@@ -191,7 +191,7 @@ export const URGENT_EVENT_PATTERNS: RegExp[] = [
 ];
 
 /**
- * v285 (operator, 2026-12-01 5:42 PM PT: "Blurry vision is not an urgent
+ * v287 (operator, 2026-12-01 5:42 PM PT: "Blurry vision is not an urgent
  * call"). VA-92221 rang the on-call provider because the caller said "blurry"
  * once, beside a red eye and lightheadedness when taking a medication, and
  * VISION_CHANGE rang outright on any vision word. Now only an ACUTE change
@@ -208,12 +208,12 @@ export const ACUTE_VISION_CHANGE =
 /**
  * New distortion with wet macular degeneration (wavy or bent lines) is the
  * classic sign of active bleeding and stays a ring; plain blur does not
- * (v285 replay, the VA-61970 shape: only seeing eye, new wavy lines).
+ * (v287 replay, the VA-61970 shape: only seeing eye, new wavy lines).
  */
 const MACULAR_DISTORTION =
   /\b(?:macular\s+degeneration|amd|wet\s+macular)\b[\s\S]*\b(?:wavy|bent|crooked|distort\w*|warp\w*)\b|\b(?:wavy|bent|crooked|distort\w*|warp\w*)\b[\s\S]*\b(?:macular\s+degeneration|amd|wet\s+macular)\b/;
 
-/** A medication context: blur tied to it is a side-effect question (v285). */
+/** A medication context: blur tied to it is a side-effect question (v287). */
 const MEDICATION_CONTEXT =
   /\b(?:medication|medications|medicine|meds|drops?|eye\s?drops|prescription|prescribed|side\s+effects?|dose|dosage|ointment|pills?|tablets?|when\s+(?:i|she|he)\s+takes?|taking\s+(?:the|my|her|his)\s+\w+|medicamentos?|gotas|pastillas?)\b/;
 
@@ -700,7 +700,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const severe =
     Boolean(corr?.severityStated) ||
     (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));
-  // v285: plain blur rings only with severity or suddenness; tied to a
+  // v287: plain blur rings only with severity or suddenness; tied to a
   // medication it needs the CALLER's own word for it, never the model's relay.
   const visionChange =
     !administrative &&
