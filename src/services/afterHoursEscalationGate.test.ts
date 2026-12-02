@@ -462,3 +462,24 @@ describe('#543 Codex round 3 — a denied acute term is not acute (synthetic)', 
     expect(judge(['I suddenly lost the vision in my right eye.'], 'Sudden vision loss in the right eye.').allowed).toBe(true);
   });
 });
+
+describe('#543 Codex round 4 — the denial stops at a new affirmed statement; denied discharge or bleeding (synthetic)', () => {
+  const callId = 'synthetic-v284-denied-r4';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('"no vision changes and I have new eye pain" after surgery rings', () => {
+    const v = judge(['I had surgery last week, my eye is red, no vision changes and I have new eye pain.'],
+      'Post-op redness, no vision changes and I have new eye pain.');
+    expect(v.allowed).toBe(true);
+  });
+  it('post-op redness with discharge and bleeding denied gets the post-op question', () => {
+    const v = judge(['I had surgery last week and my eye is red, no discharge or bleeding.'], 'Post-op redness, no discharge or bleeding.');
+    expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+  it('post-op discharge the caller affirms still rings', () => {
+    expect(judge(['I had surgery last week and there is discharge from my eye.'], 'Post-op discharge from the eye.').allowed).toBe(true);
+  });
+});
