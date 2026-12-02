@@ -48,6 +48,12 @@
 
 import type { PcpConversationState } from './director';
 import {
+  APP_ACTION_BOUNDARY,
+  APP_DELIVERY,
+  APP_REFUSED_RECORDS,
+  APP_WANT,
+} from '../../shared/records-request-intent';
+import {
   DESTINATION_PROMPTS,
   PROMPTS as DIRECTOR_PROMPTS,
   deliveryDestinationNeeded,
@@ -92,6 +98,52 @@ export function isRecordsRequest(
   treatAsRecords = false,
 ): boolean {
   return treatAsRecords || state.callPurpose === 'patient_medical_records_request';
+}
+
+/**
+ * DOES THE NARRATIVE ASK FOR RECORDS, or only mention them? v286.
+ *
+ * `mentionsRecordsIntent` reads the word "records" anywhere, and the model
+ * writes it into ordinary notes: "no appointment records were found", "the
+ * record does not indicate", "Medical Records Department", "records fax",
+ * even "this is not a records request". Over 2026-11-18..12-02 that put the
+ * delivery question to 16 PCP callers who had not asked for records (14 of
+ * them were not records requests at all), and 4 hung up with no ticket.
+ *
+ * Here a request counts only when an asking or delivery verb (the shared
+ * classifier's own lists, plus "obtaining", "needs" and "wants") governs "records" within the same
+ * clause, with no "not" or "no" between them. A department, a fax line or a
+ * phone line named "records" is not a request for records.
+ */
+const ASKS_FOR_RECORDS = new RegExp(
+  String.raw`\b(?:${APP_WANT}|${APP_DELIVERY}|obtain\w*|needs|wants)\b(?:(?!\b(?:not|no)\b)[^.!?;]){0,40}?\brecords?\b(?!\s+(?:fax|department|dept|line|office|team|number|staff)\b)`,
+);
+
+export function asksForRecords(narrative: string): boolean {
+  return narrative
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .split(APP_ACTION_BOUNDARY)
+    .some((part) => ASKS_FOR_RECORDS.test(part) && !APP_REFUSED_RECORDS.test(part));
+}
+
+/**
+ * The delivery question is asked ONCE per call from `create_pcp_task`. v286.
+ *
+ * It was bounded only by the call's shared strike budget (three), so one call
+ * could hear it three times. A second call inside `DELIVERY_ASK_BATCH_MS` of
+ * the ask is the model's own batch, not an answer: it gets the same question
+ * and spends nothing (the records gate's rule, v197). After that the request
+ * files with `ticketDeliveryNote`'s gap line, and is never refused again.
+ */
+export const DELIVERY_ASK_BATCH_MS = 2_000;
+
+export function deliveryAskTurn(
+  askedAt: number | undefined,
+  now: number,
+): 'ask' | 'sibling' | 'spent' {
+  if (askedAt === undefined) return 'ask';
+  return now - askedAt < DELIVERY_ASK_BATCH_MS ? 'sibling' : 'spent';
 }
 
 /**
