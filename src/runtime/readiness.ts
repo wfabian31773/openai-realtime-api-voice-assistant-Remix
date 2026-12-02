@@ -2378,8 +2378,18 @@ import { callEnvironment } from "./callRecord";
  * while it was held. A 400/422 or a local refusal is never held. Above v284
  * (#543, `929323cf`), which it contains. No migration.
  */
+/*
+ * v286 (2026-12-02): the records delivery question is for records. PCP's
+ * create_pcp_task asked "how would you like to receive the records" on calls
+ * that were not records requests (the model's own notes said "records"), and
+ * asked it on every attempt: 16 calls and 26 refusals 2026-11-18..12-02, 4
+ * with no ticket. The question now needs a records request (asksForRecords)
+ * and is asked once per call (deliveryAskTurn; two calls inside 2 s are one
+ * ask); the next attempt files with the gap written. Above v285 (#547), which
+ * it contains along with v284 (#543). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v285-a-pcp-filing-is-held-and-replayed-20261202";
+  "voice-runtime-v286-the-records-delivery-question-is-for-records-20261202";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

@@ -46,7 +46,9 @@ import { callerLines, saidMoreThanTheirOwnIdentity } from '../runtime/requestSwe
 import { NARRATIVE_MAX_CHARS } from '../pcp/pcpTicketing';
 import { persistSettlement, trimToBudget } from '../pcp/queueDialSettlement';
 import {
+  asksForRecords,
   deliveryAskFor,
+  deliveryAskTurn,
   isRecordsRequest,
   spokenDeliveryLine,
   syncDirectorFactsToLedger,
@@ -658,6 +660,8 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
    * Per call, so it cannot leak between callers.
    */
   let ticketBlocksUsed = 0;
+  /** When `create_pcp_task` first asked each records delivery question (v286). */
+  const deliveryAskedAt = new Map<string, number>();
   /**
    * WHEN EACH RECORDS QUESTION WAS FIRST ASKED ON THIS CALL (v197).
    *
@@ -1380,11 +1384,16 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
        * plan. Literal "peer-to-peer" appears in 2 — which is why the rule
        * reads the CALLER rather than the phrase.
        */
-      const recordsByNarrative =
-        (await import('../tools/medicalRecordsTaxonomy')).mentionsRecordsIntent(narrative);
+      const recordsByNarrative = asksForRecords(narrative);
       const deliveryAsk = enrichingTheTicket ? undefined : deliveryAskFor(state, recordsByNarrative);
-      if (deliveryAsk && ticketBlocksUsed < MAX_BLOCKS) {
-        ticketBlocksUsed += 1;
+      const deliveryTurn = deliveryAsk && deliveryAskTurn(deliveryAskedAt.get(deliveryAsk.field), Date.now());
+      // A sibling call inside the batch window gets the same question whatever the strike
+      // budget reads: the ask that spent the last strike has not been answered yet.
+      if (deliveryAsk && deliveryTurn !== 'spent' && (deliveryTurn === 'sibling' || ticketBlocksUsed < MAX_BLOCKS)) {
+        if (deliveryTurn === 'ask') {
+          ticketBlocksUsed += 1;
+          deliveryAskedAt.set(deliveryAsk.field, Date.now());
+        }
         return refusePcp(`missing_required_field:${deliveryAsk.field}`, {
           say: deliveryAsk.prompt,
           guidance:
