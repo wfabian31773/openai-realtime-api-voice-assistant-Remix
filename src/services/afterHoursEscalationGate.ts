@@ -265,7 +265,7 @@ const norm = (s?: string) => ` ${(s ?? '').replace(/[’‘]/g, "'").toLowerCase
 const DENIED_GOVERNED =
   "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n)";
 const DENIED_FILLER =
-  "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|change|changes|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
+  "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|to|change|changes|loss|decrease|decreased|worsening|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
 /**
  * #543 Codex round 5: only the DENIED WORDS are removed, never the rest of the
  * clause, so "no pain and seeing flashes" keeps its flashes. A negator, at most
@@ -345,6 +345,19 @@ export function describesAcuteEvent(raw: string): boolean {
     HARD_ACUTE_PATTERNS.some((re) => re.test(affirmed)) ||
     affirmedMatch(SEVERE_PAIN_PATTERN, text)
   );
+}
+
+/**
+ * #543 Codex round 6: caller evidence for the whole post-op transfer rule, not
+ * just its vision criterion. "I had cataract surgery yesterday and now my eye
+ * hurts" is acute in the caller's own words even when the model's summary says
+ * only "post-op redness"; the v283 gate rang it and v284 must too.
+ */
+export function describesPostOpNewSymptom(raw: string): boolean {
+  const text = norm(raw);
+  if (!(POST_OP.test(text) || POST_PROCEDURE.test(text))) return false;
+  const affirmed = withoutDeniedSymptoms(text);
+  return VISION_CHANGE.test(affirmed) || PAIN.test(affirmed) || DISCHARGE.test(affirmed) || BLOOD.test(affirmed);
 }
 
 /** Caller evidence for the post-op directive's change-in-vision criterion. */

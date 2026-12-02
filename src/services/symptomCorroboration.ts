@@ -40,7 +40,7 @@
 
 // The gate owns the acute lists; it imports only a TYPE from this module, so
 // this is not a runtime cycle.
-import { describesAcuteEvent, describesPostOpVisionChange, VISION_CHANGE } from './afterHoursEscalationGate';
+import { describesAcuteEvent, describesPostOpNewSymptom, describesPostOpVisionChange, VISION_CHANGE } from './afterHoursEscalationGate';
 
 /** Caller utterances for a live call, lowercased, most recent last. */
 const callerSpeech = new Map<string, string[]>();
@@ -857,7 +857,8 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
       callerSaysTheyAreAProvider(callId ? (callerSpeech.get(callId) ?? []) : []) ||
       (callId ? (providerAnswers.get(callId) ?? []) : []).some(answerNamesAFacility),
     symptomStated: CALLER_SYMPTOM.test(spoken) || eyeEmergencyStated || postOpVisionChangeStated,
-    acuteStated: describesAcuteEvent(spoken) || eyeEmergencyStated || postOpVisionChangeStated,
+    acuteStated:
+      describesAcuteEvent(spoken) || eyeEmergencyStated || postOpVisionChangeStated || describesPostOpNewSymptom(spoken),
     severityStated: callerStatedSeverity(spoken),
     eyeEmergencyStated,
     postOpVisionChangeStated,

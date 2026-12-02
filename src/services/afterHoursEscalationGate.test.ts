@@ -506,3 +506,24 @@ describe('#543 Codex round 5 — a denial removes only the denied words (synthet
     expect(v).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
   });
 });
+
+describe('#543 Codex round 6 — caller-stated post-op pain or discharge; "no loss of vision" (synthetic)', () => {
+  const callId = 'synthetic-v284-r6';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it('caller says post-op pain, model writes only "post-op redness": rings', () => {
+    expect(judge(['I had cataract surgery yesterday and now my eye hurts.'], 'Post-op redness.').allowed).toBe(true);
+  });
+  it('caller says post-op discharge, model writes only "post-op redness": rings', () => {
+    expect(judge(['I had surgery two days ago and there is discharge coming out.'], 'Post-op redness.').allowed).toBe(true);
+  });
+  it('caller denies post-op pain: the post-op question, not a ring', () => {
+    expect(judge(['I had surgery yesterday, my eye is red, no pain.'], 'Post-op redness, no pain.')).toMatchObject({ allowed: false, code: 'post_op_minor_symptom' });
+  });
+  it('"floaters, no loss of vision" gets the floaters question', () => {
+    expect(judge(['I have some floaters, no loss of vision.'], 'Floaters, no loss of vision.')).toMatchObject({ allowed: false, code: 'floaters_only' });
+  });
+});
