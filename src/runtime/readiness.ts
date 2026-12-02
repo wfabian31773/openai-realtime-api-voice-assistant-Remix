@@ -2366,8 +2366,20 @@ import { callEnvironment } from "./callRecord";
  * by default, the provider and hospital path and the hard acute terms are
  * unchanged. Above v283 (#541), which it contains. No migration.
  */
+/*
+ * v285 (2026-12-02): a PCP filing that fails in transit is held and replayed.
+ * `/api/voice-agent/pcp-ticket` had no outbox; on 2026-12-01 ten PCP calls
+ * ended with no ticket of any provenance, eight after a filing POST that
+ * timed out or answered 5xx. `submitPcpTicketDurable` (src/pcp/
+ * durablePcpFiling.ts) posts first and, on a failure with no status, a 5xx or
+ * a 429, holds the payload in the ticket outbox (`pcp_ticket_v1`) and answers
+ * `filed_pending` with no number; the worker replays it, oldest first per
+ * call, writes the number back to the call row and re-asks a withdrawal asked
+ * while it was held. A 400/422 or a local refusal is never held. Above v284
+ * (#543, `929323cf`), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v284-after-hours-gate-er-advice-20261201";
+  "voice-runtime-v285-a-pcp-filing-is-held-and-replayed-20261202";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

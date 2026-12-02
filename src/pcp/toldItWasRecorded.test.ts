@@ -282,7 +282,7 @@ describe('the wiring', () => {
     const arm = src.slice(src.indexOf("if (ctx.outcome === 'caller_hangup') {"));
     const wait = arm.indexOf('await settleWithin(inFlight');
     const told = arm.indexOf('toldTheCallerItWasRecorded(ctx.transcript');
-    const ask = arm.indexOf("await submitPcpWithdrawal(callId, 'caller_hung_up')");
+    const ask = arm.indexOf("await submitPcpWithdrawalMarkingHeld(callId, 'caller_hung_up')");
     expect(wait).toBeGreaterThan(-1);
     expect(told, 'read after the wait, so a filing that landed in it is on the list').toBeGreaterThan(wait);
     expect(ask, 'and the app is asked only after').toBeGreaterThan(told);
