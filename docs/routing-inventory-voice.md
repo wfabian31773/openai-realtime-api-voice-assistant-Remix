@@ -62,9 +62,9 @@ tech 3, records 16 (`requestSweep.ts:63`).
 | P3 | reached a person | :3324 | handoff CONNECTED | nothing |
 | P4 | chose the live queue | :3345 | caller chose the queue over a ticket | nothing |
 | P5 | asked only for a person | :3392 | asked for a person and said nothing more when asked | nothing |
-| P6 | answered the ask, then left | :3395 | answered the v204 "what can we help with" ask before filing | **files** their answer for a person to route |
+| P6 | answered the ask, then left | :3395 | answered the v204 "what can we help with" ask before filing, on a call ending that is NOT `caller_hangup` or `transferred` (those stop at P1) | **files** their answer for a person to route |
 | P7 | nothing to file | :3470 | no purpose, no identity, nothing said | nothing |
-| P8 | asked only for a person, live | :1085 | `create_pcp_task` with no stated request | refused, sent to handoff (no ticket) |
+| P8 | asked only for a person, live | :1073-1086 | `create_pcp_task` with no stated request | no ticket. Sent to handoff only when the director allows a transfer on ask, no earlier handoff was refused as ineligible, and the caller has not declined the queue; otherwise the agent asks what they need |
 
 ### 2c. After-hours teardown floor (`src/services/afterHoursTeardownFloor.ts`)
 
