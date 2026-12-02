@@ -772,7 +772,9 @@ describe('the source: one decision, before the channel ask', () => {
     const src = readFileSync(join(__dirname, 'medicalRecordsTools.ts'), 'utf8');
     const decided = 'const lineRedirect = recordsLineRedirect(description)';
     expect(src.split(decided).length - 1).toBe(1);
-    expect(src.split('const redirect = thirdPartyRecordsHold ? null : lineRedirect').length - 1).toBe(1);
+    expect(src.split('const localRedirect = thirdPartyRecordsHold ? null : lineRedirect').length - 1).toBe(1);
+    expect(src.split('const route = await decideRoute(').length - 1).toBe(1);
+    expect(src.indexOf('const route = await decideRoute(')).toBeLessThan(src.indexOf('formAskOutcome(callSid, FORM_CHANNEL_ASK)'));
     expect(src.indexOf(decided)).toBeLessThan(src.indexOf('formAskOutcome(callSid, FORM_CHANNEL_ASK)'));
     // The records line no longer asks `detectCrossQueue` (#381).
     expect(src).not.toContain('detectCrossQueue(description');

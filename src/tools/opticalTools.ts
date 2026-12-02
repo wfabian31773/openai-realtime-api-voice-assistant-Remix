@@ -249,9 +249,22 @@ registerTool({
     const { sanitizeProviderName, sanitizeLocationName } = await import(
       '../services/ticketFieldSanitizers'
     );
-    const { detectCrossQueue } = await import('./queueRouting');
-    const redirect = detectCrossQueue(description, OPTICAL_DEPARTMENT_ID);
-    const filedDepartmentId = redirect?.departmentId ?? OPTICAL_DEPARTMENT_ID;
+    const { otherReasonFor } = await import('./otherReason');
+    const { decideRoute } = await import('./routeDecision');
+    const other = otherReasonFor(OPTICAL_DEPARTMENT_ID);
+    if (!cls && !other) {
+      return {
+        success: false,
+        error: `no catch-all reason for department ${OPTICAL_DEPARTMENT_ID}`,
+        retryable: false,
+      };
+    }
+    const filing = cls ?? other!;
+    const route = await decideRoute({ line: 'optical', homeDepartmentId: OPTICAL_DEPARTMENT_ID,
+      homeRequestTypeId: filing.requestTypeId, homeRequestReasonId: filing.requestReasonId,
+      description, requestReasonId: Number.isFinite(named) ? named : undefined });
+    const { redirect, departmentId: filedDepartmentId } = route;
+    const followUpTeam = route.spokenTeamName || redirect?.departmentName;
     let validated = validatedPatientFor(callSid, first, last, dob);
     if (validated && filedDepartmentId === OPTICAL_DEPARTMENT_ID) {
       // Apply the queue's facility rules to the payload as well as routing:
@@ -651,20 +664,6 @@ registerTool({
     // This used to borrow reason 4, Style Consultation, as the least clinical
     // of the eighteen optical reasons. It was still a claim the request had not
     // made. Nothing here borrows a reason any more.
-    const { otherReasonFor } = await import('./otherReason');
-    const other = otherReasonFor(OPTICAL_DEPARTMENT_ID);
-    if (!cls && !other) {
-      // Cannot happen with the current table, and if it ever does, refusing is
-      // right: a ticket in the wrong department is indistinguishable from a
-      // lost one.
-      return {
-        success: false,
-        error: `no catch-all reason for department ${OPTICAL_DEPARTMENT_ID}`,
-        retryable: false,
-      };
-    }
-    const filing = cls ?? other!;
-
     // A CALLER WHO PRESSED THE WRONG OPTION IS NOT SENT AWAY.
     //
     // Operator ruling 2026-08-13: these queues are forwarded, so a patient who
@@ -676,8 +675,8 @@ registerTool({
     // The detector stays silent unless the misroute is obvious — the line that
     // rang is better evidence than a keyword, and a redirect on a guess would
     // be worse than none.
-    const filedTypeId = redirect?.requestTypeId ?? filing.requestTypeId;
-    const filedReasonId = redirect?.requestReasonId ?? filing.requestReasonId;
+    const filedTypeId = route.requestTypeId;
+    const filedReasonId = route.requestReasonId;
     const routedDescription = redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -889,7 +888,7 @@ registerTool({
       // REPORT WHAT WAS FILED, not what the home queue classified it as.
       // See the note in techTools — a live curl on 2026-08-13 reported a
       // department 3 reason on a ticket filed into Optical.
-      request_reason: redirect ? redirect.requestReason : filing.requestReason,
+      request_reason: route.requestReason ?? (redirect ? redirect.requestReason : filing.requestReason),
       request_reason_id: filedReasonId,
       // The id we actually attached, so a caller can tell a real assignment
       // from a ticket that merely mentions an office in its text.
@@ -898,8 +897,8 @@ registerTool({
       ...(redirect
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
-      message: redirect
-        ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: followUpTeam
+        ? `Filed as ${res.ticketNumber} with our ${followUpTeam} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res),
