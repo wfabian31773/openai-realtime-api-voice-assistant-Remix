@@ -102,7 +102,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-const CLAUDE_MD = readFileSync('CLAUDE.md', 'utf8');
+const CLAUDE_MD = readFileSync('docs/DEPLOY-MARKERS.md', 'utf8');
 
 /**
  * The prose wraps, so the version token and the claim routinely sit on

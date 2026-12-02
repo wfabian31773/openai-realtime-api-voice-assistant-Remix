@@ -29,7 +29,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-const CLAUDE_MD = readFileSync('CLAUDE.md', 'utf8');
+const CLAUDE_MD = readFileSync('docs/DEPLOY-MARKERS.md', 'utf8');
 const ROW = /^\| \*\*(v\d+)\*\* or earlier/gm;
 
 describe("CLAUDE.md's marker table survived the merge", () => {

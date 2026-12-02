@@ -33,7 +33,7 @@ import { CEILING_REACHED_SQL_PREDICATE, DEFAULT_CEILING_LIMITS } from "./toolCei
 const ROOT = resolve(__dirname, "..", "..");
 
 /** Every document that publishes the check. Add to this list, never fork it. */
-const PUBLISHING_DOCS = ["CLAUDE.md", "docs/PULL-CHECK.md"] as const;
+const PUBLISHING_DOCS = ["docs/CLAUDE-full.md", "docs/PULL-CHECK.md"] as const;
 
 /** `tool_call_count` compared against a literal, any spacing. */
 const THRESHOLD_RE = /tool_call_count\s*(>=|<=|>|<|=)\s*(\d+)/g;
