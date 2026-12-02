@@ -225,9 +225,12 @@ describe('the corpus: placeholder tickets of 2026-11-12/13 whose caller asked fo
 
   it.each(CORPUS)('$ticket: a second answer that fails too files what main files', async (row) => {
     // What main files when the reader gives nothing usable: the taxonomy
-    // label where the lane classifies one, else the placeholder.
+    // label where the lane classifies one, else the placeholder. The baseline
+    // reader is down, not answering null: since v288 a null on optical, surgery
+    // and tech files nothing when only the placeholder would go, and a reader
+    // that could not run still files what main files.
     const baseline = filer();
-    await runRequestSweep(record(row.sid, row.lane, row.says), baseline, noName, onePerson, model(null).ask);
+    await runRequestSweep(record(row.sid, row.lane, row.says), baseline, noName, onePerson, model(new Error('down')).ask);
     resetVerifiedIdentities();
     resetStatedNames();
     resetDraftedRequests();
@@ -237,7 +240,7 @@ describe('the corpus: placeholder tickets of 2026-11-12/13 whose caller asked fo
     expect(m.asked).toHaveLength(2);
     expect(f.calls[0].description).toBe(baseline.calls[0].description);
     expect(f.calls[0].description).not.toContain(row.first);
-    expect(logged()).toContain(`the second answer failed a check too (${row.kind}) — not used (${row.sid})`);
+    expect(logged()).toContain(`the second answer failed a check too (${row.kind}) — the request is unconfirmed (${row.sid})`);
   });
 
   it('the person-only control: a sentence naming no topic is not asked again', async () => {
@@ -362,6 +365,6 @@ describe('the second ask the model is sent', () => {
 
   it('the sweep hands the reader the call\'s SID for its log lines', () => {
     const runner = readFileSync(new URL('./sweepRunner.ts', import.meta.url), 'utf8');
-    expect(runner).toMatch(/requestFromTheRecording\(record\.transcript, askRequest, held, record\.callSid\)/);
+    expect(runner).toMatch(/readTheRequest\(record\.transcript, askRequest, held, record\.callSid\)/);
   });
 });

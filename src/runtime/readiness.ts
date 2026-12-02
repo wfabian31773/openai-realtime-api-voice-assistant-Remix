@@ -2398,8 +2398,18 @@ import { callEnvironment } from "./callRecord";
  * ring. Above v286 (#545), which it contains along with v285 (#547). No
  * migration.
  */
+/*
+ * v288 (2026-12-02): the queue sweep files only a request. Approved by the
+ * operator 2026-12-02. On optical, surgery and tech, a teardown-swept ticket that would
+ * carry only the placeholder description is not filed when the request reader
+ * answers that the caller asked nothing (an explicit null or a no-topic
+ * answer). A reader that could not run files as before; records is unchanged.
+ * Every reading writes one request_sweep_reading call_events row (lane,
+ * verdict, filed). Revert lever REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
+ * Above v287 (#548, `ddb9baa7`), which it contains along with v285 and v286. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v287-blurry-vision-is-not-an-urgent-call-20261202";
+  "voice-runtime-v288-the-queue-sweep-files-only-a-request-20261202";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
