@@ -57,7 +57,7 @@ tech 3, records 16 (`requestSweep.ts:63`).
 | # | rule | file:line | condition | outcome |
 |---|---|---|---|---|
 | P1 | hang-up / transfer | pcpAgent.ts:3255-3307 | call ended `caller_hangup` or `transferred` | nothing new filed |
-| P1a | hang-up withdrawal | pcpAgent.ts:3262-3304 | `caller_hangup` only (not `transferred`) | asks the ticketing app to withdraw the call's ticket; the app decides (it checks whether a staffer has touched it before archiving). Skipped when the caller was told the request was recorded (:3300, v102) |
+| P1a | hang-up withdrawal | pcpAgent.ts:3262-3304 | `caller_hangup` only (not `transferred`) | asks the ticketing app to withdraw the call's ticket; the app archives it only if it names no patient AND no staffer has touched it (:3263). A ticket that names its patient stays. Skipped when the caller was told the request was recorded (:3300, v102) |
 | P2 | already durable | :3309 | a disposition was recorded | nothing |
 | P3 | reached a person | :3324 | handoff CONNECTED | nothing |
 | P4 | chose the live queue | :3345 | caller chose the queue over a ticket | nothing |
@@ -97,11 +97,28 @@ no-IVR agent files itself go through `fileRefusedEscalationTicket`
 | E11 | floaters only / blood only / post-op minor / symptom not severe | :782-832 | no ring; one funnel question, then files **URGENT to 8** |
 | E12 | anything not classified | :834 | **rings** (allow by default) |
 
+### 2f. Ask-before-file gates inside the filing tools (not exhaustive)
+
+Every filing tool can refuse and ask the caller for something first. These do
+not change WHERE a ticket goes, but each one is a call that can end with no
+ticket if the caller hangs up before answering. Examples on optical:
+
+| gate | file:line | asks for |
+|---|---|---|
+| callback number under 10 digits | src/tools/opticalTools.ts:196 | all ten digits |
+| no office, no record, not yet asked (home 1 only) | opticalTools.ts:383 | "Which of our offices do you usually visit?" (asked once, then files unassigned) |
+| date of birth refused | opticalTools.ts:487 | the date of birth |
+| PCP: request leaving 18 with no DOB (C3) | pcpAgent.ts:1225-1236 | DOB, once |
+| PCP: records request, no delivery method | pcpAgent.ts:1395-1405 | how the records should go, once |
+
+Surgery (surgeon), tech, records (who and whose) and no-IVR (office or surgeon,
+once, v186) have the same shape. A full list per tool is a follow-up.
+
 ### 2e. Other paths that file a ticket
 
 | # | rule | file:line | condition | outcome |
 |---|---|---|---|---|
-| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | a clinical transfer rang and nobody took it (not a configuration refusal that rang nobody) | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
+| O1 | urgent transfer rang out (all lanes but PCP) | src/runtime/runtimeTransfer.ts:1349; src/runtime/urgentTransferAlerts.ts:152-200 | a clinical transfer was not taken: it rang out, or an on-call rotation run returned `UNAVAILABLE` after texting the provider (runtimeTransfer.ts:1332); a configuration refusal with no rotation run files nothing | **files URGENT to 8** (`src/services/urgentTransferAlert.ts:151`). If the call already holds a ticket, a SEPARATE urgent ticket is filed beside it (v95, `:335`), so one call can hold two tickets in two departments |
 | O2 | NPX outreach: patient asks for a person | src/tools/npxOutreachTools.ts:2412-2457 (`fileStaffCallback`) | on an NPX recall call the patient asks to speak with someone | **files to 9** (HVA Hub, type 32, reason from the request), first line "NPX Recall" |
 
 ---
