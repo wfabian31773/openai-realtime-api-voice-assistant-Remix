@@ -649,8 +649,10 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const affirmedForAcute = withoutDeniedSymptoms(text);
   const hardAcute =
     hits(affirmedForAcute, HARD_ACUTE_TERMS) ||
-    HARD_ACUTE_PATTERNS.some((re) => re.test(affirmedForAcute)) ||
-    URGENT_EVENT_PATTERNS.some((re) => re.test(affirmedForAcute));
+    HARD_ACUTE_PATTERNS.some((re) => re.test(affirmedForAcute));
+  // Never beside an administrative subject: "I can't see well without my
+  // glasses, when will they be ready?" is the glasses question (#543 r8).
+  const urgentEvent = URGENT_EVENT_PATTERNS.some((re) => re.test(affirmedForAcute));
   const rawVision = VISION_CHANGE.test(text);
   const affirmed = withoutDeniedSymptoms(text);
   const affirmedVision = VISION_CHANGE.test(affirmed);
@@ -673,7 +675,8 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     hardAcute ||
     visionChange ||
     (postOp && (affirmedPain || affirmedDischarge || affirmedBlood || affirmedVision || eyePressure || (minor && severe))) ||
-    (blood && (affirmedPain || affirmedVision)) ||
+    (affirmedBlood && (affirmedPain || affirmedVision)) ||
+    (urgentEvent && !administrative) ||
     (floaters && (affirmedVision || severe)) ||
     (affirmedPain && (severe || nauseaVomitHalo)) ||
     (minor && severe) ||

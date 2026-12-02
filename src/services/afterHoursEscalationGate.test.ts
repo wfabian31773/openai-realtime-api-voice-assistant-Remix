@@ -556,3 +556,18 @@ describe('v284 patient-safety pass — urgent events the replay found refused (s
     expect(judge(lines, reason).allowed).toBe(false);
   });
 });
+
+describe('#543 Codex round 8 (synthetic)', () => {
+  const callId = 'synthetic-v284-r8';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  it("\"can't see well without my glasses, when will they be ready\" is the glasses question, not a ring", () => {
+    expect(judge(["I can't see well without my glasses. When will my glasses be ready?"], "Caller can't see well without glasses; asking when glasses will be ready.").allowed).toBe(false);
+  });
+  it('"mild eye pain, no bleeding" is not blood with pain', () => {
+    expect(judge(['My eye hurts a little, no bleeding.'], 'Mild eye pain, no bleeding.').allowed).toBe(false);
+  });
+});

@@ -244,58 +244,32 @@ describe('the ER advice for severe pain in the caller\'s own words', () => {
     }
   });
 
-  it('speaks the ER advice BEFORE the transfer, then rings on the next pass (#543 Codex P1)', async () => {
+  it('severe pain in the caller\'s words rings on the FIRST pass; the dial never waits on the advice (#543 r8)', async () => {
     const { handoff, escalate, caller } = await agentFor(freshSid());
     caller('the pain in my eye is severe, it came on all of a sudden');
-    const first = await escalate({ ...WHO, reason: 'severe sudden eye pain' });
-    // Nothing dialled yet: a successful handoff ends the media stream, so the
-    // advice has to be heard first.
-    expect(handoff).not.toHaveBeenCalled();
-    expect(first.success).toBe(false);
-    expect(first.er_advice_first).toBe(true);
-    expect(first.erAdvice).toBe(true);
-    expect(first.message).toMatch(/reaching the on-call doctor now/);
-    expect(first.message).toMatch(/nearest emergency room/);
-    expect(first.message).toMatch(/911/);
-    expect(first.message).toMatch(/in the caller's\s+language/i);
-    expect(first.message).toMatch(/call escalate_to_human again/);
-    const second = await escalate({ ...WHO, reason: 'severe sudden eye pain' });
+    const r = await escalate({ ...WHO, reason: 'severe sudden eye pain' });
     expect(handoff).toHaveBeenCalledTimes(1);
-    expect(second.success).toBe(true);
-    expect(second.erAdvice).toBe(true);
-    expect(second.message).not.toMatch(/nearest emergency room/);
-    // And only once: a third pass is the duplicate guard, not another advice.
-    const third = await escalate({ ...WHO, reason: 'severe sudden eye pain' });
-    expect(third.success).toBe(false);
-    expect(third.er_advice_first).toBeUndefined();
-    expect(handoff).toHaveBeenCalledTimes(1);
+    expect(r.success).toBe(true);
+    expect(r.erAdvice).toBe(true);
+    // The advice is spoken before the tool call (the prompt), never carried
+    // on a result the caller cannot hear once the media stream has ended.
+    expect(r.message).not.toMatch(/nearest emergency room/);
   });
 
-  it('Spanish: "dolor muy fuerte" gets the advice too, before the transfer', async () => {
+  it('Spanish: "dolor muy fuerte" is the ER-advice case and rings at once', async () => {
     const { handoff, escalate, caller } = await agentFor(freshSid());
     caller('tengo un dolor muy fuerte en el ojo');
-    const first = await escalate({ ...WHO, reason: 'severe eye pain' });
-    expect(first.er_advice_first).toBe(true);
-    const second = await escalate({ ...WHO, reason: 'severe eye pain' });
-    expect(second.success).toBe(true);
+    const r = await escalate({ ...WHO, reason: 'severe eye pain' });
+    expect(r.success).toBe(true);
+    expect(r.erAdvice).toBe(true);
     expect(handoff).toHaveBeenCalledTimes(1);
   });
 
-  it('no severe pain in the caller\'s words: no advice step, the first pass transfers', async () => {
-    const { handoff, escalate, caller } = await agentFor(freshSid());
-    caller('a chemical splashed in my eye');
-    const r = await escalate({ ...WHO, reason: 'chemical splash to the eye' });
-    expect(r.er_advice_first).toBeUndefined();
-    expect(handoff).toHaveBeenCalledTimes(1);
-  });
-
-  it('a failed dial after the advice keeps its directive and repeats the ER advice without saying the doctor is reached', async () => {
+  it('a failed dial keeps its directive and adds the ER advice without saying the doctor is reached', async () => {
     const { escalate, caller } = await agentFor(freshSid(), async () => {
       throw new Error('handoff_failed:NO_ANSWER');
     });
     caller('my eye pain is unbearable');
-    const first = await escalate({ ...WHO, reason: 'severe eye pain' });
-    expect(first.er_advice_first).toBe(true);
     const r = await escalate({ ...WHO, reason: 'severe eye pain' });
     expect(r.handoffFailed).toBe(true);
     expect(r.erAdvice).toBe(true);
@@ -324,7 +298,7 @@ describe('the ER advice for severe pain in the caller\'s own words', () => {
       const text = String(agent.instructions).replace(/\s+/g, ' ');
       expect(text, String(pipeline)).toMatch(/Floaters alone, blood with(out| no) pain or vision change/);
       expect(text, String(pipeline)).toMatch(/pain the caller did not call severe: still\s+call it; it gives ONE question, a yes calls it again/);
-      expect(text, String(pipeline)).toMatch(/Severe\s+pain: transfer plus the (tool's )?ER advice/);
+      expect(text, String(pipeline)).toMatch(/Severe\s+pain: first say to go to the ER if it worsens, 911 if\s+life-threatening; then call it/);
     }
   });
 

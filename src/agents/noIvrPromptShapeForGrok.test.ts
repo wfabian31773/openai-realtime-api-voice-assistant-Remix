@@ -155,8 +155,10 @@ describe("the Grok body is the shape xAI's Prompting Guide prescribes", () => {
       // 15,131 overnight. Then 15,150 to 15,200 in the same PR (#543 Codex
       // P2): the funnel cases must still CALL escalate_to_human so the gate
       // can file the ticket and hand back its one question. Measured 15,151
-      // by day and 15,181 overnight.
-      expect(grok.length).toBeLessThan(15_200);
+      // by day and 15,181 overnight. Then 15,200 to 15,250 (#543 r8): severe
+      // pain says the ER advice BEFORE the tool call, so the dial never waits
+      // on it. Measured 15,202 by day and 15,232 overnight.
+      expect(grok.length).toBeLessThan(15_250);
     } finally {
       vi.useRealTimers();
     }

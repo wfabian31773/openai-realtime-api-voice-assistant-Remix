@@ -421,7 +421,6 @@ export function funnelSecondPassSpent(callId: string): boolean {
 /** Test seam. */
 export function resetFunnelStateForTests(): void {
   funnelStateByCall.clear();
-  erAdviceSpokenByCall.clear();
 }
 
 /**
@@ -450,27 +449,6 @@ export function erAdvisoryFor(
     'The caller described severe or sudden eye pain. In the caller\'s language, tell them the on-call ' +
     'doctor is being reached now, and that if it gets worse while they wait for the callback they should ' +
     'go to the nearest emergency room, and call 911 for a life-threatening emergency.'
-  );
-}
-
-/**
- * Calls whose caller has been given the ER advice before the transfer (#543
- * Codex P1). Cleared with the funnel state.
- */
-const erAdviceSpokenByCall = new Set<string>();
-
-export function erAdviceWasSpoken(callId: string): boolean {
-  return erAdviceSpokenByCall.has(callId);
-}
-
-/** The pre-transfer directive: say the advice now, then escalate again. */
-export function erAdviceBeforeTransfer(): string {
-  return (
-    'Before the transfer, the caller must hear this while you are still on the line: in the caller\'s ' +
-    'language, tell them you are reaching the on-call doctor now, and that if it gets worse while they ' +
-    'wait for the doctor they should go to the nearest emergency room, and call 911 for a life-threatening ' +
-    'emergency. Then call escalate_to_human again at once with the same details. Nothing has been dialled ' +
-    'or filed yet; do not say you are connecting them until it answers.'
   );
 }
 
@@ -1781,7 +1759,8 @@ medication or prescription problem on its own)
 Floaters alone, blood with no pain or vision change, a minor
 post-op symptom, or pain the caller did not call severe: still
 call it; it gives ONE question, a yes calls it again. Severe
-pain: transfer plus the tool's ER advice.
+pain: first say to go to the ER if it worsens, 911 if
+life-threatening; then call it.
 
 NOT a transfer, however the caller phrases it:
 ❌ "urgent" appointment, refill, glasses, authorization, fax
@@ -3590,23 +3569,15 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
 
       // v284 ER RULE (operator, 2026-12-01): severe or sudden eye pain in the
       // caller's own words rings as before AND the caller hears the ER advice.
-      // #543 Codex P1: a successful handoff ends the media stream, so advice
-      // carried on the success result is never heard. The advice is spoken
-      // FIRST: this pass returns it without dialling, exactly like the
-      // identity ask (nothing is stamped, so the next pass is not a
-      // duplicate), and the next escalate_to_human on this call transfers.
+      // #543 Codex rounds 2-8: a successful handoff ends the media stream, so
+      // the advice is spoken BEFORE this tool is called (both prompt bodies:
+      // "Severe pain: first say ..."), and a failed dial carries it in its
+      // directive while the caller is still with the agent. The dial itself
+      // never waits on the advice: a two-step "advise, then call again" left
+      // the page pending whenever the model did not call again, and an
+      // emergency page outranks a sentence.
       const erAdvice = erAdvisoryFor(corroboration, callerSaid(callId));
-      if (erAdvice && !erAdviceSpokenByCall.has(callId)) {
-        erAdviceSpokenByCall.add(callId);
-        if (erAdviceSpokenByCall.size > 2000) {
-          const oldest = erAdviceSpokenByCall.values().next().value;
-          if (oldest !== undefined) erAdviceSpokenByCall.delete(oldest);
-        }
-        if (callerWasAsked) returnFunnelSecondPass(callId);
-        console.info(`[HANDOFF] ER advice before the on-call transfer for ${callId} (caller-stated severe pain)`);
-        return { success: false, er_advice_first: true, erAdvice: true, message: erAdviceBeforeTransfer() };
-      }
-      if (erAdvice) console.info(`[HANDOFF] ER advice already spoken for ${callId}; transferring`);
+      if (erAdvice) console.info(`[HANDOFF] ER advice case for ${callId} (caller-stated severe pain)`);
 
       const escalationDetails = {
         agentSlug: 'no-ivr',

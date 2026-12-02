@@ -174,6 +174,8 @@ describe('the packaging does not come back', () => {
     // RAISED ONCE, v284 (2026-12-01): 34,000 to 34,200 for case 3's gloss in
     // the legacy body (the operator's 2026-11-30 and 2026-12-01 rulings).
     // Measured 34,165.
-    expect(promptSource().length).toBeLessThan(34_200);
+    // Then 34,200 to 34,250 (#543 r8): severe pain says the ER advice BEFORE
+    // the tool call, so the dial never waits on it. Measured 34,243.
+    expect(promptSource().length).toBeLessThan(34_250);
   });
 });
