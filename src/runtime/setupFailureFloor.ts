@@ -49,9 +49,10 @@
  * matches nobody, or several people, or a lookup that fails, files nothing
  * (`no-name`). Before this the floor filed every one of them as the
  * stand-in `Unnamed Caller`: 5 tickets on optical, surgery and after hours
- * from 2026-11-30 to 12-04. The lanes in FILES_WITHOUT_A_NAME (records,
- * under its CAP) keep the stand-in, so the records exception lives in one
- * place.
+ * from 2026-11-30 to 12-04. Lanes in FILES_WITHOUT_A_NAME would keep the
+ * stand-in; since 2026-12-04 there are none (records included, Wayne: "same
+ * rule applies, if the agent is asking and a name is not provided, no
+ * ticket or case").
  *
  * THE DESCRIPTION IS THE SWEEP'S. It is a patient-facing SMS body
  * (BACKEND_HANDOFF §6) and new caller-facing wording is Wayne's to
@@ -230,7 +231,7 @@ export async function runSetupFailureFloor(
       console.warn(`[SETUP FLOOR] ${record.slug}: no Other reason for department ${departmentId}`);
       return { filed: false, reason: "no-other-reason" };
     }
-    // NO NAME, NO TICKET — see the module doc. Records keeps the stand-in.
+    // NO NAME, NO TICKET — see the module doc. Every lane, records too.
     let name = { firstName: STAND_IN_FIRST, lastName: STAND_IN_LAST };
     let fromNumber = false;
     if (!FILES_WITHOUT_A_NAME.has(record.slug)) {

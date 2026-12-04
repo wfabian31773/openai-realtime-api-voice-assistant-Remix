@@ -23,6 +23,12 @@
  * the app's HTTP answer faked. The two calls are the records-lane calls of
  * 2026-11-10 that were not records requests (v203's corpus), by their real
  * SIDs. Every word is synthetic.
+ *
+ * 2026-12-04: a NAMELESS records-line request no longer files at all (Wayne:
+ * "same rule applies, if the agent is asking and a name is not provided, no
+ * ticket or case"), so the stranded shape cannot start: nothing is posted
+ * and nothing is held. The outbox behaviour is still pinned below, on a
+ * request named from the calling number.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -137,6 +143,7 @@ function record(callSid: string, callerLines: string[]): VoiceCallRecord {
 
 const noName = async () => null;
 const noNumber = async () => null;
+const onePatient = async () => ({ firstName: 'Testa', lastName: 'Lake' });
 const answers = (request: string): RequestAsker => async () => ({ request });
 
 const NOT_RECORDS = [
@@ -162,14 +169,21 @@ beforeEach(() => {
   resetDraftedRequests();
 });
 
-describe('a nameless records-line appointment request held through an outage', () => {
-  it.each(NOT_RECORDS)('$sid — files with the placeholder on the replay, on the same key', async (row) => {
-    // The sentence is not a records request, so the recovered app refuses it.
+describe('a nameless records-line appointment request (2026-12-04)', () => {
+  it.each(NOT_RECORDS)('$sid — nothing is posted and nothing is held, outage or not', async (row) => {
+    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, noNumber, answers(row.reads));
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(app.posts).toHaveLength(0);
+    expect(outbox.row).toBeUndefined();
+  });
+});
+
+describe('a NAMED records-line appointment request held through an outage', () => {
+  it.each(NOT_RECORDS)('$sid — held, then files with the sentence on the replay, on the same key', async (row) => {
     expect(recordsLinePurpose(row.reads)).not.toBe('records');
 
-    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, noNumber, answers(row.reads));
+    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, answers(row.reads));
     expect(out.filed).toBe(true);
-    // Held, not filed: the only POST was the one the outage swallowed.
     expect(app.posts).toHaveLength(1);
     expect(outbox.row?.status).toBe('failed');
 
@@ -180,20 +194,16 @@ describe('a nameless records-line appointment request held through an outage', (
     expect(sent.ticketNumber).toMatch(/^VA-HELD-/);
     expect(outbox.row?.status).toBe('sent');
     expect(outbox.statuses).not.toContain('dead_letter');
-    const [, refused, filed] = app.posts;
-    expect(refused.description).toBe(row.reads);
-    expect(filed.description).toBe(SWEPT_TICKET_DESCRIPTION);
+    const [held, filed] = app.posts;
+    expect(filed.description).toBe(row.reads);
     expect(filed.idempotencyKey).toBe(`call-${row.sid}`);
-    expect(filed.idempotencyKey).toBe(refused.idempotencyKey);
-    expect(filed.departmentId).toBe(16);
-    expect(filed).not.toHaveProperty('patientFirstName');
-    // The sentence is still on the staff side.
-    expect(String((filed.callData as Row).transcript)).toContain(row.reads);
+    expect(filed.idempotencyKey).toBe(held.idempotencyKey);
+    expect(filed.patientFirstName).toBe('Testa');
   });
 
   it('the held payload carries the placeholder beside the sentence, never on the wire', async () => {
     const row = NOT_RECORDS[0];
-    await runRequestSweep(record(row.sid, row.says), undefined, noName, noNumber, answers(row.reads));
+    await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, answers(row.reads));
     const payload = outbox.row?.payload as { params: Row; refusalFallback?: { description: string } };
     expect(payload.params.description).toBe(row.reads);
     expect(payload.refusalFallback).toEqual({ description: SWEPT_TICKET_DESCRIPTION });
@@ -202,19 +212,18 @@ describe('a nameless records-line appointment request held through an outage', (
 
   it('a held placeholder carries no fallback: there is nothing left to try', async () => {
     const row = NOT_RECORDS[0];
-    await runRequestSweep(record(row.sid, row.says), undefined, noName, noNumber, async () => ({ request: null }));
+    await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, async () => ({ request: null }));
     const payload = outbox.row?.payload as { params: Row; refusalFallback?: unknown };
     expect(payload.params.description).toBe(SWEPT_TICKET_DESCRIPTION);
     expect(payload).not.toHaveProperty('refusalFallback');
   });
 
-  it('with no outage it files the same ticket in one sweep, as v203 did', async () => {
+  it('with no outage it files once, with the sentence', async () => {
     const row = NOT_RECORDS[1];
     app.down = false;
-    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, noNumber, answers(row.reads));
+    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, answers(row.reads));
     expect(out.filed).toBe(true);
     expect(outbox.row?.status).toBe('sent');
-    expect(app.posts.map((p) => p.description)).toEqual([row.reads, SWEPT_TICKET_DESCRIPTION]);
-    expect(new Set(app.posts.map((p) => p.idempotencyKey)).size).toBe(1);
+    expect(app.posts.map((p) => p.description)).toEqual([row.reads]);
   });
 });

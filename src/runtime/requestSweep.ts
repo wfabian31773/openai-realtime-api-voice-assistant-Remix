@@ -190,8 +190,16 @@ export type SweepDecision =
  * An unlogged request is the failure; an unnamed one is a chase.
  *
  * ONE lane, by name, so the ruling stands everywhere it was made.
+ *
+ * EMPTY SINCE 2026-12-04. Wayne, after reading the 23 nameless records
+ * tickets of 11-30..12-04 (21 of them callers who hung up or were not
+ * asking about a patient) and being told of the CAP logging rule: "same
+ * rule applies, if the agent is asking and a name is not provided, no
+ * ticket or case". He declined a request-only middle way. No lane files
+ * without a name now; the set stays so the exception, if it ever returns,
+ * returns in one place.
  */
-export const FILES_WITHOUT_A_NAME: ReadonlySet<string> = new Set(["records"]);
+export const FILES_WITHOUT_A_NAME: ReadonlySet<string> = new Set<string>();
 
 export type SweepSkipReason =
   | "not-a-queue-lane"
@@ -472,9 +480,8 @@ export function decideSweep(input: SweepInput): SweepDecision {
   const first = input.verifiedName?.firstName?.trim();
   const last = input.verifiedName?.lastName?.trim();
   if (!first || !last) {
-    // The records lane files anyway — see FILES_WITHOUT_A_NAME. The ticket
-    // carries no name at all rather than a half of one: a first name with no
-    // surname is a search a clerk cannot run, and the ticket says why.
+    // Lanes in FILES_WITHOUT_A_NAME would file anyway — none since
+    // 2026-12-04 (records was the one). A half name is not a name.
     if (FILES_WITHOUT_A_NAME.has(input.slug)) {
       return { file: true, callerSaid: callerLines(input.transcript).join(" ") };
     }

@@ -366,20 +366,8 @@ export function recoveryAfterRefusalNote(r: {
     .join('\n');
 }
 
-/**
- * The staff line on a request KEPT in Medical Records for want of a name.
- * `callData.transcript`, never the description (an SMS body).
- */
 /** The HVA Hub, where `recordsLineRedirect` sends scheduling (and unknown) requests. */
 const HVA_HUB_DEPARTMENT_ID = 9;
-
-export function keptForNoNameNote(redirect: { departmentName: string; requestReason: string }): string {
-  return (
-    `KEPT IN MEDICAL RECORDS — the request reads as one for ${redirect.departmentName} ` +
-    `(${redirect.requestReason}), but no patient name was captured and only a Medical Records ` +
-    'request may file without one. Move it to that team if it is not a records request.'
-  );
-}
 
 /**
  * THE FORM AT CALL TIME — owner, 2026-09-27.
@@ -440,15 +428,6 @@ export function notAccessFix(work: RecordsWorkNotAccess, filed: boolean): string
 export const WEBSITE_DIRECTIONS =
   'go to azul vision dot com, click Useful Links, then Medical Records, and fill out the request form there';
 export type FormChannel = 'sms' | 'email' | 'verbal' | 'declined';
-
-/**
- * The staff note when the ticket files without a patient name. Goes in
- * `callData.transcript` — the ticket's own call-metadata column — and NEVER
- * the description, which becomes the body of a patient-facing SMS.
- */
-export const NAME_NOT_CAPTURED_NOTE =
-  'PATIENT NAME NOT CAPTURED — the caller was asked once and the request was filed without one. ' +
-  'Take the name from the call recording before matching this to a chart.';
 
 registerTool({
   name: 'classify_records_request',
@@ -686,8 +665,8 @@ registerTool({
     const description = requestDescription(input);
     // The records line's own reading of the request (v147, #381), decided once
     // on these words. A third party's document request or a request with no
-    // name may still be kept in Medical Records below — `redirect` is the
-    // decision after those holds.
+    // name... (no longer: see the name gate) — `redirect` is the decision
+    // after the third-party hold.
     const lineRedirect = recordsLineRedirect(description);
     // v225: a correction, or withdrawing a request, on the same words. Never a
     // redirect (`recordsLineRedirect` is null for both), and never access: see
@@ -705,12 +684,10 @@ registerTool({
      *    already trusts for the date of birth two screens down.
      * 2. Otherwise the caller is asked ONCE, one field per question (RULE ZERO
      *    2b), and the refusal's `fix` tells the model this is the one ask.
-     * 3. The next invocation files with no name and a staff note. A records
-     *    request with a callback number and no name is workable; a caller
-     *    turned away is not. The description never carries the note — it is
-     *    an SMS body.
+     * 3. The next invocation with no name files NOTHING (Wayne, 2026-12-04:
+     *    "if the agent is asking and a name is not provided, no ticket or
+     *    case"). Until then it filed nameless with a staff note (v73).
      */
-    let nameNote: string | undefined;
     if (!first || !last) {
       const known = verifiedIdentityFor(callSid);
       if (known) {
@@ -720,23 +697,23 @@ registerTool({
         // would still be the patient.
         console.info('[records] patient name taken from the verified record for this call');
       } else if (gateRefusalsSoFar(callSid, RECORDS_TOOL, PATIENT_NAME_ASK) >= RECORDS_ASK_LIMIT) {
-        // The app takes both names or neither, so a half cannot be SENT — but
-        // it is what the caller gave, so it goes to the clerk on the staff
-        // line rather than nowhere (v127). Never the description: an SMS body.
-        const half = first
-          ? `first name given on the call: ${first}`
-          : last
-            ? `last name given on the call: ${last}`
-            : '';
-        first = '';
-        last = '';
-        nameNote = half
-          ? `${NAME_NOT_CAPTURED_NOTE} Only part of it reached the filing — ${half}.`
-          : NAME_NOT_CAPTURED_NOTE;
+        // NO NAME, NO TICKET OR CASE — Wayne, 2026-12-04, after reading the
+        // 23 nameless records tickets of 11-30..12-04: "same rule applies, if
+        // the agent is asking and a name is not provided, no ticket or case".
+        // This ends the v73 exception (asked once, then filed nameless with
+        // NAME_NOT_CAPTURED_NOTE). A half name is not a name either.
         console.warn(
-          `[RECORDS] patient name not captured and the ask is spent — filing to Medical Records without one` +
-            `${half ? ' (the half that was given is on the staff line)' : ''} (${callSid || 'no sid'})`,
+          `[RECORDS] patient name not given after the one ask — nothing filed (ruling 2026-12-04) (${callSid || 'no sid'})`,
         );
+        return refuse('patient_name_not_given', {
+          fix:
+            'Nothing was filed: no records request is taken without the patient\'s first and last name ' +
+            '(operator ruling 2026-12-04). Do NOT call file_records_ticket again unless the caller now gives ' +
+            'both names. Do not promise a callback or say anything was logged.',
+          message:
+            "I'm sorry, I can't put in a records request without the patient's name. If you can give me the " +
+            "patient's first and last name, I'll take it down now.",
+        });
       } else {
         noteGateRefusal(callSid, RECORDS_TOOL, PATIENT_NAME_ASK);
         const absent = [!first ? 'first_name' : null, !last ? 'last_name' : null].filter(
@@ -745,9 +722,9 @@ registerTool({
         return missing(
           absent,
           !first ? "May I please have the patient's first name?" : 'May I please have the last name?',
-          'Ask for the name ONCE, one field at a time. If they cannot or will not give it, call ' +
-            'file_records_ticket again with everything else — it will file without a name and the ' +
-            'records team will take it from the recording. Never refuse to file over a name.',
+          'Ask for the name ONCE, one field at a time. If they cannot or will not give it, nothing ' +
+            'is filed: no records request is taken without the patient\'s name (operator ruling ' +
+            '2026-12-04). Call file_records_ticket again only with the name.',
         );
       }
     }
@@ -874,30 +851,10 @@ registerTool({
       );
     }
     const redirect = thirdPartyRecordsHold ? null : lineRedirect;
-    /**
-     * BELT AND BRACES: A REQUEST WITH NO NAME CANNOT LEAVE MEDICAL RECORDS —
-     * v127.
-     *
-     * The ticketing app files a nameless request in Medical Records only, and
-     * answers every other department HTTP 400 (`namelessRequestVerdict`). By
-     * this point the name gate has settled it: both names, or none (the ask
-     * is spent). So a redirected request with none is a payload the app WILL
-     * refuse — and a refusal on a call is a caller told their request was not
-     * taken. It files in Medical Records instead, with a staff line saying
-     * where it reads as belonging.
-     *
-     * `redirect` keeps its meaning for every question and form below — the
-     * request still reads as another team's, so nobody is asked for a signing
-     * link or a records destination over it. Only where it FILES changes.
-     */
-    const heldForNoName = redirect !== null && !(first && last);
-    const routedAway = heldForNoName ? null : redirect;
-    if (heldForNoName) {
-      console.warn(
-        `[RECORDS] reads as ${redirect.departmentName} (dept ${redirect.departmentId}) but carries no patient ` +
-          `name — kept in Medical Records, the only department that files without one (${callSid || 'no sid'})`,
-      );
-    }
+    // v127's BELT AND BRACES (a nameless request routed away was kept in
+    // Medical Records, the one department the app files nameless) is gone:
+    // since 2026-12-04 no request reaches here without both names.
+    const routedAway = redirect;
 
     // THE LINK, decided here so the on-clock gate below can stand down for it.
     // Only an on-clock requester ever gets one; a third party's `form_channel`
@@ -1424,7 +1381,6 @@ registerTool({
     // catches is the genuinely different request — someone who reached records
     // and wants an appointment.
     // `redirect` was decided above the channel ask, on these same words;
-    // `routedAway` is that redirect unless it was kept here for want of a name.
     const filedDepartmentId = routedAway?.departmentId ?? MEDICAL_RECORDS_DEPARTMENT_ID;
     const filedTypeId = routedAway?.requestTypeId ?? cls.requestTypeId;
     const filedReasonId = routedAway?.requestReasonId ?? cls.requestReasonId;
@@ -1457,7 +1413,6 @@ registerTool({
      */
     const filedDescriptionWithDobStatus = filedDescription;
     const dobStaffNote = dobStatus ? dobStatusNote(dobStatus) : undefined;
-    const keptNote = heldForNoName && redirect ? keptForNoNameNote(redirect) : undefined;
     if (routedAway) {
       console.info(
         `[records] routed to ${routedAway.departmentName} (dept ${routedAway.departmentId}) — ` +
@@ -1532,9 +1487,7 @@ registerTool({
       ...(routedAway
         ? {}
         : {
-            ...(heldForNoName && cap.onClock
-              ? {}
-              : notAccess
+            ...(notAccess
               // v225: who asked, and nothing that states a pathway or a
               // clock: what the app's intake keeps for a correction or a
               // cancellation. A stated pathway is the one field `decidePathway`
@@ -1578,11 +1531,9 @@ registerTool({
         agentUsed: 'records',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(nameNote || dobStaffNote || keptNote || callbackExtension
+        ...(dobStaffNote || callbackExtension
           ? {
               transcript: [
-                keptNote,
-                nameNote,
                 dobStaffNote,
                 callbackExtension ? `Callback extension: ${callbackExtension}` : null,
               ]
@@ -1662,8 +1613,6 @@ registerTool({
             phone: normalizePhone(callbackBase),
             callSid,
             staffLines: [
-              keptNote,
-              nameNote,
               dobStaffNote,
               callbackExtension ? `Callback extension: ${callbackExtension}` : undefined,
             ],
@@ -1739,7 +1688,7 @@ registerTool({
       callSid,
       routedAway
         ? RECORDS_ROUTED_AWAY_FACT
-        : heldForNoName || notAccess ? RECORDS_HELD_NO_FORM_FACT : RECORDS_FILED_FACT,
+        : notAccess ? RECORDS_HELD_NO_FORM_FACT : RECORDS_FILED_FACT,
     );
 
     const sendForm = Boolean(formChannel) && !redirect;
@@ -1819,17 +1768,9 @@ registerTool({
               `send_records_form. If you already offered a link, tell the caller no form is needed for this ` +
               `request and that the ${routedAway.departmentName} team will follow up.`,
           }
-        : heldForNoName
-          ? {
-              form_applies: false,
-              fix:
-                'This request was filed with the team, and no signing form applies to it. Do not offer a ' +
-                'link, do not ask text or email, and do not call send_records_form. If you already offered ' +
-                'a link, tell the caller no form is needed for this request and that the team will follow up.',
-            }
-          : notAccess
-            ? { form_applies: false, fix: notAccessFix(notAccess, true) }
-            : {}),
+        : notAccess
+          ? { form_applies: false, fix: notAccessFix(notAccess, true) }
+          : {}),
       message: routedAway
         ? `Filed as ${res.ticketNumber} with our ${routedAway.departmentName} team. Read the ticket number back and say that team will follow up.`
         : formMessage ??

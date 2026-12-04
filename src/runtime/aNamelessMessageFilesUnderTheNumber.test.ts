@@ -219,7 +219,7 @@ describe('what it leaves alone', () => {
     expect(f.calls[0].staffNote).not.toContain(NUMBER_RECORD_NOTE);
   });
 
-  it('the records lane files nameless as before (v73) and never looks the number up', async () => {
+  it('records is no longer excepted (2026-12-04): it looks the number up like every lane', async () => {
     const f = filer();
     const lookup = owner(ONE_PERSON);
     const out = await runRequestSweep(
@@ -227,8 +227,18 @@ describe('what it leaves alone', () => {
       f, noName, lookup,
     );
     expect(out.filed).toBe(true);
-    expect(lookup.asked).toBe(0);
-    expect(f.calls[0]).not.toHaveProperty('patientFirstName');
+    expect(lookup.asked).toBe(1);
+    expect(f.calls[0]).toMatchObject({ patientFirstName: 'Dana', patientLastName: 'Whitfield' });
+  });
+
+  it('a records number that matches nobody files nothing — no name, no ticket or case', async () => {
+    const f = filer();
+    const out = await runRequestSweep(
+      record('CA000000000000000000000000000182ab', 'records', ['I need a copy of my records sent to my new doctor.']),
+      f, noName, owner(null),
+    );
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(f.calls).toHaveLength(0);
   });
 
   it('a lookup that throws files nothing', async () => {

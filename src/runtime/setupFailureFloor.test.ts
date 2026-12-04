@@ -235,16 +235,18 @@ describe("no name, no ticket (2026-12-04)", () => {
     expect(JSON.stringify(filer.mock.calls[0][0])).not.toMatch(/Unnamed/);
   });
 
-  it("records keeps the stand-in and never looks the number up (its CAP exception, FILES_WITHOUT_A_NAME)", async () => {
+  it("records is no longer excepted (2026-12-04): no match files nothing, one match files under that name", async () => {
     const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
-    const lookup = vi.fn(async () => null);
-    const out = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, lookup);
-    expect(out.filed).toBe(true);
-    expect(lookup).not.toHaveBeenCalled();
-    expect(filer.mock.calls[0][0]).toMatchObject({
-      patientFirstName: "Unnamed",
-      patientLastName: "Caller",
-      staffNote: SETUP_FAILURE_STAFF_NOTE,
-    });
+    const nobody = vi.fn(async () => null);
+    const out = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, nobody);
+    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(nobody).toHaveBeenCalledOnce();
+    expect(filer).not.toHaveBeenCalled();
+
+    const named = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, ONE_PATIENT);
+    expect(named.filed).toBe(true);
+    expect(filer.mock.calls[0][0]).toMatchObject({ patientFirstName: "Dana", patientLastName: "Whitfield" });
+    expect(filer.mock.calls[0][0]).not.toMatchObject({ patientFirstName: "Unnamed" });
   });
+
 });

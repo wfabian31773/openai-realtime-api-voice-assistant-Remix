@@ -473,11 +473,11 @@ describe('the records lane gets the heard name (v180) too', () => {
     expect(String(f.calls[0].staffNote)).toContain('Wants medical records sent to a new eye doctor out of state.');
   });
 
-  it('a name the caller did not say files nameless, as main does', async () => {
+  it('a name the caller did not say is not used, and with no other name nothing files (2026-12-04)', async () => {
     const f = filer();
-    await runRequestSweep(record(sid, 'records', says, []), f, heard('Quillon', 'Marsh'));
-    expect(f.calls[0]).not.toHaveProperty('patientFirstName');
-    expect(String(f.calls[0].staffNote)).toContain('PATIENT NAME NOT CAPTURED');
+    const out = await runRequestSweep(record(sid, 'records', says, []), f, heard('Quillon', 'Marsh'));
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(f.calls).toHaveLength(0);
   });
 
   it('a records call with a certain identity never asks', async () => {
@@ -489,11 +489,11 @@ describe('the records lane gets the heard name (v180) too', () => {
     expect(f.calls[0].patientFirstName).toBe('Testa');
   });
 
-  it('a name that would leave nothing but the name keeps the nameless filing — a name never costs the ticket', async () => {
+  it('a call that said nothing but the name files nothing — there was no request, and no nameless filing to keep', async () => {
     const f = filer();
-    await runRequestSweep(record(sid, 'records', ['Testa Lake.', 'Testa Lake.'], []), f, heard('Testa', 'Lake'));
-    expect(f.calls).toHaveLength(1);
-    expect(f.calls[0]).not.toHaveProperty('patientFirstName');
+    const out = await runRequestSweep(record(sid, 'records', ['Testa Lake.', 'Testa Lake.'], []), f, heard('Testa', 'Lake'));
+    expect(out.filed).toBe(false);
+    expect(f.calls).toHaveLength(0);
   });
 
   it('off records the v180 path is unchanged: a named lane already has its name', async () => {

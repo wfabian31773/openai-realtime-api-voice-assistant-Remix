@@ -40,7 +40,6 @@ import { runTool } from './registry';
 import { recordsLinePurpose, recordsLineRedirect } from '../../shared/records-request-intent';
 import './sharedPatientTools';
 import './medicalRecordsTools';
-import { NAME_NOT_CAPTURED_NOTE } from './medicalRecordsTools';
 import { namesADocument, scheduledOnlyByAnExamName, EXAM_NAME_CUES, SCHEDULING } from './queueRouting';
 import { resetGateAttempts } from './gateAttempts';
 import { resetVerifiedIdentities } from './verifiedIdentity';
@@ -129,12 +128,25 @@ async function fakeApp() {
   return { spy, refusals, lastParams: () => spy.mock.calls[spy.mock.calls.length - 1]?.[0] as unknown as Params };
 }
 
-/** The first invocation spends the one name ask; the second files. */
-async function fileNameless(args: Params): Promise<Out> {
+/**
+ * The corpus calls carried no name. Since 2026-12-04 (Wayne: "same rule
+ * applies, if the agent is asking and a name is not provided, no ticket or
+ * case") the first invocation spends the one name ask, the second — still
+ * nameless — files NOTHING, and only a third with both names files. The
+ * routing these tests measure is then measured on that named filing.
+ */
+const GIVEN_NAME = { first_name: 'Testpatient', last_name: 'Example' };
+async function fileAfterTheNameAsk(args: Params): Promise<Out> {
+  const api = await client();
   const asked = (await runTool('file_records_ticket', args)) as Out;
   expect(asked.success, 'the first invocation is the one name ask').toBe(false);
   expect(asked.missingFields).toEqual(['first_name', 'last_name']);
-  return (await runTool('file_records_ticket', args)) as Out;
+  const before = vi.mocked(api.createTicket).mock.calls.length;
+  const nameless = (await runTool('file_records_ticket', args)) as Out;
+  expect(nameless.success, 'no name after the ask files nothing').toBe(false);
+  expect(nameless.error).toBe('patient_name_not_given');
+  expect(vi.mocked(api.createTicket).mock.calls.length, 'nothing reached the app').toBe(before);
+  return (await runTool('file_records_ticket', { ...args, ...GIVEN_NAME })) as Out;
 }
 
 beforeEach(() => {
@@ -162,7 +174,7 @@ describe('the corpus: a third party asking for "the most recent eye exam report"
     for (const tp of THIRD_PARTIES) {
       it(`${call.sid} (${call.day}) as ${tp.pathway}: department 16, no 400`, async () => {
         const app = await fakeApp();
-        const r = await fileNameless({
+        const r = await fileAfterTheNameAsk({
           ...NAMELESS_THIRD_PARTY,
           requester: tp.requester,
           request_description: EXAM_REPORT,
@@ -182,10 +194,8 @@ describe('the corpus: a third party asking for "the most recent eye exam report"
         expect(p.requestTypeId).not.toBe(32);
         expect(p.requestReasonId).not.toBe(146);
         expect(String(p.description)).not.toMatch(/scheduling request/i);
-        // Filed AS a records request — not merely kept here because it had no
-        // name (the belt-and-braces below would also land it in dept 16, and
-        // this is what tells the two apart).
-        expect(String((p.callData as Params).transcript ?? '')).not.toMatch(/KEPT IN MEDICAL RECORDS/);
+        expect(p.patientFirstName).toBe('Testpatient');
+        expect(p.patientLastName).toBe('Example');
       });
     }
   }
@@ -505,85 +515,59 @@ describe('the guard: a genuine scheduling request on the records line still reac
   });
 });
 
-describe('belt and braces: a request still routed away with NO name files to Medical Records', () => {
-  it('CA7822c22042… shape: a third party, a medication cue, no document word, no name — dept 16, no 400', async () => {
-    // The department-3 POST's words are not in hand; this is the shape that
-    // reaches department 3 from the records line (a medication cue with no
-    // document word, so the records-line hold does not fire).
+describe('no name, no ticket or case (Wayne, 2026-12-04): a request with no name files NOTHING, wherever it reads as belonging', () => {
+  /**
+   * Until 2026-12-04 a nameless request that read as another team's was KEPT
+   * in Medical Records (v127's belt and braces), because only that department
+   * files without a name. The ruling ends nameless filing on the records line,
+   * so there is nothing left to keep: the request is not filed anywhere.
+   */
+  it('CA7822c22042… shape: a third party, a medication cue, no document word, no name — nothing reaches the app', async () => {
     const app = await fakeApp();
-    const r = await fileNameless({
+    const args = {
       ...NAMELESS_THIRD_PARTY,
       requester: THIRD_PARTIES[0].requester,
       request_description: "the office is asking about the patient's eye drop medication",
       call_sid: CORPUS[3].sid,
-    });
-    expect(app.refusals).toEqual([]);
-    expect(r.success, JSON.stringify(r)).toBe(true);
-    const p = app.lastParams();
-    expect(p.departmentId).toBe(MEDICAL_RECORDS);
-    expect(r.routed_to).toBeUndefined();
-    // The clerk is told why it is here and where it reads as belonging —
-    // in the staff column, never the SMS body.
-    const staff = String((p.callData as Params).transcript);
-    expect(staff).toContain(NAME_NOT_CAPTURED_NOTE);
-    expect(staff).toMatch(/Clinical Tech Support/);
-    expect(staff).toMatch(/kept in Medical Records/i);
-    expect(String(p.description)).not.toMatch(/kept in medical records|routed here/i);
-    // Who asked is still stated: off the clock, and off the § V.B report.
-    expect(p.requestPathway).toBe('third_party_treatment');
-    expect(p.capClockApplies).toBe(false);
+    };
+    await runTool('file_records_ticket', args); // the one ask
+    const r = (await runTool('file_records_ticket', args)) as Out;
+    expect(r.success).toBe(false);
+    expect(r.error).toBe('patient_name_not_given');
+    expect(app.spy).not.toHaveBeenCalled();
+    expect(String(r.fix)).toMatch(/Nothing was filed/);
+    expect(String(r.message)).not.toMatch(/ticket|logged|someone will call/i);
   });
 
-  it('a nameless PATIENT who wants an appointment is filed in Medical Records — and is not asked for a form or records destination', async () => {
+  it('a nameless PATIENT who wants an appointment files nothing either', async () => {
     const app = await fakeApp();
-    const sid = 'CA' + 'a'.repeat(32);
     const args = {
-      // v188 asks how they want the records; "unspecified" keeps every path
-      // these tests measure as it was.
       delivery_method: 'unspecified',
       callback_number: '845-555-0142',
       date_of_birth: '01/02/1950',
       requester: 'I am the patient',
       request_description: 'I need to reschedule my appointment',
-      call_sid: sid,
+      call_sid: 'CA' + 'a'.repeat(32),
     };
-    const r = await fileNameless(args);
-    expect(app.refusals).toEqual([]);
-    expect(r.success, JSON.stringify(r)).toBe(true);
-    const p = app.lastParams();
-    expect(p.departmentId).toBe(MEDICAL_RECORDS);
-    // It still reads as the Hub's, so no signing link and no pending-auth case.
-    expect(p.formChannel).toBeUndefined();
-    expect(r.form_applies).toBe(false);
-    // THE CAP PATH. The app opens a case for any dept-16 voice ticket, and a
-    // stated pathway is taken with no review — so a stated `roa_patient`
-    // here would put an appointment request on the statutory clock and the
-    // § V.B population with nobody having looked. Left off, the app's
-    // `pathway_review` gate makes a person decide.
-    expect(p).not.toHaveProperty('requestPathway');
-    expect(p).not.toHaveProperty('capClockApplies');
-    expect(p).not.toHaveProperty('requestorType');
+    await runTool('file_records_ticket', args);
+    const r = (await runTool('file_records_ticket', args)) as Out;
+    expect(r.success).toBe(false);
+    expect(r.error).toBe('patient_name_not_given');
+    expect(app.spy).not.toHaveBeenCalled();
   });
 
-  it('the re-send then refuses with a TRUE line: no form, and not "another team" — it stayed here', async () => {
+  it('the same request with both names, given after the ask, routes as the records line routes it', async () => {
     const app = await fakeApp();
-    const api = await client();
-    const resend = vi.spyOn(api, 'sendRecordsIntakeLink');
-    const sid = 'CA' + '9'.repeat(32);
-    await fileNameless({
+    const words = "the office is asking about the patient's eye drop medication";
+    const r = await fileAfterTheNameAsk({
       ...NAMELESS_THIRD_PARTY,
       requester: THIRD_PARTIES[0].requester,
-      request_description: "the office is asking about the patient's eye drop medication",
-      call_sid: sid,
+      request_description: words,
+      call_sid: 'CA' + 'c'.repeat(32),
     });
-    expect(app.lastParams().departmentId).toBe(MEDICAL_RECORDS);
-
-    const r = (await runTool('send_records_form', { channel: 'sms', call_sid: sid })) as Out;
-    expect(r.success).toBe(false);
-    expect(resend).not.toHaveBeenCalled();
-    expect(String(r.message)).toMatch(/no form to sign/i);
-    expect(String(r.message)).not.toMatch(/another team/i);
-    expect(String(r.fix)).toMatch(/do not call send_records_form again/i);
+    expect(r.success, JSON.stringify(r)).toBe(true);
+    expect(app.refusals).toEqual([]);
+    expect(app.lastParams().departmentId).toBe(routerDecision(words).departmentId);
   });
 });
 
@@ -646,7 +630,7 @@ describe('the name the caller gave reaches the payload, whichever invocation it 
     expect(p.departmentId).toBe(MEDICAL_RECORDS);
   });
 
-  it('a half name that never became whole still reaches the clerk, on the staff line', async () => {
+  it('a half name that never became whole files nothing — a half name is not a name (2026-12-04)', async () => {
     const app = await fakeApp();
     const sid = 'CA' + 'b'.repeat(32);
     const base = {
@@ -657,13 +641,9 @@ describe('the name the caller gave reaches the payload, whichever invocation it 
     };
     await runTool('file_records_ticket', base); // the one ask
     const r = (await runTool('file_records_ticket', { ...base, last_name: 'Examplé' })) as Out;
-    expect(r.success, JSON.stringify(r)).toBe(true);
-    expect(app.refusals, 'a half name is a 400 on the app').toEqual([]);
-    const p = app.lastParams();
-    expect(p).not.toHaveProperty('patientFirstName');
-    expect(p).not.toHaveProperty('patientLastName');
-    expect(String((p.callData as Params).transcript)).toMatch(/last name given on the call: Examplé/);
-    expect(String(p.description)).not.toContain('Examplé');
+    expect(r.success, JSON.stringify(r)).toBe(false);
+    expect(r.error).toBe('patient_name_not_given');
+    expect(app.spy).not.toHaveBeenCalled();
   });
 
   it('a name carried on one call never reaches another call', async () => {

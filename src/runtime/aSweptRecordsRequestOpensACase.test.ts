@@ -25,6 +25,11 @@
  *     default filer files it again with the placeholder, which is what
  *     `main` filed.
  *
+ * 2026-12-04: a nameless swept records request files NOTHING (Wayne: "same
+ * rule applies, if the agent is asking and a name is not provided, no
+ * ticket or case"). The case tests below run under the one patient the
+ * calling number belongs to, and the nameless shapes now assert no post.
+ *
  * The corpus is the three records-lane calls in v201's corpus of 2026-11-10,
  * by their real SIDs. Every word below is synthetic. The app's own copy of
  * the classifier was run on each sentence here and agrees with this repo's.
@@ -90,6 +95,7 @@ function record(callSid: string, callerLines: string[]): VoiceCallRecord {
 
 const noName = async () => null;
 const noNumber = async () => null;
+const onePatient = async () => ({ firstName: 'Testa', lastName: 'Lake' });
 const answers = (request: string | null): RequestAsker => async () => ({ request });
 
 const RECORDS_REQUEST = {
@@ -119,7 +125,7 @@ beforeEach(() => {
 
 describe('a swept records request opens a case on pathway review', () => {
   it(`${RECORDS_REQUEST.sid} — the description is the request, and it reads as a records request`, async () => {
-    const out = await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, noNumber, answers(RECORDS_REQUEST.reads));
+    const out = await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatient, answers(RECORDS_REQUEST.reads));
     expect(out.filed).toBe(true);
     expect(posts).toHaveLength(1);
     const p = posts[0];
@@ -131,29 +137,33 @@ describe('a swept records request opens a case on pathway review', () => {
   });
 
   it('states no requester, so the case opens on pathway review and never on a stated pathway', async () => {
-    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, noNumber, answers(RECORDS_REQUEST.reads));
+    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatient, answers(RECORDS_REQUEST.reads));
     for (const key of ['requestorType', 'requestPathway', 'capClockApplies', 'requestorName', 'formChannel']) {
       expect(posts[0]).not.toHaveProperty(key);
     }
   });
 
   it('with nothing read from the recording, the placeholder files and opens no case, as before', async () => {
-    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, noNumber, answers(null));
+    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatient, answers(null));
     expect(posts).toHaveLength(1);
     expect(posts[0].description).toBe(SWEPT_TICKET_DESCRIPTION);
   });
 });
 
+describe('a NAMELESS swept records request opens nothing (2026-12-04)', () => {
+  it(`${RECORDS_REQUEST.sid} with no name and no number match — no ticket, no case`, async () => {
+    const out = await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, noNumber, answers(RECORDS_REQUEST.reads));
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(posts).toHaveLength(0);
+  });
+});
+
 describe('a swept records-lane call about something else', () => {
-  it.each(NOT_RECORDS)('$sid — nameless, refused once routed away, filed again with the placeholder on the same key', async (row) => {
+  it.each(NOT_RECORDS)('$sid — nameless, files nothing (2026-12-04; until then refused once and re-filed with the placeholder)', async (row) => {
     const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, noNumber, answers(row.reads));
     expect(recordsLinePurpose(row.reads)).not.toBe('records');
-    expect(out.filed).toBe(true);
-    expect(posts).toHaveLength(2);
-    expect(posts[0].description).toBe(row.reads);
-    expect(posts[1].description).toBe(SWEPT_TICKET_DESCRIPTION);
-    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
-    expect(posts[1].departmentId).toBe(16);
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(posts).toHaveLength(0);
   });
 
   it('named, it files once with the sentence, for the app to route where it is worked', async () => {
