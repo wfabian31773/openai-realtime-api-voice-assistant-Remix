@@ -648,6 +648,7 @@ describe('the name the caller gave reaches the payload, whichever invocation it 
       call_sid: sid,
     };
     await runTool('file_records_ticket', base); // the one ask
+    await runTool('file_records_ticket', { ...base, last_name: 'Examplé' }); // the other half's one ask
     const r = (await runTool('file_records_ticket', { ...base, last_name: 'Examplé' })) as Out;
     expect(r.success, JSON.stringify(r)).toBe(false);
     expect(r.error).toBe('patient_name_not_given');

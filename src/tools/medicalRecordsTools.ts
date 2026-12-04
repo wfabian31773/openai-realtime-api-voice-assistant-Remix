@@ -128,6 +128,14 @@ registerDraftCorrector('classify_records_request', requestDescription);
 export const RECORDS_ASK_LIMIT = 1;
 const RECORDS_TOOL = 'file_records_ticket';
 const PATIENT_NAME_ASK = 'patient_name';
+/**
+ * The ask for the OTHER half, once one half is in hand. The name is asked one
+ * field per question (RULE ZERO 2b), so a caller who answers "first name?"
+ * has not yet been asked for the surname; with one budget for both, that
+ * answer reached the spent gate and was refused before the second question
+ * (Codex P2 on #551). Each half gets its one ask.
+ */
+const PATIENT_NAME_HALF_ASK = 'patient_name_half';
 const ON_CLOCK_ASK = 'on_clock_fields';
 const FORM_EMAIL_ASK = 'form_email';
 const FORM_CHANNEL_ASK = 'form_channel';
@@ -697,7 +705,7 @@ registerTool({
         // No name in the log line: this is the one place a masked identifier
         // would still be the patient.
         console.info('[records] patient name taken from the verified record for this call');
-      } else if (formAskOutcome(callSid, PATIENT_NAME_ASK) === 'spent') {
+      } else if (formAskOutcome(callSid, Boolean(first) !== Boolean(last) ? PATIENT_NAME_HALF_ASK : PATIENT_NAME_ASK) === 'spent') {
         // NO NAME, NO TICKET OR CASE — Wayne, 2026-12-04, after reading the
         // 23 nameless records tickets of 11-30..12-04: "same rule applies, if
         // the agent is asking and a name is not provided, no ticket or case".

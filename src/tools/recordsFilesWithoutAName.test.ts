@@ -159,10 +159,30 @@ describe('the patient name: one ask, then nothing files without it (2026-12-04)'
     const create = vi.spyOn(api, 'createTicket').mockResolvedValue(ok('VA-MUST-NOT-FILE'));
     const sid = freshSid();
     await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid });
+    // One half arrives: the other half gets its own one ask (Codex P2 on #551).
+    const half = (await runTool('file_records_ticket', { ...NAMELESS, last_name: 'Example', call_sid: sid })) as Out;
+    expect(half.missingFields).toEqual(['first_name']);
+    // It never arrives: nothing files.
     const r = (await runTool('file_records_ticket', { ...NAMELESS, last_name: 'Example', call_sid: sid })) as Out;
     expect(r.success).toBe(false);
     expect(r.error).toBe('patient_name_not_given');
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('first name asked, first name given: the surname is then asked, and the whole name files (Codex P2 on #551)', async () => {
+    const api = await client();
+    const create = vi.spyOn(api, 'createTicket').mockResolvedValueOnce(ok('VA-HALVES-1'));
+    const sid = freshSid();
+    const ask = (await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid })) as Out;
+    expect(ask.message).toMatch(/first name/i);
+    const surname = (await runTool('file_records_ticket', { ...NAMELESS, first_name: 'Testpatient', call_sid: sid })) as Out;
+    expect(surname.error).not.toBe('patient_name_not_given');
+    expect(surname.missingFields).toEqual(['last_name']);
+    const r = (await runTool('file_records_ticket', { ...NAMELESS, last_name: 'Example', call_sid: sid })) as Out;
+    expect(r.success, JSON.stringify(r)).toBe(true);
+    const params = create.mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(params.patientFirstName).toBe('Testpatient');
+    expect(params.patientLastName).toBe('Example');
   });
 
   it('the name given AFTER the spent ask still files — the rule refuses no name, not a late one', async () => {
