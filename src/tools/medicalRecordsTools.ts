@@ -708,7 +708,11 @@ registerTool({
         // No name in the log line: this is the one place a masked identifier
         // would still be the patient.
         console.info('[records] patient name taken from the verified record for this call');
-      } else if (formAskOutcome(callSid, !first ? PATIENT_NAME_ASK : PATIENT_NAME_HALF_ASK) === 'spent') {
+      } else if (
+        // Per patient on a call (PCP's patient_scope), as the carried name
+        // halves are: one patient's spent ask is not another's (Codex P2 on #551).
+        formAskOutcome(callSid, `${!first ? PATIENT_NAME_ASK : PATIENT_NAME_HALF_ASK}${scope}`) === 'spent'
+      ) {
         // NO NAME, NO TICKET OR CASE — Wayne, 2026-12-04, after reading the
         // 23 nameless records tickets of 11-30..12-04: "same rule applies, if
         // the agent is asking and a name is not provided, no ticket or case".

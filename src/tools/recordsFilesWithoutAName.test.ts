@@ -220,6 +220,19 @@ describe('the patient name: one ask, then nothing files without it (2026-12-04)'
     expect(params.capClockApplies).toBe(true);
   });
 
+  it('does not spend one patient’s ask on another patient of the same call (PCP patient_scope, Codex P2 on #551)', async () => {
+    const api = await client();
+    const create = vi.spyOn(api, 'createTicket');
+    const sid = freshSid();
+    await runTool('file_records_ticket', { ...NAMELESS, patient_scope: '-p1', call_sid: sid });
+    const second = (await runTool('file_records_ticket', { ...NAMELESS, patient_scope: '-p2', call_sid: sid })) as Out;
+    expect(second.error).not.toBe('patient_name_not_given');
+    expect(second.missingFields).toEqual(['first_name', 'last_name']);
+    const again = (await runTool('file_records_ticket', { ...NAMELESS, patient_scope: '-p1', call_sid: sid })) as Out;
+    expect(again.error).toBe('patient_name_not_given');
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('does not spend one call’s ask on another call', async () => {
     const api = await client();
     const create = vi.spyOn(api, 'createTicket');
