@@ -143,7 +143,6 @@ describe("runSetupFailureFloor", () => {
   it.each([
     ["surgery", 2, 65, 535],
     ["tech", 3, 72, 542],
-    ["records", 16, 77, 547],
     ["pcp", 18, 80, 550],
     ["no-ivr", 8, 68, 538],
   ] as const)(
@@ -235,18 +234,14 @@ describe("no name, no ticket (2026-12-04)", () => {
     expect(JSON.stringify(filer.mock.calls[0][0])).not.toMatch(/Unnamed/);
   });
 
-  it("records is no longer excepted (2026-12-04): no match files nothing, one match files under that name", async () => {
+  it("records files nothing even when the number belongs to one patient: the number never names the patient there (2026-12-04)", async () => {
     const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
-    const nobody = vi.fn(async () => null);
-    const out = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, nobody);
+    const lookup = vi.fn(ONE_PATIENT);
+    const out = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, lookup);
     expect(out).toEqual({ filed: false, reason: "no-name" });
-    expect(nobody).toHaveBeenCalledOnce();
+    expect(lookup).not.toHaveBeenCalled();
     expect(filer).not.toHaveBeenCalled();
-
-    const named = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, ONE_PATIENT);
-    expect(named.filed).toBe(true);
-    expect(filer.mock.calls[0][0]).toMatchObject({ patientFirstName: "Dana", patientLastName: "Whitfield" });
-    expect(filer.mock.calls[0][0]).not.toMatchObject({ patientFirstName: "Unnamed" });
   });
+
 
 });

@@ -107,10 +107,16 @@ describe('70230 shape: tech, no tool ran, the reason is in the words', () => {
 
 /**
  * Since 2026-12-04 a records request files only under a name (Wayne: "no
- * ticket or case" without one). These tests measure the DESCRIPTION and the
- * reason, not the name, so the calling number belongs to one patient.
+ * ticket or case" without one), and on records the calling number never
+ * supplies one. These tests measure the DESCRIPTION and the reason, not the
+ * name, so each records call holds a certain identity.
  */
-const ONE_PATIENT_ON_THE_NUMBER = async () => ({ firstName: 'Dana', lastName: 'Whitfield' });
+const ONE_PATIENT_ON_THE_NUMBER = undefined;
+beforeEach(() => {
+  for (const sid of [RECORDS_SID, INFO_SID, REFUSED_SID]) {
+    rememberVerifiedIdentity(sid, { firstName: 'Dana', lastName: 'Whitfield', certain: true });
+  }
+});
 
 describe('70298 shape: the model drafted the request and the tool refused it', () => {
   it('the drafted request reaches the swept ticket — description and reason', async () => {
@@ -163,7 +169,7 @@ describe('Medical Records stays conservative', () => {
     expect(d).toBe(SWEPT_TICKET_DESCRIPTION);
   });
 
-  it('70357 shape: a caller who gave nothing still files the placeholder (named from the number)', async () => {
+  it('70357 shape: a caller who gave nothing still files the placeholder (named on the call)', async () => {
     const file = filer();
     await runRequestSweep(
       record({

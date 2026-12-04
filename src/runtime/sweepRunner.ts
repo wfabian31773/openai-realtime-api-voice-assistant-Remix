@@ -36,6 +36,7 @@ import {
   buildSweptTicket,
   sweepMarker,
   SWEPT_TICKET_DESCRIPTION,
+  THE_NUMBER_NAMES_NOBODY_ON,
   type SweepInput,
   type SweepSkipReason,
 } from "./requestSweep";
@@ -416,10 +417,11 @@ export async function runRequestSweep(
     // name one for them — an office or a relative may call from a number
     // linked to a single patient who is not the one they mean. Wayne: "if the
     // agent is asking and a name is not provided, no ticket or case".
-    const nameRefusedOnTheCall = callFactNoted(record.callSid, PATIENT_NAME_ASKED_FACT);
+    const nameRefusedOnTheCall =
+      THE_NUMBER_NAMES_NOBODY_ON.has(record.slug) || callFactNoted(record.callSid, PATIENT_NAME_ASKED_FACT);
     if (!decision.file && decision.reason === "no-name" && nameRefusedOnTheCall) {
       console.info(
-        `[REQUEST SWEEP] ${record.slug}: the patient name was asked for and not given — the calling ` +
+        `[REQUEST SWEEP] ${record.slug}: no patient name on a lane where the calling number never names one — the calling ` +
           `number is not used, nothing filed (${record.callSid})`,
       );
     }

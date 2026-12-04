@@ -225,6 +225,15 @@ beforeEach(() => {
   resetDraftedRequests();
   vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  // Since 2026-12-04 the calling number never names the patient on records
+  // (THE_NUMBER_NAMES_NOBODY_ON), and a nameless records request files
+  // nothing. These tests measure the DESCRIPTION, so the records calls carry
+  // a certain identity — the name `onePerson` gives every other lane.
+  for (const row of SWEPT) {
+    if (row.lane === 'records') {
+      rememberVerifiedIdentity(row.sid, { firstName: 'Testa', lastName: 'Lake', certain: true });
+    }
+  }
 });
 
 async function sweep(row: Row, ask: RequestAsker = answers(row.reads)) {
@@ -453,6 +462,8 @@ describe('Medical Records: the sentence is the description, the reason is unchan
 });
 
 describe('the records lane gets the heard name (v180) too', () => {
+  // These measure the name rungs themselves, so no identity is held.
+  beforeEach(() => resetVerifiedIdentities());
   const sid = 'CAc7e03692de805890935841eaceebe36f';
   const says = ['His wife.', 'I need the medical records for Testa Lake sent to his new eye doctor out of state.'];
   const heard = (firstName: string | null, lastName: string | null) => async () => ({ firstName, lastName });

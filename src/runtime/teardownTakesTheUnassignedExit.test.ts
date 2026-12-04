@@ -151,7 +151,7 @@ describe("the setup-failure floor", () => {
     expect(p?.routingAskExhausted).toBe(true);
   });
 
-  it.each(["tech", "records", "pcp", "no-ivr"])(
+  it.each(["tech", "pcp", "no-ivr"])(
     "does not claim an exhausted ask on %s",
     async (slug) => {
       await runSetupFailureFloor(silentSetup(slug));
@@ -160,6 +160,12 @@ describe("the setup-failure floor", () => {
       expect(p).not.toHaveProperty("routingAskExhausted");
     },
   );
+
+  it("files nothing on records: a setup failure heard no name, and the number never names one there (2026-12-04)", async () => {
+    const out = await runSetupFailureFloor(silentSetup("records"));
+    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(lastPayload()).toBeUndefined();
+  });
 
   it("files nothing for a caller who hung up inside the first-event wait", async () => {
     const out = await runSetupFailureFloor(silentSetup("no-ivr"), {

@@ -95,7 +95,15 @@ function record(callSid: string, callerLines: string[]): VoiceCallRecord {
 
 const noName = async () => null;
 const noNumber = async () => null;
-const onePatient = async () => ({ firstName: 'Testa', lastName: 'Lake' });
+/**
+ * On records the calling number never names the patient (2026-12-04), so a
+ * named call here is one whose identity is certain. Passed where the number
+ * lookup goes: it records the identity and answers what the number would not.
+ */
+const onePatientFor = (sid: string) => {
+  rememberVerifiedIdentity(sid, { firstName: 'Testa', lastName: 'Lake', certain: true });
+  return async () => null;
+};
 const answers = (request: string | null): RequestAsker => async () => ({ request });
 
 const RECORDS_REQUEST = {
@@ -125,7 +133,7 @@ beforeEach(() => {
 
 describe('a swept records request opens a case on pathway review', () => {
   it(`${RECORDS_REQUEST.sid} — the description is the request, and it reads as a records request`, async () => {
-    const out = await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatient, answers(RECORDS_REQUEST.reads));
+    const out = await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatientFor(RECORDS_REQUEST.sid), answers(RECORDS_REQUEST.reads));
     expect(out.filed).toBe(true);
     expect(posts).toHaveLength(1);
     const p = posts[0];
@@ -137,14 +145,14 @@ describe('a swept records request opens a case on pathway review', () => {
   });
 
   it('states no requester, so the case opens on pathway review and never on a stated pathway', async () => {
-    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatient, answers(RECORDS_REQUEST.reads));
+    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatientFor(RECORDS_REQUEST.sid), answers(RECORDS_REQUEST.reads));
     for (const key of ['requestorType', 'requestPathway', 'capClockApplies', 'requestorName', 'formChannel']) {
       expect(posts[0]).not.toHaveProperty(key);
     }
   });
 
   it('with nothing read from the recording, the placeholder files and opens no case, as before', async () => {
-    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatient, answers(null));
+    await runRequestSweep(record(RECORDS_REQUEST.sid, RECORDS_REQUEST.says), undefined, noName, onePatientFor(RECORDS_REQUEST.sid), answers(null));
     expect(posts).toHaveLength(1);
     expect(posts[0].description).toBe(SWEPT_TICKET_DESCRIPTION);
   });

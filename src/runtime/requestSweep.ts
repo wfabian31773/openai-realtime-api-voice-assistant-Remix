@@ -201,6 +201,22 @@ export type SweepDecision =
  */
 export const FILES_WITHOUT_A_NAME: ReadonlySet<string> = new Set<string>();
 
+/**
+ * THE LANES WHERE THE CALLING NUMBER NEVER NAMES THE PATIENT.
+ *
+ * v182 lets a nameless swept request file under the one patient the calling
+ * number belongs to (operator, 2026-10-29). Records never used that rung: it
+ * filed nameless instead (v73). With nameless filing ended (2026-12-04), the
+ * rung would have become the records line's way to file — and on records the
+ * caller is often an office, a plan or a relative calling about SOMEONE ELSE
+ * from a number linked to one patient. A records case opened under the wrong
+ * patient starts a release of that patient's chart. And on that line the
+ * agent always asks for the patient's name; Wayne: "if the agent is asking
+ * and a name is not provided, no ticket or case" (Codex P2 x3 on #551).
+ * A name the caller said, or a certain identity, still files.
+ */
+export const THE_NUMBER_NAMES_NOBODY_ON: ReadonlySet<string> = new Set(["records"]);
+
 export type SweepSkipReason =
   | "not-a-queue-lane"
   | "already-filed"

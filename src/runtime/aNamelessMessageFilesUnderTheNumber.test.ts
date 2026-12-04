@@ -220,16 +220,16 @@ describe('what it leaves alone', () => {
     expect(f.calls[0].staffNote).not.toContain(NUMBER_RECORD_NOTE);
   });
 
-  it('records is no longer excepted (2026-12-04): it looks the number up like every lane', async () => {
+  it('records: the calling number never names the patient (2026-12-04) — a nameless request files nothing even on a one-patient number', async () => {
     const f = filer();
     const lookup = owner(ONE_PERSON);
     const out = await runRequestSweep(
       record('CA000000000000000000000000000182aa', 'records', ['I need a copy of my records sent to my new doctor.']),
       f, noName, lookup,
     );
-    expect(out.filed).toBe(true);
-    expect(lookup.asked).toBe(1);
-    expect(f.calls[0]).toMatchObject({ patientFirstName: 'Dana', patientLastName: 'Whitfield' });
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(lookup.asked).toBe(0);
+    expect(f.calls).toHaveLength(0);
   });
 
   it('a records number that matches nobody files nothing — no name, no ticket or case', async () => {

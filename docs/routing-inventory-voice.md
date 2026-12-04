@@ -48,7 +48,7 @@ tech 3, records 16 (`requestSweep.ts:63`).
 | S5 | no catch-all | :447 | department has no "Other" reason | no ticket |
 | S6 | identity only | :459 | caller only gave their name | no ticket |
 | S7 | no name, no ticket | :478-481 | optical/surgery/tech and no name from any source | no ticket |
-| S8 | records files without a name — **ended 2026-12-04** | :194, :478 | records lane, request made, no name | **does not file** (`no-name`, like every lane). Wayne 2026-12-04: "same rule applies, if the agent is asking and a name is not provided, no ticket or case". `FILES_WITHOUT_A_NAME` is empty. Until then: filed with a "name not captured" note (v73) |
+| S8 | records files without a name — **ended 2026-12-04** | :194, :478 | records lane, request made, no name | **does not file** (`no-name`, like every lane). Wayne 2026-12-04: "same rule applies, if the agent is asking and a name is not provided, no ticket or case". `FILES_WITHOUT_A_NAME` is empty, and on records the calling number never supplies the name (`THE_NUMBER_NAMES_NOBODY_ON`): only a name the caller said or a certain identity files. Until then: filed with a "name not captured" note (v73) |
 | S9 | files only a request (v288) | sweepRunner.ts:67-73, :502-510 | optical/surgery/tech, ticket would carry only the "reason not captured" placeholder, AND the request reader says `none` | no ticket. Revert: `REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1` |
 | S10 | reader down | sweepRunner.ts:502-510 | the request reader could not run | files the placeholder, as before |
 

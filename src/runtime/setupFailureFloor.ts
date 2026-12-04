@@ -65,7 +65,7 @@
  */
 
 import { otherReasonFor } from "../tools/otherReason";
-import { FILES_WITHOUT_A_NAME, NUMBER_RECORD_NOTE, SWEPT_TICKET_DESCRIPTION, TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from "./requestSweep";
+import { FILES_WITHOUT_A_NAME, NUMBER_RECORD_NOTE, THE_NUMBER_NAMES_NOBODY_ON, SWEPT_TICKET_DESCRIPTION, TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from "./requestSweep";
 import type { NumberLookup } from "./sweepRunner";
 import type { VoiceCallRecord } from "./mediaStreamBridge";
 import { DEFAULT_FIRST_EVENT_TIMEOUT_MS } from "./providerConnect";
@@ -235,6 +235,12 @@ export async function runSetupFailureFloor(
     let name = { firstName: STAND_IN_FIRST, lastName: STAND_IN_LAST };
     let fromNumber = false;
     if (!FILES_WITHOUT_A_NAME.has(record.slug)) {
+      // Records: the calling number never names the patient (see
+      // THE_NUMBER_NAMES_NOBODY_ON). A setup failure heard nobody, so nothing.
+      if (THE_NUMBER_NAMES_NOBODY_ON.has(record.slug)) {
+        console.log(`[SETUP FLOOR] ${record.slug} ${record.callSid}: skipped (no-name)`);
+        return { filed: false, reason: "no-name" };
+      }
       let owner: { firstName: string; lastName: string } | null = null;
       try {
         owner = await numberLookup(record.callerPhone);

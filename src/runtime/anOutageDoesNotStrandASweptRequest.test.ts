@@ -110,7 +110,7 @@ vi.mock('../../server/services/ticketingApiClient', () => ({
 }));
 
 import { resetStatedNames } from '../tools/statedName';
-import { resetVerifiedIdentities } from '../tools/verifiedIdentity';
+import { rememberVerifiedIdentity, resetVerifiedIdentities } from '../tools/verifiedIdentity';
 import { resetDraftedRequests } from '../tools/draftedRequest';
 import { runRequestSweep } from './sweepRunner';
 import { SWEPT_TICKET_DESCRIPTION } from './requestSweep';
@@ -143,7 +143,15 @@ function record(callSid: string, callerLines: string[]): VoiceCallRecord {
 
 const noName = async () => null;
 const noNumber = async () => null;
-const onePatient = async () => ({ firstName: 'Testa', lastName: 'Lake' });
+/**
+ * On records the calling number never names the patient (2026-12-04), so a
+ * named call here is one whose identity is certain. Passed where the number
+ * lookup goes: it records the identity and answers what the number would not.
+ */
+const onePatientFor = (sid: string) => {
+  rememberVerifiedIdentity(sid, { firstName: 'Testa', lastName: 'Lake', certain: true });
+  return async () => null;
+};
 const answers = (request: string): RequestAsker => async () => ({ request });
 
 const NOT_RECORDS = [
@@ -182,7 +190,7 @@ describe('a NAMED records-line appointment request held through an outage', () =
   it.each(NOT_RECORDS)('$sid — held, then files with the sentence on the replay, on the same key', async (row) => {
     expect(recordsLinePurpose(row.reads)).not.toBe('records');
 
-    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, answers(row.reads));
+    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatientFor(row.sid), answers(row.reads));
     expect(out.filed).toBe(true);
     expect(app.posts).toHaveLength(1);
     expect(outbox.row?.status).toBe('failed');
@@ -203,7 +211,7 @@ describe('a NAMED records-line appointment request held through an outage', () =
 
   it('the held payload carries the placeholder beside the sentence, never on the wire', async () => {
     const row = NOT_RECORDS[0];
-    await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, answers(row.reads));
+    await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatientFor(row.sid), answers(row.reads));
     const payload = outbox.row?.payload as { params: Row; refusalFallback?: { description: string } };
     expect(payload.params.description).toBe(row.reads);
     expect(payload.refusalFallback).toEqual({ description: SWEPT_TICKET_DESCRIPTION });
@@ -212,7 +220,7 @@ describe('a NAMED records-line appointment request held through an outage', () =
 
   it('a held placeholder carries no fallback: there is nothing left to try', async () => {
     const row = NOT_RECORDS[0];
-    await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, async () => ({ request: null }));
+    await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatientFor(row.sid), async () => ({ request: null }));
     const payload = outbox.row?.payload as { params: Row; refusalFallback?: unknown };
     expect(payload.params.description).toBe(SWEPT_TICKET_DESCRIPTION);
     expect(payload).not.toHaveProperty('refusalFallback');
@@ -221,7 +229,7 @@ describe('a NAMED records-line appointment request held through an outage', () =
   it('with no outage it files once, with the sentence', async () => {
     const row = NOT_RECORDS[1];
     app.down = false;
-    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatient, answers(row.reads));
+    const out = await runRequestSweep(record(row.sid, row.says), undefined, noName, onePatientFor(row.sid), answers(row.reads));
     expect(out.filed).toBe(true);
     expect(outbox.row?.status).toBe('sent');
     expect(app.posts.map((p) => p.description)).toEqual([row.reads]);
