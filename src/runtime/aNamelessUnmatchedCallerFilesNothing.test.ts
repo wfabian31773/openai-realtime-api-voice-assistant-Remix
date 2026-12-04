@@ -80,12 +80,13 @@ function filer(): SweepFiler & { calls: Record<string, unknown>[] } {
 /** Nobody on the call said a patient's name. */
 const noName: NameAsker = async () => ({ firstName: null, lastName: null });
 /** The calling number belongs to nobody in the person base (or to several people). */
-const matchesNobody: NumberLookup & { asked: number } = Object.assign(
-  async () => {
+const matchesNobody: NumberLookup & { asked: number; phones: (string | undefined)[] } = Object.assign(
+  async (phone: string | undefined) => {
     matchesNobody.asked += 1;
+    matchesNobody.phones.push(phone);
     return null;
   },
-  { asked: 0 },
+  { asked: 0, phones: [] as (string | undefined)[] },
 );
 
 const CORPUS: { sid: string; slug: Slug; lines: string[] }[] = [
@@ -111,6 +112,7 @@ beforeEach(() => {
   resetStatedNames();
   findByPhone.mockReset();
   matchesNobody.asked = 0;
+  matchesNobody.phones = [];
   vi.spyOn(console, 'info').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -121,17 +123,24 @@ describe('ruling 2026-12-04: a callback number with no name files nothing', () =
     const out = await runRequestSweep(record(sid, slug, lines), f, noName, matchesNobody);
     expect(out).toEqual({ filed: false, reason: 'no-name' });
     expect(f.calls).toHaveLength(0);
-    // The number WAS looked up (v182) and matched nobody; that is what makes it nameless.
+    // The CALLING number was looked up (v182) and matched nobody; that is what
+    // makes it nameless. Not the callback number the caller spoke, which differs.
     expect(matchesNobody.asked).toBe(1);
+    expect(matchesNobody.phones).toEqual(['+15555550100']);
   });
 
   it('control: the same calls DO file when the number belongs to one patient (v182), so the skip above is the missing name and nothing else', async () => {
-    const matchesOne: NumberLookup = async () => ({ firstName: 'Dana', lastName: 'Whitfield' });
+    const asked: (string | undefined)[] = [];
+    const matchesOne: NumberLookup = async (phone) => {
+      asked.push(phone);
+      return { firstName: 'Dana', lastName: 'Whitfield' };
+    };
     for (const { sid, slug, lines } of CORPUS) {
       const f = filer();
       const out = await runRequestSweep(record(sid, slug, lines), f, noName, matchesOne);
       expect(out.filed).toBe(true);
       expect(f.calls).toHaveLength(1);
     }
+    expect(asked).toEqual(['+15555550100', '+15555550100']);
   });
 });
