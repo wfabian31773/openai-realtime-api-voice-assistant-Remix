@@ -191,7 +191,7 @@ export type SweepDecision =
  *
  * ONE lane, by name, so the ruling stands everywhere it was made.
  */
-const FILES_WITHOUT_A_NAME: ReadonlySet<string> = new Set(["records"]);
+export const FILES_WITHOUT_A_NAME: ReadonlySet<string> = new Set(["records"]);
 
 export type SweepSkipReason =
   | "not-a-queue-lane"

@@ -29,6 +29,15 @@ const createTicketDurable = vi.fn(async (_payload: Record<string, unknown>) => (
   success: true as const,
   ticketNumber: "VA-90601",
 }));
+// No name, no ticket (2026-12-04): the setup-failure floor files only under
+// the calling number's one patient, so the number here belongs to one.
+vi.mock("../services/patientVerification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/patientVerification")>();
+  return {
+    ...actual,
+    findByPhone: vi.fn(async () => ({ verified: true, patient: { firstName: "Dana", lastName: "Whitfield" } })),
+  };
+});
 vi.mock("../services/durableTicketFiling", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/durableTicketFiling")>();
   return { ...actual, createTicketDurable };

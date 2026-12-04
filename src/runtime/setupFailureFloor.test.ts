@@ -8,8 +8,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { SWEPT_TICKET_DESCRIPTION } from "./requestSweep";
 import type { VoiceCallRecord } from "./mediaStreamBridge";
+import { NUMBER_RECORD_NOTE } from "./requestSweep";
 import {
   runSetupFailureFloor,
+  SETUP_FAILURE_NUMBER_NOTE,
   SETUP_FAILURE_STAFF_NOTE,
   setupFailureIdempotencyKey,
   shouldFileSetupFailure,
@@ -111,26 +113,29 @@ describe("shouldFileSetupFailure", () => {
   });
 });
 
+/** The calling number belongs to one patient (v182's lookup, injected). */
+const ONE_PATIENT = async () => ({ firstName: "Dana", lastName: "Whitfield" });
+
 describe("runSetupFailureFloor", () => {
-  it("files optical as Other in department 1 with the stand-in name", async () => {
+  it("files optical as Other in department 1 under the calling number's one patient", async () => {
     const filer = vi.fn(async (ticket) => {
       return { success: true, ticketNumber: "VA-SETUP-1" };
     });
-    const out = await runSetupFailureFloor(record(), {}, filer);
+    const out = await runSetupFailureFloor(record(), {}, filer, ONE_PATIENT);
     expect(out).toEqual({ filed: true, ticketNumber: "VA-SETUP-1" });
     expect(filer).toHaveBeenCalledTimes(1);
     expect(filer.mock.calls[0][0]).toMatchObject({
       departmentId: 1,
       requestTypeId: 66,
       requestReasonId: 536,
-      patientFirstName: "Unnamed",
-      patientLastName: "Caller",
+      patientFirstName: "Dana",
+      patientLastName: "Whitfield",
       patientPhone: "+15551234567",
       description: SWEPT_TICKET_DESCRIPTION,
       priority: "high",
       slug: "optical",
       callSid: "CA000000000000000000000000000091b0",
-      staffNote: SETUP_FAILURE_STAFF_NOTE,
+      staffNote: SETUP_FAILURE_NUMBER_NOTE,
       idempotencyKey: "call-CA000000000000000000000000000091b0-setup-failure",
     });
   });
@@ -148,7 +153,7 @@ describe("runSetupFailureFloor", () => {
         success: true,
         ticketNumber: "VA-1",
       }));
-      await runSetupFailureFloor(record({ slug }), {}, filer);
+      await runSetupFailureFloor(record({ slug }), {}, filer, ONE_PATIENT);
       expect(filer.mock.calls[0][0]).toMatchObject({
         departmentId,
         requestTypeId,
@@ -164,7 +169,7 @@ describe("runSetupFailureFloor", () => {
   it("does not throw when the filer throws", async () => {
     const out = await runSetupFailureFloor(record(), {}, async () => {
       throw new Error("ticketing app down");
-    });
+    }, ONE_PATIENT);
     expect(out).toEqual({ filed: false, reason: "threw" });
   });
 
@@ -172,7 +177,7 @@ describe("runSetupFailureFloor", () => {
     const out = await runSetupFailureFloor(record(), {}, async () => ({
       success: false,
       error: "timeout",
-    }));
+    }), ONE_PATIENT);
     expect(out).toEqual({ filed: false, reason: "create-failed" });
   });
 
@@ -191,5 +196,55 @@ describe("runSetupFailureFloor", () => {
     expect(SETUP_FAILURE_STAFF_NOTE).toMatch(/stand-in/i);
     expect(SETUP_FAILURE_STAFF_NOTE).toMatch(/caller ID/i);
     expect(SETUP_FAILURE_STAFF_NOTE).not.toMatch(/technical issue on my end/i);
+  });
+});
+
+/**
+ * NO NAME, NO TICKET — Wayne, 2026-12-04: "no name no filing anywhere".
+ * A setup failure heard nobody, so it files only under the one patient the
+ * calling number belongs to (the 2026-10-29 ruling's number match, as v182).
+ * From 2026-11-30 to 12-04 the floor filed 5 tickets as "Unnamed Caller"
+ * (optical 3, surgery 1, after hours 1); each of those now files nothing
+ * unless its number belongs to one patient. Records keeps the stand-in.
+ */
+describe("no name, no ticket (2026-12-04)", () => {
+  it.each(["optical", "surgery", "tech", "pcp", "no-ivr"])(
+    "%s: a number that matches nobody (or several people) files nothing",
+    async (slug) => {
+      const filer = vi.fn(async () => ({ success: true, ticketNumber: "VA-1" }));
+      const out = await runSetupFailureFloor(record({ slug }), {}, filer, async () => null);
+      expect(out).toEqual({ filed: false, reason: "no-name" });
+      expect(filer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a lookup that fails files nothing, and does not throw", async () => {
+    const filer = vi.fn(async () => ({ success: true, ticketNumber: "VA-1" }));
+    const out = await runSetupFailureFloor(record(), {}, filer, async () => {
+      throw new Error("patient base down");
+    });
+    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(filer).not.toHaveBeenCalled();
+  });
+
+  it("never files the stand-in name on a lane the ruling covers", async () => {
+    const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
+    await runSetupFailureFloor(record({ slug: "tech" }), {}, filer, ONE_PATIENT);
+    expect(filer.mock.calls[0][0]).toMatchObject({ patientFirstName: "Dana", patientLastName: "Whitfield" });
+    expect(filer.mock.calls[0][0].staffNote).toContain(NUMBER_RECORD_NOTE);
+    expect(JSON.stringify(filer.mock.calls[0][0])).not.toMatch(/Unnamed/);
+  });
+
+  it("records keeps the stand-in and never looks the number up (its CAP exception, FILES_WITHOUT_A_NAME)", async () => {
+    const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
+    const lookup = vi.fn(async () => null);
+    const out = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, lookup);
+    expect(out.filed).toBe(true);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(filer.mock.calls[0][0]).toMatchObject({
+      patientFirstName: "Unnamed",
+      patientLastName: "Caller",
+      staffNote: SETUP_FAILURE_STAFF_NOTE,
+    });
   });
 });
