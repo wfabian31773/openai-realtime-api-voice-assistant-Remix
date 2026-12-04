@@ -63,7 +63,7 @@ import {
 import {
   gateRefusalsSoFar, gateRefusalAgeMs, noteGateRefusal, noteCallFact, callFactNoted,
   noteCallValue, callValue, forgetCallValue,
-  PATIENT_NAME_REFUSED_FACT,
+  PATIENT_NAME_ASKED_FACT,
 } from './gateAttempts';
 
 /**
@@ -715,7 +715,7 @@ registerTool({
         console.warn(
           `[RECORDS] patient name not given after the one ask — nothing filed (ruling 2026-12-04) (${callSid || 'no sid'})`,
         );
-        noteCallFact(callSid, PATIENT_NAME_REFUSED_FACT);
+        noteCallFact(callSid, PATIENT_NAME_ASKED_FACT);
         return refuse('patient_name_not_given', {
           fix:
             'Nothing was filed: no records request is taken without the patient\'s first and last name ' +
@@ -730,6 +730,7 @@ registerTool({
         // ASK_BATCH_WINDOW_MS that gets the same question and spends nothing,
         // so a duplicate call cannot refuse before the caller hears the ask
         // (Codex P2 on #551).
+        noteCallFact(callSid, PATIENT_NAME_ASKED_FACT);
         const absent = [!first ? 'first_name' : null, !last ? 'last_name' : null].filter(
           (f): f is string => f !== null,
         );

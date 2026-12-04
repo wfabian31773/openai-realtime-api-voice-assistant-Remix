@@ -34,7 +34,7 @@ import { runTool } from './registry';
 import './sharedPatientTools';
 import './medicalRecordsTools';
 import { RECORDS_ASK_LIMIT } from './medicalRecordsTools';
-import { callFactNoted, PATIENT_NAME_REFUSED_FACT, resetGateAttempts } from './gateAttempts';
+import { callFactNoted, PATIENT_NAME_ASKED_FACT, resetGateAttempts } from './gateAttempts';
 import { rememberVerifiedIdentity, resetVerifiedIdentities } from './verifiedIdentity';
 
 let sidCounter = 0x100;
@@ -122,6 +122,8 @@ describe('the patient name: one ask, then nothing files without it (2026-12-04)'
     const first = (await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid })) as Out;
     expect(first.success).toBe(false);
     expect(String(first.fix)).toMatch(/nothing is filed/i);
+    // Asked: a hang-up now cannot be filed under the calling number's patient.
+    expect(callFactNoted(sid, PATIENT_NAME_ASKED_FACT)).toBe(true);
 
     const second = (await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid })) as Out;
     expect(second.success).toBe(false);
@@ -133,7 +135,7 @@ describe('the patient name: one ask, then nothing files without it (2026-12-04)'
     expect(String(second.fix)).toMatch(/Nothing was filed/);
     expect(String(second.fix)).toMatch(/do not promise a callback/i);
     // The teardown sweep reads this, so caller ID cannot name the patient instead.
-    expect(callFactNoted(sid, PATIENT_NAME_REFUSED_FACT)).toBe(true);
+    expect(callFactNoted(sid, PATIENT_NAME_ASKED_FACT)).toBe(true);
   });
 
   it('a batched sibling of the name ask gets the same question, not the final refusal (Codex P2 on #551)', async () => {

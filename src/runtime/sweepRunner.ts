@@ -42,7 +42,7 @@ import {
 import type { VoiceCallRecord } from "./mediaStreamBridge";
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
 import { unconfirmedCandidateFor, verifiedClinicHitFor, verifiedIdentityFor } from "../tools/verifiedIdentity";
-import { callFactNoted, PATIENT_NAME_REFUSED_FACT } from "../tools/gateAttempts";
+import { callFactNoted, PATIENT_NAME_ASKED_FACT } from "../tools/gateAttempts";
 import { callerSaidTheName } from "./callerSaidTheName";
 import { statedNameFor } from "../tools/statedName";
 import { askModelForThePatientName, nameFromTheRecording, type NameAsker } from "./nameFromTheRecording";
@@ -411,14 +411,15 @@ export async function runRequestSweep(
      * belongs to one person files; the ticket says the name came from the
      * number and is not confirmed. A lookup that fails files nothing.
      */
-    // 2026-12-04 (Codex P2 on #551): the records tool already asked and the
-    // caller would not name the patient. The calling number must not name one
-    // for them — an office or a relative may call from a number linked to a
-    // single patient who is not the one they mean. No name, no ticket or case.
-    const nameRefusedOnTheCall = callFactNoted(record.callSid, PATIENT_NAME_REFUSED_FACT);
+    // 2026-12-04 (Codex P2 x2 on #551): the records tool asked for the
+    // patient's name and the call still has none. The calling number must not
+    // name one for them — an office or a relative may call from a number
+    // linked to a single patient who is not the one they mean. Wayne: "if the
+    // agent is asking and a name is not provided, no ticket or case".
+    const nameRefusedOnTheCall = callFactNoted(record.callSid, PATIENT_NAME_ASKED_FACT);
     if (!decision.file && decision.reason === "no-name" && nameRefusedOnTheCall) {
       console.info(
-        `[REQUEST SWEEP] ${record.slug}: the caller declined the patient name when asked — the calling ` +
+        `[REQUEST SWEEP] ${record.slug}: the patient name was asked for and not given — the calling ` +
           `number is not used, nothing filed (${record.callSid})`,
       );
     }
