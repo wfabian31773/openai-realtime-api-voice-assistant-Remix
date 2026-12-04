@@ -149,10 +149,18 @@ async function fileAfterTheNameAsk(args: Params): Promise<Out> {
   return (await runTool('file_records_ticket', { ...args, ...GIVEN_NAME })) as Out;
 }
 
+/**
+ * Each invocation here is a separate caller turn, never a batched sibling
+ * (ASK_BATCH_WINDOW_MS, which the name ask honours since Codex P2 on #551):
+ * the clock moves 5 s every time it is read.
+ */
+let turnClock = 1_790_000_000_000;
+
 beforeEach(() => {
   vi.restoreAllMocks();
   resetGateAttempts();
   resetVerifiedIdentities();
+  vi.spyOn(Date, 'now').mockImplementation(() => (turnClock += 5_000));
 });
 
 

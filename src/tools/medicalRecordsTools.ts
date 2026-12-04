@@ -156,12 +156,13 @@ const DELIVERY_DESTINATION_ASK = 'delivery_destination';
  * is NOT the serialisation v57 tried and withdrew after six review rounds —
  * nothing here waits on anything, so nothing can interleave.
  *
- * SCOPED TO THE TWO FORM ASKS, deliberately. The name ask and the on-clock
- * ask keep spending on a sibling: their fallback FILES the request (nameless,
- * or with NOT CAPTURED), which is the direction a records request must err
- * in, and `recordsFilesWithoutAName.test.ts` invokes the name ask twice at one
- * instant and expects the second to file — that test is the pin. Here the
- * fallback SENDS something, to a channel the caller has not chosen.
+ * SCOPED TO THE TWO FORM ASKS AND THE NAME ASK. The on-clock ask keeps
+ * spending on a sibling: its fallback FILES the request with NOT CAPTURED,
+ * which is the direction a records request must err in. The form asks'
+ * fallback SENDS something, to a channel the caller has not chosen. The name
+ * ask joined 2026-12-04 (Codex P2 on #551): its fallback is now a final
+ * refusal (no name, no ticket or case), so a batched duplicate must not reach
+ * it before the caller has heard the question.
  */
 export const ASK_BATCH_WINDOW_MS = 2_000;
 
@@ -696,7 +697,7 @@ registerTool({
         // No name in the log line: this is the one place a masked identifier
         // would still be the patient.
         console.info('[records] patient name taken from the verified record for this call');
-      } else if (gateRefusalsSoFar(callSid, RECORDS_TOOL, PATIENT_NAME_ASK) >= RECORDS_ASK_LIMIT) {
+      } else if (formAskOutcome(callSid, PATIENT_NAME_ASK) === 'spent') {
         // NO NAME, NO TICKET OR CASE — Wayne, 2026-12-04, after reading the
         // 23 nameless records tickets of 11-30..12-04: "same rule applies, if
         // the agent is asking and a name is not provided, no ticket or case".
@@ -715,7 +716,10 @@ registerTool({
             "patient's first and last name, I'll take it down now.",
         });
       } else {
-        noteGateRefusal(callSid, RECORDS_TOOL, PATIENT_NAME_ASK);
+        // 'ask' spent the one ask; 'sibling' is a batched invocation inside
+        // ASK_BATCH_WINDOW_MS that gets the same question and spends nothing,
+        // so a duplicate call cannot refuse before the caller hears the ask
+        // (Codex P2 on #551).
         const absent = [!first ? 'first_name' : null, !last ? 'last_name' : null].filter(
           (f): f is string => f !== null,
         );

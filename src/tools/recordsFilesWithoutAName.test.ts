@@ -71,10 +71,18 @@ function ok(n: string) {
 
 type Out = Record<string, unknown>;
 
+/**
+ * Each invocation here is a separate caller turn, never a batched sibling
+ * (ASK_BATCH_WINDOW_MS, which the name ask honours since Codex P2 on #551):
+ * the clock moves 5 s every time it is read.
+ */
+let turnClock = 1_790_000_000_000;
+
 beforeEach(() => {
   vi.restoreAllMocks();
   resetGateAttempts();
   resetVerifiedIdentities();
+  vi.spyOn(Date, 'now').mockImplementation(() => (turnClock += 5_000));
 });
 
 describe('the patient name: one ask, then nothing files without it (2026-12-04)', () => {
@@ -124,6 +132,26 @@ describe('the patient name: one ask, then nothing files without it (2026-12-04)'
     expect(String(second.message)).not.toMatch(/ticket number|logged|will call you/i);
     expect(String(second.fix)).toMatch(/Nothing was filed/);
     expect(String(second.fix)).toMatch(/do not promise a callback/i);
+  });
+
+  it('a batched sibling of the name ask gets the same question, not the final refusal (Codex P2 on #551)', async () => {
+    const api = await client();
+    const create = vi.spyOn(api, 'createTicket').mockResolvedValue(ok('VA-MUST-NOT-FILE'));
+    let now = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const sid = freshSid();
+
+    const first = (await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid })) as Out;
+    now += 40; // the runtime's gap between two dispatches of one response
+    const sibling = (await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid })) as Out;
+    expect(first.missingFields).toEqual(['first_name', 'last_name']);
+    expect(sibling.missingFields, 'the sibling asks again').toEqual(['first_name', 'last_name']);
+    expect(sibling.error).not.toBe('patient_name_not_given');
+
+    now += 5_000; // a genuine later turn, still no name
+    const later = (await runTool('file_records_ticket', { ...NAMELESS, call_sid: sid })) as Out;
+    expect(later.error).toBe('patient_name_not_given');
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('a half name after the ask files nothing either — a half name is not a name', async () => {
