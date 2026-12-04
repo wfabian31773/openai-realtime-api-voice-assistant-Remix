@@ -113,6 +113,14 @@ export function noteCallFact(callSid: string | undefined, fact: string): void {
   noteGateRefusal(callSid, FACT_TOOL, fact);
 }
 
+/**
+ * The records tool refused this call for want of a patient name, after its
+ * asks (Wayne, 2026-12-04: no name, no ticket or case). Read by the teardown
+ * sweep so the caller-ID rung (v182) cannot file under the number's patient a
+ * request whose caller declined to name the patient (Codex P2 on #551).
+ */
+export const PATIENT_NAME_REFUSED_FACT = "patient_name_refused";
+
 /** Whether this call recorded that fact, within the TTL. */
 export function callFactNoted(callSid: string | undefined, fact: string): boolean {
   return gateRefusalsSoFar(callSid, FACT_TOOL, fact) > 0;

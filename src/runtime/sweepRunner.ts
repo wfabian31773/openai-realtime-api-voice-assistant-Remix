@@ -42,6 +42,7 @@ import {
 import type { VoiceCallRecord } from "./mediaStreamBridge";
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
 import { unconfirmedCandidateFor, verifiedClinicHitFor, verifiedIdentityFor } from "../tools/verifiedIdentity";
+import { callFactNoted, PATIENT_NAME_REFUSED_FACT } from "../tools/gateAttempts";
 import { callerSaidTheName } from "./callerSaidTheName";
 import { statedNameFor } from "../tools/statedName";
 import { askModelForThePatientName, nameFromTheRecording, type NameAsker } from "./nameFromTheRecording";
@@ -410,7 +411,18 @@ export async function runRequestSweep(
      * belongs to one person files; the ticket says the name came from the
      * number and is not confirmed. A lookup that fails files nothing.
      */
-    if (!decision.file && decision.reason === "no-name") {
+    // 2026-12-04 (Codex P2 on #551): the records tool already asked and the
+    // caller would not name the patient. The calling number must not name one
+    // for them — an office or a relative may call from a number linked to a
+    // single patient who is not the one they mean. No name, no ticket or case.
+    const nameRefusedOnTheCall = callFactNoted(record.callSid, PATIENT_NAME_REFUSED_FACT);
+    if (!decision.file && decision.reason === "no-name" && nameRefusedOnTheCall) {
+      console.info(
+        `[REQUEST SWEEP] ${record.slug}: the caller declined the patient name when asked — the calling ` +
+          `number is not used, nothing filed (${record.callSid})`,
+      );
+    }
+    if (!decision.file && decision.reason === "no-name" && !nameRefusedOnTheCall) {
       const owner = await lookupNumber(record.callerPhone).catch(() => null);
       if (owner) {
         input = { ...input, verifiedName: owner, nameSource: "number" };

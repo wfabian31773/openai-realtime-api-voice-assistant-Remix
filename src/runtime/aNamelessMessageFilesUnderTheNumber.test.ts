@@ -43,6 +43,7 @@ import {
   type SweepFiler,
 } from './sweepRunner';
 import { NUMBER_RECORD_NOTE } from './requestSweep';
+import { noteCallFact, PATIENT_NAME_REFUSED_FACT, resetGateAttempts } from '../tools/gateAttempts';
 import type { NameAsker } from './nameFromTheRecording';
 import type { VoiceCallRecord } from './mediaStreamBridge';
 import { readFileSync } from 'node:fs';
@@ -238,6 +239,21 @@ describe('what it leaves alone', () => {
       f, noName, owner(null),
     );
     expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('a caller who declined the patient name to the records tool is not named by the calling number (Codex P2 on #551)', async () => {
+    resetGateAttempts();
+    const sid = 'CA000000000000000000000000000551aa';
+    noteCallFact(sid, PATIENT_NAME_REFUSED_FACT);
+    const f = filer();
+    const lookup = owner(ONE_PERSON);
+    const out = await runRequestSweep(
+      record(sid, 'records', ['I need the patient\'s records sent to our office.']),
+      f, noName, lookup,
+    );
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(lookup.asked).toBe(0);
     expect(f.calls).toHaveLength(0);
   });
 

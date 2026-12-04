@@ -63,6 +63,7 @@ import {
 import {
   gateRefusalsSoFar, gateRefusalAgeMs, noteGateRefusal, noteCallFact, callFactNoted,
   noteCallValue, callValue, forgetCallValue,
+  PATIENT_NAME_REFUSED_FACT,
 } from './gateAttempts';
 
 /**
@@ -714,6 +715,7 @@ registerTool({
         console.warn(
           `[RECORDS] patient name not given after the one ask — nothing filed (ruling 2026-12-04) (${callSid || 'no sid'})`,
         );
+        noteCallFact(callSid, PATIENT_NAME_REFUSED_FACT);
         return refuse('patient_name_not_given', {
           fix:
             'Nothing was filed: no records request is taken without the patient\'s first and last name ' +
@@ -734,9 +736,10 @@ registerTool({
         return missing(
           absent,
           !first ? "May I please have the patient's first name?" : 'May I please have the last name?',
-          'Ask for the name ONCE, one field at a time. If they cannot or will not give it, nothing ' +
-            'is filed: no records request is taken without the patient\'s name (operator ruling ' +
-            '2026-12-04). Call file_records_ticket again only with the name.',
+          'Ask exactly that, ONCE, and call file_records_ticket again with each answer as it arrives ' +
+            '(first_name on its own is fine): the tool then asks for the other half. If they cannot or ' +
+            'will not give the name, nothing is filed: no records request is taken without the patient\'s ' +
+            'first and last name (operator ruling 2026-12-04).',
         );
       }
     }
