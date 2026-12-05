@@ -110,7 +110,7 @@ export const REQUEST_INSTRUCTIONS =
   "said goodbye, or hung up without asking for anything more: a caller who hangs up right after a complete answer was answered. " +
   "It is false when the caller wants anything done, changed, sent or refilled, anything looked into that the agent did not finish on the call, or a call back; when the agent offered or promised a message, " +
   "a callback, a transfer or to pass anything on; when the caller hung up before the answer was complete; " +
-  "when the agent line that holds the answer ends with [interrupted] (the caller may not have heard it); or when you are not sure. " +
+  "when the agent line that holds the answer ends with [interrupted] or [cut by guardrail (the caller may not have heard it); or when you are not sure. " +
   'Answer with JSON only: {"request": string or null, "answeredOnTheCall": true or false}.';
 
 let client: OpenAI | null = null;

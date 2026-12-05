@@ -262,6 +262,6 @@ describe('the reader', () => {
   });
 
   it('an answer cut off by [interrupted] is not answered (Codex P2 on #552, round 2)', () => {
-    expect(REQUEST_INSTRUCTIONS).toMatch(/ends with \[interrupted\] \(the caller may not have heard it\)/);
+    expect(REQUEST_INSTRUCTIONS).toMatch(/ends with \[interrupted\] or \[cut by guardrail \(the caller may not have heard it\)/);
   });
 });
