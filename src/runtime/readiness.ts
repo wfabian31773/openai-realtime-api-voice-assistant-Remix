@@ -2421,8 +2421,16 @@ import { callEnvironment } from "./callRecord";
  * records (transfer, refused escalation) and named offices are unchanged.
  * Above v288 (#546, `14f33d9f`), which it contains. No migration.
  */
+/*
+ * v291 (2026-12-04): a pharmacy is asked which patient before the PCP request
+ * files. `requestConcernsAPatient` reads a pharmacy caller's request as about
+ * a patient unless the model says it is not. 24 of 38 PCP pharmacy tickets
+ * 2026-11-21..12-04 named no patient; 22 of those were about one patient's
+ * prescription. Above v289 (#551, on main), which it contains; numbered above
+ * v290 (#552, open). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v289-no-name-no-ticket-anywhere-20261204";
+  "voice-runtime-v291-a-pharmacy-is-asked-which-patient-20261204";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
