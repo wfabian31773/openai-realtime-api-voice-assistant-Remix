@@ -31,7 +31,7 @@ import { resetStatedNames } from '../tools/statedName';
 import { resetVerifiedIdentities } from '../tools/verifiedIdentity';
 import { resetDraftedRequests, noteDraftedRequestFromArgs } from '../tools/draftedRequest';
 import { runRequestSweep, SWEEP_FILES_WITHOUT_A_REQUEST_ENV, type SweepFiler, type NumberLookup } from './sweepRunner';
-import { REQUEST_INSTRUCTIONS, readTheRequest, type RequestAsker } from './requestFromTheRecording';
+import { REQUEST_INSTRUCTIONS, readTheRequest, requestMessages, retryCorrection, LEAVE_OUT, type RequestAsker, type RequestRetry } from './requestFromTheRecording';
 import type { SweepReading } from './sweepReadingTelemetry';
 import type { VoiceCallRecord } from './mediaStreamBridge';
 
@@ -215,6 +215,25 @@ describe('the reader', () => {
     let i = 0;
     const reading = await readTheRequest('CALLER: x', async () => seq[i++]);
     expect(reading).toEqual({ kind: 'request', sentence: 'Asking what time the appointment is.', answeredOnTheCall: true });
+  });
+
+  it('the second ask replays the first answer\'s flag and asks for both fields (Codex P2 on #552)', async () => {
+    const asked: Array<RequestRetry | undefined> = [];
+    const seq = [
+      { request: 'Asking about the appointment on March 3.', answeredOnTheCall: true },
+      { request: 'Asking what time the appointment is.', answeredOnTheCall: true },
+    ];
+    let i = 0;
+    await readTheRequest('CALLER: x', async (_t, retry) => { asked.push(retry); return seq[i++]; });
+    expect(asked[1]).toEqual({ previous: seq[0].request, leaveOut: LEAVE_OUT.number_or_date, previousAnswered: true });
+    const messages = requestMessages('CALLER: x', asked[1]);
+    expect(messages[2].content).toBe(JSON.stringify({ request: seq[0].request, answeredOnTheCall: true }));
+    expect(retryCorrection(LEAVE_OUT.number_or_date)).toContain('"answeredOnTheCall": true or false');
+  });
+
+  it('the reader is told a hang-up right after a complete answer was answered (Codex P2 on #552)', () => {
+    expect(REQUEST_INSTRUCTIONS).toMatch(/a caller who hangs up right after a complete answer was answered/);
+    expect(REQUEST_INSTRUCTIONS).toMatch(/hung up before the answer was complete/);
   });
 
   it('a second answer without the flag files', async () => {

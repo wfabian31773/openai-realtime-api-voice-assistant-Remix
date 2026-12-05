@@ -75,6 +75,8 @@ import { nameKey } from "../tools/verifiedIdentity";
 export interface RequestRetry {
   previous: string;
   leaveOut: string;
+  /** v290: the first answer's answeredOnTheCall, replayed so the second answer keeps it (Codex P2 on #552). */
+  previousAnswered?: boolean;
 }
 
 /** What the model was asked, answered as it answered. Injected in tests. */
@@ -104,9 +106,10 @@ export const REQUEST_INSTRUCTIONS =
   // in full on the call (the office hours, the address, the time of an
   // appointment it read out and the caller accepted) is not a request.
   "Also say whether the agent ALREADY GAVE the caller everything they asked for on the call, so nothing is left for staff to do: " +
-  "answeredOnTheCall is true only when the agent itself answered the question or confirmed what was asked, and the caller accepted it. " +
+  "answeredOnTheCall is true only when the agent itself answered the question or confirmed what was asked, and the caller then accepted it, " +
+  "said goodbye, or hung up without asking for anything more: a caller who hangs up right after a complete answer was answered. " +
   "It is false when the caller wants anything done, changed, sent, refilled, checked or called back about; when the agent offered or promised a message, " +
-  "a callback, a transfer or to pass anything on; when the caller hung up before the answer; or when you are not sure. " +
+  "a callback, a transfer or to pass anything on; when the caller hung up before the answer was complete; or when you are not sure. " +
   'Answer with JSON only: {"request": string or null, "answeredOnTheCall": true or false}.';
 
 let client: OpenAI | null = null;
@@ -152,7 +155,10 @@ export function requestMessages(
     { role: "user", content: transcript },
   ];
   if (retry) {
-    messages.push({ role: "assistant", content: JSON.stringify({ request: retry.previous }) });
+    messages.push({
+      role: "assistant",
+      content: JSON.stringify({ request: retry.previous, answeredOnTheCall: retry.previousAnswered === true }),
+    });
     messages.push({ role: "user", content: retryCorrection(retry.leaveOut) });
   }
   return messages;
@@ -167,7 +173,8 @@ export function retryCorrection(leaveOut: string): string {
     "Refer to people only by their role, such as the doctor, the patient, the pharmacy or a family member. " +
     "Do not include any names, dates, times, numbers, email or web addresses, or street addresses. " +
     "If the caller did not say what they wanted, return null. Do not guess. " +
-    'Answer with JSON only: {"request": string or null}.'
+    "Keep answeredOnTheCall as you judged it from the call. " +
+    'Answer with JSON only: {"request": string or null, "answeredOnTheCall": true or false}.'
   );
 }
 
@@ -615,7 +622,12 @@ export async function readTheRequest(
     return { kind: "none" };
   }
   console.warn(`[REQUEST FROM RECORDING] the model's sentence failed a check (${checked.kind}) — asking once more${where}`);
-  const second = await askOnce(ask, transcript, { previous: first, leaveOut: LEAVE_OUT[checked.kind] }, where);
+  const second = await askOnce(
+    ask,
+    transcript,
+    { previous: first, leaveOut: LEAVE_OUT[checked.kind], ...(answer.answeredOnTheCall === true ? { previousAnswered: true } : {}) },
+    where,
+  );
   // v276 (review of #526): the model answering the retry with an explicit null
   // takes the request back once what it was told to leave out is gone. v277
   // (operator, 2026-11-26, "Only null retracts"): that is the only retry that
