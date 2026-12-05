@@ -64,6 +64,10 @@ vi.mock('../../server/db', () => ({
 }));
 vi.mock('../../shared/schema', () => ({ callLogs: { id: 'id', callSid: 'call_sid' } }));
 vi.mock('drizzle-orm', () => ({ eq: () => ({}) }));
+// Grading consumes the persisted timeline in graderFalsePositives.test.ts.
+vi.mock('./callGradingService', () => ({ callGradingService: {
+  runAndPersistDeterministicGraders: vi.fn().mockResolvedValue([]),
+} }));
 
 const { recordingExecute, flushAzulTimeline, getAzulTimeline } = await import('./toolTimeline');
 
@@ -80,6 +84,54 @@ beforeEach(() => {
 });
 
 describe('a hand-built agent tool persists without anyone calling the flush', () => {
+  it.each([
+    ['create_ticket', 'object'],
+    ['create_ticket', 'json'],
+    ['record_answered_question', 'object'],
+    ['record_answered_question', 'json'],
+  ] as const)('persists the no-ticket headline for %s returning %s', async (tool, format) => {
+    const callId = freshCall();
+    const result = {
+      success: true, ticketCreated: false, callbackRequired: false,
+      message: 'Synthetic free text excluded from telemetry',
+    };
+    const returned = format === 'json' ? JSON.stringify(result) : result;
+    const wrapped = recordingExecute(
+      { callId, callLogId: callId, agentSlug: 'no-ivr' },
+      tool,
+      async () => returned,
+    );
+
+    await expect(wrapped({})).resolves.toBe(returned);
+    await flushAzulTimeline(callId);
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0].payload.toolTimeline).toMatchObject({
+      purpose: 'Answered question',
+      result: 'Answered, no ticket needed',
+      toolCallCount: 1,
+      events: [{ tool, outcome: { success: true, ticketCreated: false, callbackRequired: false } }],
+    });
+    expect(JSON.stringify(updates[0].payload)).not.toContain(result.message);
+  });
+
+  it('preserves boolean ticket outcomes without storing text in disposition fields', async () => {
+    const callId = freshCall();
+    await recordingExecute(
+      { callId, callLogId: callId, agentSlug: 'no-ivr' },
+      'create_ticket',
+      async () => ({ success: true, ticketCreated: true, callbackRequired: 'Synthetic free text' }),
+    )({});
+    await flushAzulTimeline(callId);
+
+    expect(updates[0].payload.toolTimeline).toMatchObject({
+      result: 'Ticket filed',
+      events: [{ outcome: { success: true, ticketCreated: true } }],
+    });
+    expect(getAzulTimeline(callId)![0].outcome).not.toHaveProperty('callbackRequired');
+    expect(JSON.stringify(updates[0].payload)).not.toContain('Synthetic free text');
+  });
+
   it('writes the timeline after the tool returns — no explicit flush anywhere', async () => {
     const callId = freshCall();
     const wrapped = recordingExecute(

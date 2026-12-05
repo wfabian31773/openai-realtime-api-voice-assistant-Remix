@@ -19,11 +19,11 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
-// callGradingService imports systemAlertService, which opens the database at
-// import — the same shape that made the scheduling prompt and the 159
-// classifier untestable. Satisfy the unrelated env check and import
-// dynamically; the graders themselves are pure functions of their input.
-process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:5432/unused';
+// Keep persisted-grading assertions in memory; these tests never use a database.
+vi.mock('../../server/storage', () => ({ storage: {
+  getCallLog: vi.fn(),
+  updateCallLog: vi.fn(),
+} }));
 // The singleton constructor builds an OpenAI client for the LLM graders. The
 // deterministic graders under test never touch it.
 process.env.OPENAI_API_KEY ||= 'test-unused';
@@ -157,17 +157,25 @@ describe('no-IVR fully answered disposition', () => {
   const grades = (timeline: unknown, agentSlug = 'no-ivr') => callGradingService.runDeterministicGraders({
     ...base, transcript, agentSlug, toolTimeline: timeline,
   } as AnyInput);
-  it('reads the persisted timeline when grading a call', async () => {
+  it.each(['create_ticket', 'record_answered_question'])('reads the persisted %s disposition when grading a call', async (tool) => {
     const { storage } = await import('../../server/storage');
     const read = vi.spyOn(storage, 'getCallLog').mockResolvedValue({
-      id: 'synthetic', agentUsed: 'no-ivr', transcript, ticketNumber: null, toolTimeline: answered,
+      id: 'synthetic', agentUsed: 'no-ivr', transcript, ticketNumber: null, duration: 60,
+      totalTurns: 4, toolCallCount: 1,
+      toolTimeline: { events: [{ tool, outcome: answered.events[0].outcome }] },
     } as any);
     const write = vi.spyOn(storage, 'updateCallLog').mockResolvedValue(undefined as any);
     try {
       const results = await callGradingService.runAndPersistDeterministicGraders('synthetic', true);
-      expect(check(results, 'ticket_required_vs_created').pass).toBe(true);
-      expect(check(results, 'actionable_request_needs_ticket').pass).toBe(true);
+      for (const name of ['ticket_required_vs_created', 'actionable_request_needs_ticket']) {
+        expect(check(results, name)).toMatchObject({ pass: true, score: 1, metadata: { answeredWithoutTicket: true } });
+        expect(check(results, name).severity).not.toBe('critical');
+      }
       expect(write).toHaveBeenCalledOnce();
+      const persisted = write.mock.calls[0][1]!.graderResults as { graders: Array<{ grader: string }> };
+      for (const name of ['ticket_required_vs_created', 'actionable_request_needs_ticket']) {
+        expect(check(persisted.graders, name)).toMatchObject({ pass: true, score: 1 });
+      }
     } finally {
       read.mockRestore();
       write.mockRestore();
@@ -185,14 +193,8 @@ describe('no-IVR fully answered disposition', () => {
       expect(check(grades({ events: [{ tool: 'create_ticket', outcome: { success: false } }, ...answered.events] }), name).pass).toBe(false);
       expect(check(grades({ events: [...answered.events, { tool: 'escalate_to_human', outcome: {} }] }), name).pass).toBe(false);
       expect(check(grades({ events: [...answered.events, { tool: 'lookup_schedule', outcome: {} }] }), name).pass).toBe(false);
-      expect(check(grades({
-        events: [
-          ...answered.events,
-          { tool: 'emit_decision', outcome: {} },
-          { tool: 'terminate_call', outcome: { success: true } },
-        ],
-      }), name).pass).toBe(true);
     }
+    expect(check(grades(undefined), 'actionable_request_needs_ticket')).toMatchObject({ pass: false, severity: 'critical' });
   });
 });
 

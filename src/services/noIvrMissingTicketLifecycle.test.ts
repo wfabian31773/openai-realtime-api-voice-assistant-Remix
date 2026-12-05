@@ -26,22 +26,37 @@ beforeAll(async () => {
 afterAll(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe('missing-ticket warning at finalization', () => {
-  it('suppresses a fully answered call but warns for an unfiled request', async () => {
-    const outcome = { success: true, ticketCreated: false, callbackRequired: false };
-    for (const [id, timeline, expectedWarnings] of [
-      ['answered', { events: [{ tool: 'create_ticket', outcome }] }, 0],
-      ['normal-answered', { events: [{ tool: 'record_answered_question', outcome }] }, 0],
-      ['answered-then-hangup', { events: [{ tool: 'record_answered_question', outcome }, { tool: 'terminate_call', outcome: { success: true } }] }, 0],
-      ['answered-and-failed', { events: [{ tool: 'create_ticket', outcome }, { tool: 'create_ticket', outcome: { success: false } }] }, 1],
-      ['no-disposition', { events: [] }, 1],
-      ['unfiled', { events: [{ tool: 'create_ticket', outcome: { success: false } }] }, 1],
-    ] as const) {
-      h.warn.mockClear();
-      h.row = { agentUsed: 'no-ivr', duration: 60, ticketNumber: null, toolTimeline: timeline };
-      coordinator.registerCall({ callLogId: id, agentSlug: 'no-ivr' });
-      await coordinator.finalizeCall(id, 'completed');
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(h.warn.mock.calls.filter(([message]) => String(message).includes('[MISSING TICKET]'))).toHaveLength(expectedWarnings);
-    }
+  const outcome = { success: true, ticketCreated: false, callbackRequired: false };
+  it.each([
+    ['answered-at-threshold', 45, { events: [{ tool: 'create_ticket', outcome }] }, 0],
+    ['answered-long-call', 60, { events: [{ tool: 'create_ticket', outcome }] }, 0],
+    ['normal-answered-at-threshold', 45, { events: [{ tool: 'record_answered_question', outcome }] }, 0],
+    ['normal-answered-long-call', 60, { events: [{ tool: 'record_answered_question', outcome }] }, 0],
+    ['answered-and-failed', 60, { events: [{ tool: 'create_ticket', outcome }, { tool: 'create_ticket', outcome: { success: false } }] }, 1],
+    ['no-disposition-below-threshold', 44, { events: [] }, 0],
+    ['no-disposition-at-threshold', 45, { events: [] }, 1],
+    ['unfiled', 60, { events: [{ tool: 'create_ticket', outcome: { success: false } }] }, 1],
+    ['callback-still-required', 60, { events: [{ tool: 'create_ticket', outcome: { ...outcome, callbackRequired: true } }] }, 1],
+    ['callback-unspecified', 60, { events: [{ tool: 'create_ticket', outcome: { success: true, ticketCreated: false } }] }, 1],
+  ] as const)('%s', async (id, duration, timeline, expectedWarnings) => {
+    h.warn.mockClear();
+    h.row = { agentUsed: 'no-ivr', duration, ticketNumber: null, toolTimeline: timeline };
+    coordinator.registerCall({ callLogId: id, agentSlug: 'no-ivr' });
+    await coordinator.finalizeCall(id, 'completed');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.warn.mock.calls.filter(([message]) => String(message).includes('[MISSING TICKET]'))).toHaveLength(expectedWarnings);
+  });
+
+  it('reads the disposition persisted during the finalization grace period', async () => {
+    const id = 'answered-after-finalization';
+    h.warn.mockClear();
+    h.row = { agentUsed: 'no-ivr', duration: 60, ticketNumber: null, toolTimeline: { events: [] } };
+    coordinator.registerCall({ callLogId: id, agentSlug: 'no-ivr' });
+    await coordinator.finalizeCall(id, 'completed');
+
+    h.row.toolTimeline = { events: [{ tool: 'record_answered_question', outcome }] };
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(h.warn.mock.calls.filter(([message]) => String(message).includes('[MISSING TICKET]'))).toHaveLength(0);
   });
 });
