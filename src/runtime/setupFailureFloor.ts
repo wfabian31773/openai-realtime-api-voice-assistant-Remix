@@ -40,10 +40,19 @@
  * `provider_failure` (mediaStreamBridge.noteProviderConnecting) so it
  * lands here rather than looking like an abandonment.
  *
- * THE NAME IS A STAND-IN. The app refuses a blank name everywhere and
- * only Medical Records accepts a missing one (v73). A setup failure has
- * no verified identity, so `Unnamed` / `Caller` keeps every department's
- * schema happy. The staff note says so.
+ * NO NAME, NO TICKET (Wayne, 2026-12-04: "no name no filing anywhere").
+ * A setup failure heard nobody, so the only name it can have is the one
+ * patient the calling number belongs to — the 2026-10-29 ruling's "nor did
+ * we match the phone number to a patient on lookup", as the sweep does it
+ * (v182, `lookUpTheCallingNumber`). A number that belongs to one patient
+ * files under that name with the sweep's NUMBER_RECORD_NOTE; a number that
+ * matches nobody, or several people, or a lookup that fails, files nothing
+ * (`no-name`). Before this the floor filed every one of them as the
+ * stand-in `Unnamed Caller`: 5 tickets on optical, surgery and after hours
+ * from 2026-11-30 to 12-04. Lanes in FILES_WITHOUT_A_NAME would keep the
+ * stand-in; since 2026-12-04 there are none (records included, Wayne: "same
+ * rule applies, if the agent is asking and a name is not provided, no
+ * ticket or case").
  *
  * THE DESCRIPTION IS THE SWEEP'S. It is a patient-facing SMS body
  * (BACKEND_HANDOFF §6) and new caller-facing wording is Wayne's to
@@ -56,7 +65,8 @@
  */
 
 import { otherReasonFor } from "../tools/otherReason";
-import { SWEPT_TICKET_DESCRIPTION, TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from "./requestSweep";
+import { FILES_WITHOUT_A_NAME, NUMBER_RECORD_NOTE, THE_NUMBER_NAMES_NOBODY_ON, SWEPT_TICKET_DESCRIPTION, TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from "./requestSweep";
+import type { NumberLookup } from "./sweepRunner";
 import type { VoiceCallRecord } from "./mediaStreamBridge";
 import { DEFAULT_FIRST_EVENT_TIMEOUT_MS } from "./providerConnect";
 import { STAND_IN_FIRST_NAME, STAND_IN_LAST_NAME } from "../services/standInName";
@@ -80,6 +90,12 @@ export const SETUP_FAILURE_STAFF_NOTE =
   "The caller heard the technical-trouble line (or hung up while we were " +
   "still connecting). Call them back. Name on this ticket is a stand-in; " +
   "caller ID is the number to ring.";
+
+/** The staff note when the name came from the calling number's one patient. */
+export const SETUP_FAILURE_NUMBER_NOTE =
+  "PROVIDER SETUP FAILED — the realtime session never started. " +
+  "The caller heard the technical-trouble line (or hung up while we were " +
+  "still connecting). Call them back. " + NUMBER_RECORD_NOTE;
 
 export type SetupFailureFiler = (ticket: {
   departmentId: number;
@@ -106,6 +122,7 @@ export type SetupFailureSkip =
   | "unknown-lane"
   | "no-other-reason"
   | "no-callback"
+  | "no-name"
   | "create-failed"
   | "threw";
 
@@ -152,6 +169,13 @@ export function shouldFileSetupFailure(
   return null;
 }
 
+/**
+ * The calling number's one patient, or null. Loaded lazily so this module
+ * does not pull the patient database into everything that imports it.
+ */
+const defaultNumberLookup: NumberLookup = async (phone) =>
+  (await import("./sweepRunner")).lookUpTheCallingNumber(phone);
+
 const defaultFiler: SetupFailureFiler = async (ticket) => {
   const { createTicketDurable } = await import("../services/durableTicketFiling");
   const res = await createTicketDurable({
@@ -193,6 +217,7 @@ export async function runSetupFailureFloor(
   record: VoiceCallRecord,
   ctx: SetupFailureContext = {},
   filer: SetupFailureFiler = defaultFiler,
+  numberLookup: NumberLookup = defaultNumberLookup,
 ): Promise<SetupFailureOutcome> {
   try {
     const skip = shouldFileSetupFailure(record, ctx);
@@ -206,18 +231,42 @@ export async function runSetupFailureFloor(
       console.warn(`[SETUP FLOOR] ${record.slug}: no Other reason for department ${departmentId}`);
       return { filed: false, reason: "no-other-reason" };
     }
+    // NO NAME, NO TICKET — see the module doc. Every lane, records too.
+    let name = { firstName: STAND_IN_FIRST, lastName: STAND_IN_LAST };
+    let fromNumber = false;
+    if (!FILES_WITHOUT_A_NAME.has(record.slug)) {
+      // Records: the calling number never names the patient (see
+      // THE_NUMBER_NAMES_NOBODY_ON). A setup failure heard nobody, so nothing.
+      if (THE_NUMBER_NAMES_NOBODY_ON.has(record.slug)) {
+        console.log(`[SETUP FLOOR] ${record.slug} ${record.callSid}: skipped (no-name)`);
+        return { filed: false, reason: "no-name" };
+      }
+      let owner: { firstName: string; lastName: string } | null = null;
+      try {
+        owner = await numberLookup(record.callerPhone);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`[SETUP FLOOR] ${record.slug} ${record.callSid}: number lookup failed (${message})`);
+      }
+      if (!owner) {
+        console.log(`[SETUP FLOOR] ${record.slug} ${record.callSid}: skipped (no-name)`);
+        return { filed: false, reason: "no-name" };
+      }
+      name = owner;
+      fromNumber = true;
+    }
     const ticket = {
       departmentId,
       requestTypeId: other.requestTypeId,
       requestReasonId: other.requestReasonId,
-      patientFirstName: STAND_IN_FIRST,
-      patientLastName: STAND_IN_LAST,
+      patientFirstName: name.firstName,
+      patientLastName: name.lastName,
       patientPhone: record.callerPhone,
       description: SWEPT_TICKET_DESCRIPTION,
       priority: "high" as const,
       slug: record.slug,
       callSid: record.callSid,
-      staffNote: SETUP_FAILURE_STAFF_NOTE,
+      staffNote: fromNumber ? SETUP_FAILURE_NUMBER_NOTE : SETUP_FAILURE_STAFF_NOTE,
       idempotencyKey: setupFailureIdempotencyKey(record.callSid),
       // The same teardown rule as the sweep, from the same set: a session
       // that never started asked nobody anything, so on optical and surgery

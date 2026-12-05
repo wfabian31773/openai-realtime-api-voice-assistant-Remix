@@ -11,6 +11,7 @@ import {
   alreadyFiledByTool,
   decideSweep,
   buildSweptTicket,
+  FILES_WITHOUT_A_NAME,
   resolveSweepReason,
   sweepMarker,
   SWEPT_TICKET_DESCRIPTION,
@@ -303,28 +304,30 @@ describe("no name, no ticket", () => {
 });
 
 /**
- * THE ONE LANE THAT FILES WITHOUT A NAME — operator, 2026-09-27, point 2 of
- * the records-line review. Fourteen business days on the records line: 45
- * conversations ran `lookup_patient` and never filed, eleven were refused by
- * the filing tool for a name, and nothing swept them up. The department is
- * under a Corrective Action Plan whose first rule is that every request is
- * logged; an unlogged request is the failure, an unnamed one is a chase.
+ * NO LANE FILES WITHOUT A NAME — Wayne, 2026-12-04: "same rule applies, if
+ * the agent is asking and a name is not provided, no ticket or case".
  *
- * ONE lane. The 2026-09-03 ruling stands everywhere else, and the tests
- * above prove it does.
+ * From 2026-09-27 (point 2 of the records-line review) records was the one
+ * lane that swept a nameless request, under its Corrective Action Plan.
+ * Wayne read the 23 nameless records tickets of 11-30..12-04 (21 were
+ * callers who hung up or were not asking about a patient) and ended it.
  */
-describe("the records lane files without a name", () => {
-  it("files a nameless records request, with no name on it rather than half of one", () => {
-    const d = decideSweep(call({ slug: "records", verifiedName: undefined }));
-    expect(d.file).toBe(true);
-    expect(d).not.toHaveProperty("firstName");
-    expect(d).not.toHaveProperty("lastName");
+describe("the records lane no longer files without a name (2026-12-04)", () => {
+  it("FILES_WITHOUT_A_NAME is empty — no lane is excepted", () => {
+    expect([...FILES_WITHOUT_A_NAME]).toEqual([]);
   });
 
-  it("drops a half name rather than filing under it", () => {
-    const d = decideSweep(call({ slug: "records", verifiedName: { firstName: "Given", lastName: "" } }));
-    expect(d.file).toBe(true);
-    expect(d).not.toHaveProperty("firstName");
+  it("a nameless records request is not filed — no-name, like every lane", () => {
+    expect(decideSweep(call({ slug: "records", verifiedName: undefined }))).toEqual({
+      file: false,
+      reason: "no-name",
+    });
+  });
+
+  it("nor is a half name", () => {
+    expect(
+      decideSweep(call({ slug: "records", verifiedName: { firstName: "Given", lastName: "" } })),
+    ).toEqual({ file: false, reason: "no-name" });
   });
 
   it("still carries a verified name when there is one", () => {
@@ -332,8 +335,8 @@ describe("the records lane files without a name", () => {
     expect(d).toMatchObject({ file: true, firstName: "Testpatient", lastName: "Example" });
   });
 
-  it("is ONLY records — tech, optical and surgery still refuse", () => {
-    for (const slug of ["tech", "optical", "surgery"]) {
+  it("every lane refuses alike", () => {
+    for (const slug of ["records", "tech", "optical", "surgery"]) {
       expect(decideSweep(call({ slug, verifiedName: undefined })), slug).toEqual({
         file: false,
         reason: "no-name",
@@ -348,16 +351,7 @@ describe("the records lane files without a name", () => {
     expect(filed).toEqual({ file: false, reason: "already-filed" });
   });
 
-  it("the swept ticket omits the name keys and says so in the STAFF note, never the description", () => {
-    const input = call({ slug: "records", verifiedName: undefined });
-    const d = decideSweep(input);
-    if (!d.file) throw new Error("expected a filing decision");
-    const t = buildSweptTicket(input, d);
-    expect(t).not.toHaveProperty("patientFirstName");
-    expect(t).not.toHaveProperty("patientLastName");
-    expect(t.staffNote).toContain("PATIENT NAME NOT CAPTURED");
-    expect(t.description).not.toContain("NOT CAPTURED");
-    // And a named records ticket carries no such note.
+  it("a named records ticket carries no NOT CAPTURED note", () => {
     const named = call({ slug: "records" });
     const dn = decideSweep(named);
     if (!dn.file) throw new Error("expected a filing decision");
@@ -577,30 +571,34 @@ describe("an anonymous caller who only answered the identity questions (records)
     expect(d).toEqual({ file: false, reason: "identity-only" });
   });
 
-  it("STILL files when the answer to the name question is more than a name", () => {
+  it("passes the identity gate when the answer to the name question is more than a name", () => {
     const d = anon("AGENT: May I have your full name?\nCALLER: Mary Smith, and I need my records sent to my new doctor.");
-    expect(d.file).toBe(true);
+    // Past the identity-only gate; nameless, so the name gate (2026-12-04) stops it.
+    expect(d).toEqual({ file: false, reason: "no-name" });
   });
 
-  it("STILL files a request said outside any identity window", () => {
+  it("passes the identity gate on a request said outside any identity window", () => {
     const d = anon(
       "AGENT: May I have your last name?\nCALLER: Smith.\n" +
         "AGENT: How can I help today?\nCALLER: I need a copy of my chart.",
     );
-    expect(d.file).toBe(true);
+    // Past the identity-only gate; nameless, so the name gate (2026-12-04) stops it.
+    expect(d).toEqual({ file: false, reason: "no-name" });
   });
 
   it("a window closes at the next agent line — a request after an unrelated agent line is a request", () => {
     const d = anon("AGENT: Your name?\nCALLER: Smith.\nAGENT: One moment.\nCALLER: Records please.");
-    expect(d.file).toBe(true);
+    // Past the identity-only gate; nameless, so the name gate (2026-12-04) stops it.
+    expect(d).toEqual({ file: false, reason: "no-name" });
   });
 
-  it("the residue is stated, not hidden: a bare name VOLUNTEERED with no ask still files", () => {
+  it("the residue is stated, not hidden: a bare name VOLUNTEERED with no ask passes the identity gate", () => {
     // Closing this needs a name detector, which standing instruction 3 forbids.
     // It is the residue v31 accepted on the PCP sweep; on this lane it costs a
     // clerk a cancellation, and it is recorded here so nobody re-derives it.
     const d = anon("AGENT: How can I help you today?\nCALLER: Mary Smith.");
-    expect(d.file).toBe(true);
+    // Past the identity-only gate; nameless, so the name gate (2026-12-04) stops it.
+    expect(d).toEqual({ file: false, reason: "no-name" });
   });
 
   it("does not change what the other lanes DO — an anonymous identity-only call on tech is still not filed", () => {
