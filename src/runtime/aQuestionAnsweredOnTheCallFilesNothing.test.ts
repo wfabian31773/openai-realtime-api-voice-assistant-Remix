@@ -193,6 +193,15 @@ describe('what still files', () => {
     expect(out.filed).toBe(true);
   });
 
+  it('a filing tool the agent called and lost keeps the sweep as its fallback (Codex P2 on #552)', async () => {
+    const { sid } = ANSWERED[2];
+    const r = record(sid, 'optical', EXCHANGE.hours);
+    r.toolEvents = [...(r.toolEvents ?? []), { name: 'file_optical_ticket', ok: true, succeeded: false } as never];
+    const f = filer();
+    const out = await runRequestSweep(r, f, noName, onePerson, answers({ request: SENTENCE.hours, answeredOnTheCall: true }), () => {});
+    expect(out.reason).not.toBe('answered-on-the-call');
+  });
+
   it('the lever puts main back: answered calls file again', async () => {
     process.env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] = '1';
     const { sid, lane, shape } = ANSWERED[10];

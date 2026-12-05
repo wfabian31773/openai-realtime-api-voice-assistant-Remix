@@ -533,7 +533,9 @@ export async function runRequestSweep(
         SWEEP_FILES_ONLY_A_REQUEST_LANES.has(record.slug) &&
         !sweepFilesWithoutARequest() &&
         (answered
-          ? !reasonCapturedOnTheCall(input)
+          ? // Codex P2 on #552: a filing tool the agent called on the call
+            // says there was a request; the sweep is its fallback, so it files.
+            !reasonCapturedOnTheCall(input) && !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name))
           : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION);
       noteReading(record, { verdict: answered ? "answered" : reading.kind, filed: !skip });
       if (skip) {
