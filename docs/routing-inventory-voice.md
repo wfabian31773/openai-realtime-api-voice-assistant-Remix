@@ -47,7 +47,7 @@ tech 3, records 16 (`requestSweep.ts:63`).
 | S4 | status check only | :444 | the call only checked open tickets | no ticket |
 | S5 | no catch-all | :447 | department has no "Other" reason | no ticket |
 | S6 | identity only | :459 | caller only gave their name | no ticket |
-| S7 | no name, no ticket | :478-481 | optical/surgery/tech and no name from any source | no ticket |
+| S7 | no name, no ticket | :478-481 | optical/surgery/tech and no name from any source (not said on the call, not given to a tool, and the calling number matches no single patient) | no ticket, **even when the caller left a callback number**. Rulings 2026-09-03 and 2026-10-29; restated by Wayne 2026-12-04 ("NO" to filing a caller who leaves a number but no name). Pinned by `src/runtime/aNamelessUnmatchedCallerFilesNothing.test.ts` (CA3655a2…, CAf2ce5eb…) |
 | S8 | records files without a name | :194, :478 | records lane, request made, no name | **files** with "name not captured" note |
 | S9 | files only a request (v288) | sweepRunner.ts:67-73, :502-510 | optical/surgery/tech, ticket would carry only the "reason not captured" placeholder, AND the request reader says `none` | no ticket. Revert: `REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1` |
 | S10 | reader down | sweepRunner.ts:502-510 | the request reader could not run | files the placeholder, as before |
