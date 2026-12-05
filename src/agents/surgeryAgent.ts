@@ -198,13 +198,14 @@ ${appointmentReadReminder('check_patient_appointments')}
    birth was probably mis-heard — ask for it again and look up ONCE more
    before you file.
 
-2. Take the request in their own words. For an operation or recognized
-   surgery logistics (clearance, arrival, drops), use the surgery date
-   already in the validated record or ask once if missing, and pass it as
-   surgery_date. Optical, contact-lens, eye-exam, glaucoma-test, insurance
-   and technician-support requests can arrive on this line: take the
-   request and file it, without asking for or filling a surgery date or surgeon.
-   file_surgery_ticket routes those requests to the appropriate team.
+2. Take the request in their own words. For an operation (including cataract or
+   procedure insurance) or recognized surgery logistics (clearance, arrival,
+   drops, deposits or rescheduling), use the booked surgery date from the
+   validated record or ask once if missing. Pass it as surgery_date.
+   For optical, contact-lens, eye-exam, glaucoma-test, non-surgical insurance
+   or technician-support requests, file without asking for or filling a surgery
+   date or surgeon. file_surgery_ticket routes them to the appropriate team.
+   An unexplained callback alone does not establish a surgery date.
 
 3. check_open_tickets before you file — many of these callers are chasing
    something they already asked for.

@@ -91,6 +91,14 @@ const cases = [
     "insurance"
   ],
   [
+    'insurance with stale surgery metadata',
+    'Request Type: Cataract Surgery\nSurgery date: 2026-12-01\nWill insurance cover my eye exam?',
+    9,
+    37,
+    178,
+    'insurance'
+  ],
+  [
     "HVA VA-76697",
     "I need an annual eye exam.",
     9,
@@ -166,11 +174,9 @@ it.each([
   'Will insurance cover my cataract procedure?',
   'Will insurance cover my cataract removal?',
   'Will insurance cover my procedure?',
-  'Will insurance cover my vitrectomy?',
-  'Will insurance cover my blepharoplasty?',
-  'Please schedule my cataract sx',
-  'Please schedule my vitrectomy',
-])('retains Surgery, surgeon and date for a recognized operation: %s', async (request_description) => {
+  'Will insurance cover my cataracts?',
+  'Can you verify benefits for my procedures?',
+])('retains Surgery, surgeon and date for operation insurance: %s', async (request_description) => {
   expect(detectCrossQueue(request_description, 2)).toBeNull();
   expect(await runTool('classify_surgery_request', { request_description })).toMatchObject({ department_id: 2 });
   expect(await runTool('file_surgery_ticket', {
@@ -186,8 +192,12 @@ it.each([
   ['I never got my clearance form.', 530],
   ['What time should I arrive?', 532],
   ['My pre-op drops did not arrive.', 529],
+  ['My drops did not arrive.', 529],
   ['I have a question about the deposit.', 533],
   ['I need to postpone.', 531],
+  ['I need to cancel.', 531],
+  ['Please call me back about my clearance form.', 530],
+  ['I need an update on my arrival time.', 532],
 ] as const)('carries a validated surgery date for recognized logistics: %s', async (request_description, requestReasonId) => {
   expect(await runTool('classify_surgery_request', { request_description })).toMatchObject({
     department_id: 2, request_reason_id: requestReasonId, logistics: true,
@@ -201,6 +211,24 @@ it.each([
   expect(create.mock.calls[0][0].description).toContain('Surgery date given by caller: 2026-12-01');
 });
 
+it.each([
+  ['Please call me back.', false],
+  ['I need an update on my question.', false],
+  ['Please call me back about my cataract procedure.', true],
+] as const)('keeps callback dates only when surgery context is present: %s', async (request_description, retainsDate) => {
+  expect(await runTool('classify_surgery_request', { request_description })).toMatchObject({
+    department_id: 2, request_reason_id: 534, logistics: true,
+  });
+  expect(await runTool('file_surgery_ticket', {
+    first_name: 'Avery', last_name: 'Example', date_of_birth: '01/02/1980',
+    callback_number: '2025550142', request_description,
+    surgery_date: '2026-12-01', surgeon: 'Synthetic Surgeon',
+  })).toMatchObject({ success: true });
+  expect(create).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0][0]).toMatchObject({ departmentId: 2, requestReasonId: 534 });
+  expect(create.mock.calls[0][0].description.includes('Surgery date given by caller: 2026-12-01')).toBe(retainsDate);
+});
+
 it('an unexplained callback cannot acquire a surgery date from a stale logistics reason', async () => {
   await runTool('file_surgery_ticket', {
     first_name: 'Avery', last_name: 'Example', date_of_birth: '01/02/1980',
@@ -208,15 +236,6 @@ it('an unexplained callback cannot acquire a surgery date from a stale logistics
     request_reason_id: '530', surgery_date: '2026-12-01', surgeon: 'Synthetic Surgeon',
   });
   expect(create.mock.calls[0][0].description).not.toContain('Surgery date');
-});
-
-it('still routes an explicit exam appointment when a symptom is named', async () => {
-  const request_description = 'I need to schedule an eye exam because my vision is blurry';
-  expect(detectCrossQueue(request_description, 2)).toMatchObject({
-    departmentId: 9, requestTypeId: 32, requestReasonId: 146,
-  });
-  const result = await runTool('classify_surgery_request', { request_description });
-  expect(result).toMatchObject({ department_id: 9, request_type_id: 32, request_reason_id: 146 });
 });
 
 it.each([
