@@ -144,8 +144,7 @@ describe('what is not asked', () => {
     const { agent } = agentFor('CAv291wire000000000000000000000000');
     const intake = agent.tools.find((t: any) => t.name === 'record_pcp_intake') as any;
     const d = intake.parameters.properties.requestIsAboutAPatient.description as string;
-    expect(d).toMatch(/FALSE when it concerns no specific patient/);
-    expect(d).toMatch(/send FALSE for a pharmacy that is not calling about a patient/);
+    expect(d).toMatch(/FALSE if none \(e\.g\. a pharmacy asking hours\)/);
   });
 
   it('the rule reads the facility type, not the purpose', () => {
