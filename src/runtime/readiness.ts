@@ -2408,8 +2408,16 @@ import { callEnvironment } from "./callRecord";
  * verdict, filed). Revert lever REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
  * Above v287 (#548, `ddb9baa7`), which it contains along with v285 and v286. No migration.
  */
+/*
+ * v291 (2026-12-04): a pharmacy is asked which patient before the PCP request
+ * files. `requestConcernsAPatient` reads a pharmacy caller's request as about
+ * a patient unless the model says it is not. 24 of 38 PCP pharmacy tickets
+ * 2026-11-21..12-04 named no patient; 22 of those were about one patient's
+ * prescription. Above v288 (#546, `14f33d9f`, on main), v289 (#551, open) and
+ * v290 (#552, open). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v288-the-queue-sweep-files-only-a-request-20261202";
+  "voice-runtime-v291-a-pharmacy-is-asked-which-patient-20261204";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
