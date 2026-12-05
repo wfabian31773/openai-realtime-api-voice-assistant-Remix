@@ -113,6 +113,17 @@ export function noteCallFact(callSid: string | undefined, fact: string): void {
   noteGateRefusal(callSid, FACT_TOOL, fact);
 }
 
+/**
+ * The records tool ASKED for the patient's name on this call (Wayne,
+ * 2026-12-04: "if the agent is asking and a name is not provided, no ticket
+ * or case"). Read by the teardown sweep: once the name was asked for, the
+ * caller-ID rung (v182) cannot supply one, so a caller who declined or hung
+ * up at the question is not filed under the number's sole patient, who may
+ * not be the patient they meant (Codex P2 x2 on #551). A name the caller
+ * said still counts.
+ */
+export const PATIENT_NAME_ASKED_FACT = "patient_name_asked";
+
 /** Whether this call recorded that fact, within the TTL. */
 export function callFactNoted(callSid: string | undefined, fact: string): boolean {
   return gateRefusalsSoFar(callSid, FACT_TOOL, fact) > 0;

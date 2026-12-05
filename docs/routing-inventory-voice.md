@@ -48,7 +48,7 @@ tech 3, records 16 (`requestSweep.ts:63`).
 | S5 | no catch-all | :447 | department has no "Other" reason | no ticket |
 | S6 | identity only | :459 | caller only gave their name | no ticket |
 | S7 | no name, no ticket | :478-481 | optical/surgery/tech and no name from any source (not said on the call, not given to a tool, and the calling number matches no single patient) | no ticket, **even when the caller left a callback number**. Rulings 2026-09-03 and 2026-10-29; restated by Wayne 2026-12-04 ("NO" to filing a caller who leaves a number but no name). Pinned by `src/runtime/aNamelessUnmatchedCallerFilesNothing.test.ts` (CA3655a2…, CAf2ce5eb…) |
-| S8 | records files without a name | :194, :478 | records lane, request made, no name | **files** with "name not captured" note |
+| S8 | records files without a name — **ended 2026-12-04** | :194, :478 | records lane, request made, no name | **does not file** (`no-name`, like every lane). Wayne 2026-12-04: "same rule applies, if the agent is asking and a name is not provided, no ticket or case". `FILES_WITHOUT_A_NAME` is empty, and on records the calling number never supplies the name (`THE_NUMBER_NAMES_NOBODY_ON`): only a name the caller said or a certain identity files. Until then: filed with a "name not captured" note (v73) |
 | S9 | files only a request (v288) | sweepRunner.ts:67-73, :502-510 | optical/surgery/tech, ticket would carry only the "reason not captured" placeholder, AND the request reader says `none` | no ticket. Revert: `REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1` |
 | S10 | reader down | sweepRunner.ts:502-510 | the request reader could not run | files the placeholder, as before |
 
@@ -173,7 +173,7 @@ and the tech sweep.
 | R9 | billing | 4 | |
 | R10 | **unknown** | **9** | anything unrecognised goes to the Hub |
 | R11 | third party's document, scheduled only by an exam name | medicalRecordsTools.ts:864-870 | held in 16 (v152) |
-| R12 | no patient name | :893 (v127) | held in 16: the app refuses a nameless ticket anywhere else |
+| R12 | no patient name — **removed 2026-12-04** | (v127) | nothing files: the tool refuses `patient_name_not_given` after the one name ask. Until then: held in 16 |
 
 ### 3d. After hours (`routeAfterHoursTicket`, `src/services/afterHoursRouting.ts:282`), in order
 
@@ -218,9 +218,8 @@ observation from the code; none is measured here.
 4. **"Unknown" on the records line goes to the Hub (R10).** A request nobody
    could classify is not a scheduling request, yet it lands with the
    schedulers.
-5. **Nameless tickets are held in Medical Records (R12)** because the app
-   refuses a nameless ticket in any other department. Medical Records receives
-   work that is not theirs.
+5. ~~**Nameless tickets are held in Medical Records (R12)**~~ Resolved
+   2026-12-04: no nameless records request files at all (S8, R12).
 6. **Scheduling has three different exceptions in three places.** Standing
    instruction 10 (Hub from every queue) has exceptions for a surgery date
    (Q3/Q8), a PCP professional (C5), and records-line third-party documents
