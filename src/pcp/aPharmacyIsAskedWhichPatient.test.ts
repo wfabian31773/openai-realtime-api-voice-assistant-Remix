@@ -140,6 +140,14 @@ describe('what is not asked', () => {
     },
   );
 
+  it('the model is told to send false for a pharmacy not calling about a patient (Codex P2 on #553)', () => {
+    const { agent } = agentFor('CAv291wire000000000000000000000000');
+    const intake = agent.tools.find((t: any) => t.name === 'record_pcp_intake') as any;
+    const d = intake.parameters.properties.requestIsAboutAPatient.description as string;
+    expect(d).toMatch(/FALSE when it concerns no specific patient/);
+    expect(d).toMatch(/send FALSE for a pharmacy that is not calling about a patient/);
+  });
+
   it('the rule reads the facility type, not the purpose', () => {
     const { callId } = agentFor('CAv291unit0000000000000000000000000');
     pcpDirector.update(callId, { ...OFFICE, callPurpose: 'service_inquiry' });
