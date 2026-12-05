@@ -2408,8 +2408,19 @@ import { callEnvironment } from "./callRecord";
  * verdict, filed). Revert lever REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
  * Above v287 (#548, `ddb9baa7`), which it contains along with v285 and v286. No migration.
  */
+/*
+ * v290 (2026-12-04): a question the agent answered on the call files nothing.
+ * The request reader also answers `answeredOnTheCall` (only a literal true
+ * counts); the optical, surgery and tech teardown sweep and the after-hours
+ * floor file nothing when it says the agent already gave the caller what they
+ * asked for, unless a tool captured a reason on the call. Records unchanged.
+ * Daybooks 12-03 and 12-04: 18 queue tickets and 2 after-hours tickets scored
+ * "should not exist: answered on the call", all filed by these floors.
+ * Revert lever for the queue lanes: REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
+ * Above v288 (#546, `14f33d9f`, on main) and v289 (#551, open). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v288-the-queue-sweep-files-only-a-request-20261202";
+  "voice-runtime-v290-a-question-answered-on-the-call-files-nothing-20261204";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

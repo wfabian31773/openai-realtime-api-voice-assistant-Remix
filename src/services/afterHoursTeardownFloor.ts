@@ -235,6 +235,15 @@ export async function sweepAfterHoursUnfiledCall(
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — no request read from the recording`);
       return;
     }
+    // v290: a question the agent answered on the call is not a valid request
+    // either (v276). The A0 exit above catches it only when the agent called
+    // record_answered_question; VA-93517 and VA-93536 (2026-12-04) were an
+    // appointment time and an address read out from lookup_schedule, then a
+    // hang-up, and this floor filed both. Only the reader's literal true.
+    if (reading?.kind === 'request' && reading.answeredOnTheCall === true) {
+      console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the caller's question was answered on the call`);
+      return;
+    }
 
     const callerText = callerLines(transcript).join('\n');
     // v163: the date of birth the caller gave when asked (70150), the office

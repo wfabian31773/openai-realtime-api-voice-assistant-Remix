@@ -81,7 +81,7 @@ export interface RequestRetry {
 export type RequestAsker = (
   transcript: string,
   retry?: RequestRetry,
-) => Promise<{ request?: string | null } | null>;
+) => Promise<{ request?: string | null; answeredOnTheCall?: boolean } | null>;
 
 /** Teardown waits on this; the caller has already gone. */
 export const REQUEST_READ_TIMEOUT_MS = 6_000;
@@ -100,7 +100,14 @@ export const REQUEST_INSTRUCTIONS =
   "Do not include any names of people, dates of birth, dates, phone or fax numbers, email addresses, street addresses, " +
   "ticket numbers or any other numbers. At most 20 words. " +
   "If the caller did not say what they wanted, return null. Do not guess. " +
-  'Answer with JSON only: {"request": string or null}.';
+  // v290: whether anything is left for staff. A question the agent answered
+  // in full on the call (the office hours, the address, the time of an
+  // appointment it read out and the caller accepted) is not a request.
+  "Also say whether the agent ALREADY GAVE the caller everything they asked for on the call, so nothing is left for staff to do: " +
+  "answeredOnTheCall is true only when the agent itself answered the question or confirmed what was asked, and the caller accepted it. " +
+  "It is false when the caller wants anything done, changed, sent, refilled, checked or called back about; when the agent offered or promised a message, " +
+  "a callback, a transfer or to pass anything on; when the caller hung up before the answer; or when you are not sure. " +
+  'Answer with JSON only: {"request": string or null, "answeredOnTheCall": true or false}.';
 
 let client: OpenAI | null = null;
 
@@ -117,8 +124,14 @@ export const askModelForTheRequest: RequestAsker = async (transcript, retry) => 
     messages: requestMessages(transcript, retry),
   });
   const text = res.choices[0]?.message?.content ?? "";
-  const parsed = JSON.parse(text) as { request?: unknown };
-  if (typeof parsed?.request === "string") return { request: parsed.request };
+  const parsed = JSON.parse(text) as { request?: unknown; answeredOnTheCall?: unknown };
+  // v290: only a literal true says the caller was answered on the call; a
+  // missing or mistyped flag files the request as before.
+  if (typeof parsed?.request === "string") {
+    return parsed.answeredOnTheCall === true
+      ? { request: parsed.request, answeredOnTheCall: true }
+      : { request: parsed.request };
+  }
   // v276 (review of #526): only an explicit null is the model saying nothing
   // was asked. A missing or mistyped field is an answer we cannot read, and
   // `readTheRequest` must take it as the reader failing, never as "no request".
@@ -454,7 +467,7 @@ export function whyUnusable(raw: string | null | undefined, heldNames: readonly 
  * v276 (review of #526): the retry keeps the explicit null apart, so a second
  * answer that takes the request back is not read as the retry failing.
  */
-type AskAnswer = { kind: "sentence"; text: string } | { kind: "none" } | { kind: "failed" };
+type AskAnswer = { kind: "sentence"; text: string; answeredOnTheCall?: true } | { kind: "none" } | { kind: "failed" };
 
 async function askOnce(
   ask: RequestAsker,
@@ -482,7 +495,9 @@ async function askOnce(
     console.info(`[REQUEST FROM RECORDING] the model read no request${retry ? " on the second ask" : ""}${where}`);
     return answer?.request === null ? { kind: "none" } : { kind: "failed" };
   }
-  return { kind: "sentence", text: answer.request };
+  return answer.answeredOnTheCall === true
+    ? { kind: "sentence", text: answer.request, answeredOnTheCall: true }
+    : { kind: "sentence", text: answer.request };
 }
 
 /**
@@ -539,9 +554,21 @@ export async function requestFromTheRecording(
  * kind, never what the sentence said.
  */
 export type RequestReading =
-  | { kind: "request"; sentence?: string }
+  /**
+   * v290: `answeredOnTheCall` is the model saying the agent already gave the
+   * caller everything they asked for (a literal true; anything else is
+   * absent), so nothing is left for staff. Set only beside a usable sentence.
+   */
+  | { kind: "request"; sentence?: string; answeredOnTheCall?: true }
   | { kind: "none" }
   | { kind: "unavailable" };
+
+/** v290: a usable sentence, with the model's answered-on-the-call flag when it said true. */
+function requestReading(sentence: string, answered: boolean, where: string): RequestReading {
+  if (!answered) return { kind: "request", sentence };
+  console.info(`[REQUEST FROM RECORDING] the model read the request as answered on the call${where}`);
+  return { kind: "request", sentence, answeredOnTheCall: true };
+}
 
 export async function readTheRequest(
   transcript: string,
@@ -582,7 +609,7 @@ export async function readTheRequest(
   }
   const first = answer.request;
   const checked = checkRequest(first, heldNames);
-  if ("sentence" in checked) return { kind: "request", sentence: checked.sentence };
+  if ("sentence" in checked) return requestReading(checked.sentence, answer.answeredOnTheCall === true, where);
   if (!RETRYABLE_KINDS.has(checked.kind)) {
     console.info(`[REQUEST FROM RECORDING] the model's sentence names no request (${checked.kind})${where}`);
     return { kind: "none" };
@@ -602,7 +629,7 @@ export async function readTheRequest(
   const again = checkRequest(second.text, heldNames);
   if ("sentence" in again) {
     console.info(`[REQUEST FROM RECORDING] the second answer was used${where}`);
-    return { kind: "request", sentence: again.sentence };
+    return requestReading(again.sentence, second.answeredOnTheCall === true, where);
   }
   // v277 (operator, 2026-11-26, "Only null retracts"): any other failing
   // second answer, one that reads as no request ("Wants to speak with
