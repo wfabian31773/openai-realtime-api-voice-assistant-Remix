@@ -109,7 +109,8 @@ export const REQUEST_INSTRUCTIONS =
   "answeredOnTheCall is true only when the agent itself answered the question or confirmed what was asked, and the caller then accepted it, " +
   "said goodbye, or hung up without asking for anything more: a caller who hangs up right after a complete answer was answered. " +
   "It is false when the caller wants anything done, changed, sent, refilled, checked or called back about; when the agent offered or promised a message, " +
-  "a callback, a transfer or to pass anything on; when the caller hung up before the answer was complete; or when you are not sure. " +
+  "a callback, a transfer or to pass anything on; when the caller hung up before the answer was complete; " +
+  "when the agent line that holds the answer ends with [interrupted] (the caller may not have heard it); or when you are not sure. " +
   'Answer with JSON only: {"request": string or null, "answeredOnTheCall": true or false}.';
 
 let client: OpenAI | null = null;
@@ -131,8 +132,9 @@ export const askModelForTheRequest: RequestAsker = async (transcript, retry) => 
   // v290: only a literal true says the caller was answered on the call; a
   // missing or mistyped flag files the request as before.
   if (typeof parsed?.request === "string") {
-    return parsed.answeredOnTheCall === true
-      ? { request: parsed.request, answeredOnTheCall: true }
+    // An explicit false is kept too, so a second ask can take back the first's true.
+    return typeof parsed.answeredOnTheCall === "boolean"
+      ? { request: parsed.request, answeredOnTheCall: parsed.answeredOnTheCall }
       : { request: parsed.request };
   }
   // v276 (review of #526): only an explicit null is the model saying nothing
@@ -474,7 +476,7 @@ export function whyUnusable(raw: string | null | undefined, heldNames: readonly 
  * v276 (review of #526): the retry keeps the explicit null apart, so a second
  * answer that takes the request back is not read as the retry failing.
  */
-type AskAnswer = { kind: "sentence"; text: string; answeredOnTheCall?: true } | { kind: "none" } | { kind: "failed" };
+type AskAnswer = { kind: "sentence"; text: string; answeredOnTheCall?: boolean } | { kind: "none" } | { kind: "failed" };
 
 async function askOnce(
   ask: RequestAsker,
@@ -502,8 +504,8 @@ async function askOnce(
     console.info(`[REQUEST FROM RECORDING] the model read no request${retry ? " on the second ask" : ""}${where}`);
     return answer?.request === null ? { kind: "none" } : { kind: "failed" };
   }
-  return answer.answeredOnTheCall === true
-    ? { kind: "sentence", text: answer.request, answeredOnTheCall: true }
+  return typeof answer.answeredOnTheCall === "boolean"
+    ? { kind: "sentence", text: answer.request, answeredOnTheCall: answer.answeredOnTheCall }
     : { kind: "sentence", text: answer.request };
 }
 
@@ -641,7 +643,11 @@ export async function readTheRequest(
   const again = checkRequest(second.text, heldNames);
   if ("sentence" in again) {
     console.info(`[REQUEST FROM RECORDING] the second answer was used${where}`);
-    return requestReading(again.sentence, second.answeredOnTheCall === true, where);
+    // Codex P2 on #552 (round 2): the second ask repairs the wording. Its own
+    // boolean wins; a second answer with no flag keeps the first's judgement.
+    const answered =
+      typeof second.answeredOnTheCall === "boolean" ? second.answeredOnTheCall : answer.answeredOnTheCall === true;
+    return requestReading(again.sentence, answered, where);
   }
   // v277 (operator, 2026-11-26, "Only null retracts"): any other failing
   // second answer, one that reads as no request ("Wants to speak with

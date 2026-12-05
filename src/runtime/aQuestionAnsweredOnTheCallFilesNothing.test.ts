@@ -236,13 +236,27 @@ describe('the reader', () => {
     expect(REQUEST_INSTRUCTIONS).toMatch(/hung up before the answer was complete/);
   });
 
-  it('a second answer without the flag files', async () => {
+  it('a second answer without the flag keeps the first answer\'s judgement (Codex P2 on #552, round 2)', async () => {
     const seq = [
       { request: 'Asking about the appointment on March 3.', answeredOnTheCall: true },
       { request: 'Asking what time the appointment is.' },
     ];
     let i = 0;
     const reading = await readTheRequest('CALLER: x', async () => seq[i++]);
+    expect(reading).toEqual({ kind: 'request', sentence: 'Asking what time the appointment is.', answeredOnTheCall: true });
+  });
+
+  it('a second answer that says false takes the first answer\'s true back', async () => {
+    const seq = [
+      { request: 'Asking about the appointment on March 3.', answeredOnTheCall: true },
+      { request: 'Asking what time the appointment is.', answeredOnTheCall: false },
+    ];
+    let i = 0;
+    const reading = await readTheRequest('CALLER: x', async () => seq[i++]);
     expect(reading).toEqual({ kind: 'request', sentence: 'Asking what time the appointment is.' });
+  });
+
+  it('an answer cut off by [interrupted] is not answered (Codex P2 on #552, round 2)', () => {
+    expect(REQUEST_INSTRUCTIONS).toMatch(/ends with \[interrupted\] \(the caller may not have heard it\)/);
   });
 });
