@@ -34,6 +34,7 @@ import { negatesADate, readDobQuietly, rejectsADate, wordedAnswerIsRejected } fr
 import {
   decideSweep,
   buildSweptTicket,
+  reasonCapturedOnTheCall,
   sweepMarker,
   SWEPT_TICKET_DESCRIPTION,
   THE_NUMBER_NAMES_NOBODY_ON,
@@ -186,7 +187,7 @@ export const lookUpTheCallingNumber: NumberLookup = async (phone) => {
 export interface SweepOutcome {
   filed: boolean;
   /** Present when nothing was filed — why, in the decision's own words. */
-  reason?: SweepSkipReason | "no-request-read" | "create-failed" | "threw";
+  reason?: SweepSkipReason | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
   ticketNumber?: string;
 }
 
@@ -512,17 +513,38 @@ export async function runRequestSweep(
        * that could not run (`unavailable`) files as before: a request is never
        * dropped because the reader was down. The lever puts back the old rule.
        */
+      /**
+       * v290: AND A QUESTION THE AGENT ANSWERED ON THE CALL IS NOT A REQUEST.
+       * Operator, 2026-11-26 (v276): "We shouldnt be filing tickets unless we
+       * can identify the patient and there is a valid request." Measured, the
+       * Daybooks of 2026-12-03 and 12-04: 18 optical, surgery and tech tickets
+       * staff could not work because the agent had already answered the
+       * caller (office hours, an address, an appointment read out and
+       * confirmed) and the caller hung up content; every one was filed by
+       * this sweep, none by the agent. The reader now says so, and only its
+       * literal true counts, so a reader that is unsure files as before.
+       */
+      const answered = reading.kind === "request" && reading.answeredOnTheCall === true;
+      // A reason a tool captured on the call still files; a keyword label the
+      // sweep derives from the caller's words afterwards ("surgery", "office")
+      // does not outweigh the reader, or every answered surgery-time question
+      // would file as a surgery callback.
       const skip =
-        reading.kind === "none" &&
         SWEEP_FILES_ONLY_A_REQUEST_LANES.has(record.slug) &&
         !sweepFilesWithoutARequest() &&
-        buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION;
-      noteReading(record, { verdict: reading.kind, filed: !skip });
+        (answered
+          ? // Codex P2 on #552: a filing tool the agent called on the call
+            // says there was a request; the sweep is its fallback, so it files.
+            !reasonCapturedOnTheCall(input) && !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name))
+          : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION);
+      noteReading(record, { verdict: answered ? "answered" : reading.kind, filed: !skip });
       if (skip) {
         console.info(
-          `[REQUEST SWEEP] ${record.slug}: not filed — no request read from the recording (${record.callSid})`,
+          answered
+            ? `[REQUEST SWEEP] ${record.slug}: not filed — the caller's question was answered on the call (${record.callSid})`
+            : `[REQUEST SWEEP] ${record.slug}: not filed — no request read from the recording (${record.callSid})`,
         );
-        return { filed: false, reason: "no-request-read" };
+        return { filed: false, reason: answered ? "answered-on-the-call" : "no-request-read" };
       }
       if (asked) {
         input = { ...input, requestFromRecording: asked };

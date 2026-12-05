@@ -346,7 +346,8 @@ describe('the second ask the model is sent', () => {
     expect(messages).toHaveLength(4);
     expect(messages[0]).toEqual({ role: 'system', content: REQUEST_INSTRUCTIONS });
     expect(messages[1]).toEqual({ role: 'user', content: 'CALLER: synthetic.' });
-    expect(messages[2]).toEqual({ role: 'assistant', content: JSON.stringify({ request: retry.previous }) });
+    // v290: the replay carries the first answer's answeredOnTheCall (false when it said nothing).
+    expect(messages[2]).toEqual({ role: 'assistant', content: JSON.stringify({ request: retry.previous, answeredOnTheCall: false }) });
     expect(messages[3]).toEqual({ role: 'user', content: retryCorrection(LEAVE_OUT.person) });
     expect(messages[3].content).toContain(LEAVE_OUT.person);
     expect(messages[3].content).toMatch(/did not say what they wanted, return null\. Do not guess\./);
