@@ -256,6 +256,11 @@ describe('the reader', () => {
     expect(reading).toEqual({ kind: 'request', sentence: 'Asking what time the appointment is.' });
   });
 
+  it('a check the agent finished on the call is not excluded (Codex P2 on #552, round 3)', () => {
+    expect(REQUEST_INSTRUCTIONS).not.toMatch(/refilled, checked or called back/);
+    expect(REQUEST_INSTRUCTIONS).toMatch(/anything looked into that the agent did not finish on the call/);
+  });
+
   it('an answer cut off by [interrupted] is not answered (Codex P2 on #552, round 2)', () => {
     expect(REQUEST_INSTRUCTIONS).toMatch(/ends with \[interrupted\] \(the caller may not have heard it\)/);
   });
