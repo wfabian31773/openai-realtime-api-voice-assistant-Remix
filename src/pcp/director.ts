@@ -669,6 +669,10 @@ export function requestConcernsAPatient(state: PcpConversationState): boolean {
   return Boolean(purpose?.patientContextRequired)
     || state.callPurpose === 'patient_caller'
     || state.requestIsAboutAPatient === true
+    // v291: a pharmacy calls about one patient's prescription (22 of the 24
+    // nameless pharmacy tickets of 2026-11-21..12-04 were), and the model
+    // rarely set the flag on them. Its explicit false still wins.
+    || (state.callerFacilityType === 'pharmacy' && state.requestIsAboutAPatient !== false)
     || Boolean(state.patientFirstName || state.patientLastName || state.patientDob);
 }
 /**

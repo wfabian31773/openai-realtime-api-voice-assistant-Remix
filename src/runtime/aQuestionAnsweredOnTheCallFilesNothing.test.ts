@@ -169,9 +169,11 @@ describe('what still files', () => {
     }
   });
 
-  it('a records call answered on the call still files (records logs every access request)', async () => {
+  it('a records call is never skipped as answered (records logs every access request)', async () => {
+    // Since v289 (#551) a records call with no name the caller said files
+    // nothing (no-name); what this pins is that the answered rule never decides it.
     const { out } = await sweep('CAc1626f84efd0925d206c0ee2b068b404', 'records', EXCHANGE.address, answers({ request: SENTENCE.address, answeredOnTheCall: true }));
-    expect(out.filed).toBe(true);
+    expect(out.reason).not.toBe('answered-on-the-call');
   });
 
   it('a request the agent drafted on the call files it, whatever the reader would say', async () => {

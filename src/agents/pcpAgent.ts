@@ -826,7 +826,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
        * purpose cannot say it (`requestConcernsAPatient` in director.ts).
        */
       requestIsAboutAPatient: z.boolean().optional().describe(
-        'TRUE when the request concerns one specific patient (a prescription, a referral), whatever the purpose.',
+        'TRUE if about one specific patient (a prescription, a referral); FALSE if none (e.g. a pharmacy asking hours).',
       ),
       patientFirstName: z.string().min(1).optional(),
       patientLastName: z.string().min(1).optional().describe(LAST_NAME_FIELD_DESCRIPTION),

@@ -43,6 +43,7 @@ import {
   type SweepFiler,
 } from './sweepRunner';
 import { NUMBER_RECORD_NOTE } from './requestSweep';
+import { noteCallFact, PATIENT_NAME_ASKED_FACT, resetGateAttempts } from '../tools/gateAttempts';
 import type { NameAsker } from './nameFromTheRecording';
 import type { VoiceCallRecord } from './mediaStreamBridge';
 import { readFileSync } from 'node:fs';
@@ -219,16 +220,41 @@ describe('what it leaves alone', () => {
     expect(f.calls[0].staffNote).not.toContain(NUMBER_RECORD_NOTE);
   });
 
-  it('the records lane files nameless as before (v73) and never looks the number up', async () => {
+  it('records: the calling number never names the patient (2026-12-04) — a nameless request files nothing even on a one-patient number', async () => {
     const f = filer();
     const lookup = owner(ONE_PERSON);
     const out = await runRequestSweep(
       record('CA000000000000000000000000000182aa', 'records', ['I need a copy of my records sent to my new doctor.']),
       f, noName, lookup,
     );
-    expect(out.filed).toBe(true);
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
     expect(lookup.asked).toBe(0);
-    expect(f.calls[0]).not.toHaveProperty('patientFirstName');
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('a records number that matches nobody files nothing — no name, no ticket or case', async () => {
+    const f = filer();
+    const out = await runRequestSweep(
+      record('CA000000000000000000000000000182ab', 'records', ['I need a copy of my records sent to my new doctor.']),
+      f, noName, owner(null),
+    );
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('a caller who declined the patient name to the records tool is not named by the calling number (Codex P2 on #551)', async () => {
+    resetGateAttempts();
+    const sid = 'CA000000000000000000000000000551aa';
+    noteCallFact(sid, PATIENT_NAME_ASKED_FACT);
+    const f = filer();
+    const lookup = owner(ONE_PERSON);
+    const out = await runRequestSweep(
+      record(sid, 'records', ['I need the patient\'s records sent to our office.']),
+      f, noName, lookup,
+    );
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(lookup.asked).toBe(0);
+    expect(f.calls).toHaveLength(0);
   });
 
   it('a lookup that throws files nothing', async () => {

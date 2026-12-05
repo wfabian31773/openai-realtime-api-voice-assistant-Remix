@@ -29,6 +29,15 @@ const createTicketDurable = vi.fn(async (_payload: Record<string, unknown>) => (
   success: true as const,
   ticketNumber: "VA-90601",
 }));
+// No name, no ticket (2026-12-04): the setup-failure floor files only under
+// the calling number's one patient, so the number here belongs to one.
+vi.mock("../services/patientVerification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/patientVerification")>();
+  return {
+    ...actual,
+    findByPhone: vi.fn(async () => ({ verified: true, patient: { firstName: "Dana", lastName: "Whitfield" } })),
+  };
+});
 vi.mock("../services/durableTicketFiling", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/durableTicketFiling")>();
   return { ...actual, createTicketDurable };
@@ -142,7 +151,7 @@ describe("the setup-failure floor", () => {
     expect(p?.routingAskExhausted).toBe(true);
   });
 
-  it.each(["tech", "records", "pcp", "no-ivr"])(
+  it.each(["tech", "pcp", "no-ivr"])(
     "does not claim an exhausted ask on %s",
     async (slug) => {
       await runSetupFailureFloor(silentSetup(slug));
@@ -151,6 +160,12 @@ describe("the setup-failure floor", () => {
       expect(p).not.toHaveProperty("routingAskExhausted");
     },
   );
+
+  it("files nothing on records: a setup failure heard no name, and the number never names one there (2026-12-04)", async () => {
+    const out = await runSetupFailureFloor(silentSetup("records"));
+    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(lastPayload()).toBeUndefined();
+  });
 
   it("files nothing for a caller who hung up inside the first-event wait", async () => {
     const out = await runSetupFailureFloor(silentSetup("no-ivr"), {

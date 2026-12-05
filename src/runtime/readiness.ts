@@ -2409,7 +2409,28 @@ import { callEnvironment } from "./callRecord";
  * Above v287 (#548, `ddb9baa7`), which it contains along with v285 and v286. No migration.
  */
 /*
- * v290 (2026-12-04): a question the agent answered on the call files nothing.
+ * v289 (2026-12-04): no name, no ticket — anywhere. Operator, 2026-12-04: "no
+ * name no filing anywhere", then for records, after reading the 23 nameless
+ * records tickets of 11-30..12-04: "same rule applies, if the agent is asking
+ * and a name is not provided, no ticket or case". The setup-failure floor
+ * files only under the one patient the calling number belongs to (no more
+ * "Unnamed Caller"); FILES_WITHOUT_A_NAME is empty, so the records sweep and
+ * the setup floor refuse a nameless records request like every lane; the
+ * records tool files nothing after the one name ask (`patient_name_not_given`);
+ * the after-hours floor files no records request under the stand-in. Urgent
+ * records (transfer, refused escalation) and named offices are unchanged.
+ * Above v288 (#546, `14f33d9f`), which it contains. No migration.
+ */
+/*
+ * v291 (2026-12-04): a pharmacy is asked which patient before the PCP request
+ * files. `requestConcernsAPatient` reads a pharmacy caller's request as about
+ * a patient unless the model says it is not. 24 of 38 PCP pharmacy tickets
+ * 2026-11-21..12-04 named no patient; 22 of those were about one patient's
+ * prescription. Above v289 (#551, on main), which it contains; numbered above
+ * v290 (#552, renumbered v292). No migration.
+ */
+/*
+ * v292 (2026-12-04; written as v290, renumbered after #553 took v291): a question the agent answered on the call files nothing.
  * The request reader also answers `answeredOnTheCall` (only a literal true
  * counts); the optical, surgery and tech teardown sweep and the after-hours
  * floor file nothing when it says the agent already gave the caller what they
@@ -2417,10 +2438,10 @@ import { callEnvironment } from "./callRecord";
  * Daybooks 12-03 and 12-04: 18 queue tickets and 2 after-hours tickets scored
  * "should not exist: answered on the call", all filed by these floors.
  * Revert lever for the queue lanes: REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
- * Above v288 (#546, `14f33d9f`, on main) and v289 (#551, open). No migration.
+ * Above v291 (#553, `fc279b8c`, on main), which it contains. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v290-a-question-answered-on-the-call-files-nothing-20261204";
+  "voice-runtime-v292-a-question-answered-on-the-call-files-nothing-20261204";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

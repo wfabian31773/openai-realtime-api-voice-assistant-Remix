@@ -105,6 +105,19 @@ describe('70230 shape: tech, no tool ran, the reason is in the words', () => {
   });
 });
 
+/**
+ * Since 2026-12-04 a records request files only under a name (Wayne: "no
+ * ticket or case" without one), and on records the calling number never
+ * supplies one. These tests measure the DESCRIPTION and the reason, not the
+ * name, so each records call holds a certain identity.
+ */
+const ONE_PATIENT_ON_THE_NUMBER = undefined;
+beforeEach(() => {
+  for (const sid of [RECORDS_SID, INFO_SID, REFUSED_SID]) {
+    rememberVerifiedIdentity(sid, { firstName: 'Dana', lastName: 'Whitfield', certain: true });
+  }
+});
+
 describe('70298 shape: the model drafted the request and the tool refused it', () => {
   it('the drafted request reaches the swept ticket — description and reason', async () => {
     noteDraftedRequestFromArgs('file_records_ticket', {
@@ -123,6 +136,8 @@ describe('70298 shape: the model drafted the request and the tool refused it', (
         toolEvents: [{ name: 'file_records_ticket', ok: true, succeeded: false, atMs: 1 }] as never,
       }),
       file,
+      undefined,
+      ONE_PATIENT_ON_THE_NUMBER,
     );
     expect(out.filed).toBe(true);
     expect(file.calls[0].description).toBe('Patient wants to confirm the time of her appointment next week.');
@@ -154,7 +169,7 @@ describe('Medical Records stays conservative', () => {
     expect(d).toBe(SWEPT_TICKET_DESCRIPTION);
   });
 
-  it('70357 shape: a caller who gave nothing still files the placeholder', async () => {
+  it('70357 shape: a caller who gave nothing still files the placeholder (named on the call)', async () => {
     const file = filer();
     await runRequestSweep(
       record({
@@ -167,6 +182,8 @@ describe('Medical Records stays conservative', () => {
         ].join('\n'),
       }),
       file,
+      undefined,
+      ONE_PATIENT_ON_THE_NUMBER,
     );
     expect(file.calls[0].description).toBe(SWEPT_TICKET_DESCRIPTION);
   });
@@ -190,7 +207,7 @@ describe('70265 shape: an answered information call is tagged, not skipped', () 
 
   it('still files, with the info_only line on the staff side only', async () => {
     const file = filer();
-    const out = await runRequestSweep(record({ callSid: INFO_SID, transcript }), file);
+    const out = await runRequestSweep(record({ callSid: INFO_SID, transcript }), file, undefined, ONE_PATIENT_ON_THE_NUMBER);
     expect(out.filed).toBe(true);
     expect(file.calls[0].staffNote).toContain(INFO_ONLY_NOTE);
     expect(file.calls[0].description).not.toContain('info_only');

@@ -46,7 +46,7 @@ vi.mock('../../server/db', () => ({ db: {} }));
 
 import { readFileSync } from 'node:fs';
 import { resetStatedNames } from '../tools/statedName';
-import { resetVerifiedIdentities } from '../tools/verifiedIdentity';
+import { rememberVerifiedIdentity, resetVerifiedIdentities } from '../tools/verifiedIdentity';
 import { resetDraftedRequests } from '../tools/draftedRequest';
 import { runRequestSweep, type SweepFiler, type NumberLookup } from './sweepRunner';
 import { SWEPT_TICKET_DESCRIPTION } from './requestSweep';
@@ -187,6 +187,11 @@ let info: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   resetVerifiedIdentities();
+  // The calling number never names the patient on records (2026-12-04), so
+  // the records call carries a certain identity: these tests read the request.
+  for (const row of CORPUS) {
+    if (row.lane === 'records') rememberVerifiedIdentity(row.sid, { firstName: 'Testa', lastName: 'Lake', certain: true });
+  }
   resetStatedNames();
   resetDraftedRequests();
   info = vi.spyOn(console, 'info').mockImplementation(() => {});
@@ -232,6 +237,7 @@ describe('the corpus: placeholder tickets of 2026-11-12/13 whose caller asked fo
     const baseline = filer();
     await runRequestSweep(record(row.sid, row.lane, row.says), baseline, noName, onePerson, model(new Error('down')).ask);
     resetVerifiedIdentities();
+    if (row.lane === 'records') rememberVerifiedIdentity(row.sid, { firstName: 'Testa', lastName: 'Lake', certain: true });
     resetStatedNames();
     resetDraftedRequests();
     const m = model(row.first, row.first);
