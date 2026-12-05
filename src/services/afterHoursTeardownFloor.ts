@@ -240,7 +240,11 @@ export async function sweepAfterHoursUnfiledCall(
     // record_answered_question; VA-93517 and VA-93536 (2026-12-04) were an
     // appointment time and an address read out from lookup_schedule, then a
     // hang-up, and this floor filed both. Only the reader's literal true.
-    if (reading?.kind === 'request' && reading.answeredOnTheCall === true) {
+    // Codex P2 on #552 (round 5): a filing the agent attempted on the call
+    // says there was a request, whatever the reader thinks; the floor is its
+    // fallback, so it files.
+    const triedToFile = events.some(({ tool }) => tool === 'create_ticket' || tool === 'escalate_to_human');
+    if (reading?.kind === 'request' && reading.answeredOnTheCall === true && !triedToFile) {
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the caller's question was answered on the call`);
       return;
     }

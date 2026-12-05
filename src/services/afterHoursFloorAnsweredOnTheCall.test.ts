@@ -46,6 +46,7 @@ vi.mock('./afterHoursCallFacts', async (importOriginal) => ({
 }));
 
 const floor = await import('./afterHoursTeardownFloor');
+const { recordAzulToolEvent } = await import('./toolTimeline');
 
 const GREETING =
   'AGENT: Thank you for calling Azul Vision. Our offices are currently closed. If this is a medical emergency, please hang up and dial 911. Am I speaking with Mara?';
@@ -66,9 +67,10 @@ const CORPUS = [
 ];
 
 let serial = 0;
-async function sweep(sid: string, lines: string[], answer: { request: string; answeredOnTheCall?: unknown }) {
+async function sweep(sid: string, lines: string[], answer: { request: string; answeredOnTheCall?: unknown }, failedFiling = false) {
   const callId = `synthetic-floor-answered-${++serial}`;
   floor.registerAfterHoursFloor({ callId, callSid: sid, callerPhone: '+12025550100', dialedNumber: '+12025550199' }, 'no-ivr');
+  if (failedFiling) recordAzulToolEvent(callId, 'create_ticket', {}, JSON.stringify({ success: false, error: 'timeout' }), 5, { callSid: sid });
   h.verifiedIdentityFor.mockReturnValue({ firstName: 'Mara', lastName: 'Quill', dateOfBirth: '01/02/1950', certain: true });
   const askRequest = vi.fn(async () => answer as { request: string; answeredOnTheCall?: boolean });
   await floor.sweepAfterHoursUnfiledCall(callId, { transcript: [GREETING, ...lines].join('\n'), askName: vi.fn(async () => null), askRequest });
@@ -95,6 +97,11 @@ describe('v290: a question answered on the call is not a valid request', () => {
       expect(askRequest).toHaveBeenCalledTimes(1);
       expect(payload).toBeUndefined();
       expect(console.info).toHaveBeenCalledWith(`[AFTER-HOURS FLOOR] ${c.sid}: not filed — the caller's question was answered on the call`);
+    });
+
+    it(`${c.ticket}: a filing the agent attempted and lost still falls back to the floor (Codex P2 on #552, round 5)`, async () => {
+      const { payload } = await sweep(c.sid, c.lines, { request: c.request, answeredOnTheCall: true }, true);
+      expect(payload?.patientFullName).toBe('Mara Quill');
     });
 
     it(`${c.ticket}: files as main does when the flag is false, missing or not a literal true`, async () => {
