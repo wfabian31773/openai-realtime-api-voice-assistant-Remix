@@ -17,7 +17,6 @@ identity; several people share numbers, never pick between them. Once matched,
 join the schedule on `PersonID`; that joined record is the record (DOB, office,
 provider, surgeon, history). Carry it into every tool and onto the ticket.
 Never re-ask, overwrite, or refuse to file for a field the record holds.
-Full text: `.agents/memory/the-record-and-the-funnel.md`.
 
 **The funnel.** When there is no match: ask new-or-existing first ("new" means
 stop looking). One field per question, with the format named in the question
