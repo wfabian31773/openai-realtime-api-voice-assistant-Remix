@@ -49,8 +49,8 @@
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { MEDICAL_RECORDS_DEPARTMENT_ID } from '../tools/medicalRecordsTaxonomy';
 import { OPTICAL_DEPARTMENT_ID } from '../tools/opticalTaxonomy';
-import { HUB_DEPARTMENT_ID } from '../tools/hubTaxonomy';
-import { BILLING, namesAProcedure } from '../tools/queueRouting';
+import { HUB_DEPARTMENT_ID, hubReasonById } from '../tools/hubTaxonomy';
+import { BILLING, SCHEDULING, fold as queueFold, namesAProcedure } from '../tools/queueRouting';
 
 /** The Support Center's own pair for a post-op question in department 8. */
 export const POST_PROCEDURE_REQUEST = {
@@ -383,6 +383,36 @@ export function routeAfterHoursTicket(input: {
     return { kind: 'scheduling', departmentId: HUB_DEPARTMENT_ID };
   }
   return { kind: 'default' };
+}
+
+/**
+ * THE TYPE-32 PAIR FOR A SCHEDULING ROUTE. The route sends department 9 and,
+ * until now, no hint, so the app fell to its catch-all 69 and the HVA rule
+ * that reads only type 32 never saw the ticket (office-cancelled reschedules
+ * among them). The model's category names the reason; the generic
+ * `appointment_request` takes one only from the shared SCHEDULING cues, and
+ * no cue means no hint, as before, rather than a guessed 146.
+ */
+const SCHEDULING_CATEGORY_REASON: Partial<Record<string, number>> = {
+  new_appointment: 146,
+  reschedule_appointment: 147,
+  cancel_appointment: 148,
+  confirm_appointment: 149,
+};
+
+export function schedulingHintFor(
+  category: string | undefined,
+  text: string,
+): { requestTypeId: number; requestReasonId: number; requestReason: string } | null {
+  const folded = queueFold(text);
+  const reasonId = SCHEDULING_CATEGORY_REASON[category ?? '']
+    ?? (category === 'appointment_request'
+      ? SCHEDULING.find((s) => s.cues.some((c) => folded.includes(queueFold(c))))?.reasonId
+      : undefined);
+  // Only a pair department 9 owns, so the hint agrees with departmentId 9.
+  const pair = reasonId === undefined ? null : hubReasonById(reasonId);
+  if (!pair || pair.requestTypeId !== 32) return null;
+  return { requestTypeId: pair.requestTypeId, requestReasonId: pair.requestReasonId, requestReason: pair.requestReason };
 }
 
 /**

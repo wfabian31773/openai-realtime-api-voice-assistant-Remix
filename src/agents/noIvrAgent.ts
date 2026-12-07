@@ -50,6 +50,7 @@ import {
   routeAfterHoursTicket,
   sameDayTimeConflict,
   sameDayTimeConflictNote,
+  schedulingHintFor,
 } from "../services/afterHoursRouting";
 import { callbackNeeded } from "../services/callbackRequested";
 import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID } from "../tools/afterHoursTaxonomy";
@@ -2877,7 +2878,9 @@ The ticket will include schedule context (last appointment info) automatically.`
           ? otherReasonFor(OPTICAL_DEPARTMENT_ID)
           : route.kind === 'billing'
             ? billingPairFor(routeText)
-            : null;
+            : route.kind === 'scheduling'
+              ? schedulingHintFor(params.request_category, routeText)
+              : null;
 
       // v186: THE OFFICE OR THE SURGEON IS ASKED ONCE. /submit-ticket refuses
       // an Optical request with no office and a Surgery request with no surgeon,

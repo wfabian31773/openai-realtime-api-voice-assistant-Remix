@@ -293,6 +293,41 @@ describe('a same-day request files to After Hours', () => {
   });
 });
 
+describe('a scheduling route sends its type-32 pair with department 9', () => {
+  // With department 9 and no hint the app fell to its catch-all 69, and the
+  // HVA rule that reads only type 32 missed office-cancelled reschedules.
+  it.each([
+    ['cancel_appointment', 'Wants to cancel the visit next month', 148],
+    ['reschedule_appointment', 'The office cancelled the visit; wants a new date', 147],
+    ['confirm_appointment', 'Wants to confirm the visit next month', 149],
+    ['new_appointment', 'Wants an eye exam next month', 146],
+    ['appointment_request', 'The office cancelled my appointment, please rebook', 147],
+  ])('%s', async (category, summary, reasonId) => {
+    vi.setSystemTime(EVENING);
+    const { agent } = await agentFor();
+    await call(agent, 'create_ticket', { ...TICKET, request_category: category, request_summary: summary });
+    const p = lastSubmit();
+    expect(p.departmentId).toBe(9);
+    expect(p.suggestedRequestTypeId).toBe(32);
+    expect(p.suggestedRequestReasonId).toBe(reasonId);
+    expect(p.priority).toBeUndefined();
+  });
+
+  it('a generic appointment_request no cue names sends no hint', async () => {
+    vi.setSystemTime(EVENING);
+    const { agent } = await agentFor();
+    await call(agent, 'create_ticket', {
+      ...TICKET,
+      request_category: 'appointment_request',
+      request_summary: 'Question about the visit with the doctor',
+    });
+    const p = lastSubmit();
+    expect(p.departmentId).toBe(9);
+    expect(p.suggestedRequestTypeId).toBeUndefined();
+    expect(p.suggestedRequestReasonId).toBeUndefined();
+  });
+});
+
 describe('an optical request the model named files to Optical with the office', () => {
   it('on request_category optical_request, with the caller-named office', async () => {
     const { agent } = await agentFor();
