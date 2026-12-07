@@ -72,8 +72,15 @@ function sideEffectBurn(categoryId: UrgentCategoryId, text: string): boolean {
  * denials, plain blur (operator 2026-12-01), "cannot see" about glasses or an
  * order (the 08-11 07:47 case), emergency words about scheduling.
  */
-export function assessUrgentSymptom(input: { callSid?: string; texts: readonly string[] }): UrgentSymptomAssessment {
-  const heard = callerUtterances(input.callSid);
+export function assessUrgentSymptom(input: {
+  callSid?: string;
+  callId?: string;
+  texts: readonly string[];
+}): UrgentSymptomAssessment {
+  // The SIP core keys the ledger by the OpenAI call id (voiceAgentRoutes
+  // recordCallerSpeech), the runtime by the Twilio SID; the tools hold the SID.
+  const bySid = callerUtterances(input.callSid);
+  const heard = bySid.length > 0 ? bySid : callerUtterances(input.callId);
   // Utterances joined as sentences so visionTiming's clause reading holds.
   const text = norm((heard.length > 0 ? heard : input.texts).filter(Boolean).join('. '));
   const timing = visionTiming(text);
@@ -109,6 +116,7 @@ const ONSET_FIELD = 'onset';
  */
 export function urgentSymptomOnLine(input: {
   callSid?: string;
+  callId?: string;
   texts: readonly string[];
 }): { status: 'urgent' | 'routine'; categories: UrgentCategoryId[] } | { status: 'clarify' } {
   const a = assessUrgentSymptom(input);

@@ -79,6 +79,22 @@ describe('an urgent symptom files to After Hours, urgent', () => {
   });
 });
 
+describe('the SIP core keys caller speech by the OpenAI call id', () => {
+  it('a caller heard under call_id, not the SID, still files urgent; call_id never rides the payload', async () => {
+    const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+    const callId = 'rtc_0000aaaa1111bbbb2222cccc3333surg';
+    recordCallerSpeech(callId, 'since the injection my eyes are too irritated to open');
+    try {
+      const { create } = await filed('question about my follow-up visit', { call_id: callId });
+      const p = create.mock.calls[0][0];
+      expect(p).toMatchObject({ departmentId: 8, requestTypeId: 34, requestReasonId: 159, priority: 'urgent' });
+      expect(JSON.stringify(p)).not.toContain(callId);
+    } finally {
+      releaseCallerSpeech(callId);
+    }
+  });
+});
+
 describe('routine stays routine', () => {
   it.each([
     ['redness only', 'my eye has been red since the surgery, no pain, no vision change'],

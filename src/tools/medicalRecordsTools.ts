@@ -794,7 +794,7 @@ registerTool({
      * the after-hours gate's RECORDS_REQUEST).
      */
     const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
-    const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, texts: [description] });
+    const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket');
     const urgentRoute: QueueRedirect | null = onLine?.status === 'urgent'
       ? {

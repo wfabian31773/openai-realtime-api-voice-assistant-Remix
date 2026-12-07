@@ -671,14 +671,20 @@ export async function fileLocationQueueTicket(
       reason === 'urgent_symptom' ||
       assessUrgentSymptom({
         callSid: meta?.callSid,
+        callId: meta?.callId,
         texts: [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''],
       }).status === 'urgent';
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
-      const explicit = await ticketingApiClient.createTicketExplicit({
-        body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
-        ...(meta?.callSid ? { callSid: meta.callSid } : {}),
-      });
+      // A throw or timeout here must not skip the location-queue post: the
+      // outer catch would record an error and file nothing. Same body, same
+      // idempotency key, so a post that did land server-side is not doubled.
+      const explicit = await ticketingApiClient
+        .createTicketExplicit({
+          body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
+          ...(meta?.callSid ? { callSid: meta.callSid } : {}),
+        })
+        .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
         return;

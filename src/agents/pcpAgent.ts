@@ -1205,7 +1205,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         // urgent symptom files to After Hours through this same create-ticket
         // payload (urgentSymptomOnLine.ts); pcp-ticket is never touched. A
         // vision change of unclear timing is asked about once, then filed.
-        const onLine = urgentSymptomOnLine({ callSid: patientCallId, texts: [narrative] });
+        const onLine = urgentSymptomOnLine({ callSid: patientCallId, callId, texts: [narrative] });
         if (onLine.status === 'clarify') {
           return refusePcp('missing_required_field:symptomOnset', {
             say: ONSET_QUESTION,

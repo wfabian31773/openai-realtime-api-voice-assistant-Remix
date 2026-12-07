@@ -131,6 +131,17 @@ describe("the caller's own words", () => {
     expect(assessUrgentSymptom({ callSid: SID, texts: ['sudden vision loss'] }).status).toBe('none');
   });
 
+  it('the SIP core keys the ledger by the OpenAI call id: found when the SID holds nothing', () => {
+    const callId = 'rtc_0000aaaa1111bbbb2222cccc3333dddd';
+    recordCallerSpeech(callId, 'my eyes are too irritated to open');
+    try {
+      expect(assessUrgentSymptom({ callSid: SID, callId, texts: ['routine refill'] }).status).toBe('urgent');
+      expect(urgentSymptomOnLine({ callSid: SID, callId, texts: ['routine refill'] }).status).toBe('urgent');
+    } finally {
+      releaseCallerSpeech(callId);
+    }
+  });
+
   it('utterances are read as sentences: a gradual word in one turn is not about the vision in another', () => {
     recordCallerSpeech(SID, 'my vision is worse');
     recordCallerSpeech(SID, 'I have been diabetic for years');

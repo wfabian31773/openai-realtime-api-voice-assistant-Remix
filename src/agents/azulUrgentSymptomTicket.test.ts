@@ -99,6 +99,19 @@ describe('urgent: the explicit After Hours triple, no queue', () => {
     expect(createTicketExplicit).toHaveBeenCalledTimes(1);
     expect(createLocationQueueTicket).not.toHaveBeenCalled();
   });
+
+  it('reads them when the SIP core keyed them by the OpenAI call id, not the SID', async () => {
+    // voiceAgentRoutes recordCallerSpeech(callId, ...) on the SIP pipeline.
+    const callId = 'rtc_0000aaaa1111bbbb2222cccc3333dddd';
+    recordCallerSpeech(callId, 'my eyes are too irritated to open since the injection');
+    await fileLocationQueueTicket(handoff('patient_requested_human', 'wants to talk to someone'), PACKET, {
+      callId,
+      callSid: nextSid(),
+    });
+    releaseCallerSpeech(callId);
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+    expect(createLocationQueueTicket).not.toHaveBeenCalled();
+  });
 });
 
 describe('a refused explicit post still files, on the location queue, urgent', () => {
@@ -116,6 +129,25 @@ describe('a refused explicit post still files, on the location queue, urgent', (
       expect(body).toMatchObject({ queue: 'location', locationName: 'Redlands', priority: 'urgent' });
       expect(body).not.toHaveProperty('departmentId');
       expect(body).not.toHaveProperty('requestReasonId');
+    });
+  }
+
+  for (const [label, err] of [
+    ['a thrown error', new Error('socket hang up')],
+    ['a timeout', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })],
+  ] as const) {
+    it(`${label} from the explicit post still files on the location queue, same idempotency key`, async () => {
+      createTicketExplicit.mockRejectedValue(err);
+      await fileLocationQueueTicket(handoff('urgent_symptom', 'caller has eye pain'), PACKET, {
+        callId: 'c-throw',
+        callSid: nextSid(),
+      });
+      expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+      expect(createLocationQueueTicket).toHaveBeenCalledTimes(1);
+      const explicitKey = createTicketExplicit.mock.calls[0][0].body.idempotencyKey;
+      const { body } = createLocationQueueTicket.mock.calls[0][0];
+      expect(body).toMatchObject({ queue: 'location', priority: 'urgent', idempotencyKey: 'azul-handoff-c-throw' });
+      expect(body.idempotencyKey).toBe(explicitKey);
     });
   }
 

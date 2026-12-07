@@ -225,7 +225,7 @@ registerTool({
     // ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
     // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
     // of unclear timing is asked about once, then filed.
-    const onLine = urgentSymptomOnLine({ callSid, texts: [description] });
+    const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine.status === 'clarify') return onsetClarifyResult(OPTICAL_FILE_TOOL);
     const urgentSymptom = onLine.status === 'urgent';
 
