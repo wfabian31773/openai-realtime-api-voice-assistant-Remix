@@ -5,8 +5,8 @@ these numbers. Wayne owns policy; you own implementation.
 
 Check your work with `npx tsc -p . --noEmit` and `npx vitest run <files>`.
 Rules that can be checked are tests, not prose. If you change behaviour, change
-or add the test that pins it. Do not add history, deploy notes or measurements
-to this file: they go in commit messages and PR descriptions.
+or add the test that pins it. History, deploy notes and measurements go in
+commit messages and PR descriptions.
 `src/runtime/agentContextBudget.test.ts` caps this file at 6 KB.
 
 ## Rules no test can judge (Wayne, binding)
@@ -40,11 +40,9 @@ with synthetic words (pattern: `src/pcp/replay20260914.test.ts`). A fix for a
 failure class runs that class's corpus and says how many calls it rescues.
 Transcripts never enter git.
 
-**Routing.** Nobody is told to call back: take the request and route it.
-Scheduling goes to the HVA Hub from every queue, except a surgery date, and a
-professional caller's scheduling request on the PCP line (PCP Support). After
-hours, everything goes to the after-hours (no-IVR) agent; do not build
-after-hours behaviour into a queue agent.
+**Routing.** Scheduling goes to the HVA Hub from every queue, except a surgery
+date, and a professional caller's scheduling request on the PCP line (PCP
+Support).
 
 **Ticket path changes** need the production number they should move, measured
 before and after. Green tests have not prevented those regressions.
@@ -55,6 +53,9 @@ not instrumented, a live mirror is not history, accepted is not delivered.
 ## Enforced by tests, so not repeated here
 
 Only PCP and Scheduling SD can transfer (`src/config/agentCapabilities.test.ts`).
+Nobody is told to call back; take the request and route it (`src/agents/aCallerIsNotToldToCallBack.test.ts`).
+After hours belongs to the no-IVR agent, never a queue agent (`src/agents/aQueueAgentHasNoAfterHoursBranch.test.ts`).
+This file carries no history, dates or version numbers (`src/runtime/agentContextBudget.test.ts`).
 The named greeting (`src/runtime/theNamedGreetingIsAHardRule.test.ts`).
 Confirm the callback number before filing (`src/agents/queuePromptRulings.test.ts`).
 SIP audio formats are stripped (`src/runtime/sipAudioFormatIsStripped.test.ts`).

@@ -36,6 +36,19 @@ describe('what loads into every session stays small', () => {
   });
 });
 
+describe('CLAUDE.md states rules, not history', () => {
+  // History in CLAUDE.md is how it grew to 1.6 MB: every fix appended its own
+  // dated paragraph. Dates, version markers and PR numbers go in commits.
+  const withoutPaths = claudeMd.replace(/`[^`]*`/g, '');
+  it.each([
+    ['a date', /\b20\d\d-\d\d-\d\d\b/],
+    ['a version marker', /\bv\d{3}\b/],
+    ['a PR number', /(^|\s)#\d{2,}\b/],
+  ])('has no %s', (_what, re) => {
+    expect(withoutPaths.match(re)?.[0]).toBeUndefined();
+  });
+});
+
 describe('every path CLAUDE.md names exists', () => {
   const named = [...claudeMd.matchAll(/`((?:src|docs|server|shared|scripts|\.agents|\.claude)\/[^`\s*]+)`/g)].map(
     (m) => m[1],
