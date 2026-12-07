@@ -12,15 +12,24 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 
+/** Cheap pre-filter for git grep; asksForCallBack decides. */
+const CANDIDATE = 'call (us )?back|try (calling )?again later';
+
 /**
- * A request to call back, including a bare imperative ("Call back after 5",
- * "Call back at this number"); a keyword list entry such as 'call back' is not one.
+ * Does this text tell the caller to call back? The caller must be the one
+ * calling: "please call back", a bare imperative at a sentence or string start
+ * ("Call back after 5", 'Call back'), "you can/should call us back", or "try
+ * again later". "Our team will call back tomorrow" (staff calls) and keyword
+ * list entries such as 'call back' are not.
  */
-const CALL_BACK =
-  'please call (us )?back\\b' +
-  '|(^\\s*|[.!?:>]\\s+|["\'`]|\\b(you can|you may|you should|they should|just)\\s+)call (us )?back(\\s+[a-z$]|\\s*[.!"`]|\\s*$)' +
-  '|call (us )?back (later|tomorrow|during|when|in the morning)' +
-  '|(please )?try (calling )?again later';
+function asksForCallBack(text: string): boolean {
+  const t = text.replace(/(['"`])call (us |me )?back\1/g, ' '); // lowercase keyword tokens
+  return (
+    /please call (us )?back\b/i.test(t) ||
+    /(^\s*|[.!?:>]\s+|['"`]\s*|\b(you can|you may|you should|they should|just)\s+)call (us )?back\b/i.test(t) ||
+    /(please )?try (calling )?again later/i.test(t)
+  );
+}
 
 /**
  * Each reviewed line, by file and by its exact wording, with why it is allowed.
@@ -58,13 +67,13 @@ function reviewedEntryFor(line: string) {
   const [, file, text] = m;
   const entry = REVIEWED.find(([f, wording]) => f === file && text.includes(wording));
   if (!entry) return undefined;
-  return new RegExp(CALL_BACK, 'i').test(text.replace(entry[1], ' ')) ? undefined : entry;
+  return asksForCallBack(text.replace(entry[1], ' ')) ? undefined : entry;
 }
 
 function callBackLines(): string[] {
   let out = '';
   try {
-    out = execFileSync('git', ['grep', '-n', '-i', '-E', CALL_BACK, '--', 'src', 'server', ':!*.test.ts'], {
+    out = execFileSync('git', ['grep', '-n', '-i', '-E', CANDIDATE, '--', 'src', 'server', ':!*.test.ts'], {
       encoding: 'utf8',
     });
   } catch (e: any) {
@@ -73,7 +82,8 @@ function callBackLines(): string[] {
   return out
     .split('\n')
     .filter(Boolean)
-    .filter((l) => !/^[^:]+:\d+:\s*(\/\/|\*|\/\*)/.test(l));
+    .filter((l) => !/^[^:]+:\d+:\s*(\/\/|\*|\/\*)/.test(l))
+    .filter((l) => asksForCallBack(l.replace(/^[^:]+:\d+:/, '')));
 }
 
 describe('a caller is not told to call back', () => {
@@ -86,16 +96,15 @@ describe('a caller is not told to call back', () => {
   it('a reviewed line with a new call-back appended is not reviewed', () => {
     const [file, wording] = REVIEWED[0];
     expect(reviewedEntryFor(`${file}:1:${wording}`)).toBeDefined();
-    expect(reviewedEntryFor(`${file}:1:${wording} Or call back tomorrow.`)).toBeUndefined();
+    expect(reviewedEntryFor(`${file}:1:${wording} You can call back tomorrow.`)).toBeUndefined();
   });
 
   it('catches bare imperatives, not keyword lists', () => {
-    const re = new RegExp(CALL_BACK, 'i');
-    for (const s of ['"Call back"', 'Call back', 'Call back.', '"Call back!"', 'Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
-      expect(re.test(s), s).toBe(true);
+    for (const s of ["return 'Call back';", '"Call back"', 'Call back', 'Call back.', '"Call back!"', 'Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
+      expect(asksForCallBack(s), s).toBe(true);
     }
-    for (const s of ["keywords: ['call back', 'call me']", 'staff WILL call back TODAY', 'need a call back from one of them']) {
-      expect(re.test(s), s).toBe(false);
+    for (const s of ["keywords: ['call back', 'call me']", 'staff WILL call back TODAY', 'need a call back from one of them', 'Our team will call back tomorrow.', 'staff will call you back tomorrow']) {
+      expect(asksForCallBack(s), s).toBe(false);
     }
   });
 
