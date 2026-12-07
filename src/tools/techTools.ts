@@ -37,6 +37,8 @@ import { higherPriority, type TicketPriority } from '../services/ticketPriority'
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { verifiedDobFor } from './verifiedIdentity';
 import { spokenDobFor } from './spokenDob';
+import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { callValue, noteCallValue } from './gateAttempts';
 
 /** Reason 155, Glaucoma Medication Refill: the one reason that files high. */
@@ -194,6 +196,13 @@ registerTool({
         "That's more digits than one phone number — can you give me just the callback number, without a second number?",
       );
     }
+
+    // ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
+    // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
+    // of unclear timing is asked about once, then filed.
+    const onLine = urgentSymptomOnLine({ callSid, texts: [description] });
+    if (onLine.status === 'clarify') return onsetClarifyResult('file_tech_ticket');
+    const urgentSymptom = onLine.status === 'urgent';
 
     const { TECH_DEPARTMENT_ID, techReasonById, classifyTechRequest, classifyTech } = await import('./techTaxonomy');
 
@@ -395,7 +404,9 @@ registerTool({
     //
     // An outage raises it too, for the reason above — never for a name the
     // lookup ran and rejected, which is an ordinary fact about the call.
-    const priority = cls.requestReasonId === GLAUCOMA_REFILL_REASON || lostToOutage ? 'high' : 'medium';
+    const priority = urgentSymptom
+      ? URGENT_NON_TRANSFER_FILING.priority
+      : cls.requestReasonId === GLAUCOMA_REFILL_REASON || lostToOutage ? 'high' : 'medium';
 
     // ONE ENDPOINT, ALWAYS. create-ticket, with the department stated.
     // Never submit-ticket: it re-derives the DEPARTMENT server-side and
@@ -412,10 +423,11 @@ registerTool({
     // rang is better evidence than a keyword, and a redirect on a guess would
     // be worse than none.
     const { detectCrossQueue } = await import('./queueRouting');
-    const redirect = detectCrossQueue(description, TECH_DEPARTMENT_ID);
-    const filedDepartmentId = redirect?.departmentId ?? TECH_DEPARTMENT_ID;
-    const filedTypeId = redirect?.requestTypeId ?? cls.requestTypeId;
-    const filedReasonId = redirect?.requestReasonId ?? cls.requestReasonId;
+    // An urgent filing is never redirected: its note would go in the SMS body.
+    const redirect = urgentSymptom ? null : detectCrossQueue(description, TECH_DEPARTMENT_ID);
+    const filedDepartmentId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.departmentId : redirect?.departmentId ?? TECH_DEPARTMENT_ID;
+    const filedTypeId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestTypeId : redirect?.requestTypeId ?? cls.requestTypeId;
+    const filedReasonId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : redirect?.requestReasonId ?? cls.requestReasonId;
     const filedDescription = redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -546,7 +558,7 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: redirect ? redirect.requestReason : cls.requestReason,
+      request_reason: urgentSymptom ? URGENT_FILING_REASON : redirect ? redirect.requestReason : cls.requestReason,
       request_reason_id: filedReasonId,
       priority: filedPriority ?? 'unknown',
       marked_urgent: markedUrgent,

@@ -20,6 +20,8 @@
  */
 
 import {
+  URGENT_CATEGORIES,
+  URGENT_CATEGORY_REGEXES,
   URGENT_NON_TRANSFER_FILING,
   matchUrgentCategories,
   visionTiming,
@@ -27,6 +29,7 @@ import {
 } from '../config/urgentSymptomList';
 import {
   ACUTE_VISION_CHANGE,
+  MEDICATION_CONTEXT,
   NON_SCHEDULING_SUBJECTS,
   VISION_DECREASE_EVENTS,
   mentionsProcedure,
@@ -46,6 +49,23 @@ export interface UrgentSymptomAssessment {
 const norm = (s: string) => ` ${s.replace(/[’‘]/g, "'").toLowerCase().replace(/\s+/g, ' ')} `;
 
 /**
+ * The gate's v287 rule, applied to the list's "burn*": a symptom tied to a
+ * medication is a side-effect question. "The new drops are burning" (VA-84492,
+ * corpus: correctly medium) is not a chemical burn; a splash, a chemical, an
+ * injury or a foreign body beside it still counts. When a phrase counts is
+ * logic outside the list (its header); the list itself is unchanged.
+ */
+const SIDE_EFFECT_PHRASE = 'burn*';
+function sideEffectBurn(categoryId: UrgentCategoryId, text: string): boolean {
+  if (categoryId !== 'chemical_splash_or_eye_injury' || !MEDICATION_CONTEXT.test(text)) return false;
+  const at = URGENT_CATEGORIES.findIndex((c) => c.id === categoryId);
+  const affirmed = withoutDeniedSymptoms(text);
+  return !URGENT_CATEGORY_REGEXES[at].regexes.some(
+    (re, i) => URGENT_CATEGORIES[at].phrases[i] !== SIDE_EFFECT_PHRASE && re.test(affirmed),
+  );
+}
+
+/**
  * 'urgent': a listed category, or a vision decrease told as sudden.
  * 'clarify': a vision decrease with no sudden and no gradual marker, nothing
  * else listed. 'none': everything else — redness alone, over-time worsening,
@@ -58,7 +78,7 @@ export function assessUrgentSymptom(input: { callSid?: string; texts: readonly s
   const text = norm((heard.length > 0 ? heard : input.texts).filter(Boolean).join('. '));
   const timing = visionTiming(text);
   const listed = matchUrgentCategories(text, { procedureContext: mentionsProcedure(text) }).filter(
-    (m) => !(timing === 'gradual' && m.categoryId === 'sudden_vision_loss_or_drop'),
+    (m) => !(timing === 'gradual' && m.categoryId === 'sudden_vision_loss_or_drop') && !sideEffectBurn(m.categoryId, text),
   );
   if (listed.length > 0) return { status: 'urgent', categories: listed.map((m) => m.categoryId) };
   const affirmed = withoutDeniedSymptoms(text);

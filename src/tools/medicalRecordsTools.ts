@@ -53,6 +53,10 @@ import { loggableLookupError } from '../services/loggableTicketingError';
 import { verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
 import { spokenDobFor } from './spokenDob';
 import { recordsDeliveryHeard } from './spokenRecordsDelivery';
+import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
+import { RECORDS_REQUEST } from '../services/afterHoursEscalationGate';
+import type { QueueRedirect } from './queueRouting';
 import {
   DELIVERY_METHOD_QUESTION,
   DELIVERY_DESTINATION_QUESTION,
@@ -781,6 +785,29 @@ registerTool({
       );
     }
 
+    /**
+     * ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
+     * symptom files to After Hours (urgentSymptomOnLine.ts), standing down
+     * every records gate below as a redirect does. Not on a records request:
+     * records name eye conditions ("records for my retinal detachment
+     * repair"), and records requests never ring (operator ruling 2026-11-09,
+     * the after-hours gate's RECORDS_REQUEST).
+     */
+    const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
+    const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, texts: [description] });
+    if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket');
+    const urgentRoute: QueueRedirect | null = onLine?.status === 'urgent'
+      ? {
+          departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
+          departmentName: 'After Hours Call Service',
+          requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
+          requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
+          requestReason: URGENT_FILING_REASON,
+          // Nothing added to the description: it is a patient-facing SMS body.
+          note: '',
+        }
+      : null;
+
     const { MEDICAL_RECORDS_DEPARTMENT_ID, RECORDS_CATCHALL, recordsReasonById, classifyRecordsRequest,
             classifyRequester, determineCapClock, resolveRequesterType,
             normalizeRequesterType, requesterProseFor } = await import('./medicalRecordsTaxonomy');
@@ -802,7 +829,7 @@ registerTool({
     // patient". A stated type the enum can read IS the answer.
     const statedRequesterType = normalizeRequesterType(str(input.requester_type));
     const requesterRaw = str(input.requester) || (statedRequesterType ? requesterProseFor(statedRequesterType) : '');
-    if (!requesterRaw && !lineRedirect) {
+    if (!requesterRaw && !lineRedirect && !urgentRoute) {
       return missing(
         ['requester'],
         'And just so I route this correctly — are you the patient yourself, or calling on someone\'s behalf?',
@@ -872,7 +899,7 @@ registerTool({
           `${lineRedirect.requestReason} reading (${cap.pathway})`,
       );
     }
-    const redirect = thirdPartyRecordsHold ? null : lineRedirect;
+    const redirect = urgentRoute ?? (thirdPartyRecordsHold ? null : lineRedirect);
     // v127's BELT AND BRACES (a nameless request routed away was kept in
     // Medical Records, the one department the app files nameless) is gone:
     // since 2026-12-04 no request reaches here without both names.
@@ -1406,7 +1433,7 @@ registerTool({
     const filedDepartmentId = routedAway?.departmentId ?? MEDICAL_RECORDS_DEPARTMENT_ID;
     const filedTypeId = routedAway?.requestTypeId ?? cls.requestTypeId;
     const filedReasonId = routedAway?.requestReasonId ?? cls.requestReasonId;
-    const filedDescription = routedAway
+    const filedDescription = routedAway?.note
       ? `${routedAway.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
     /**
@@ -1487,7 +1514,7 @@ registerTool({
       // for a name the lookup ran and rejected, which is an ordinary fact
       // about the call. See the block above the lookup for why this is the
       // signal rather than a note in the text.
-      priority: lostToOutage ? 'high' : 'medium',
+      priority: urgentRoute ? URGENT_NON_TRANSFER_FILING.priority : lostToOutage ? 'high' : 'medium',
       // Structured, so the ticketing app can stop defaulting mr_cases to
       // 'roa_patient'. Extra fields are ignored by an endpoint that does not
       // read them yet, which is why they are safe to send today — but the
@@ -1793,7 +1820,8 @@ registerTool({
         : notAccess
           ? { form_applies: false, fix: notAccessFix(notAccess, true) }
           : {}),
-      message: routedAway
+      // An urgent filing says nothing new to the caller: the plain line below.
+      message: routedAway && !urgentRoute
         ? `Filed as ${res.ticketNumber} with our ${routedAway.departmentName} team. Read the ticket number back and say that team will follow up.`
         : formMessage ??
           `Filed as ${res.ticketNumber}. Read the ticket number back to the caller. Do not promise a date or say the records have been sent.`,

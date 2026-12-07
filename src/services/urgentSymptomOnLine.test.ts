@@ -65,6 +65,10 @@ describe('urgent', () => {
     ['my vision suddenly dropped, I also need to reschedule', 'sudden_vision_loss_or_drop'],
     // A vision decrease told as sudden, in words the list does not carry.
     ['my vision got worse this morning', 'sudden_vision_loss_or_drop'],
+    // A burn beside a medication still counts when anything else on the list is there.
+    ['a chemical splashed in my eye and the drops burn', 'chemical_splash_or_eye_injury'],
+    ['I got hit in the eye and now my drops are burning', 'chemical_splash_or_eye_injury'],
+    ['my eye is burning after a cleaning spray', 'chemical_splash_or_eye_injury'],
   ])('%s', (text, category) => {
     const a = assessUrgentSymptom({ texts: [text] });
     expect(a).toEqual({ status: 'urgent', categories: expect.arrayContaining([category]) });
@@ -91,6 +95,9 @@ describe('none: not urgent, and not asked about', () => {
     "requesting the patient's medical records",
     'had cataract surgery today and the eye drops prescription is not at the pharmacy',
     'refill of my eye drops',
+    // VA-84492's shape (corpus: correctly medium): burning tied to a medication.
+    'the new drops are burning and her eye is irritated since she started them',
+    'my new drops are burning my eyes',
   ])('%s', (text) => {
     expect(status(text)).toBe('none');
   });

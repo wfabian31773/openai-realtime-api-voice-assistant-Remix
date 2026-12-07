@@ -38,6 +38,8 @@ import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from 
 import { correctSurgeryIntake, isSurgeryRequest, withoutSurgeryFields } from './requestClassification';
 import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
 import { spokenDobFor } from './spokenDob';
+import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 
 /** This tool's own name, for the per-call gate counter. */
 const SURGERY_FILE_TOOL = 'file_surgery_ticket';
@@ -260,6 +262,13 @@ registerTool({
       );
     }
 
+    // ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
+    // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
+    // of unclear timing is asked about once, then filed.
+    const onLine = urgentSymptomOnLine({ callSid, texts: [description] });
+    if (onLine.status === 'clarify') return onsetClarifyResult(SURGERY_FILE_TOOL);
+    const urgentSymptom = onLine.status === 'urgent';
+
     const { SURGERY_DEPARTMENT_ID, surgeryReasonById, classifySurgeryRequest, classifySurgeryLogistics, isSurgeryPostOpSymptom } =
       await import('./surgeryTaxonomy');
 
@@ -278,10 +287,14 @@ registerTool({
     // v240: a surgery date the caller gave keeps a new patient's request
     // home — it is a surgery being arranged, not a first consult. A
     // placeholder ("unknown", "not yet") is not a date.
-    const redirect = detectCrossQueue(description, SURGERY_DEPARTMENT_ID, {
+    // An urgent filing is never redirected: its note would go in the SMS body,
+    // and dept 8 has no surgeon or office gate to satisfy.
+    const redirect = urgentSymptom ? null : detectCrossQueue(description, SURGERY_DEPARTMENT_ID, {
       surgeryDateGiven: namesADate(str(input.surgery_date)),
     });
-    const filedDepartmentId = redirect?.departmentId ?? SURGERY_DEPARTMENT_ID;
+    const filedDepartmentId = urgentSymptom
+      ? URGENT_NON_TRANSFER_FILING.departmentId
+      : redirect?.departmentId ?? SURGERY_DEPARTMENT_ID;
     const filedOnSurgeryQueue = filedDepartmentId === SURGERY_DEPARTMENT_ID;
     // Logistics already recognized by this queue carry their surgery date.
     // A generic callback/status chase or a supplied reason id alone cannot
@@ -290,7 +303,7 @@ registerTool({
     const surgeryDate = filedOnSurgeryQueue && (isSurgeryRequest(description) || (logistics && logistics.key !== 'status'))
       ? str(input.surgery_date) : '';
     const body = [
-      filedOnSurgeryQueue ? description : withoutSurgeryFields(description),
+      filedOnSurgeryQueue || urgentSymptom ? description : withoutSurgeryFields(description),
       surgeryDate ? `\n\nSurgery date given by caller: ${surgeryDate}` : '',
     ].join('');
 
@@ -508,8 +521,8 @@ registerTool({
     const surgeonAskExhausted = gateRefusalsSoFar(callSid, SURGERY_FILE_TOOL, 'surgeon') >= 1;
     const officeAskExhausted = filedDepartmentId === 1
       && gateRefusalsSoFar(callSid, SURGERY_FILE_TOOL, 'location') >= 1;
-    const filedTypeId = redirect?.requestTypeId ?? cls.requestTypeId;
-    const filedReasonId = redirect?.requestReasonId ?? cls.requestReasonId;
+    const filedTypeId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestTypeId : redirect?.requestTypeId ?? cls.requestTypeId;
+    const filedReasonId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : redirect?.requestReasonId ?? cls.requestReasonId;
     const filedDescription = redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -637,7 +650,7 @@ registerTool({
     // date to match on, so the ladder cannot run safely and does not run at
     // all. The ticket files unassigned, which is a real exit this queue
     // already takes 1.5% of the time, not a lost request.
-    if (parts && !lookup.providerId && !redirect && budgetLeft()) {
+    if (parts && !lookup.providerId && !redirect && !urgentSymptom && budgetLeft()) {
       try {
         const { scheduleLookupService } = await import('../services/scheduleLookupService');
         /**
@@ -765,7 +778,9 @@ registerTool({
      * Never above `urgent`, and never for a name the lookup ran and rejected —
      * a raise that fires on every unresolved surgeon would mean nothing.
      */
-    const priority = urgent ? 'urgent' : postOpSymptom || unroutedByOutage ? 'high' : 'medium';
+    const priority = urgent || urgentSymptom
+      ? URGENT_NON_TRANSFER_FILING.priority
+      : postOpSymptom || unroutedByOutage ? 'high' : 'medium';
 
     /**
      * THE UNROUTED TICKET SAYS NOTHING TO THE PATIENT.
@@ -929,7 +944,7 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: redirect ? redirect.requestReason : cls.requestReason,
+      request_reason: urgentSymptom ? URGENT_FILING_REASON : redirect ? redirect.requestReason : cls.requestReason,
       request_reason_id: filedReasonId,
       priority,
       location_id: lookup.locationId ?? null,

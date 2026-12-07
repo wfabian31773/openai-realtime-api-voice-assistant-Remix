@@ -27,6 +27,8 @@ import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from 
 import { usualOfficeFor, verifiedDobFor } from './verifiedIdentity';
 import { filterOpticalPatientLocations, mostRecentAcceptable } from './acceptableLocation';
 import { spokenDobFor } from './spokenDob';
+import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 
 /** This tool's own name, for the per-call gate counter. */
 const OPTICAL_FILE_TOOL = 'file_optical_ticket';
@@ -220,6 +222,13 @@ registerTool({
       );
     }
 
+    // ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
+    // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
+    // of unclear timing is asked about once, then filed.
+    const onLine = urgentSymptomOnLine({ callSid, texts: [description] });
+    if (onLine.status === 'clarify') return onsetClarifyResult(OPTICAL_FILE_TOOL);
+    const urgentSymptom = onLine.status === 'urgent';
+
     const { OPTICAL_DEPARTMENT_ID, classificationByReasonId, classifyOptical } = await import(
       './opticalTaxonomy'
     );
@@ -250,8 +259,12 @@ registerTool({
       '../services/ticketFieldSanitizers'
     );
     const { detectCrossQueue } = await import('./queueRouting');
-    const redirect = detectCrossQueue(description, OPTICAL_DEPARTMENT_ID);
-    const filedDepartmentId = redirect?.departmentId ?? OPTICAL_DEPARTMENT_ID;
+    // An urgent filing is never redirected (its note would go in the SMS body)
+    // and, off department 1, the office gate below does not apply to it.
+    const redirect = urgentSymptom ? null : detectCrossQueue(description, OPTICAL_DEPARTMENT_ID);
+    const filedDepartmentId = urgentSymptom
+      ? URGENT_NON_TRANSFER_FILING.departmentId
+      : redirect?.departmentId ?? OPTICAL_DEPARTMENT_ID;
     let validated = validatedPatientFor(callSid, first, last, dob);
     if (validated && filedDepartmentId === OPTICAL_DEPARTMENT_ID) {
       // Apply the queue's facility rules to the payload as well as routing:
@@ -676,8 +689,8 @@ registerTool({
     // The detector stays silent unless the misroute is obvious — the line that
     // rang is better evidence than a keyword, and a redirect on a guess would
     // be worse than none.
-    const filedTypeId = redirect?.requestTypeId ?? filing.requestTypeId;
-    const filedReasonId = redirect?.requestReasonId ?? filing.requestReasonId;
+    const filedTypeId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestTypeId : redirect?.requestTypeId ?? filing.requestTypeId;
+    const filedReasonId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : redirect?.requestReasonId ?? filing.requestReasonId;
     const routedDescription = redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
       : cleanDescription.value;
@@ -723,7 +736,9 @@ registerTool({
      * happened to be down. Falsely urgent tickets in someone else's queue are
      * how a priority column stops meaning anything.
      */
-    const filedPriority = !redirect && !lookup.locationId ? 'high' : 'medium';
+    const filedPriority = urgentSymptom
+      ? URGENT_NON_TRANSFER_FILING.priority
+      : !redirect && !lookup.locationId ? 'high' : 'medium';
     if (redirect) {
       console.info(
         `[optical] routed to ${redirect.departmentName} (dept ${redirect.departmentId}) — ` +
@@ -889,7 +904,7 @@ registerTool({
       // REPORT WHAT WAS FILED, not what the home queue classified it as.
       // See the note in techTools — a live curl on 2026-08-13 reported a
       // department 3 reason on a ticket filed into Optical.
-      request_reason: redirect ? redirect.requestReason : filing.requestReason,
+      request_reason: urgentSymptom ? URGENT_FILING_REASON : redirect ? redirect.requestReason : filing.requestReason,
       request_reason_id: filedReasonId,
       // The id we actually attached, so a caller can tell a real assignment
       // from a ticket that merely mentions an office in its text.

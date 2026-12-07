@@ -197,7 +197,7 @@ const MACULAR_DISTORTION =
   /\b(?:macular\s+degeneration|amd|wet\s+macular)\b[\s\S]*\b(?:wavy|bent|crooked|distort\w*|warp\w*)\b|\b(?:wavy|bent|crooked|distort\w*|warp\w*)\b[\s\S]*\b(?:macular\s+degeneration|amd|wet\s+macular)\b/;
 
 /** A medication context: blur tied to it is a side-effect question (v287). */
-const MEDICATION_CONTEXT =
+export const MEDICATION_CONTEXT =
   /\b(?:medication|medications|medicine|meds|drops?|eye\s?drops|prescription|prescribed|side\s+effects?|dose|dosage|ointment|pills?|tablets?|when\s+(?:i|she|he)\s+takes?|taking\s+(?:the|my|her|his)\s+\w+|medicamentos?|gotas|pastillas?)\b/;
 
 export const VISION_CHANGE =
