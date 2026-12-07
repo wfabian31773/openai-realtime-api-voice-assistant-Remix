@@ -30,7 +30,8 @@ const res = await fetch(`${base}/voice/health`);
 const body = await res.json().catch(() => ({}));
 const served = body.marker ?? body?.runtime?.marker;
 const servedSha = body.buildSha ?? null;
-const headSha = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
+const repoDir = new URL('..', import.meta.url).pathname;
+const headSha = execSync('git rev-parse HEAD', { cwd: repoDir, encoding: 'utf8' }).trim();
 console.log(`checkout: ${expected}  @ ${headSha.slice(0, 12)}`);
 console.log(`served:   ${served ?? '(no marker in response)'}  @ ${servedSha ? String(servedSha).slice(0, 12) : '(no buildSha)'}  [HTTP ${res.status}]`);
 // The marker alone is not proof: a branch and its base often share one. The
@@ -39,11 +40,11 @@ if (served !== expected) {
   console.log('The deploy did NOT take: the served marker is not this checkout\'s.');
   process.exit(1);
 }
-if (!servedSha) {
-  console.log('Marker matches, but the server reports no buildSha, so the exact commit is unconfirmed.');
+if (!servedSha || !/^[0-9a-f]{7,40}$/.test(String(servedSha))) {
+  console.log(`Marker matches, but the server's buildSha (${servedSha ?? 'none'}) is not a 7-40 character commit id, so the exact commit is unconfirmed.`);
   process.exit(3);
 }
-if (!headSha.startsWith(String(servedSha)) && !String(servedSha).startsWith(headSha)) {
+if (!headSha.startsWith(String(servedSha))) {
   console.log('Marker matches but the build SHA does not: the server runs a different commit than this checkout.');
   process.exit(1);
 }
