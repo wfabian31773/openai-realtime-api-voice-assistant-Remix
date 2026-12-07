@@ -15,21 +15,36 @@ import { execSync } from 'node:child_process';
 const CALL_BACK =
   'please call (us )?back|call (us )?back (later|tomorrow|during|when|in the morning)|(please )?try (calling )?again later';
 
-/** file -> [how many call-back lines it may hold, why]. */
-const REVIEWED: Record<string, [number, string]> = {
-  'src/agents/appointmentConfirmationAgent.ts': [1, 'outbound voicemail, not an inbound caller'],
-  'src/agents/npxOutreachAgent.ts': [1, 'outbound voicemail, not an inbound caller'],
-  'src/agents/siAssistantAgent.ts': [1, 'outbound voicemail, not an inbound caller'],
-  'src/agents/pcpAgent.ts': [1, 'ticket narrative addressed to staff, not spoken to the caller'],
-  'src/middleware/rateLimiter.ts': [2, 'HTTP 429 bodies, not a caller'],
-  'src/runtime/operatorInboundWebhook.ts': [1, "Wayne's own operator test line when it is down"],
-  'src/tools/siAssistantTools.ts': [1, 'the message could not be saved, so nothing was taken to route'],
-  'src/voiceAgentRoutes.ts': [3, 'outbound confirmation voicemail; RULING NEEDED: IVR with no key pressed, and the line after an assistant disconnect'],
-  'src/runtime/voiceWebhook.ts': [1, 'RULING NEEDED: a caller the line cannot hear at all'],
-  'src/agents/afterHoursAgent.ts': [1, 'RULING NEEDED: a caller who cannot be understood after several tries'],
-  'src/agents/answeringServiceAgent.ts': [1, 'RULING NEEDED: second unclear response'],
-  'src/agents/noIvrAgent.ts': [1, 'RULING NEEDED: second unclear response (legacy body; the Grok body has none since v265)'],
-};
+/**
+ * Each reviewed line, by file and by its exact wording, with why it is allowed.
+ * A line is allowed only if its file is listed AND it contains the listed
+ * wording, so new caller-facing text cannot take a reviewed line's place.
+ */
+const REVIEWED: Array<[file: string, wording: string, why: string]> = [
+  ['src/agents/appointmentConfirmationAgent.ts', 'Please call us back at [OFFICE_NUMBER] to confirm.', 'outbound voicemail, not an inbound caller'],
+  ['src/agents/npxOutreachAgent.ts', 'Please call us back at this number when you have a moment.', 'outbound voicemail, not an inbound caller'],
+  ['src/agents/siAssistantAgent.ts', 'Please call us back at this number when you have a moment.', 'outbound voicemail, not an inbound caller'],
+  ['src/agents/pcpAgent.ts', "'Please call back to complete this request.',", 'ticket narrative addressed to staff, not spoken to the caller'],
+  ['src/middleware/rateLimiter.ts', "'Too many requests, please try again later.'", 'HTTP 429 body, not a caller'],
+  ['src/middleware/rateLimiter.ts', "'Too many API requests, please try again later.'", 'HTTP 429 body, not a caller'],
+  ['src/runtime/operatorInboundWebhook.ts', "operator line is unavailable right now. Please try again later. Goodbye.", "Wayne's own operator test line when it is down"],
+  ['src/tools/siAssistantTools.ts', "I wasn't able to save that message. Please call us back at ${spoken}.", 'the message could not be saved, so nothing was taken to route'],
+  ['src/voiceAgentRoutes.ts', 'calling to confirm your upcoming appointment. Please call us back at ${callbackNumber}', 'outbound confirmation voicemail'],
+  ['src/voiceAgentRoutes.ts', 'We did not receive your selection. Please call back and try again. Goodbye.', 'RULING NEEDED: IVR with no key pressed'],
+  ['src/voiceAgentRoutes.ts', 'If you still need assistance, or your call is urgent, please call us back.', 'RULING NEEDED: the line after an assistant disconnect'],
+  ['src/runtime/voiceWebhook.ts', '"Please call us back when you can. Goodbye."', 'RULING NEEDED: a caller the line cannot hear at all'],
+  ['src/agents/afterHoursAgent.ts', "I'm having difficulty understanding you. Please call back or dial 911", 'RULING NEEDED: a caller who cannot be understood after several tries'],
+  ['src/agents/answeringServiceAgent.ts', '"I\'m having trouble hearing you. Please call back if you need assistance."', 'RULING NEEDED: second unclear response'],
+  ['src/agents/noIvrAgent.ts', '"I\'m having trouble hearing you. If you need assistance, please call back."', 'RULING NEEDED: second unclear response (legacy body; the Grok body has none)'],
+];
+
+/** The reviewed entry a found line matches, or undefined. */
+function reviewedEntryFor(line: string) {
+  const m = /^([^:]+):\d+:(.*)$/.exec(line);
+  if (!m) return undefined;
+  const [, file, text] = m;
+  return REVIEWED.find(([f, wording]) => f === file && text.includes(wording));
+}
 
 function callBackLines(): string[] {
   const out = execSync(
@@ -49,20 +64,14 @@ describe('a caller is not told to call back', () => {
     expect(lines.length).toBeGreaterThan(0);
   });
 
-  it('every call-back line is in a reviewed file, and no file gained one', () => {
-    const byFile = new Map<string, number>();
-    for (const l of lines) {
-      const file = l.split(':')[0];
-      byFile.set(file, (byFile.get(file) ?? 0) + 1);
-    }
-    const unreviewed = [...byFile.keys()].filter((f) => !(f in REVIEWED));
-    expect(unreviewed, 'a new line tells a caller to call back: take the request and route it instead').toEqual([]);
-    const grew = [...byFile.entries()].filter(([f, n]) => f in REVIEWED && n > REVIEWED[f][0]).map(([f]) => f);
-    expect(grew, 'a reviewed file gained a call-back line').toEqual([]);
+  it('every call-back line is a reviewed line, matched by file and wording', () => {
+    const unreviewed = lines.filter((l) => !reviewedEntryFor(l));
+    expect(unreviewed, 'a line tells a caller to call back: take the request and route it instead').toEqual([]);
   });
 
-  it('a reviewed entry that no longer exists is removed from the list', () => {
-    const files = new Set(lines.map((l) => l.split(':')[0]));
-    expect(Object.keys(REVIEWED).filter((f) => !files.has(f))).toEqual([]);
+  it('each reviewed line appears exactly once', () => {
+    const uses = REVIEWED.map((entry) => lines.filter((l) => reviewedEntryFor(l) === entry).length);
+    const wrong = REVIEWED.flatMap(([f, w], i) => (uses[i] === 1 ? [] : [`${f}: ${w} (found ${uses[i]})`]));
+    expect(wrong, 'a reviewed line is gone or repeated: remove it here, or review the copy').toEqual([]);
   });
 });
