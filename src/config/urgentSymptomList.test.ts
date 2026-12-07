@@ -1,5 +1,5 @@
 /**
- * THE ONE URGENT-SYMPTOM LIST (Wayne, 2026-12-06), awaiting clinical sign-off.
+ * THE ONE URGENT-SYMPTOM LIST (Wayne, 2026-12-06), signed off by providers via Wayne 2026-12-06.
  *
  * Structure (ids, reasons that exist in the After Hours taxonomy, no redness
  * anywhere), the phrase compiler, the sudden-versus-over-time reading, and a
@@ -58,8 +58,8 @@ describe('structure', () => {
     expect(new Set(URGENT_CATEGORIES.map((c) => c.id)).size).toBe(URGENT_CATEGORIES.length);
   });
 
-  it('awaits clinical sign-off', () => {
-    expect(URGENT_LIST_STATUS).toEqual({ signoff: 'pending_clinical_review', decidedBy: 'Wayne 2026-12-06', version: 1 });
+  it('is signed off (providers via Wayne, 2026-12-06)', () => {
+    expect(URGENT_LIST_STATUS).toEqual({ signoff: 'signed_off', signedOffBy: 'providers via Wayne', signedOffOn: '2026-12-06', decidedBy: 'Wayne 2026-12-06', version: 1 });
   });
 
   it('every category has a label, a description, English and Spanish phrases', () => {
