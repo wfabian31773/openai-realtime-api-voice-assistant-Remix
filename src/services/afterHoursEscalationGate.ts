@@ -108,11 +108,43 @@ export type EscalationVerdict =
  * patient gets through whatever else her sentence happens to contain.
  */
 const PROVIDER_TERMS = [
-  'emergency room', ' er ', 'emergency department', 'hospital', 'urgent care',
+  'emergency room', 'emergency department', 'hospital', 'urgent care',
   'healthcare provider', 'provider\'s office', 'physician', 'surgeon',
-  'nurse', 'rn ', 'md ', 'dr.', 'doctor calling', 'clinic calling',
+  'nurse', 'doctor calling', 'clinic calling',
   'medical group', 'skilled nursing', 'facility',
 ];
+
+/**
+ * PROVIDER IDENTITY IS A WORD, NEVER A SUBSTRING (Wayne, 2026-12-06). The
+ * terms above used to be read with `includes`, so 'md ' fired on a patient's
+ * "wet AMD", 'rn ' on "burn", "torn" and "return", and ' er ' on any "er"
+ * filler: every one rang as a provider calling. The words above now match
+ * whole. ER, MD, OD and RN are also letters inside a patient's words (AMD,
+ * ARMD), so they count only where the caller is introducing themselves: "I'm
+ * an MD", "an RN from …", "calling from the ER", "ER physician". "Dr." stays a
+ * whole word: a doctor named only in the agent's sentence is the unstated
+ * provider that refusal 3 asks about (v284 regression 5).
+ */
+const PROVIDER_WORD = new RegExp(String.raw`\b(?:${PROVIDER_TERMS.join('|')})(?:s|ists?)?\b`);
+const SHORT_ROLE = String.raw`(?<![\w.])(?:m\.?d|o\.?d|r\.?n)\.?(?![\w.])`;
+const DR = String.raw`(?:dr\.?|doctor)`;
+// "her doctor is calling back" names nobody: a name word is not a function word.
+const NAME = String.raw`(?!(?:to|is|was|will|would|be|has|had|said|says|told|and|or|not|who|that|wants|asked|me|us|back)\b)[\p{L}'-]+`;
+const ER = String.raw`(?<![\w.])e\.?r\.?(?![\w.])`;
+const PROVIDER_SELF_IDENTIFIED = [
+  // "I'm an MD", "this is an RN from …", "M.D. calling"
+  new RegExp(String.raw`\b(?:this is|i'?m|i am|caller is|(?:she|he) is|they are) (?:a |an |the )?${SHORT_ROLE}`),
+  new RegExp(String.raw`${SHORT_ROLE} (?:calling|here|on the (?:phone|line)|from|with)\b`),
+  /(?<![\w.])dr\./,
+  // "this is Doctor Smith", "Doctor Lee's office calling"
+  new RegExp(String.raw`\b(?:this is|i'?m|i am|my name is|caller is) ${DR} \p{L}`, 'u'),
+  new RegExp(String.raw`(?<![\w.])${DR}(?: ${NAME}){1,2}? (?:calling|here|on the (?:phone|line))\b`, 'u'),
+  // "calling from the ER", "I'm with St. Example's ER", "ER physician"
+  new RegExp(String.raw`\b(?:from|with|this is) (?:the |an? )?(?:[\p{L}'.-]+ ){0,3}?${ER}`, 'u'),
+  new RegExp(String.raw`${ER} (?:doctor|physician|nurse|provider|staff|team|calling)\b`),
+];
+const providerIdentified = (text: string) =>
+  PROVIDER_WORD.test(text) || PROVIDER_SELF_IDENTIFIED.some((re) => re.test(text));
 
 /**
  * THE ACUTE VOCABULARY LIVES IN src/config/urgentSymptomList.ts (Wayne,
@@ -473,7 +505,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
    * are calling from. No record of the caller speaking at all still fails
    * open, as every check here does.
    */
-  const providerClaimed = callerType === 'healthcare_provider' || hits(text, PROVIDER_TERMS);
+  const providerClaimed = callerType === 'healthcare_provider' || providerIdentified(text);
   const corrForProvider = req.corroboration;
   const providerUnstated = providerClaimed && Boolean(corrForProvider?.haveSpeech) && !corrForProvider?.providerStated;
   const callerClinicalEmergency = Boolean(
