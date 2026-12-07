@@ -1,0 +1,152 @@
+/**
+ * AZUL SCHEDULING: AN URGENT SYMPTOM FILES TO AFTER HOURS (ai-bridge #124).
+ *
+ * Every azul handoff used to file `queue: 'location'`, so the server picked an
+ * office team and an urgent symptom could sit in a routine pile. An
+ * urgent_symptom handoff, or caller words on the signed-off list, now file the
+ * legacy explicit triple (URGENT_NON_TRANSFER_FILING) with no `queue` key; a
+ * refused post falls back to the location queue at priority urgent so the
+ * ticket is never lost. Gradual worsening and redness alone stay routine.
+ *
+ * Synthetic phrases only.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:5432/unused';
+
+vi.mock('../../server/db', () => ({ db: {} }));
+
+const createTicketExplicit = vi.fn();
+const createLocationQueueTicket = vi.fn();
+vi.mock('../../server/services/ticketingApiClient', () => ({
+  ticketingApiClient: {
+    createTicketExplicit: (...a: unknown[]) => createTicketExplicit(...a),
+    createLocationQueueTicket: (...a: unknown[]) => createLocationQueueTicket(...a),
+  },
+}));
+
+const { fileLocationQueueTicket } = await import('./azulSchedulingAgent');
+const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+const { URGENT_NON_TRANSFER_FILING } = await import('../config/urgentSymptomList');
+
+const ok = (status = 200) => ({ ok: true, status, text: '{"ticketNumber":"VA-90001"}', ticketNumber: 'VA-90001' });
+const fail = (status: number) => ({ ok: false, status, text: 'refused' });
+
+const handoff = (handoffReason: string, reasonForCall?: string, patientResponse?: string) => ({
+  handoffReason,
+  patient: { name: 'Test Patient', dob: '1970-01-02', phone: '+15550000000' },
+  callContext: { reasonForCall, patientResponse, requestedLocation: 'Encinitas' },
+});
+
+const PACKET = JSON.stringify({ result: { locationName: 'Redlands', queueTeam: 'Redlands OCS' } });
+
+let n = 0;
+const nextSid = () => `CAazulurgent${++n}`;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  createTicketExplicit.mockResolvedValue(ok());
+  createLocationQueueTicket.mockResolvedValue(ok());
+});
+
+describe('urgent: the explicit After Hours triple, no queue', () => {
+  it('an urgent_symptom handoff posts dept 8 / type 34 / reason 159 / urgent with no queue or locationName', async () => {
+    const sid = nextSid();
+    await fileLocationQueueTicket(handoff('urgent_symptom', 'caller has eye pain'), PACKET, { callId: 'c1', callSid: sid });
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+    expect(createLocationQueueTicket).not.toHaveBeenCalled();
+    const { body, callSid } = createTicketExplicit.mock.calls[0][0];
+    expect(callSid).toBe(sid);
+    expect(body).toMatchObject({
+      departmentId: 8,
+      requestTypeId: 34,
+      requestReasonId: 159,
+      priority: 'urgent',
+      idempotencyKey: 'azul-handoff-c1',
+      patientFirstName: 'Test',
+      patientLastName: 'Patient',
+      patientPhone: '+15550000000',
+    });
+    expect(body).toMatchObject(URGENT_NON_TRANSFER_FILING);
+    expect(body).not.toHaveProperty('queue');
+    expect(body).not.toHaveProperty('locationName');
+    expect(body.callData).toMatchObject({ callSid: sid, agentUsed: 'azul-scheduling' });
+    // Legacy fields only: no structured routing-table field rides along.
+    for (const k of ['entry_line', 'caller_language', 'request_type', 'assigneeId', 'assignedTo']) {
+      expect(body).not.toHaveProperty(k);
+    }
+  });
+
+  it('a routine handoff reason whose packet text names a listed symptom also files the triple', async () => {
+    await fileLocationQueueTicket(
+      handoff('patient_requested_human', 'wants an appointment', 'my vision suddenly dropped in one eye this morning'),
+      PACKET,
+      { callId: 'c2', callSid: nextSid() },
+    );
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+    expect(createTicketExplicit.mock.calls[0][0].body).toMatchObject({ departmentId: 8, requestReasonId: 159 });
+    expect(createLocationQueueTicket).not.toHaveBeenCalled();
+  });
+
+  it("reads the caller's own lines when the ledger holds them", async () => {
+    const sid = nextSid();
+    recordCallerSpeech(sid, 'my eyes are too irritated to open since the injection');
+    await fileLocationQueueTicket(handoff('patient_requested_human', 'wants to talk to someone'), PACKET, {
+      callId: 'c3',
+      callSid: sid,
+    });
+    releaseCallerSpeech(sid);
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+    expect(createLocationQueueTicket).not.toHaveBeenCalled();
+  });
+});
+
+describe('a refused explicit post still files, on the location queue, urgent', () => {
+  for (const status of [422, 500]) {
+    it(`falls back to queue:'location' at priority urgent on ${status}`, async () => {
+      createTicketExplicit.mockResolvedValue(fail(status));
+      await fileLocationQueueTicket(handoff('urgent_symptom', 'sudden vision loss'), PACKET, {
+        callId: `c-${status}`,
+        callSid: nextSid(),
+      });
+      expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+      expect(createLocationQueueTicket).toHaveBeenCalledTimes(1);
+      const { body, locationName } = createLocationQueueTicket.mock.calls[0][0];
+      expect(locationName).toBe('Redlands');
+      expect(body).toMatchObject({ queue: 'location', locationName: 'Redlands', priority: 'urgent' });
+      expect(body).not.toHaveProperty('departmentId');
+      expect(body).not.toHaveProperty('requestReasonId');
+    });
+  }
+
+  it('a listed symptom under a routine handoff reason is still urgent on the fallback', async () => {
+    createTicketExplicit.mockResolvedValue(fail(422));
+    await fileLocationQueueTicket(
+      handoff('patient_requested_human', 'chemical splash in the eye at work'),
+      PACKET,
+      { callId: 'c-list', callSid: nextSid() },
+    );
+    expect(createLocationQueueTicket.mock.calls[0][0].body).toMatchObject({ queue: 'location', priority: 'urgent' });
+  });
+});
+
+describe('non-urgent handoffs are unchanged: queue:location', () => {
+  const routine: Array<[string, string, string?]> = [
+    ['no_acceptable_availability', 'wants an earlier appointment'],
+    ['patient_requested_human', 'my vision has been getting worse over the last few months, I want an appointment'],
+    ['patient_requested_human', 'my eye is a little red, that is all, want to be seen'],
+    ['patient_requested_human', 'post-op redness, no vision loss, checking on my follow-up'],
+    ['patient_requested_human', "I can't see well without my glasses, when will they be ready"],
+  ];
+  for (const [reason, text] of routine) {
+    it(`${reason}: "${text}"`, async () => {
+      await fileLocationQueueTicket(handoff(reason, text), PACKET, { callId: 'r', callSid: nextSid() });
+      expect(createTicketExplicit).not.toHaveBeenCalled();
+      expect(createLocationQueueTicket).toHaveBeenCalledTimes(1);
+      const { body } = createLocationQueueTicket.mock.calls[0][0];
+      expect(body.queue).toBe('location');
+      expect(body.priority).toBe('medium');
+      expect(body).not.toHaveProperty('departmentId');
+    });
+  }
+});

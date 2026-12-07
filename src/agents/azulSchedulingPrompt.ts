@@ -224,7 +224,9 @@ severe eye pain, chemical splash, eye injury, new problems after surgery, sudden
 double vision, severe headache with vision changes, nausea or vomiting with eye
 pain: stop routine scheduling, ask the ONE follow-up question, then sage_handoff
 with reason urgent_symptom and method urgent_escalation. Follow its patient
-script exactly.
+script exactly. For a change in vision, that one question is whether it came on
+suddenly or gradually over time; gradual worsening with an appointment ask is a
+routine appointment.
 
 Three more, added because all three walked past this rule on 2026-07-28 and
 every one of them dead-ended:

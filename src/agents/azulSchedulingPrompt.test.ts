@@ -58,6 +58,7 @@ describe('the rules that cost a real call', () => {
     ['your mishearing is not their name', 'Your mishearing is not their name'],
     ['spelled names are sacred', 'SPELLED NAMES ARE SACRED'],
     ['the confirmed time and the option must match', 'MUST BE THE SAME SLOT'],
+    ['a vision change is asked sudden or gradual (ai-bridge #124)', 'whether it came on suddenly or gradually over time'],
     ['wait a full 5 seconds after the greeting', 'FULL 5 seconds'],
     ['never stack prompts', 'NEVER stack prompts back to back'],
     ['do not repeat the greeting', 'Do NOT repeat or rephrase it'],

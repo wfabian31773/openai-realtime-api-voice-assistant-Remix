@@ -36,6 +36,7 @@ import { callerSpeech, guardIdentityArgs, surnameDisagrees, lastIdentityAttempt 
 // The prompt lives in its own module so a test can load it without a database.
 // See the header of azulSchedulingPrompt.ts for why that matters.
 import { ladderVerdict } from './azulHandoffLadder';
+import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
 import type { AzulPrecontext, AzulSchedulingMetadata } from './azulSchedulingPrompt';
 export { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
@@ -526,7 +527,8 @@ export async function fetchAzulPrecontext(phone: string): Promise<AzulPrecontext
 // "are we configured?".
 const DEFAULT_QUEUE_LOCATION = process.env.AZUL_DEFAULT_QUEUE_LOCATION || 'Encinitas';
 
-async function fileLocationQueueTicket(
+/** Exported for azulUrgentSymptomTicket.test.ts only. */
+export async function fileLocationQueueTicket(
   handoff: {
     handoffReason: string;
     patient: { name?: string; dob?: string; phone?: string };
@@ -655,6 +657,35 @@ async function fileLocationQueueTicket(
      * that requires a departmentId.
      */
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    /**
+     * AN URGENT SYMPTOM FILES TO AFTER HOURS (ai-bridge #124). The location
+     * queue can land a sudden vision loss in an office team's routine pile, so
+     * an urgent_symptom handoff, or caller words on the signed-off list, file
+     * the legacy explicit triple (URGENT_NON_TRANSFER_FILING) with no `queue`.
+     * No assignee: ticketing rule 39 assigns After Hours type 34. If ticketing
+     * refuses it (its dept-8 name gate can reject 'Unknown Caller'), the
+     * location-queue post below still files it, urgent, so nothing is lost.
+     */
+    const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
+    const urgent =
+      reason === 'urgent_symptom' ||
+      assessUrgentSymptom({
+        callSid: meta?.callSid,
+        texts: [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''],
+      }).status === 'urgent';
+    if (urgent) {
+      const { queue: _queue, locationName: _location, ...rest } = body;
+      const explicit = await ticketingApiClient.createTicketExplicit({
+        body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
+        ...(meta?.callSid ? { callSid: meta.callSid } : {}),
+      });
+      if (explicit.ok) {
+        record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
+        return;
+      }
+      console.warn(`[AZUL-SCHED] urgent After Hours ticket refused (${explicit.status}) — filing to the location queue`);
+      body.priority = 'urgent';
+    }
     const filed = await ticketingApiClient.createLocationQueueTicket({
       locationName,
       defaultLocationName: DEFAULT_QUEUE_LOCATION,
