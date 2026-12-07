@@ -516,7 +516,9 @@ export async function runRequestSweep(
         reading.kind === "none" &&
         SWEEP_FILES_ONLY_A_REQUEST_LANES.has(record.slug) &&
         !sweepFilesWithoutARequest() &&
-        buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION;
+        buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION &&
+        // An urgent symptom in the caller's words is always filed (ai-bridge #124).
+        buildSweptTicket(input, decision).priority !== "urgent";
       noteReading(record, { verdict: reading.kind, filed: !skip });
       if (skip) {
         console.info(
