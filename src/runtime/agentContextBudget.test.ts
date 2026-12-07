@@ -36,12 +36,15 @@ describe('what loads into every session stays small', () => {
   });
 });
 
+/** A code span naming a repo path or a command; anything else in backticks is checked. */
+const EXEMPT_SPAN = /^`((src|docs|server|shared|scripts|\.agents|\.claude|\.github)\/[\w./*-]+|(npx|node|npm) [^`]+)`$/;
+
 describe('CLAUDE.md states rules, not history', () => {
   // History in CLAUDE.md is how it grew to 1.6 MB: every fix appended its own
   // dated paragraph. Dates, version markers and PR numbers go in commits.
   // Only code spans that name a path or a command are exempt (a test file can
   // carry a date in its name); `v281` or `#558` in backticks is still history.
-  const withoutPaths = claudeMd.replace(/`[^`]*`/g, (span) => (/[/]|^`(npx|node|npm) /.test(span) ? '' : span));
+  const withoutPaths = claudeMd.replace(/`[^`]*`/g, (span) => (EXEMPT_SPAN.test(span) ? '' : span));
   it.each([
     ['a date', /\b20\d\d-\d\d-\d\d\b/],
     ['a version marker', /\bv\d{3}\b/],
@@ -50,8 +53,8 @@ describe('CLAUDE.md states rules, not history', () => {
     expect(withoutPaths.match(re)?.[0]).toBeUndefined();
   });
   it('still sees history inside a code span', () => {
-    for (const s of ['`v281`', '`#558`', '`2026-12-07`']) {
-      const stripped = s.replace(/`[^`]*`/g, (span) => (/[/]|^`(npx|node|npm) /.test(span) ? '' : span));
+    for (const s of ['`v281`', '`#558`', '`2026-12-07`', '`v281/v282`']) {
+      const stripped = s.replace(/`[^`]*`/g, (span) => (EXEMPT_SPAN.test(span) ? '' : span));
       expect(stripped).toBe(s);
     }
     expect(/(^|[\s`(])#\d{2,}\b/.test('Fixed in `#558`')).toBe(true);
