@@ -23,6 +23,7 @@ import {
   URGENT_CATEGORIES,
   URGENT_CATEGORY_REGEXES,
   URGENT_NON_TRANSFER_FILING,
+  VISION_WORSENING,
   matchUrgentCategories,
   visionTiming,
   type UrgentCategoryId,
@@ -60,7 +61,12 @@ function sideEffectBurn(categoryId: UrgentCategoryId, text: string): boolean {
   if (categoryId !== 'chemical_splash_or_eye_injury' || !MEDICATION_CONTEXT.test(text)) return false;
   const at = URGENT_CATEGORIES.findIndex((c) => c.id === categoryId);
   const affirmed = withoutDeniedSymptoms(text);
-  return !URGENT_CATEGORY_REGEXES[at].regexes.some(
+  const burn = URGENT_CATEGORY_REGEXES[at].regexes[URGENT_CATEGORIES[at].phrases.indexOf(SIDE_EFFECT_PHRASE)];
+  // Review E #6: the burning must be tied to the medication in the same
+  // clause ("burning when I put in the drops"). "I burned my eye on a curling
+  // iron, can you prescribe drops" is an injury beside a separate ask.
+  const attributed = affirmed.split(/[.;!?,]/).some((c) => burn.test(` ${c} `) && MEDICATION_CONTEXT.test(c));
+  return attributed && !URGENT_CATEGORY_REGEXES[at].regexes.some(
     (re, i) => URGENT_CATEGORIES[at].phrases[i] !== SIDE_EFFECT_PHRASE && re.test(affirmed),
   );
 }
@@ -89,7 +95,10 @@ export function assessUrgentSymptom(input: {
   );
   if (listed.length > 0) return { status: 'urgent', categories: listed.map((m) => m.categoryId) };
   const affirmed = withoutDeniedSymptoms(text);
-  const decrease = ACUTE_VISION_CHANGE.test(affirmed) || VISION_DECREASE_EVENTS.some((re) => re.test(affirmed));
+  const decrease =
+    ACUTE_VISION_CHANGE.test(affirmed) ||
+    VISION_DECREASE_EVENTS.some((re) => re.test(affirmed)) ||
+    VISION_WORSENING.test(affirmed);
   if (!decrease || NON_SCHEDULING_SUBJECTS.some((s) => text.includes(s))) return { status: 'none', categories: [] };
   if (timing === 'sudden') return { status: 'urgent', categories: ['sudden_vision_loss_or_drop'] };
   return timing === 'unclear' ? { status: 'clarify', categories: [] } : { status: 'none', categories: [] };

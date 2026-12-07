@@ -103,6 +103,59 @@ describe('none: not urgent, and not asked about', () => {
   });
 });
 
+// Codex review of the branch (run E): each a counterexample the first list missed or over-read.
+describe('review E counterexamples', () => {
+  it.each([
+    // #2 sudden after the verb, and sudden before an adjective.
+    ['my vision dropped suddenly', 'sudden_vision_loss_or_drop'],
+    ['my vision is suddenly blurry in the right eye', 'sudden_vision_loss_or_drop'],
+    // #3 severity after the pain.
+    ['my eye pain is severe', 'severe_eye_pain'],
+    ['I have eye pain that is severe', 'severe_eye_pain'],
+    // #4 the eyes named by a pronoun, words between.
+    ['my eyes are so irritated I cannot open them', 'cannot_open_eyes_pain_or_irritation'],
+    ['my eyes are too painful for me to open', 'cannot_open_eyes_pain_or_irritation'],
+    // #5 worsening told another way, after a procedure.
+    ['after an injection yesterday my eye pain is worsening', 'worsening_after_surgery_or_injection'],
+    ['I had surgery on Monday and my eye hurts more today', 'worsening_after_surgery_or_injection'],
+    ['since the cataract surgery my vision is much blurrier', 'worsening_after_surgery_or_injection'],
+    // #6 a burn that is an injury, beside a medication ask.
+    ['I burned my eye on a hot curling iron, can you prescribe drops', 'chemical_splash_or_eye_injury'],
+  ])('urgent: %s', (text, category) => {
+    const a = assessUrgentSymptom({ texts: [text] });
+    expect(a.status).toBe('urgent');
+    expect(a.categories).toContain(category);
+  });
+
+  it.each([
+    // #5 procedure context is still required; redness alone is still not urgent.
+    'my eye hurts more today',
+    'my vision is much blurrier with these glasses',
+    'had surgery last week and my eye is redder today',
+    // #6 burning attributed to the medication.
+    'my eye is burning when I put in the drops',
+    'it burns every time I use the drops, can I get a different prescription',
+    // #10 denials on every category.
+    'no chemical splash, just redness',
+    'I have not lost vision',
+    'no curtain over my vision',
+    'I have no severe pain, just a scratchy feeling',
+    'the pain is not severe, just a scratchy feeling',
+    // #12 the sudden word belongs to the phone call, not the vision.
+    'My vision loss has slowly worsened over months. I called this morning to book an appointment',
+  ])('none: %s', (text) => {
+    expect(status(text)).toBe('none');
+  });
+
+  it('#2: worsening since this morning, with an appointment ask, is not filed routine without asking', () => {
+    expect(status('my vision has been getting worse since this morning, I need an appointment')).not.toBe('none');
+  });
+
+  it('#12: a sudden word in the vision clause still counts', () => {
+    expect(status('my vision got worse this morning, I want an appointment')).toBe('urgent');
+  });
+});
+
 describe('clarify: a vision change with no sudden and no gradual word', () => {
   it.each(['my vision is worse', 'decrease in vision', "I can't see well out of the left one", 'loss of vision'])(
     '%s',

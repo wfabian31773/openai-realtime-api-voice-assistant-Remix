@@ -193,6 +193,12 @@ describe('visionTiming: sudden versus over time (Wayne 2026-12-06)', () => {
     // A gradual word that is not about the vision does not make it gradual.
     ['vision loss, I have been diabetic for years', 'unclear'],
     ['my vision has slowly decreased over months, but this morning it suddenly went dark', 'sudden'],
+    // Review E #12: the sudden word times the phone call, not the vision.
+    ['My vision loss has slowly worsened over months. I called this morning to book an appointment', 'gradual'],
+    ['my vision is worse. I am calling today to get in', 'unclear'],
+    ['my vision is worse. it came on this morning', 'sudden'],
+    // Review E #2: one clause both sudden and over time does not decide it.
+    ['my vision has been getting worse since this morning', 'unclear'],
   ] as const)('%s -> %s', (text, timing) => {
     expect(visionTiming(text)).toBe(timing);
   });

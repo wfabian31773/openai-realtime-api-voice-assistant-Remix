@@ -11,10 +11,12 @@
  * vision changes"). "no longer" is not a negator ("I can no longer see"), and
  * "can't see" is untouched because "see" is not a governed word.
  */
+// Review E #10: the list's other categories deny the same way ("no chemical
+// splash", "no curtain", "have not lost vision").
 const DENIED_GOVERNED =
-  "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n|flash\\w*|destellos?|injur\\w*|trauma|golpe|floaters?|tear|tears|torn)";
+  "(?:pain|painful|hurt\\w*|ache\\w*|aching|sore|dolor|duele\\w*|vision|sight|visual|blur\\w*|cambios?|nausea\\w*|vomit\\w*|halos?|n[aá]useas?|v[oó]mitos?|discharge|pus|bleed\\w*|blood|sangr\\w*|secreci[oó]n|pressure|presi[oó]n|flash\\w*|destellos?|injur\\w*|trauma|golpe|floaters?|tear|tears|torn|chemicals?|splash\\w*|curtain\\w*|shadow|veil|detach\\w*)";
 const DENIED_FILLER =
-  "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|to|change|changes|loss|decrease|decreased|worsening|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
+  "(?:(?:any|other|real|new|more|significant|major|have|having|had|has|experiencing|reported|reports|eye|eyes|my|his|her|their|the|in|of|to|change|changes|loss|decrease|decreased|worsening|lost|losing|lose|chemical|tengo|tiene|ning[uú]n|ninguna|el|la|los|las|de|en|su|mi)\\s+){0,3}";
 /**
  * #543 Codex round 5: only the DENIED WORDS are removed, never the rest of the
  * clause, so "no pain and seeing flashes" keeps its flashes. A negator, at most

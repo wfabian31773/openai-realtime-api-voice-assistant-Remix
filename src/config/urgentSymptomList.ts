@@ -90,6 +90,8 @@ export const URGENT_CATEGORIES: readonly UrgentCategory[] = [
       '(sudden|suddenly) *1 (drop|decrease|decline|loss|change|worsening) (in|of) *1 (vision|sight|eyesight)',
       '(vision|sight|eyesight) *1 (suddenly|all of a sudden) (dropped|decreased|declined|went|got worse|worsened|changed|is gone)',
       '(suddenly|all of a sudden) *2 (vision|sight|eyesight) (dropped|decreased|declined|went|got worse|worsened|is gone)',
+      '(vision|sight|eyesight) *1 (dropped|decreased|declined|got worse|worsened|changed|went blurry|went dark) (suddenly|all of a sudden)',
+      '(vision|sight|eyesight) *2 (suddenly|all of a sudden) *1 (blurry|blurred|blurrier|dim|dark|cloudy|foggy)',
       '(cannot|can\'t|can not) *2 see *2 eye*',
       '(vision|sight) loss*',
       '(lost|losing) (vision|sight)',
@@ -111,6 +113,8 @@ export const URGENT_CATEGORIES: readonly UrgentCategory[] = [
       '(cannot|can\'t|can not) *2 open *2 eye*',
       '(unable to|couldn\'t|could not) *1 open *2 eye*',
       'too *1 (painful|irritated|swollen|sore|inflamed) to open',
+      'too *1 (painful|irritated|swollen|sore|inflamed) for me to open',
+      '(eye|eyes) *6 (cannot|can\'t|can not|couldn\'t|could not|unable to) open (it|them)',
       '(swollen|glued|stuck) *1 shut',
       'no (puedo|puede) abrir *2 ojo*',
     ],
@@ -124,6 +128,9 @@ export const URGENT_CATEGORIES: readonly UrgentCategory[] = [
     negatorBeforeDenies: true,
     phrases: [
       '(severe|sharp|sudden|worst|terrible|excruciating|unbearable) *2 pain',
+      // Severity told after the pain; no free gap, so "the pain is not severe" stays out.
+      'pain (is|was|feels|that is|has been|got|is getting) (severe|terrible|intense)',
+      'pain (is|was|feels|that is|has been|got|is getting) (really|very|so|extremely) (severe|terrible|intense)',
       'intense pain',
       'excruciating',
       'unbearable',
@@ -188,9 +195,11 @@ export const URGENT_CATEGORIES: readonly UrgentCategory[] = [
       'new pain',
       '(more|worse|worsening|increasing) pain',
       'pain *2 (getting|got|gotten) worse',
+      '(pain|hurts|hurting|aches) *2 (worse|worsening|increasing|more)',
       'change in *1 (vision|sight)',
       '(vision|sight) *2 changed',
       '(vision|sight) *2 (getting|got|gotten) worse',
+      '(vision|sight) *2 (worse|worsening|blurrier|darker|dimmer|cloudier)',
       'discharge',
       'pus',
       'bleed*',
@@ -314,12 +323,39 @@ const SUDDEN_MARKER =
 const GRADUAL_MARKER =
   /(?<![a-z])(?:gradual(?:ly)?|slowly|over time|over (?:the )?(?:(?:last|past) )?(?:few |several |couple (?:of )?|many )?(?:weeks|months|years)|for (?:weeks|months|years)|(?:getting|gotten|been getting) (?:\w+ )?worse|worse and worse|poco a poco|con el tiempo|lentamente|desde hace (?:semanas|meses|a[nñ]os))(?![a-z])/;
 const VISION_WORD = /(?<![a-z])(?:vision|sight|eyesight|see|seeing|blind|blurr?\w*|visi[oó]n|vista|veo|ver)(?![a-z])/;
+/**
+ * A vision change told as worsening ("has been getting worse"), for the line
+ * detector's sudden-or-gradual question. Not urgent by itself: timing decides.
+ */
+export const VISION_WORSENING =
+  /(?<![a-z])(?:vision|sight|eyesight)\s+(?:[a-z']+\s+){0,3}(?:worse|worsen\w*|blurrier|dimmer|darker|cloudier)(?![a-z])/;
 /** A gradual marker counts only in a clause about vision: "vision loss, diabetic for years" is not gradual. */
 const CLAUSE_BREAK = /[.;!?,]|(?<![a-z])(?:and|but|y|pero)(?![a-z])/;
 
+/**
+ * A sudden marker counts only where it times the vision event (review E #12):
+ * a clause about the vision, an onset told with "it" ("it came on this
+ * morning", "this morning it went dark"), waking or noticing, or a bare answer
+ * ("suddenly"). "I called this morning to book an appointment" times the call.
+ */
+const ONSET_CLAUSE = /(?<![a-z'])(?:it|it's|that|eso|fue|woke|wake|waking|noticed|notice|started|began|happened)(?![a-z'])/;
+const BARE_ANSWER = /^(?:\s|yes|yeah|no|it|was|very|really|pretty|quite|um|uh|s[ií]|fue)*$/;
+const SUDDEN_MARKER_ALL = new RegExp(SUDDEN_MARKER.source, 'g');
+
+function timesTheVision(clause: string): boolean {
+  if (VISION_WORD.test(clause)) return true;
+  const rest = clause.replace(SUDDEN_MARKER_ALL, ' ');
+  return ONSET_CLAUSE.test(rest) || BARE_ANSWER.test(rest);
+}
+
 export function visionTiming(text: string): 'sudden' | 'gradual' | 'unclear' {
-  const t = norm(text);
-  if (affirmedMatch(SUDDEN_MARKER, t)) return 'sudden';
-  const gradual = t.split(CLAUSE_BREAK).some((clause) => VISION_WORD.test(clause) && GRADUAL_MARKER.test(clause));
-  return gradual ? 'gradual' : 'unclear';
+  const clauses = norm(text).split(CLAUSE_BREAK).map((c) => ` ${c} `);
+  const gradualIn = (c: string) => VISION_WORD.test(c) && GRADUAL_MARKER.test(c);
+  // A clause that is both ("getting worse since this morning") does not
+  // decide it: unclear, so the agent asks (Wayne: when unclear, ask).
+  const sudden = clauses.some((c) => affirmedMatch(SUDDEN_MARKER, c) && timesTheVision(c) && !gradualIn(c));
+  if (sudden) return 'sudden';
+  const mixed = clauses.some((c) => affirmedMatch(SUDDEN_MARKER, c) && gradualIn(c));
+  if (mixed) return 'unclear';
+  return clauses.some(gradualIn) ? 'gradual' : 'unclear';
 }
