@@ -46,10 +46,13 @@ export const SCHEDULING: SchedulingCue[] = [
            // office is named as the subject: "the doctor cancelled" can be a
            // prescription, and a caller's own "I cancelled" can be a report.
            'rebook', 're-book', 'set a new date', 'pick a new date', 'get a new date',
-           'office cancelled my', 'office canceled my', 'clinic cancelled my', 'clinic canceled my',
-           'office cancelled her', 'office canceled her', 'office cancelled his', 'office canceled his',
-           'you cancelled my', 'you canceled my',
-           'cancelled by the office', 'canceled by the office', 'cancelled by your office', 'canceled by your office',
+           // Review E #9: the office as subject needs a visit as object; "the
+           // office cancelled my prescription" is not a reschedule. A surgery
+           // is not on this list (a surgery date stays with Surgery).
+           ...['office cancelled', 'office canceled', 'clinic cancelled', 'clinic canceled', 'you cancelled', 'you canceled']
+             .flatMap((who) => ['my', 'her', 'his', 'the']
+               .flatMap((whose) => ['appointment', 'appt', 'visit', 'exam', 'eye exam', 'follow-up', 'follow up', 'checkup', 'check-up']
+                 .map((what) => `${who} ${whose} ${what}`))),           'cancelled by the office', 'canceled by the office', 'cancelled by your office', 'canceled by your office',
            'cancelled by the clinic', 'canceled by the clinic',
            'la oficina cancelo', 'la clinica cancelo', 'me cancelaron la cita', 'me cancelaron mi cita', 'cancelaron mi cita'] },
   { reasonId: 149, reason: 'Appointment Confirmation Call',

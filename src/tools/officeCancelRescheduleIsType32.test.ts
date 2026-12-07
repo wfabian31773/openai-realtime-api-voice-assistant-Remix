@@ -84,6 +84,22 @@ describe('the new cues do not take what is not a booking', () => {
     expect(classifyHubRequest('the doctor cancelled my eye drop prescription').isCatchAll).toBe(true);
   });
 
+  // Review E #9: the office as subject is not enough; it must have cancelled a visit.
+  for (const text of [
+    'the office cancelled my prescription',
+    'the clinic canceled my medication, the pharmacy says there is nothing to fill',
+    'you cancelled my eye drop order',
+  ]) {
+    it(`an office cancelling a medication is not a reschedule: "${text}"`, () => {
+      expect(classifyHubRequest(text).isCatchAll, text).toBe(true);
+      for (const home of [OPTICAL, SURGERY, TECH, PCP]) {
+        const r = detectCrossQueue(text, home);
+        expect(r?.requestReasonId, `${home}: ${text}`).not.toBe(147);
+        expect(r?.requestTypeId, `${home}: ${text}`).not.toBe(32);
+      }
+    });
+  }
+
   it('the caller reporting their own cancellation beside a drug is not routed to the Hub', () => {
     expect(detectCrossQueue('I cancelled my appointment, I need a refill of my latanoprost', TECH)).toBeNull();
   });
