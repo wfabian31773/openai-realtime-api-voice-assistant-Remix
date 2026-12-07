@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
  */
 const CALL_BACK =
   'please call (us )?back\\b' +
-  '|(^\\s*|[.!?:>]\\s+|["\'`]|\\b(you can|you may|you should|they should|just)\\s+)call (us )?back(\\s+[a-z$]|\\s*[.!])' +
+  '|(^\\s*|[.!?:>]\\s+|["\'`]|\\b(you can|you may|you should|they should|just)\\s+)call (us )?back(\\s+[a-z$]|\\s*[.!"`]|\\s*$)' +
   '|call (us )?back (later|tomorrow|during|when|in the morning)' +
   '|(please )?try (calling )?again later';
 
@@ -91,7 +91,7 @@ describe('a caller is not told to call back', () => {
 
   it('catches bare imperatives, not keyword lists', () => {
     const re = new RegExp(CALL_BACK, 'i');
-    for (const s of ['Call back.', '"Call back!"', 'Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
+    for (const s of ['"Call back"', 'Call back', 'Call back.', '"Call back!"', 'Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
       expect(re.test(s), s).toBe(true);
     }
     for (const s of ["keywords: ['call back', 'call me']", 'staff WILL call back TODAY', 'need a call back from one of them']) {

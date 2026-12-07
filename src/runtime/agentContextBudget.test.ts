@@ -47,7 +47,7 @@ describe('CLAUDE.md states rules, not history', () => {
   const withoutPaths = claudeMd.replace(/`[^`]*`/g, (span) => (EXEMPT_SPAN.test(span) ? '' : span));
   it.each([
     ['a date', /\b20\d\d-\d\d-\d\d\b/],
-    ['a version marker', /\bv\d{3}\b/],
+    ['a version marker', /\bv\d{2,}\b/],
     ['a PR number', /(^|[\s`(])#\d{2,}\b/],
   ])('has no %s', (_what, re) => {
     expect(withoutPaths.match(re)?.[0]).toBeUndefined();
