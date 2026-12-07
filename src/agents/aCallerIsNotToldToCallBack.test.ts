@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 
 /** Cheap pre-filter for git grep; asksForCallBack decides. */
-const CANDIDATE = 'call (us )?back|try (calling )?again later';
+const CANDIDATE = 'call (us )?back|call (us )?again|try (calling )?again later';
 
 /**
  * Does this text tell the caller to call back? The caller must be the one
@@ -27,7 +27,8 @@ function asksForCallBack(text: string): boolean {
   return (
     /please call (us )?back\b/i.test(t) ||
     /(^\s*|[.!?:>]\s+|['"`]\s*|\b(you can|you may|you should|they should|just)\s+)call (us )?back\b/i.test(t) ||
-    /(please )?try (calling )?again later/i.test(t)
+    /(please )?try (calling )?again later/i.test(t) ||
+    /(please|you can|you may|you should)\s+call (us )?again\b/i.test(t)
   );
 }
 
@@ -100,7 +101,7 @@ describe('a caller is not told to call back', () => {
   });
 
   it('catches bare imperatives, not keyword lists', () => {
-    for (const s of ["return 'Call back';", '"Call back"', 'Call back', 'Call back.', '"Call back!"', 'Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
+    for (const s of ['Please call again tomorrow.', "return 'Call back';", '"Call back"', 'Call back', 'Call back.', '"Call back!"', 'Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
       expect(asksForCallBack(s), s).toBe(true);
     }
     for (const s of ["keywords: ['call back', 'call me']", 'staff WILL call back TODAY', 'need a call back from one of them', 'Our team will call back tomorrow.', 'staff will call you back tomorrow']) {
