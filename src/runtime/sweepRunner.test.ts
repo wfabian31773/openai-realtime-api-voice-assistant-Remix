@@ -314,22 +314,21 @@ describe("no name, no ticket", () => {
     expect(String(warn.mock.calls[0]?.[0])).toContain("needs a callback");
   });
 
-  it("EXCEPT on records, where a nameless request files with a staff note (operator, 2026-09-27)", async () => {
+  it("records too, since 2026-12-04 — a nameless records request files nothing (Wayne: no ticket or case)", async () => {
     resetVerifiedIdentities();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const file = filer();
     const out = await runRequestSweep(
       record({ slug: "records", transcript: "AGENT: How can I help?\nCALLER: I need a copy of my records sent to my new doctor." }),
       file,
+      undefined,
+      async () => null,
     );
-    expect(out).toEqual({ filed: true, ticketNumber: "VA-99001" });
-    expect(file.calls).toHaveLength(1);
-    const ticket = file.calls[0] as Record<string, unknown>;
-    expect(ticket).not.toHaveProperty("patientFirstName");
-    expect(ticket).not.toHaveProperty("patientLastName");
-    expect(String(ticket.staffNote)).toContain("PATIENT NAME NOT CAPTURED");
+    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(file.calls).toHaveLength(0);
   });
 
-  it("on records a name-only CANDIDATE still does not become the name — the request files unnamed", async () => {
+  it("on records a name-only CANDIDATE still does not become the name — and nothing files", async () => {
     resetVerifiedIdentities();
     rememberVerifiedIdentity(SID, {
       firstName: "Testpatient",
@@ -337,13 +336,16 @@ describe("no name, no ticket", () => {
       dateOfBirth: "1950-01-02",
       certain: false,
     });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const file = filer();
-    await runRequestSweep(
+    const out = await runRequestSweep(
       record({ slug: "records", transcript: "AGENT: How can I help?\nCALLER: I need a copy of my records." }),
       file,
+      undefined,
+      async () => null,
     );
-    expect(file.calls).toHaveLength(1);
-    expect(file.calls[0]).not.toHaveProperty("patientFirstName");
+    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(file.calls).toHaveLength(0);
   });
 
   it("skips a greeting-only hangup quietly", async () => {

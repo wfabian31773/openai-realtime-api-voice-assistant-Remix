@@ -357,10 +357,17 @@ async function harness(
     fileSetupFailure:
       over.fileSetupFailure ??
       (async (record, ctx) =>
-        runSetupFailureFloor(record, ctx, async (ticket) => {
-          setupFailures.push(ticket);
-          return { success: true, ticketNumber: "VA-SETUP-1" };
-        })),
+        runSetupFailureFloor(
+          record,
+          ctx,
+          async (ticket) => {
+            setupFailures.push(ticket);
+            return { success: true, ticketNumber: "VA-SETUP-1" };
+          },
+          // No name, no ticket (2026-12-04): the floor files only under the
+          // calling number's one patient, so the harness's number has one.
+          async () => ({ firstName: "Dana", lastName: "Whitfield" }),
+        )),
     providerSetupDeadlineMs: over.providerSetupDeadlineMs,
     callRowDeadlineMs: over.callRowDeadlineMs,
     fetchPrecontext: over.fetchPrecontext,
@@ -1073,8 +1080,8 @@ describe("one whole call, end to end, offline", () => {
       departmentId: 1,
       requestTypeId: 66,
       requestReasonId: 536,
-      patientFirstName: "Unnamed",
-      patientLastName: "Caller",
+      patientFirstName: "Dana",
+      patientLastName: "Whitfield",
       idempotencyKey: "call-CA91B-setup-failure",
     });
     const after = await post(h, "/voice/optical/after", { CallSid: "CA91B" });
@@ -1105,8 +1112,8 @@ describe("one whole call, end to end, offline", () => {
       departmentId: 1,
       requestTypeId: 66,
       requestReasonId: 536,
-      patientFirstName: "Unnamed",
-      patientLastName: "Caller",
+      patientFirstName: "Dana",
+      patientLastName: "Whitfield",
       idempotencyKey: "call-CA91C-setup-failure",
     });
     const after = await post(h, "/voice/optical/after", { CallSid: "CA91C" });
@@ -1136,8 +1143,8 @@ describe("one whole call, end to end, offline", () => {
       departmentId: 1,
       requestTypeId: 66,
       requestReasonId: 536,
-      patientFirstName: "Unnamed",
-      patientLastName: "Caller",
+      patientFirstName: "Dana",
+      patientLastName: "Whitfield",
       idempotencyKey: "call-CA91D-setup-failure",
     });
     const after = await post(h, "/voice/optical/after", { CallSid: "CA91D" });

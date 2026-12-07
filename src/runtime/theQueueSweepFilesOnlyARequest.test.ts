@@ -27,7 +27,7 @@ vi.hoisted(() => {
 vi.mock('../../server/db', () => ({ db: {} }));
 
 import { resetStatedNames } from '../tools/statedName';
-import { resetVerifiedIdentities } from '../tools/verifiedIdentity';
+import { rememberVerifiedIdentity, resetVerifiedIdentities } from '../tools/verifiedIdentity';
 import { resetDraftedRequests, noteDraftedRequestFromArgs } from '../tools/draftedRequest';
 import {
   runRequestSweep,
@@ -209,7 +209,9 @@ describe('what files as main does', () => {
     expect(notes).toEqual([{ verdict: 'none', filed: true }]);
   });
 
-  it('a records call with no request still files (the CAP SOP logs every access request)', async () => {
+  it('a NAMED records call with no request still files (the CAP SOP logs every access request)', async () => {
+    // Named: since 2026-12-04 a nameless records call files nothing at all.
+    rememberVerifiedIdentity('CAede2c19a4dcf94feab4a868b766cb834', { firstName: 'Testa', lastName: 'Lake', certain: true });
     const { out, f } = await sweep('CAede2c19a4dcf94feab4a868b766cb834', 'records', SAYS.a, answers({ request: null }));
     expect(out.filed).toBe(true);
     expect(f.calls[0].description).toBe(SWEPT_TICKET_DESCRIPTION);

@@ -568,24 +568,26 @@ describe('v276: a reader that could not run files a named caller with a note, an
 });
 
 describe('v276: a records request is not read', () => {
-  it('a records request files to Medical Records without asking the reader, even with a stand-in', async () => {
-    const { payload, askRequest } = await sweep(
-      [GREETING, "CALLER: I'm calling from a doctor's office, we need records for a mutual patient.", 'AGENT: Who is the patient?', 'CALLER: I will have to call back with that.'].join('\n'),
-      { records: true, request: { request: null } },
-    );
+  const NAMELESS_RECORDS = [GREETING, "CALLER: I'm calling from a doctor's office, we need records for a mutual patient.", 'AGENT: Who is the patient?', 'CALLER: I will have to call back with that.'].join('\n');
+
+  it('a NAMED records request files to Medical Records without asking the reader', async () => {
+    const { payload, askRequest } = await sweep(NAMELESS_RECORDS, {
+      records: true,
+      request: { request: null },
+      identity: { firstName: 'Testa', lastName: 'Lake' },
+    });
     expect(askRequest).not.toHaveBeenCalled();
     expect(payload?.departmentId).toBe(MEDICAL_RECORDS_DEPARTMENT_ID);
     expect(payload.additionalDetails).not.toContain(floor.FLOOR_REQUEST_NOT_CONFIRMED_NOTE);
   });
 
-  it('a records request under a stand-in still files when the reader is down (it is never asked)', async () => {
-    const { payload, askRequest } = await sweep(
-      [GREETING, "CALLER: I'm calling from a doctor's office, we need records for a mutual patient.", 'AGENT: Who is the patient?', 'CALLER: I will have to call back with that.'].join('\n'),
-      { records: true, request: null },
-    );
-    expect(askRequest).not.toHaveBeenCalled();
-    expect(payload?.departmentId).toBe(MEDICAL_RECORDS_DEPARTMENT_ID);
-    expect(payload?.patientFullName).toBe(STAND_IN_FULL_NAME);
+  it('a records request under a stand-in files NOTHING (Wayne, 2026-12-04: no ticket or case without a name)', async () => {
+    for (const request of [{ request: null }, null] as const) {
+      h.submitSimplifiedTicket.mockClear();
+      const { payload } = await sweep(NAMELESS_RECORDS, { records: true, request });
+      expect(payload).toBeUndefined();
+      expect(h.submitSimplifiedTicket).not.toHaveBeenCalled();
+    }
   });
 });
 

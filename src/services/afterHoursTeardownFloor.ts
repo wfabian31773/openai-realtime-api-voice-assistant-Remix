@@ -247,9 +247,11 @@ export async function sweepAfterHoursUnfiledCall(
       identity?.lastName ?? found?.lastName,
     );
     // v276 (review of #526): the identity rule holds whatever the reader
-    // answered, so a reader that could not run files only under a name. A
-    // records request still files under the stand-in (v190, the CAP SOP).
-    if (standIn && !records) {
+    // answered, so a reader that could not run files only under a name.
+    // Records included since 2026-12-04 (Wayne: "same rule applies, if the
+    // agent is asking and a name is not provided, no ticket or case"); until
+    // then a records request filed under the stand-in (v190, the CAP SOP).
+    if (standIn) {
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the patient was not identified`);
       return;
     }

@@ -345,13 +345,12 @@ describe('the sweep carries it only under a name the caller gave', () => {
     }
   });
 
-  it('a nameless records request carries no date of birth', async () => {
+  it('a nameless records request files nothing at all, so no date of birth either (2026-12-04)', async () => {
     const lines = [GREETING, C('I need copies of my mother\'s records sent to her new doctor. Please call back.'), ASK, C('March 21, 1945.')];
     const file = filer();
     const out = await runRequestSweep(record('CA1f32004624cf617a49e117ab488e3cdb', 'records', lines), file, noName);
-    expect(out.filed).toBe(true);
-    expect(file.calls[0].patientFirstName).toBeUndefined();
-    expect(birth(file.calls[0])).toBeUndefined();
+    expect(out).toEqual({ filed: false, reason: 'no-name' });
+    expect(file.calls).toHaveLength(0);
   });
 
   it('no date said, no date filed, no note', async () => {
