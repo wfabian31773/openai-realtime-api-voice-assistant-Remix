@@ -837,6 +837,18 @@ export function reasonLabelFor(departmentId: number, reasonId: number): string |
  * not enough to start a statutory clock on (the app keeps a placeholder
  * ticket out of that on purpose).
  */
+/**
+ * v290: did a tool on the call capture the request's reason (a classify or
+ * filing tool's own reason pair)? A reason derived afterwards from the
+ * caller's words or the summary is a keyword guess, and does not outweigh the
+ * request reader saying the caller was already answered; a captured one does.
+ */
+export function reasonCapturedOnTheCall(input: Pick<SweepInput, "slug" | "capturedReason" | "toolEvents">): boolean {
+  const departmentId = DEPARTMENT_BY_SLUG[input.slug];
+  if (!departmentId) return false;
+  return resolveSweepReason({ departmentId, capturedReason: input.capturedReason, toolEvents: input.toolEvents }).source === "captured";
+}
+
 export function sweptTicketDescription(
   departmentId: number,
   reason: SweepReason,

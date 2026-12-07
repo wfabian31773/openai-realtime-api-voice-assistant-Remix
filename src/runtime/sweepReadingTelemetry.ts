@@ -16,7 +16,8 @@
 export const SWEEP_READING_EVENT = "request_sweep_reading";
 
 export interface SweepReading {
-  verdict: "request" | "none" | "unavailable";
+  /** v290: `answered` is a request the reader says the agent answered on the call. */
+  verdict: "request" | "none" | "unavailable" | "answered";
   filed: boolean;
 }
 
