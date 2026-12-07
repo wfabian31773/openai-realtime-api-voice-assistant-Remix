@@ -2427,7 +2427,18 @@ import { callEnvironment } from "./callRecord";
  * a patient unless the model says it is not. 24 of 38 PCP pharmacy tickets
  * 2026-11-21..12-04 named no patient; 22 of those were about one patient's
  * prescription. Above v289 (#551, on main), which it contains; numbered above
- * v290 (#552, open). No migration.
+ * v290 (#552, renumbered v292). No migration.
+ */
+/*
+ * v292 (2026-12-04; written as v290, renumbered after #553 took v291): a question the agent answered on the call files nothing.
+ * The request reader also answers `answeredOnTheCall` (only a literal true
+ * counts); the optical, surgery and tech teardown sweep and the after-hours
+ * floor file nothing when it says the agent already gave the caller what they
+ * asked for, unless a tool captured a reason on the call. Records unchanged.
+ * Daybooks 12-03 and 12-04: 18 queue tickets and 2 after-hours tickets scored
+ * "should not exist: answered on the call", all filed by these floors.
+ * Revert lever for the queue lanes: REQUEST_SWEEP_FILES_WITHOUT_A_REQUEST=1.
+ * Above v291 (#553, `fc279b8c`, on main), which it contains. No migration.
  */
 /*
  * v293 (2026-12-06): an urgent symptom on a line that cannot transfer files
@@ -2435,7 +2446,7 @@ import { callEnvironment } from "./callRecord";
  * reason 159), from one configurable urgent-symptom list; redness alone and
  * over-time worsening stay routine; office-cancelled reschedules file type 32
  * (ai-bridge #124, VA-94247, VA-94251). Above v291, which it contains;
- * numbered above v292 (#552, open). No migration.
+ * numbered above v292 (#552, merged). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v293-urgent-symptoms-and-type32-20261206";
