@@ -11,6 +11,7 @@
 // Usage: node scripts/check-deploy.mjs [baseUrl]
 import { readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const PUBLISHED = 'https://openai-realtime-api-voice-assistant-remix--fabianwayne1.replit.app';
 const base = (process.argv[2] ?? PUBLISHED).replace(/\/$/, '');
@@ -30,7 +31,7 @@ const res = await fetch(`${base}/voice/health`);
 const body = await res.json().catch(() => ({}));
 const served = body.marker ?? body?.runtime?.marker;
 const servedSha = body.buildSha ?? null;
-const repoDir = new URL('..', import.meta.url).pathname;
+const repoDir = fileURLToPath(new URL('..', import.meta.url));
 const headSha = execSync('git rev-parse HEAD', { cwd: repoDir, encoding: 'utf8' }).trim();
 console.log(`checkout: ${expected}  @ ${headSha.slice(0, 12)}`);
 console.log(`served:   ${served ?? '(no marker in response)'}  @ ${servedSha ? String(servedSha).slice(0, 12) : '(no buildSha)'}  [HTTP ${res.status}]`);
