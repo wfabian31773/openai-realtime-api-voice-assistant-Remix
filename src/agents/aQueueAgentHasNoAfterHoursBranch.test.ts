@@ -18,7 +18,13 @@ function code(mod: string): string {
     .replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 }
 
-const AFTER_HOURS = /after[\s_-]?hours|business[\s_-]?hours|office[\s_-]?hours[\s_-]?(open|closed)|isOpenNow|officeIsClosed|afterHours\w*/i;
+/**
+ * Clock-of-day behaviour: a time check, or a prompt line that changes what the
+ * agent does when the office is closed. Filing to the After Hours DEPARTMENT is
+ * routing, not after-hours behaviour, so the department's name is not matched.
+ */
+const AFTER_HOURS =
+  /\bis(After|Business|Office)Hours\b|\bafterHours[A-Z]\w*\(|\bbusinessHours\b|\bisOpenNow\b|\bofficeIsClosed\b|\.getHours\(\)|(if|when|while) (it is |it's )?(after hours|the office is closed|we are closed)/i;
 
 describe('queue agents carry no after-hours behaviour', () => {
   it.each(QUEUE_AGENTS)('%s', (mod) => {
@@ -29,5 +35,10 @@ describe('queue agents carry no after-hours behaviour', () => {
   it('the check is not vacuous: it catches an after-hours branch', () => {
     expect(AFTER_HOURS.test('if (isAfterHours(now)) return closedPrompt;')).toBe(true);
     expect(AFTER_HOURS.test("instructions: 'If it is after hours, tell them we are closed.'")).toBe(true);
+    expect(AFTER_HOURS.test('const closed = new Date().getHours() >= 17;')).toBe(true);
+  });
+
+  it('filing to the After Hours department is routing, not after-hours behaviour', () => {
+    expect(AFTER_HOURS.test("departmentName: 'After Hours (urgent symptom)'")).toBe(false);
   });
 });
