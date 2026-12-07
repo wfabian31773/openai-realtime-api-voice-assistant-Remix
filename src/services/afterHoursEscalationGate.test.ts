@@ -601,8 +601,13 @@ describe('v294 (Wayne 2026-12-06 9:25 PM PT): the gate rings only on the signed-
     expect(judge(['A dark spot suddenly appeared over my vision.'], 'Dark spot over the vision.').allowed).toBe(true);
   });
 
-  it('a white spot alone gets the severity question, not default-open', () => {
-    expect(judge([WHITE_SPOT], 'White spot on the eye.')).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  it.each([
+    [[WHITE_SPOT], 'White spot on the eye.'],
+    [['There is a white dot on my cornea.'], 'White dot on the cornea.'],
+    [['I see a white patch on my eye.'], 'White patch on the eye.'],
+    [['There is a whitish area on the eye.'], 'Whitish area on the eye.'],
+  ])('a white spot, dot, patch or area alone gets the severity question, not default-open: %s', (lines, reason) => {
+    expect(judge(lines, reason)).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
   });
 
   it('floaters unchanged: a shower of floaters and a sudden floater ring, plain floaters get the one question', () => {
