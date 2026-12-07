@@ -10,10 +10,17 @@
  * not endorsed.
  */
 import { describe, it, expect } from 'vitest';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
+/**
+ * A request to call back, including a bare imperative ("Call back after 5",
+ * "Call back at this number"); a keyword list entry such as 'call back' is not one.
+ */
 const CALL_BACK =
-  'please call (us )?back|call (us )?back (later|tomorrow|during|when|in the morning)|(please )?try (calling )?again later';
+  'please call (us )?back\\b' +
+  '|(^\\s*|[.!?:>]\\s+|["\'`]|\\b(you can|you may|you should|they should|just)\\s+)call (us )?back\\s+[a-z$]' +
+  '|call (us )?back (later|tomorrow|during|when|in the morning)' +
+  '|(please )?try (calling )?again later';
 
 /**
  * Each reviewed line, by file and by its exact wording, with why it is allowed.
@@ -29,6 +36,9 @@ const REVIEWED: Array<[file: string, wording: string, why: string]> = [
   ['src/middleware/rateLimiter.ts', "'Too many API requests, please try again later.'", 'HTTP 429 body, not a caller'],
   ['src/runtime/operatorInboundWebhook.ts', "operator line is unavailable right now. Please try again later. Goodbye.", "Wayne's own operator test line when it is down"],
   ['src/tools/siAssistantTools.ts', "I wasn't able to save that message. Please call us back at ${spoken}.", 'the message could not be saved, so nothing was taken to route'],
+  ['src/runtime/requestSweep.ts', 'Call back on ${input.callerPhone}. Call reference', 'ticket narrative addressed to staff, not spoken to the caller'],
+  ['src/tools/medicalRecordsTools.ts', "Call back on ${r.phone}. Call reference", 'ticket narrative addressed to staff, not spoken to the caller'],
+  ['src/tools/siAssistantTools.ts', 'they should call us back at ${spoken}. Do not say the message was taken.', 'the model instruction for the unsaved-message line above'],
   ['src/voiceAgentRoutes.ts', 'calling to confirm your upcoming appointment. Please call us back at ${callbackNumber}', 'outbound confirmation voicemail'],
   ['src/voiceAgentRoutes.ts', 'We did not receive your selection. Please call back and try again. Goodbye.', 'RULING NEEDED: IVR with no key pressed'],
   ['src/voiceAgentRoutes.ts', 'If you still need assistance, or your call is urgent, please call us back.', 'RULING NEEDED: the line after an assistant disconnect'],
@@ -47,10 +57,14 @@ function reviewedEntryFor(line: string) {
 }
 
 function callBackLines(): string[] {
-  const out = execSync(
-    `git grep -n -i -E "${CALL_BACK}" -- src server ':!*.test.ts' || true`,
-    { encoding: 'utf8' },
-  );
+  let out = '';
+  try {
+    out = execFileSync('git', ['grep', '-n', '-i', '-E', CALL_BACK, '--', 'src', 'server', ':!*.test.ts'], {
+      encoding: 'utf8',
+    });
+  } catch (e: any) {
+    if (e.status !== 1) throw e; // 1 = no match; anything else is a failed scan
+  }
   return out
     .split('\n')
     .filter(Boolean)
@@ -62,6 +76,16 @@ describe('a caller is not told to call back', () => {
 
   it('finds the lines it should (the check is not vacuous)', () => {
     expect(lines.length).toBeGreaterThan(0);
+  });
+
+  it('catches bare imperatives, not keyword lists', () => {
+    const re = new RegExp(CALL_BACK, 'i');
+    for (const s of ['Call back after 5.', "'Call back at this number.'", 'We are closed. Call back tomorrow.', 'please call back.', 'You can call us back at 555.']) {
+      expect(re.test(s), s).toBe(true);
+    }
+    for (const s of ["keywords: ['call back', 'call me']", 'staff WILL call back TODAY', 'need a call back from one of them']) {
+      expect(re.test(s), s).toBe(false);
+    }
   });
 
   it('every call-back line is a reviewed line, matched by file and wording', () => {

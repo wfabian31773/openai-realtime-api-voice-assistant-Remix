@@ -39,13 +39,21 @@ describe('what loads into every session stays small', () => {
 describe('CLAUDE.md states rules, not history', () => {
   // History in CLAUDE.md is how it grew to 1.6 MB: every fix appended its own
   // dated paragraph. Dates, version markers and PR numbers go in commits.
-  const withoutPaths = claudeMd.replace(/`[^`]*`/g, '');
+  // Only code spans that name a path or a command are exempt (a test file can
+  // carry a date in its name); `v281` or `#558` in backticks is still history.
+  const withoutPaths = claudeMd.replace(/`[^`]*`/g, (span) => (/[/]|^`(npx|node|npm) /.test(span) ? '' : span));
   it.each([
     ['a date', /\b20\d\d-\d\d-\d\d\b/],
     ['a version marker', /\bv\d{3}\b/],
     ['a PR number', /(^|\s)#\d{2,}\b/],
   ])('has no %s', (_what, re) => {
     expect(withoutPaths.match(re)?.[0]).toBeUndefined();
+  });
+  it('still sees history inside a code span', () => {
+    for (const s of ['`v281`', '`#558`', '`2026-12-07`']) {
+      const stripped = s.replace(/`[^`]*`/g, (span) => (/[/]|^`(npx|node|npm) /.test(span) ? '' : span));
+      expect(stripped).toBe(s);
+    }
   });
 });
 

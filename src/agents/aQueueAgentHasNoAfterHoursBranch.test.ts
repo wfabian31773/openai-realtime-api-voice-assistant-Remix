@@ -24,7 +24,7 @@ function code(mod: string): string {
  * routing, not after-hours behaviour, so the department's name is not matched.
  */
 const AFTER_HOURS =
-  /\bis(After|Business|Office)Hours\b|\bafterHours[A-Z]\w*\(|\bbusinessHours\b|\bisOpenNow\b|\bofficeIsClosed\b|\.getHours\(\)|(if|when|while) (it is |it's )?(after hours|the office is closed|we are closed)/i;
+  /\bis(After|Business|Office)Hours\b|\bafterHours[A-Z]\w*\(|\bbusinessHours\b|\bisOpenNow\b|\bofficeIsClosed\b|\.get(UTC)?Hours\s*\(|(if|when|while) (it is |it's )?(after hours|the office is closed|we are closed)/i;
 
 describe('queue agents carry no after-hours behaviour', () => {
   it.each(QUEUE_AGENTS)('%s', (mod) => {
@@ -36,6 +36,8 @@ describe('queue agents carry no after-hours behaviour', () => {
     expect(AFTER_HOURS.test('if (isAfterHours(now)) return closedPrompt;')).toBe(true);
     expect(AFTER_HOURS.test("instructions: 'If it is after hours, tell them we are closed.'")).toBe(true);
     expect(AFTER_HOURS.test('const closed = new Date().getHours() >= 17;')).toBe(true);
+    expect(AFTER_HOURS.test('const closed = new Date().getUTCHours() >= 1;')).toBe(true);
+    expect(AFTER_HOURS.test('const closed = new Date().getHours () >= 17;')).toBe(true);
   });
 
   it('filing to the After Hours department is routing, not after-hours behaviour', () => {
