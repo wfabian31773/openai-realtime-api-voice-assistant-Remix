@@ -2429,8 +2429,16 @@ import { callEnvironment } from "./callRecord";
  * prescription. Above v289 (#551, on main), which it contains; numbered above
  * v290 (#552, open). No migration.
  */
+/*
+ * v293 (2026-12-06): an urgent symptom on a line that cannot transfer files
+ * URGENT to After Hours as URGENT_NON_TRANSFER_FILING (dept 8 / type 34 /
+ * reason 159), from one configurable urgent-symptom list; redness alone and
+ * over-time worsening stay routine; office-cancelled reschedules file type 32
+ * (ai-bridge #124, VA-94247, VA-94251). Above v291, which it contains;
+ * numbered above v292 (#552, open). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v291-a-pharmacy-is-asked-which-patient-20261204";
+  "voice-runtime-v293-urgent-symptoms-and-type32-20261206";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
