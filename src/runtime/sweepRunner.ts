@@ -536,7 +536,9 @@ export async function runRequestSweep(
           ? // Codex P2 on #552: a filing tool the agent called on the call
             // says there was a request; the sweep is its fallback, so it files.
             !reasonCapturedOnTheCall(input) && !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name))
-          : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION);
+          : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION) &&
+        // An urgent symptom in the caller's words is always filed (ai-bridge #124).
+        buildSweptTicket(input, decision).priority !== "urgent";
       noteReading(record, { verdict: answered ? "answered" : reading.kind, filed: !skip });
       if (skip) {
         console.info(

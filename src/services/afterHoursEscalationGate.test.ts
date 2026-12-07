@@ -571,3 +571,63 @@ describe('#543 Codex round 8 (synthetic)', () => {
     expect(judge(['My eye hurts a little, no bleeding.'], 'Mild eye pain, no bleeding.').allowed).toBe(false);
   });
 });
+
+describe('ai-bridge #124: the urgent list, the scheduling veto, sudden versus over time (synthetic)', () => {
+  const callId = 'synthetic-124';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  const ACUTE = { allowed: true, basis: 'acute_clinical' };
+
+  it('VA-94251: a sudden vision decrease beside an appointment ask rings, not administrative_request', () => {
+    expect(verdict('possible sudden vision decrease, wants appointment moved')).toEqual(ACUTE);
+    expect(judge(['I think my vision dropped suddenly and I want my appointment moved up.'], 'possible sudden vision decrease, wants appointment moved')).toEqual(ACUTE);
+  });
+
+  it('VA-94251 shape: a vision change told as sudden lifts the scheduling veto', () => {
+    // Not a list phrase as worded: only the narrowed veto lets it ring.
+    expect(verdict('vision decreased suddenly, wants to reschedule the appointment')).toEqual(ACUTE);
+    expect(verdict('vision decreased this morning, needs to cancel the appointment')).toEqual(ACUTE);
+  });
+
+  it('VA-94251 shape: a listed emergency in the caller\'s words rings beside a scheduling summary', () => {
+    expect(judge(['A curtain came down over my eye, can I move my appointment?'], 'Caller wants to reschedule the appointment.')).toEqual(ACUTE);
+  });
+
+  it('VA-94247: eyes too irritated to open after an injection rings, not post_op_minor_symptom', () => {
+    expect(verdict('had an injection yesterday, eyes too irritated to open')).toEqual(ACUTE);
+    expect(judge(['I had an injection yesterday and my eyes are too irritated to open.'], 'eyes irritated after injection, unable to open eyes')).toEqual(ACUTE);
+    expect(verdict('eye swollen shut since this morning')).toEqual(ACUTE);
+    expect(verdict('no puedo abrir los ojos')).toEqual(ACUTE);
+  });
+
+  it('a glasses subject still vetoes a bare "cannot see" (08-11 07:47)', () => {
+    const v = verdict("can't see well without glasses, suddenly noticed, when will the glasses be ready");
+    expect(!v.allowed && v.code).toBe('administrative_request');
+  });
+
+  it('an unclear-timing vision change beside an appointment ask keeps today\'s refusal', () => {
+    const v = verdict('decreased vision, wants an appointment');
+    expect(!v.allowed && v.code).toBe('administrative_request');
+    expect(verdict('decreased vision')).toEqual(ACUTE);
+  });
+
+  it('over time is a routine appointment; sudden rings', () => {
+    for (const reason of [
+      'my vision has been getting worse, I want an appointment',
+      'my vision has slowly decreased over months, need an exam',
+      'decreased vision over the last few months, wants an eye exam',
+    ]) {
+      const v = verdict(reason);
+      expect(!v.allowed && v.code, reason).toBe('administrative_request');
+    }
+    expect(verdict('my vision suddenly dropped, I also need to reschedule')).toEqual(ACUTE);
+  });
+
+  it('redness alone after an injection is still the post-op question, never a ring', () => {
+    const v = verdict('had an injection yesterday, the eye is red');
+    expect(!v.allowed && v.code).toBe('post_op_minor_symptom');
+  });
+});

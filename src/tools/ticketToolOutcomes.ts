@@ -53,7 +53,7 @@ const MAX_CALLS = 2_000;
 const outcomes = new Map<string, { list: TicketToolOutcome[]; at: number }>();
 
 /** Argument keys the runtime injects; they say nothing about what the model sent. */
-const INJECTED = new Set(['call_sid', 'caller_phone', 'dialed_number', 'queue', 'lane', 'patient_scope', 'locationSource']);
+const INJECTED = new Set(['call_sid', 'call_id', 'caller_phone', 'dialed_number', 'queue', 'lane', 'patient_scope', 'locationSource']);
 
 const SAFE_NAME = /^[a-z][a-z0-9_]{0,40}$/i;
 

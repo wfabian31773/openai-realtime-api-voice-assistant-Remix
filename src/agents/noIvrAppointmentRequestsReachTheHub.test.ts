@@ -137,9 +137,11 @@ describe('the corpus: routine appointment requests file to the HVA Hub with no d
       expect(r.success).toBe(true);
       const sent = lastSubmit();
       expect(sent.departmentId).toBe(9);
-      // The department-8 hint is what pulled these into After Hours; it is not sent.
-      expect(sent.suggestedRequestTypeId).toBeUndefined();
-      expect(sent.suggestedRequestReasonId).toBeUndefined();
+      // The department-8 hint is what pulled these into After Hours; it is not
+      // sent. Since the type-32 fix the Hub's own pair goes instead (it agrees
+      // with department 9), where the category or a cue names one.
+      expect([undefined, 32]).toContain(sent.suggestedRequestTypeId);
+      expect(sent.suggestedUrgent).not.toBe(true);
       expect(String(sent.additionalDetails)).toMatch(/SCHEDULING: an appointment request that is not about today/);
     });
   }

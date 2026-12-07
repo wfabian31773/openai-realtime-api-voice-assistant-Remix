@@ -176,6 +176,8 @@ describe('the packaging does not come back', () => {
     // Measured 34,165.
     // Then 34,200 to 34,250 (#543 r8): severe pain says the ER advice BEFORE
     // the tool call, so the dial never waits on it. Measured 34,243.
-    expect(promptSource().length).toBeLessThan(34_250);
+    // Then 34,250 to 34,300 (Wayne 2026-12-06): the one sudden-or-gradual
+    // question for an unclear vision change. Measured 34,268.
+    expect(promptSource().length).toBeLessThan(34_300);
   });
 });

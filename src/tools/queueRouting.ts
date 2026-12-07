@@ -286,6 +286,11 @@ const A_SURGERY_ALREADY_BOOKED =
   /\bsurgery date given by caller\b|\b(?:surgery|surgeries|operation|procedure|cirugia)\s+(?:is\s+|was\s+)?(?:on|this|next)\s+(?:the\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|\d)/;
 const HOLDS_AN_APPOINTMENT =
   /\b(?:has|have|had|with)\s+(?:an?\s+|(?:her|his|their|my)\s+)?(?:appointment|appt|consult(?:ation)?|surgery)\s+(?:on|for\s+(?:the\s+)?\d|at\s+\d|scheduled|booked|set)\b|\b(?:already|is|was)\s+(?:scheduled|booked)\b/;
+// Rule 5's fallback when no SCHEDULING cue fired: a word that changes a visit.
+const RESCHEDULE_WORD = /\b(?:reschedul\w*|re-schedul\w*|rebook\w*|re-book\w*|reprogram\w*)\b/;
+const CANCEL_WORD = /\b(?:cancel\w*|cancelar|cancelo|cancelaron)\b/;
+const CANCELLED_BY_THE_OFFICE =
+  /\b(?:office|clinic|you|they)\s+(?:\S+\s+)?cancel\w*|\bcancel\w*\s+by\s+(?:the|your)\s+(?:office|clinic)\b|\bcancelaron\b/;
 // The SCHEDULING reasons that act on an appointment the patient already holds.
 const EXISTING_APPOINTMENT_REASONS: ReadonlySet<number> = new Set([147, 148, 149, 151]);
 
@@ -1208,11 +1213,22 @@ export function detectCrossQueue(
   if (homeDepartmentId === SURGERY && asksAboutARoutineVisit(text)) {
     const cued = SCHEDULING.find((s) => hit(t, s.cues));
     const newPatient = /\b(?:new patient|first[- ]time patient)\b/.test(t);
+    // A cancel or reschedule word the first-person cues miss ("wants to
+    // cancel her exam", "the clinic cancelled the visit") is still type 32:
+    // the HVA rule reads only 32, and 69 hid these from it. The office
+    // cancelling is a reschedule; the caller cancelling is a cancel.
+    const changesAVisit = !cued && !newPatient
+      ? RESCHEDULE_WORD.test(t) || (CANCEL_WORD.test(t) && CANCELLED_BY_THE_OFFICE.test(t))
+        ? { requestTypeId: 32, requestReasonId: 147, requestReason: 'Reschedule Existing Appointment' }
+        : CANCEL_WORD.test(t)
+          ? { requestTypeId: 32, requestReasonId: 148, requestReason: 'Cancel Appointment' }
+          : null
+      : null;
     const pair = cued
       ? { requestTypeId: 32, requestReasonId: cued.reasonId, requestReason: cued.reason }
       : newPatient
         ? { requestTypeId: 32, requestReasonId: 146, requestReason: 'New Appointment Request' }
-        : { requestTypeId: 69, requestReasonId: 539, requestReason: 'Other - See Description' };
+        : changesAVisit ?? { requestTypeId: 69, requestReasonId: 539, requestReason: 'Other - See Description' };
     return {
       departmentId: HVA_HUB,
       departmentName: 'HVA Hub',

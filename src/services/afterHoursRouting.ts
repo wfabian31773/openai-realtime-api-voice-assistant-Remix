@@ -49,8 +49,8 @@
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { MEDICAL_RECORDS_DEPARTMENT_ID } from '../tools/medicalRecordsTaxonomy';
 import { OPTICAL_DEPARTMENT_ID } from '../tools/opticalTaxonomy';
-import { HUB_DEPARTMENT_ID } from '../tools/hubTaxonomy';
-import { BILLING, namesAProcedure } from '../tools/queueRouting';
+import { HUB_DEPARTMENT_ID, hubReasonById } from '../tools/hubTaxonomy';
+import { BILLING, SCHEDULING, fold as queueFold, namesAProcedure } from '../tools/queueRouting';
 
 /** The Support Center's own pair for a post-op question in department 8. */
 export const POST_PROCEDURE_REQUEST = {
@@ -98,7 +98,87 @@ const MEDICATION_TERMS = [
   'steroid', 'antibiotic', 'receta', 'farmacia', 'gotas', 'medicamento', 'medicina',
 ];
 
-export function mentionsPostOp(text: string): boolean {
+/**
+ * WHEN THE OPERATION WAS. "Had cataract surgery two years ago, needs a drops
+ * refill" and "seen after the procedure last year" filed POST-OP MEDICATION —
+ * URGENT (2 of 5 refills on 2026-12-05): the words above carry no time. The
+ * ruling is about a patient just out of surgery, so a surgery counts as recent
+ * within RECENT_SURGERY_DAYS, stated in the words or dated on the record. A
+ * stated old time wins over the post-op words; only a record date inside the
+ * window overrides it. "Recently" and "just had" are the caller's own claim
+ * of recency and count.
+ */
+export const RECENT_SURGERY_DAYS = 14;
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1, an: 1, one: 1, un: 1, una: 1, uno: 1, two: 2, dos: 2, three: 3, tres: 3, four: 4, cuatro: 4,
+  five: 5, cinco: 5, six: 6, seis: 6, seven: 7, siete: 7, eight: 8, ocho: 8, nine: 9, nueve: 9,
+  ten: 10, diez: 10, eleven: 11, once: 11, twelve: 12, doce: 12, thirteen: 13, trece: 13,
+  fourteen: 14, catorce: 14, fifteen: 15, quince: 15, twenty: 20, veinte: 20, thirty: 30, treinta: 30,
+};
+const COUNT = String.raw`(\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
+const RECENT_WORDS =
+  /\b(today|tonight|yesterday|this (morning|afternoon|evening|week)|last (night|week)|earlier today|the other day|(a )?(few|couple( of)?) days ago|recently|recent|just had|hoy|ayer|anoche|esta (manana|tarde|semana)|la semana pasada|hace (unos|un par de|pocos) dias|recientemente)\b/;
+const OLD_WORDS =
+  /\b((several|many|a few|few|couple( of)?) (months|years) ago|months ago|years ago|last (month|year)|a while (ago|back)|long time ago|el ano pasado|el mes pasado|hace (tiempo|mucho|anos|meses|varios (meses|anos)))\b/;
+const DAYS_AGO = new RegExp(String.raw`\b${COUNT} days? ago\b|\bhace ${COUNT} dias?\b`, 'g');
+const WEEKS_AGO = new RegExp(String.raw`\b${COUNT} weeks? ago\b|\bhace ${COUNT} semanas?\b`, 'g');
+const LONG_AGO = new RegExp(String.raw`\b${COUNT} (months?|years?) ago\b|\bhace ${COUNT} (mes|meses|ano|anos)\b`);
+// A birth year is not a surgery year.
+const YEAR_NAMED = /(?<!\b(?:born|nacio|nacida|nacido) )\b(?:in|back in|en) ((?:19|20)\d\d)\b/g;
+
+const countOf = (w: string) => (/^\d+$/.test(w) ? Number(w) : NUMBER_WORDS[w] ?? NaN);
+
+export interface PostOpRecencyOptions {
+  /** The confirmed record's latest surgery date, YYYY-MM-DD, when the call site holds one. */
+  surgeryDate?: string;
+  now?: Date;
+}
+
+/** What the words and the record say about when the operation was. */
+export function surgeryTimeframe(text: string, opts: PostOpRecencyOptions = {}): { recent: boolean; old: boolean } {
+  const { isoDate } = pacificNow(opts.now ?? new Date());
+  if (opts.surgeryDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.surgeryDate)) {
+    const [a, b] = [opts.surgeryDate, isoDate].map((d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)));
+    const daysAgo = Math.round((b - a) / 86_400_000);
+    // The record is a fact; a future date on it is not a surgery that happened.
+    return daysAgo >= 0 && daysAgo <= RECENT_SURGERY_DAYS ? { recent: true, old: false } : { recent: false, old: true };
+  }
+  const t = fold(text);
+  let recent = RECENT_WORDS.test(t);
+  let old = OLD_WORDS.test(t) || LONG_AGO.test(t);
+  for (const m of t.matchAll(DAYS_AGO)) {
+    const n = countOf(m[1] ?? m[2]);
+    if (n <= RECENT_SURGERY_DAYS) recent = true;
+    else if (n > RECENT_SURGERY_DAYS) old = true;
+  }
+  for (const m of t.matchAll(WEEKS_AGO)) {
+    const n = countOf(m[1] ?? m[2]);
+    if (n * 7 <= RECENT_SURGERY_DAYS) recent = true;
+    else if (n * 7 > RECENT_SURGERY_DAYS) old = true;
+  }
+  for (const m of t.matchAll(YEAR_NAMED)) {
+    if (Number(m[1]) < Number(isoDate.slice(0, 4))) old = true;
+  }
+  return { recent: recent && !old, old };
+}
+
+/**
+ * The caller had the operation, and recently. The explicit post-op words
+ * count with no time stated (fail toward urgent); "had surgery", "after the
+ * procedure" count only with recency evidence. A stated old time is never
+ * post-op. `opts` is optional so existing callers read the words alone.
+ */
+export function mentionsPostOp(text: string, opts?: PostOpRecencyOptions): boolean {
+  const t = fold(text);
+  const explicit = POST_OP_TERMS.some((term) => t.includes(term));
+  if (!explicit && !POST_OP_PATTERN.test(t)) return false;
+  const when = surgeryTimeframe(text, opts);
+  if (when.old) return false;
+  return explicit || when.recent;
+}
+
+/** An operation the caller already had, at any time: the post-op words with no recency read. */
+export function mentionsPastSurgery(text: string): boolean {
   const t = fold(text);
   return POST_OP_TERMS.some((term) => t.includes(term)) || POST_OP_PATTERN.test(t);
 }
@@ -109,8 +189,27 @@ export function mentionsMedication(text: string): boolean {
 }
 
 /** Post-op AND a medication problem — the shape the 2026-10-02 ruling covers. */
-export function mentionsPostOpMedication(text: string): boolean {
-  return mentionsPostOp(text) && mentionsMedication(text);
+export function mentionsPostOpMedication(text: string, opts?: PostOpRecencyOptions): boolean {
+  return mentionsPostOp(text, opts) && mentionsMedication(text);
+}
+
+/**
+ * THE MODEL'S `post_op_prescription` IS CHECKED AGAINST ITS OWN WORDS, as
+ * `appointment_today` is (v243). It stood alone and won outright, so a refill
+ * two years after cataract surgery filed urgent. It stands when the words or
+ * the record put the surgery inside the window, or carry an explicit post-op
+ * word with no old time; a stated old time, an old record date, or no post-op
+ * wording or time at all and it falls through to ordinary routing. The flag
+ * itself asserts the surgery, so a recent time alone ("drops from today are
+ * not at the pharmacy") backs it.
+ */
+export function postOpFlagHolds(flag: boolean | undefined, text: string, opts?: PostOpRecencyOptions): boolean {
+  if (flag !== true) return false;
+  const when = surgeryTimeframe(text, opts);
+  if (when.old) return false;
+  if (when.recent) return true;
+  const t = fold(text);
+  return POST_OP_TERMS.some((term) => t.includes(term));
 }
 
 const TODAY = /\b(today|tonight|this morning|hoy|esta manana)\b/;
@@ -383,6 +482,36 @@ export function routeAfterHoursTicket(input: {
     return { kind: 'scheduling', departmentId: HUB_DEPARTMENT_ID };
   }
   return { kind: 'default' };
+}
+
+/**
+ * THE TYPE-32 PAIR FOR A SCHEDULING ROUTE. The route sends department 9 and,
+ * until now, no hint, so the app fell to its catch-all 69 and the HVA rule
+ * that reads only type 32 never saw the ticket (office-cancelled reschedules
+ * among them). The model's category names the reason; the generic
+ * `appointment_request` takes one only from the shared SCHEDULING cues, and
+ * no cue means no hint, as before, rather than a guessed 146.
+ */
+const SCHEDULING_CATEGORY_REASON: Partial<Record<string, number>> = {
+  new_appointment: 146,
+  reschedule_appointment: 147,
+  cancel_appointment: 148,
+  confirm_appointment: 149,
+};
+
+export function schedulingHintFor(
+  category: string | undefined,
+  text: string,
+): { requestTypeId: number; requestReasonId: number; requestReason: string } | null {
+  const folded = queueFold(text);
+  const reasonId = SCHEDULING_CATEGORY_REASON[category ?? '']
+    ?? (category === 'appointment_request'
+      ? SCHEDULING.find((s) => s.cues.some((c) => folded.includes(queueFold(c))))?.reasonId
+      : undefined);
+  // Only a pair department 9 owns, so the hint agrees with departmentId 9.
+  const pair = reasonId === undefined ? null : hubReasonById(reasonId);
+  if (!pair || pair.requestTypeId !== 32) return null;
+  return { requestTypeId: pair.requestTypeId, requestReasonId: pair.requestReasonId, requestReason: pair.requestReason };
 }
 
 /**

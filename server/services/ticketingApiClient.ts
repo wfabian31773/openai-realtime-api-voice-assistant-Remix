@@ -1016,8 +1016,50 @@ export class TicketingApiClient {
       text = await r.text();
     }
 
+    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
+
+    console.log(
+      `[TICKETING API] location-queue ticket ${r.ok ? `created${refiled ? ' (re-filed)' : ''}` : `FAILED ${r.status}`}: ${text.slice(0, 200)}`,
+    );
+    if (r.ok) noteTicketFiled();
+    return { ok: r.ok, status: r.status, text, ticketNumber, refiled };
+  }
+
+  /**
+   * A raw create-ticket body that carries its own legacy explicit triple
+   * (departmentId / requestTypeId / requestReasonId / priority), for the
+   * scheduling agent's urgent-symptom filing (ai-bridge #124). Same warm-up,
+   * 15s timeout and writeback as createLocationQueueTicket, no 422 re-file:
+   * the caller decides the fallback, because a body without `queue` cannot
+   * be re-filed by office.
+   */
+  async createTicketExplicit(params: {
+    body: Record<string, unknown>;
+    callSid?: string;
+  }): Promise<{ ok: boolean; status: number; text: string; ticketNumber?: string }> {
+    this.ensureInitialized();
+    if (!this.baseUrl || !this.apiKey) {
+      console.warn('[TICKETING API] explicit ticket skipped — client not configured');
+      return { ok: false, status: 0, text: 'ticketing client not configured' };
+    }
+    await this.warmUpIfStale(2, 500);
+    const r = await fetch(`${this.baseUrl}/api/voice-agent/create-ticket`, {
+      method: 'POST',
+      headers: { 'X-API-Key': this.apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(params.body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const text = await r.text();
+    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
+    console.log(`[TICKETING API] explicit ticket ${r.ok ? 'created' : `FAILED ${r.status}`}: ${text.slice(0, 200)}`);
+    if (r.ok) noteTicketFiled();
+    return { ok: r.ok, status: r.status, text, ticketNumber };
+  }
+
+  /** The ticket number off a raw create-ticket response, written onto the call log. */
+  private async writeBackRawTicket(ok: boolean, text: string, callSid?: string): Promise<string | undefined> {
     let ticketNumber: string | undefined;
-    if (r.ok) {
+    if (ok) {
       try {
         const parsed = JSON.parse(text);
         ticketNumber = parsed?.ticketNumber ?? parsed?.ticket?.ticketNumber;
@@ -1028,23 +1070,18 @@ export class TicketingApiClient {
 
     // Same writeback every other path now performs — the grader reads
     // call_logs.ticket_number, and a ticket it cannot see does not exist.
-    if (ticketNumber && params.callSid) {
+    if (ticketNumber && callSid) {
       try {
         const { storage } = await import('../storage');
-        const log = await storage.getCallLogByCallSid(params.callSid);
+        const log = await storage.getCallLogByCallSid(callSid);
         if (log && !log.ticketNumber) {
           await storage.updateCallLog(log.id, { ticketNumber: String(ticketNumber) });
         }
       } catch (e) {
-        console.warn('[TICKETING API] location-queue writeback failed:', e);
+        console.warn('[TICKETING API] raw-ticket writeback failed:', e);
       }
     }
-
-    console.log(
-      `[TICKETING API] location-queue ticket ${r.ok ? `created${refiled ? ' (re-filed)' : ''}` : `FAILED ${r.status}`}: ${text.slice(0, 200)}`,
-    );
-    if (r.ok) noteTicketFiled();
-    return { ok: r.ok, status: r.status, text, ticketNumber, refiled };
+    return ticketNumber;
   }
 
   /**
