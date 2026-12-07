@@ -266,11 +266,13 @@ const FLOATERS = /floater|moscas volantes/;
  * appear in requests that describe no symptom at all.
  * v294: a spot on the eye ("white spot", "white dot", "white patch", "mancha") is here so that, with the
  * old white-spot ruling dropped, it gets the severity question instead of
- * falling through to default-open. A dark spot over the vision is on the
+ * falling through to default-open, and so is an eye that looks cloudy, hazy or
+ * foggy (the dropped corneal-transplant ruling caught "looks cloudy"; cloudy
+ * VISION is still read by VISION_DECREASE_EVENTS and VISION_CHANGE first). A dark spot over the vision is on the
  * urgent list and rings before this is read.
  */
 const MINOR_SYMPTOM =
-  /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|red|redness|pink eye|swollen|swelling|discharge|pus|crust\w*|pressure|itch\w*|burning|sting\w*|watering|watery|tearing|dry|dryness|irritat\w*|gritty|light sensitiv\w*|sensitiv\w* to light|photophobia|nausea\w*|vomit\w*|fever|headache\w*|twitch\w*|stye|bump|lump|spots?|(?:white|whitish|gr[ae]y|yellow\w*|cloudy)\s+(?:patch\w*|dots?|area)|mancha\w*|dolor|duele|rojo|roja|hinchad\w*|comez[oó]n|picaz[oó]n|lagrim\w*|ardor|arde)\b/;
+  /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|red|redness|pink eye|swollen|swelling|discharge|pus|crust\w*|pressure|itch\w*|burning|sting\w*|watering|watery|tearing|dry|dryness|irritat\w*|gritty|light sensitiv\w*|sensitiv\w* to light|photophobia|nausea\w*|vomit\w*|fever|headache\w*|twitch\w*|stye|bump|lump|spots?|(?:white|whitish|gr[ae]y|yellow\w*|cloudy)\s+(?:patch\w*|dots?|areas?)|cloudy|cloudiness|hazy|haziness|foggy|mancha\w*|dolor|duele|rojo|roja|hinchad\w*|comez[oó]n|picaz[oó]n|lagrim\w*|ardor|arde)\b/;
 
 /** A severity word in the model's text. Counts only under the rule at `severe`. */
 const SEVERITY =
