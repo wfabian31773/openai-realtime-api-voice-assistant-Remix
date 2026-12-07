@@ -48,9 +48,11 @@ import {
   afterHoursRouteNote,
   appointmentTodayHolds,
   POST_PROCEDURE_REQUEST,
+  postOpFlagHolds,
   routeAfterHoursTicket,
   sameDayTimeConflict,
   sameDayTimeConflictNote,
+  schedulingHintFor,
 } from "../services/afterHoursRouting";
 import { callbackNeeded } from "../services/callbackRequested";
 import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID, afterHoursReasonById } from "../tools/afterHoursTaxonomy";
@@ -2878,8 +2880,17 @@ The ticket will include schedule context (last appointment info) automatically.`
           `[AFTER-HOURS ROUTE] appointment_today set, but the request names another day — not same-day on ${metadata.callSid}`,
         );
       }
+      // The post-op flag stands only when the words put the surgery inside the
+      // window or say post-op with no old time. Text only: the record's
+      // surgery date is read by the on-call runtime, not held on this path.
+      const postOpFlag = postOpFlagHolds(params.post_op_prescription, routeText);
+      if (params.post_op_prescription === true && !postOpFlag) {
+        console.info(
+          `[AFTER-HOURS ROUTE] post_op_prescription set, but no recent surgery in the request — not honoured on ${metadata.callSid}`,
+        );
+      }
       const route = routeAfterHoursTicket({
-        postOpMedication: params.post_op_prescription,
+        postOpMedication: postOpFlag,
         appointmentToday: params.appointment_today,
         recordsRequest,
         opticalRequest: params.request_category === 'optical_request',
@@ -2914,7 +2925,9 @@ The ticket will include schedule context (last appointment info) automatically.`
           ? otherReasonFor(OPTICAL_DEPARTMENT_ID)
           : route.kind === 'billing'
             ? billingPairFor(routeText)
-            : null;
+            : route.kind === 'scheduling'
+              ? schedulingHintFor(params.request_category, routeText)
+              : null;
 
       // v186: THE OFFICE OR THE SURGEON IS ASKED ONCE. /submit-ticket refuses
       // an Optical request with no office and a Surgery request with no surgeon,

@@ -45,7 +45,7 @@
  * a phone call and a wrongly refused one could cost somebody their sight.
  */
 
-import { mentionsPostOpMedication } from './afterHoursRouting';
+import { mentionsMedication, mentionsPastSurgery, mentionsPostOpMedication } from './afterHoursRouting';
 import { affirmedMatch, withoutDeniedSymptoms } from './symptomDenial';
 import {
   matchUrgentCategories,
@@ -627,6 +627,16 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
         'A post-operative medication or prescription problem with no new symptom is not a transfer on this ' +
         'line. It files URGENT for the After Hours team. If the caller then describes a symptom in their own ' +
         'words — new pain, a change in vision or discharge — that is post-surgical trouble.',
+    };
+  }
+  // An operation that is not recent ("cataract surgery two years ago") beside
+  // a medication, with no symptom, is a routine refill: not the urgent post-op
+  // ticket above, and not a default-open ring below either.
+  if (mentionsPastSurgery(text) && mentionsMedication(text) && !SYMPTOM_PATTERN.test(text)) {
+    return {
+      allowed: false,
+      code: 'administrative_request',
+      directive: ADMINISTRATIVE_DIRECTIVE,
     };
   }
 
