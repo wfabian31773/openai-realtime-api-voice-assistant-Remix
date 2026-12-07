@@ -15,6 +15,8 @@ import { withToolDirection } from '../services/toolDirection';
 import { missingFieldFromError } from '../services/durableTicketFiling';
 import { isTerminalRefusal } from '../services/terminalRefusal';
 import { isTwilioCallSid } from '../tools/callSid';
+import { onsetClarifyResult, ONSET_QUESTION, urgentSymptomOnLine } from '../services/urgentSymptomOnLine';
+import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
 import { scheduleLookupService } from '../services/scheduleLookupService';
 import {
@@ -1199,7 +1201,20 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         // CAP fields go with it stated rather than defaulted. Left in
         // department 18 instead, a patient's right-of-access request is
         // invisible to the report the CAP exists to produce.
-        const toMedicalRecords = await fileToMedicalRecords(callId, metadata, state, narrative, {
+        // ai-bridge #124 (VA-94247): the patient path cannot transfer, so an
+        // urgent symptom files to After Hours through this same create-ticket
+        // payload (urgentSymptomOnLine.ts); pcp-ticket is never touched. A
+        // vision change of unclear timing is asked about once, then filed.
+        const onLine = urgentSymptomOnLine({ callSid: patientCallId, texts: [narrative] });
+        if (onLine.status === 'clarify') {
+          return refusePcp('missing_required_field:symptomOnset', {
+            say: ONSET_QUESTION,
+            guidance: onsetClarifyResult('create_pcp_task').fix,
+          });
+        }
+        const urgentSymptom = onLine.status === 'urgent';
+
+        const toMedicalRecords = urgentSymptom ? null : await fileToMedicalRecords(callId, metadata, state, narrative, {
           route: 'patient',
           floorReached: ticketBlocksUsed >= MAX_BLOCKS,
           spendBlock: () => (ticketBlocksUsed += 1),
@@ -1212,7 +1227,8 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         // in the 14 days to 2026-11-14 it moved 4, 1 of them to PCP Support.
         // Only the professional route stays in PCP Support (v236).
         const schedulingIntent = STATED_SCHEDULING_INTENT[state.callPurpose];
-        const redirect = (schedulingIntent
+        // Never redirected when urgent: the note would go in the SMS body.
+        const redirect = urgentSymptom ? null : (schedulingIntent
           ? schedulingRedirectForStatedIntent(schedulingIntent, narrative, PCP_DEPARTMENT_ID)
           : null) ?? detectCrossQueue(narrative, PCP_DEPARTMENT_ID);
         // Never null for 18, but handled rather than asserted: a missing
@@ -1253,9 +1269,17 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         ).value;
 
         const patientPayload: CreateTicketParams = {
-          departmentId: redirect?.departmentId ?? PCP_DEPARTMENT_ID,
-          requestTypeId: redirect?.requestTypeId ?? home!.requestTypeId,
-          requestReasonId: redirect?.requestReasonId ?? home!.requestReasonId,
+          ...(urgentSymptom
+            ? {
+                departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
+                requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
+                requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
+              }
+            : {
+                departmentId: redirect?.departmentId ?? PCP_DEPARTMENT_ID,
+                requestTypeId: redirect?.requestTypeId ?? home!.requestTypeId,
+                requestReasonId: redirect?.requestReasonId ?? home!.requestReasonId,
+              }),
           patientFirstName: patientName.firstName,
           patientLastName: patientName.lastName,
           // v235: the patient's own date of birth, asked before filing.
@@ -1263,7 +1287,9 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           patientPhone: String(state.callbackNumber ?? metadata.callerPhone ?? ''),
           preferredContactMethod: 'phone',
           description: body,
-          priority: urgency === 'urgent' || urgency === 'high' ? 'high' : 'medium',
+          priority: urgentSymptom
+            ? URGENT_NON_TRANSFER_FILING.priority
+            : urgency === 'urgent' || urgency === 'high' ? 'high' : 'medium',
           // Both POSTs and later tool invocations must replay the same write
           // if the ticket was created but its response was lost.
           idempotencyKey: patientTicketKey,
@@ -1333,8 +1359,8 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         pcpDirector.recordDisposition(callId, 'CREATE_TASK');
         pcpDirector.markTicketFiled(callId, 'create_ticket', patientResult.ticketNumber);
         console.info(
-          `[PCP] patient caller filed to ${redirect ? redirect.departmentName : 'PCP Support'} ` +
-            `(dept ${redirect?.departmentId ?? PCP_DEPARTMENT_ID}) as ${patientResult.ticketNumber}`,
+          `[PCP] patient caller filed to ${redirect ? redirect.departmentName : urgentSymptom ? 'After Hours (urgent symptom)' : 'PCP Support'} ` +
+            `(dept ${patientPayload.departmentId}) as ${patientResult.ticketNumber}`,
         );
         return {
           success: true,
