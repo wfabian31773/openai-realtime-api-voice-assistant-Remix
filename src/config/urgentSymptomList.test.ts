@@ -217,10 +217,10 @@ describe('generated: every phrase of every category is matched', () => {
 describe('generated: the after-hours gate rings every phrase', () => {
   const CALL = 'synthetic-urgent-list-generated';
   afterEach(() => releaseCallerSpeech(CALL));
-  // A ring is acute_clinical, or provider_or_facility where a phrase ends in
-  // "rn" ("burn", "torn"): the gate's PROVIDER_TERMS substring 'rn ' (a
-  // registered nurse) reads it as a provider. Pre-existing; it still rings.
-  const RINGS = expect.objectContaining({ allowed: true, basis: expect.stringMatching(/^(?:acute_clinical|provider_or_facility)$/) });
+  // A ring is acute_clinical. "burn" and "torn" used to ring as
+  // provider_or_facility through the gate's 'rn ' substring; provider identity
+  // is a whole word now (providerIdentityIsAWord.test.ts).
+  const RINGS = { allowed: true, basis: 'acute_clinical' };
 
   for (const c of URGENT_CATEGORIES) {
     for (const phrase of c.phrases) {

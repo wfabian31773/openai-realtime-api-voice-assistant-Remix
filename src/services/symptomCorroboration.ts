@@ -373,7 +373,7 @@ const PROVIDER_ROLE =
 const FACILITY =
   String.raw`(?:hospital|medical (?:center|group|office|clinic)|clinic|e\.? ?r\b\.?|emergency (?:room|department)|` +
   String.raw`urgent care|surgery center|surgical center|nursing (?:home|facility)|skilled nursing|` +
-  String.raw`rehab(?:ilitation)? (?:center|facility)|doctor'?s office|(?:dr\.?|doctor) [\p{L}'-]+'?s office|` +
+  String.raw`rehab(?:ilitation)? (?:center|facility)|doctor'?s office|provider'?s office|(?:dr\.?|doctor) [\p{L}'-]+'?s office|` +
   String.raw`office of (?:dr\.?|doctor) [\p{L}'-]+|optometry|ophthalmology|eye (?:center|clinic|institute)|icu|intensive care|` +
   LAB_WORD + String.raw`)`;
 
@@ -643,8 +643,9 @@ const PROVIDER_SELF_IDENTIFICATION: RegExp[] = [
   ),
   // "this is the emergency room", "this is St. Joe's hospital"
   new RegExp(String.raw`\bthis is (?:the |a |an )?(?:${NAME_WORD}){0,4}?${FACILITY}(?![a-z])`, 'u'),
-  // "the emergency room at Huntington calling"
-  new RegExp(String.raw`${FACILITY}(?![a-z])(?: [\p{L}0-9'&.-]+){0,3} calling\b`, 'u'),
+  // "the emergency room at Huntington calling". The facility starts a word:
+  // the ER's "er" is also the end of "her daughter calling" (2026-12-06).
+  new RegExp(String.raw`(?<![\p{L}])${FACILITY}(?![a-z])(?: [\p{L}0-9'&.-]+){0,3} calling\b`, 'u'),
   // "I'm with the ER", "we're from the clinic"
   new RegExp(String.raw`\b(?:i'?m|i am|we'?re|we are) (?:from|with) (?:the |a |an )?(?:${NAME_WORD}){0,5}?${FACILITY}(?![a-z])`, 'u'),
   // "calling on behalf of Dr. Smith"
