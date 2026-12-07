@@ -226,6 +226,35 @@ describe('a refused escalation files the ticket itself', () => {
     releaseCallerSpeech(`call-${sid}`);
   });
 
+  it('a listed urgent symptom in the summary files URGENT to After Hours, not on the server\'s keywords (Wayne 2026-12-06)', async () => {
+    const sid = freshSid();
+    const { agent } = await agentFor(sid);
+    recordCallerSpeech(`call-${sid}`, 'I need to move my appointment to next week');
+    const r = await call(agent, 'escalate_to_human', {
+      reason: 'Caller reports sudden vision loss and wants the appointment moved',
+      caller_type: 'patient_urgent_medical',
+    });
+    expect(r.refused).toBe('symptoms_not_stated_by_caller');
+    const p = h.submitSimplifiedTicket.mock.calls[0][0];
+    expect(p).toMatchObject({ departmentId: 8, priority: 'urgent', suggestedRequestTypeId: 34, suggestedRequestReasonId: 161, suggestedUrgent: true });
+    releaseCallerSpeech(`call-${sid}`);
+  });
+
+  it('routine and gradual text files as it always did: no department, no priority', async () => {
+    for (const reason of [
+      ROUTINE.reason,
+      'Caller says their vision has been getting worse over months and wants an appointment',
+    ]) {
+      h.submitSimplifiedTicket.mockClear();
+      const { agent } = await agentFor(freshSid());
+      const r = await call(agent, 'escalate_to_human', { reason, caller_type: 'patient_urgent_medical' });
+      expect(r.ticket_filed, reason).toBe(true);
+      const p = h.submitSimplifiedTicket.mock.calls[0][0];
+      expect(p.departmentId, reason).toBeUndefined();
+      expect(p.priority, reason).toBeUndefined();
+    }
+  });
+
   it('a filer that THROWS is a failed filing, never a thrown tool', async () => {
     h.submitSimplifiedTicket.mockRejectedValueOnce(new Error('socket hang up'));
     const { agent } = await agentFor(freshSid());

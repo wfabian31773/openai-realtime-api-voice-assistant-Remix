@@ -395,6 +395,12 @@ export function describesPostOpNewSymptom(raw: string): boolean {
   );
 }
 
+/** An operation or in-office procedure in this text: the urgent list's afterProcedure context. */
+export function mentionsProcedure(raw: string): boolean {
+  const text = norm(raw);
+  return POST_OP.test(text) || POST_PROCEDURE.test(text);
+}
+
 /** Caller evidence for the post-op directive's change-in-vision criterion. */
 export function describesPostOpVisionChange(raw: string): boolean {
   const text = norm(raw);

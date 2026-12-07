@@ -42,7 +42,8 @@ import { getNextBusinessDayContext } from "../utils/timeAware";
 import { type TriageOutcome } from "../config/afterHoursTicketing";
 import { storage } from "../../server/storage";
 import { escalationDetailsMap } from "../services/escalationStore";
-import { judgeEscalation } from "../services/afterHoursEscalationGate";
+import { judgeEscalation, mentionsProcedure } from "../services/afterHoursEscalationGate";
+import { matchUrgentCategories, urgentReasonFor, visionTiming } from "../config/urgentSymptomList";
 import {
   afterHoursRouteNote,
   appointmentTodayHolds,
@@ -52,7 +53,7 @@ import {
   sameDayTimeConflictNote,
 } from "../services/afterHoursRouting";
 import { callbackNeeded } from "../services/callbackRequested";
-import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID } from "../tools/afterHoursTaxonomy";
+import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID, afterHoursReasonById } from "../tools/afterHoursTaxonomy";
 import { OPTICAL_DEPARTMENT_ID } from "../tools/opticalTaxonomy";
 import { otherReasonFor } from "../tools/otherReason";
 import { billingPairFor, isAfterTheFactBillingQuestion } from "../tools/queueRouting";
@@ -318,6 +319,41 @@ export const FUNNEL_REFUSAL_CODES: ReadonlySet<string> = new Set<FunnelRefusalCo
 
 export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
   return FUNNEL_REFUSAL_CODES.has(code);
+}
+
+/**
+ * Wayne 2026-12-06: a refused escalation whose reason or summary names
+ * anything on the urgent list (src/config/urgentSymptomList.ts) files URGENT
+ * to After Hours, whatever the refusal code. VA-94251 was sent only a
+ * classifier hint and the server's keywords filed it as scheduling; the
+ * explicit department, priority and type-34 pair win over those. Never 159:
+ * this goes through submit-ticket, which refuses a hinted 159 by agreement.
+ * A vision change told as gradual, with nothing else listed, is not forced
+ * urgent (over time with an appointment ask is routine). Null: file as before.
+ */
+export function urgentRefusalFiling(text: string): {
+  departmentId: number;
+  priority: 'urgent';
+  suggestedRequestTypeId: 34;
+  suggestedRequestReasonId: number;
+  suggestedRequestReason: string | undefined;
+  suggestedUrgent: true;
+} | null {
+  const gradual = visionTiming(text) === 'gradual';
+  const listed = matchUrgentCategories(text, { procedureContext: mentionsProcedure(text) }).filter(
+    (m) => !(gradual && m.categoryId === 'sudden_vision_loss_or_drop'),
+  );
+  if (listed.length === 0) return null;
+  const pair = urgentReasonFor(listed);
+  return {
+    departmentId: AFTER_HOURS_ROUTE_DEPARTMENT_ID,
+    priority: 'urgent',
+    suggestedRequestTypeId: pair.requestTypeId,
+    suggestedRequestReasonId: pair.requestReasonId,
+    // Undefined still overwrites a stale name from the classifier hint.
+    suggestedRequestReason: afterHoursReasonById(pair.requestReasonId)?.requestReason,
+    suggestedUrgent: true,
+  };
 }
 
 export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
@@ -3326,6 +3362,8 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
                 suggestedRequestReason: ahHint.classification.requestReason,
                 suggestedUrgent: Boolean(ahHint.classification.urgent),
               }),
+        // Last, so a listed symptom beats every route above (urgentRefusalFiling).
+        ...urgentRefusalFiling([params.reason, params.symptoms_summary].filter(Boolean).join('\n')),
         callStartTime: new Date().toISOString(),
       });
       if (result.success) {
