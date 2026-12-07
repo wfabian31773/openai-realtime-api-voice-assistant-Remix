@@ -226,7 +226,9 @@ describe('a refused escalation files the ticket itself', () => {
     releaseCallerSpeech(`call-${sid}`);
   });
 
-  it('a listed urgent symptom in the summary files URGENT to After Hours, not on the server\'s keywords (Wayne 2026-12-06)', async () => {
+  // Review E (15), on the real gate: when it refuses because the caller never
+  // said the symptoms, urgency is read on what the caller DID say.
+  it('a listed symptom only the model wrote does not file URGENT when the caller asked to move an appointment', async () => {
     const sid = freshSid();
     const { agent } = await agentFor(sid);
     recordCallerSpeech(`call-${sid}`, 'I need to move my appointment to next week');
@@ -236,7 +238,26 @@ describe('a refused escalation files the ticket itself', () => {
     });
     expect(r.refused).toBe('symptoms_not_stated_by_caller');
     const p = h.submitSimplifiedTicket.mock.calls[0][0];
-    expect(p).toMatchObject({ departmentId: 8, priority: 'urgent', suggestedRequestTypeId: 34, suggestedRequestReasonId: 161, suggestedUrgent: true });
+    expect(p.departmentId).toBeUndefined();
+    expect(p.priority).toBeUndefined();
+    expect(p.suggestedRequestTypeId).not.toBe(34);
+    releaseCallerSpeech(`call-${sid}`);
+  });
+
+  it('nor when the caller said only that the eye is red', async () => {
+    const sid = freshSid();
+    const { agent } = await agentFor(sid);
+    recordCallerSpeech(`call-${sid}`, 'my eye is a little red, I want someone to call me');
+    const r = await call(agent, 'escalate_to_human', {
+      reason: 'Patient reports a chemical splash in the eye and severe pain',
+      caller_type: 'patient_urgent_medical',
+      symptoms_summary: 'chemical splash, severe pain',
+    });
+    expect(r.refused).toBe('symptoms_not_stated_by_caller');
+    const p = h.submitSimplifiedTicket.mock.calls[0][0];
+    expect(p.departmentId).toBeUndefined();
+    expect(p.priority).toBeUndefined();
+    expect(p.suggestedRequestTypeId).not.toBe(34);
     releaseCallerSpeech(`call-${sid}`);
   });
 

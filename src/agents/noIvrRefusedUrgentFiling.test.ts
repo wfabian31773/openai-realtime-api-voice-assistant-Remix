@@ -164,6 +164,34 @@ describe('a listed urgent symptom files URGENT to After Hours, for every refusal
   });
 });
 
+describe("symptoms_not_stated_by_caller reads the caller's words when they were heard (review E 15)", () => {
+  it("the caller's listed symptom decides, not the model's text", async () => {
+    const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+    h.code = 'symptoms_not_stated_by_caller';
+    h.submitSimplifiedTicket.mockClear();
+    const sid = freshSid();
+    // Keyed by the OpenAI call id, as the SIP core records it.
+    recordCallerSpeech(`call-${sid}`, 'my eye is swollen shut since last night');
+    try {
+      const agent: any = await createNoIvrAgent(vi.fn(async () => {}), { callId: `call-${sid}`, callSid: sid, callerPhone: '5551234567' } as any);
+      const t = agent.tools.find((x: any) => x.name === 'escalate_to_human');
+      await pastTheIdentityAsk(() =>
+        t.invoke({}, JSON.stringify({
+          reason: 'caller wants a callback about the bill',
+          caller_type: 'patient_urgent_medical',
+          patient_first_name: 'Dana',
+          patient_last_name: 'Example',
+          patient_dob: '01/04/1958',
+        })),
+      );
+      const p = h.submitSimplifiedTicket.mock.calls[0][0] as Record<string, unknown>;
+      expect(p).toMatchObject({ departmentId: 8, priority: 'urgent', suggestedRequestTypeId: 34, suggestedRequestReasonId: 163 });
+    } finally {
+      releaseCallerSpeech(`call-${sid}`);
+    }
+  });
+});
+
 describe('nothing listed, or told as gradual: the payload is what it was', () => {
   for (const code of CODES) {
     for (const reason of NOT_URGENT) {

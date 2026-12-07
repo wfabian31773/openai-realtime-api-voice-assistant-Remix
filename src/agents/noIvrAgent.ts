@@ -3313,6 +3313,15 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
               .filter(Boolean)
               .join('\n');
       const ahHint = classifyAfterHoursRequest(reasonForCalling);
+      // Review E (15): the gate just found the model's symptoms were not the
+      // caller's, so urgency is read on what the caller said (ledger by SID,
+      // then by call id) and the model's words only when nothing was heard.
+      const heardBySid = callerUtterances(metadata.callSid);
+      const heard = heardBySid.length > 0 ? heardBySid : callerUtterances(callId);
+      const urgencyText =
+        code === 'symptoms_not_stated_by_caller' && heard.length > 0
+          ? heard.join('. ')
+          : [params.reason, params.symptoms_summary].filter(Boolean).join('\n');
       // A post-op medication refusal files URGENT to After Hours (operator,
       // 2026-10-02) — the same route create_ticket takes for it, so the
       // ticket lands in the same place whichever tool the model reached for.
@@ -3377,7 +3386,7 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
                 suggestedUrgent: Boolean(ahHint.classification.urgent),
               }),
         // Last, so a listed symptom beats every route above (urgentRefusalFiling).
-        ...urgentRefusalFiling([params.reason, params.symptoms_summary].filter(Boolean).join('\n')),
+        ...urgentRefusalFiling(urgencyText),
         callStartTime: new Date().toISOString(),
       });
       if (result.success) {
