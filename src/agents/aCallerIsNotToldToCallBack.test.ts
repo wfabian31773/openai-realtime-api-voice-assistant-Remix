@@ -48,12 +48,17 @@ const REVIEWED: Array<[file: string, wording: string, why: string]> = [
   ['src/agents/noIvrAgent.ts', '"I\'m having trouble hearing you. If you need assistance, please call back."', 'RULING NEEDED: second unclear response (legacy body; the Grok body has none)'],
 ];
 
-/** The reviewed entry a found line matches, or undefined. */
+/**
+ * The reviewed entry a found line matches, or undefined. The line must contain
+ * the reviewed wording, and nothing else on it may ask for a call back.
+ */
 function reviewedEntryFor(line: string) {
   const m = /^([^:]+):\d+:(.*)$/.exec(line);
   if (!m) return undefined;
   const [, file, text] = m;
-  return REVIEWED.find(([f, wording]) => f === file && text.includes(wording));
+  const entry = REVIEWED.find(([f, wording]) => f === file && text.includes(wording));
+  if (!entry) return undefined;
+  return new RegExp(CALL_BACK, 'i').test(text.replace(entry[1], ' ')) ? undefined : entry;
 }
 
 function callBackLines(): string[] {
@@ -76,6 +81,12 @@ describe('a caller is not told to call back', () => {
 
   it('finds the lines it should (the check is not vacuous)', () => {
     expect(lines.length).toBeGreaterThan(0);
+  });
+
+  it('a reviewed line with a new call-back appended is not reviewed', () => {
+    const [file, wording] = REVIEWED[0];
+    expect(reviewedEntryFor(`${file}:1:${wording}`)).toBeDefined();
+    expect(reviewedEntryFor(`${file}:1:${wording} Or call back tomorrow.`)).toBeUndefined();
   });
 
   it('catches bare imperatives, not keyword lists', () => {

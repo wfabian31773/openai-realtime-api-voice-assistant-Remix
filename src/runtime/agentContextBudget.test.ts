@@ -45,7 +45,7 @@ describe('CLAUDE.md states rules, not history', () => {
   it.each([
     ['a date', /\b20\d\d-\d\d-\d\d\b/],
     ['a version marker', /\bv\d{3}\b/],
-    ['a PR number', /(^|\s)#\d{2,}\b/],
+    ['a PR number', /(^|[\s`(])#\d{2,}\b/],
   ])('has no %s', (_what, re) => {
     expect(withoutPaths.match(re)?.[0]).toBeUndefined();
   });
@@ -54,6 +54,8 @@ describe('CLAUDE.md states rules, not history', () => {
       const stripped = s.replace(/`[^`]*`/g, (span) => (/[/]|^`(npx|node|npm) /.test(span) ? '' : span));
       expect(stripped).toBe(s);
     }
+    expect(/(^|[\s`(])#\d{2,}\b/.test('Fixed in `#558`')).toBe(true);
+    expect(/\bv\d{3}\b/.test('since `v281`')).toBe(true);
   });
 });
 
