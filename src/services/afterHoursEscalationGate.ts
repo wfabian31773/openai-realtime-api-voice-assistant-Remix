@@ -159,7 +159,7 @@ function listedAcute(text: string, gradual: boolean): { acute: UrgentMatch[]; se
  * decrease with no "sudden" is the UNCLEAR timing the agent must ask about,
  * and the last three await the clinical sign-off. Read on the affirmed text.
  */
-const VISION_DECREASE_EVENTS: RegExp[] = [
+export const VISION_DECREASE_EVENTS: RegExp[] = [
   /\b(?:can't|cannot|can not|couldn't|could not)\s+see\s+(?:well|good|clearly|right|anything|very well|out of)\b/,
   /\bno\s+(?:puedo\s+ver|veo)(?:\s+bien|\s+nada)?\b/,
   /\b(?:decreased|reduced|diminished|poor|worse|worsening|cloudy|cloudiness\s+of(?:\s+the|\s+my)?|loss\s+of(?:\s+the|\s+my)?)\s+(?:\w+\s+){0,1}?(?:vision|sight)\b/,
@@ -297,7 +297,7 @@ const ADMINISTRATIVE_SUBJECTS = [
  * will they be ready" is the 08-11 07:47 call.
  */
 const SCHEDULING_SUBJECTS = ['appointment', 'reschedul', 'cancel', 'confirm', 'booking'];
-const NON_SCHEDULING_SUBJECTS = ADMINISTRATIVE_SUBJECTS.filter((s) => !SCHEDULING_SUBJECTS.includes(s));
+export const NON_SCHEDULING_SUBJECTS = ADMINISTRATIVE_SUBJECTS.filter((s) => !SCHEDULING_SUBJECTS.includes(s));
 
 /**
  * The caller asking to be seen. With a vision change told as gradual this is a
