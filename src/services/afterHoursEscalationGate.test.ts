@@ -608,6 +608,8 @@ describe('v294 (Wayne 2026-12-06 9:25 PM PT): the gate rings only on the signed-
     [['There is a whitish area on the eye.'], 'Whitish area on the eye.'],
     [['There are white areas on the cornea.'], 'White areas on the cornea.'],
     [['My eye looks cloudy after a corneal transplant.'], 'Eye looks cloudy after a corneal transplant.'],
+    [['There is clouding of the cornea after my corneal transplant.'], 'Clouding of the cornea after a corneal transplant.'],
+    [['My eye looks hazy, I had a keratoplasty.'], 'Hazy-looking eye, keratoplasty history.'],
   ])('a white spot, dot, patch or area, or a cloudy-looking eye, alone gets the severity question, not default-open: %s', (lines, reason) => {
     expect(judge(lines, reason)).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
   });
