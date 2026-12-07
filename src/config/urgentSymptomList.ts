@@ -1,10 +1,9 @@
 /**
- * AWAITS CLINICAL SIGN-OFF - edit phrases here only.
+ * SIGNED OFF 2026-12-06 (providers, via Wayne, 9:23 PM PT): final. Edit phrases here only.
  *
  * THE ONE URGENT-SYMPTOM LIST (Wayne, 2026-12-06). What counts as an eye
  * emergency out of hours, in the words callers and the model use, kept as
- * data so the practice's doctor can sign it off and edit it without touching
- * logic. The after-hours gate (src/services/afterHoursEscalationGate.ts)
+ * data so it can be edited without touching logic. The after-hours gate (src/services/afterHoursEscalationGate.ts)
  * builds its acute regexes from this list; WHEN a phrase rings (refusal
  * order, the funnel questions, severity for pain, the floaters-alone and
  * blood-alone questions, the post-op minor-symptom funnel, provider and
@@ -27,7 +26,9 @@
 import { affirmedMatch, withoutDeniedSymptoms } from '../services/symptomDenial';
 
 export const URGENT_LIST_STATUS = {
-  signoff: 'pending_clinical_review',
+  signoff: 'signed_off',
+  signedOffBy: 'providers via Wayne',
+  signedOffOn: '2026-12-06',
   decidedBy: 'Wayne 2026-12-06',
   version: 1,
 } as const;

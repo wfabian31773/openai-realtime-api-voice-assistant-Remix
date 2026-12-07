@@ -189,7 +189,8 @@ function listedAcute(text: string, gradual: boolean): { acute: UrgentMatch[]; se
  * The floater and retinal-tear shapes (VA-91485) moved to the urgent list.
  * These stay here because they are not on Wayne's list as worded: a vision
  * decrease with no "sudden" is the UNCLEAR timing the agent must ask about,
- * and the last three await the clinical sign-off. Read on the affirmed text.
+ * and the last three are earlier per-ticket rulings kept as they were; they are
+ * not on the list providers signed off 2026-12-06. Read on the affirmed text.
  */
 export const VISION_DECREASE_EVENTS: RegExp[] = [
   /\b(?:can't|cannot|can not|couldn't|could not)\s+see\s+(?:well|good|clearly|right|anything|very well|out of)\b/,
