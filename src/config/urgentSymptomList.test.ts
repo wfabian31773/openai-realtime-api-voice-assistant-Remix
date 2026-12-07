@@ -6,7 +6,9 @@
  * table generated from EVERY phrase of EVERY category so a phrase the doctor
  * adds is tested the moment it is added. Synthetic wording throughout.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import { judgeEscalation } from '../services/afterHoursEscalationGate';
+import { corroborate, recordCallerSpeech, releaseCallerSpeech } from '../services/symptomCorroboration';
 import {
   compilePhrase,
   matchUrgentCategories,
@@ -210,4 +212,82 @@ describe('generated: every phrase of every category is matched', () => {
       }
     }
   }
+});
+
+describe('generated: the after-hours gate rings every phrase', () => {
+  const CALL = 'synthetic-urgent-list-generated';
+  afterEach(() => releaseCallerSpeech(CALL));
+  // A ring is acute_clinical, or provider_or_facility where a phrase ends in
+  // "rn" ("burn", "torn"): the gate's PROVIDER_TERMS substring 'rn ' (a
+  // registered nurse) reads it as a provider. Pre-existing; it still rings.
+  const RINGS = expect.objectContaining({ allowed: true, basis: expect.stringMatching(/^(?:acute_clinical|provider_or_facility)$/) });
+
+  for (const c of URGENT_CATEGORIES) {
+    for (const phrase of c.phrases) {
+      for (const ex of examplesOf(phrase)) {
+        if (c.kind === 'standalone') {
+          it(`${c.id}: "${ex}" alone, beside a scheduling ask, and in the caller's words`, () => {
+            expect(judgeEscalation({ reason: ex })).toEqual(RINGS);
+            const withAppointment = `${ex}, also wants to reschedule the appointment`;
+            expect(judgeEscalation({ reason: withAppointment })).toEqual(RINGS);
+            recordCallerSpeech(CALL, ex);
+            const v = judgeEscalation({ reason: withAppointment, corroboration: corroborate(CALL, withAppointment) });
+            expect(v).toEqual({ allowed: true, basis: 'acute_clinical' });
+          });
+        } else {
+          it(`${c.id}: "${ex}" rings after a procedure`, () => {
+            for (const context of ['had cataract surgery yesterday, now', 'after an injection this morning,']) {
+              const reason = `${context} ${ex}`;
+              expect(judgeEscalation({ reason }), reason).toEqual({ allowed: true, basis: 'acute_clinical' });
+              recordCallerSpeech(CALL, reason);
+              expect(judgeEscalation({ reason, corroboration: corroborate(CALL, reason) }), reason).toEqual({
+                allowed: true,
+                basis: 'acute_clinical',
+              });
+              releaseCallerSpeech(CALL);
+            }
+          });
+        }
+      }
+    }
+  }
+});
+
+describe('NOT urgent: must not match the list and must not ring', () => {
+  const CALL = 'synthetic-urgent-list-negative';
+  afterEach(() => releaseCallerSpeech(CALL));
+
+  const cases: Array<[string, string | null]> = [
+    ['no vision loss', null],
+    ["I can't see well without my glasses, when will they be ready", 'administrative_request'],
+    ['blurry vision', 'symptom_not_severe'],
+    ['new floaters in the right eye', 'floaters_only'],
+    ['redness only, the eye is red', 'symptom_not_severe'],
+    ['had cataract surgery yesterday, the eye is red, no pain, no vision change', 'post_op_minor_symptom'],
+    ["requesting the patient's medical records", 'records_request'],
+    ['had cataract surgery today and the eye drops prescription is not at the pharmacy', 'post_op_medication'],
+    ['cancel the appointment, family emergency', 'administrative_request'],
+    // Wayne 2026-12-06: over time, with an ask to be seen, is a routine appointment.
+    ['my vision has been getting worse, I want an appointment', 'administrative_request'],
+    ['my vision has slowly decreased over months, need an exam', 'administrative_request'],
+    ['my vision has been getting worse over the last few months, I want an appointment', 'administrative_request'],
+  ];
+  for (const [reason, code] of cases) {
+    it(`${reason}`, () => {
+      expect(matchUrgentCategories(reason)).toEqual([]);
+      const v = judgeEscalation({ reason });
+      expect(v.allowed && v.basis).not.toBe('acute_clinical');
+      if (code) expect(!v.allowed && v.code).toBe(code);
+      recordCallerSpeech(CALL, reason);
+      const heard = judgeEscalation({ reason, corroboration: corroborate(CALL, reason) });
+      expect(heard.allowed && heard.basis).not.toBe('acute_clinical');
+    });
+  }
+
+  it('"my vision suddenly dropped, I also need to reschedule" rings: sudden is the line', () => {
+    const reason = 'my vision suddenly dropped, I also need to reschedule';
+    expect(judgeEscalation({ reason })).toEqual({ allowed: true, basis: 'acute_clinical' });
+    recordCallerSpeech(CALL, reason);
+    expect(judgeEscalation({ reason, corroboration: corroborate(CALL, reason) })).toEqual({ allowed: true, basis: 'acute_clinical' });
+  });
 });

@@ -40,7 +40,13 @@
 
 // The gate owns the acute lists; it imports only a TYPE from this module, so
 // this is not a runtime cycle.
-import { describesAcuteEvent, describesPostOpNewSymptom, describesPostOpVisionChange, VISION_CHANGE } from './afterHoursEscalationGate';
+import {
+  describesAcuteEvent,
+  describesListedUrgentEvent,
+  describesPostOpNewSymptom,
+  describesPostOpVisionChange,
+  VISION_CHANGE,
+} from './afterHoursEscalationGate';
 
 /** Caller utterances for a live call, lowercased, most recent last. */
 const callerSpeech = new Map<string, string[]>();
@@ -230,6 +236,14 @@ export interface CorroborationResult {
    * is false.
    */
   acuteStated: boolean;
+  /**
+   * The caller's own lines name a standalone phrase on the urgent list
+   * (src/config/urgentSymptomList.ts). Narrower than acuteStated: it leaves
+   * out an unqualified "I can't see well", so a scheduling word beside it no
+   * longer vetoes the ring and the glasses case still does (ai-bridge #124).
+   * Optional so a hand-built result stays valid; absent reads as false.
+   */
+  urgentListStated?: boolean;
   /**
    * The caller's own lines call it severe or sudden ("severe", "all of a
    * sudden", "the worst", "sharp", "eight out of ten", "muy fuerte", "de
@@ -859,6 +873,7 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
     symptomStated: CALLER_SYMPTOM.test(spoken) || eyeEmergencyStated || postOpVisionChangeStated,
     acuteStated:
       describesAcuteEvent(spoken) || eyeEmergencyStated || postOpVisionChangeStated || describesPostOpNewSymptom(spoken),
+    urgentListStated: Boolean(spoken.trim()) && describesListedUrgentEvent(spoken),
     severityStated: callerStatedSeverity(spoken),
     eyeEmergencyStated,
     postOpVisionChangeStated,
