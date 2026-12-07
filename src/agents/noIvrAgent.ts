@@ -37,7 +37,7 @@ import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from 
 import { gateRefusalAgeMs, gateRefusalsSoFar, noteGateRefusal } from "../tools/gateAttempts";
 import { missingFieldsFromRefusal, routingFieldFromRefusal, spokenFieldName, spokenMissingFields } from "../services/missingFieldsRefusal";
 import { buildCompactLocationReference } from "../config/azulVisionKnowledge";
-import { buildNoIvrGrokBody, noIvrPromptShape } from "./noIvrPromptForGrok";
+import { buildNoIvrGrokBody, noIvrPromptShape, SUDDEN_OR_GRADUAL_ASK } from "./noIvrPromptForGrok";
 import { getNextBusinessDayContext } from "../utils/timeAware";
 import { type TriageOutcome } from "../config/afterHoursTicketing";
 import { storage } from "../../server/storage";
@@ -1797,6 +1797,7 @@ post-op symptom, or pain the caller did not call severe: still
 call it; it gives ONE question, a yes calls it again. Severe
 pain: first say to go to the ER if it worsens, 911 if
 life-threatening; then call it.
+${SUDDEN_OR_GRADUAL_ASK}
 
 NOT a transfer, however the caller phrases it:
 ❌ "urgent" appointment, refill, glasses, authorization, fax
