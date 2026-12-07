@@ -179,6 +179,41 @@ describe('a post-op medication problem files URGENT to After Hours', () => {
   });
 });
 
+describe('a post-op medication ticket needs a recent surgery (the 2026-12-05 refills)', () => {
+  // Five refills that night, synthetic stand-ins; two named a surgery long
+  // past and filed "POST-OP MEDICATION — URGENT" on the model's flag.
+  it.each([
+    ['had cataract surgery two years ago, needs a drops refill', true, false],
+    ['seen after the procedure last year, needs a refill of the drops at the pharmacy', true, false],
+    ['had surgery yesterday, the steroid drops are not at the pharmacy', true, true],
+    ['Post-op drops from today never reached the pharmacy', true, true],
+    ['refill of latanoprost to the usual pharmacy', false, false],
+  ])('%s', async (summary, flag, urgent) => {
+    vi.setSystemTime(EVENING);
+    const { agent } = await agentFor();
+    const r = await call(agent, 'create_ticket', {
+      ...TICKET,
+      request_category: 'medication_refill',
+      request_summary: summary,
+      ...(flag ? { post_op_prescription: true } : {}),
+    });
+    expect(r.success).toBe(true);
+    const p = lastSubmit();
+    if (urgent) {
+      expect(p.departmentId).toBe(8);
+      expect(p.priority).toBe('urgent');
+      expect(p.additionalDetails).toMatch(/POST-OP MEDICATION — URGENT/);
+    } else {
+      expect(p.departmentId).not.toBe(8);
+      expect(p.priority).toBeUndefined();
+      expect(String(p.additionalDetails ?? '')).not.toMatch(/POST-OP MEDICATION/);
+      // The taxonomy's own keyword hint may still read "after the procedure"
+      // as a General Inquiry; it is never urgent.
+      expect(p.suggestedUrgent).not.toBe(true);
+    }
+  });
+});
+
 describe('a same-day request files to After Hours', () => {
   it('on the model flag, in the morning, with no priority of its own', async () => {
     const { agent } = await agentFor();
