@@ -302,6 +302,9 @@ export async function createSurgeryAgent(
       * travels on the ticket.
       */
       call_sid: metadata.callSid,
+      // The SIP core keys caller speech by this id, not the SID; the urgent
+      // symptom check reads the ledger by both. Never sent on a ticket.
+      call_id: metadata.callId,
       caller_phone: metadata.callerPhone,
       /** Which lane is asking. Only a lane in `LANES_THAT_ASK` may have the
        * caller's new-or-existing answer read back to it — Codex round 7. */

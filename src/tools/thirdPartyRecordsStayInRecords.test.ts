@@ -761,7 +761,8 @@ describe('the source: one decision, before the channel ask', () => {
     const src = readFileSync(join(__dirname, 'medicalRecordsTools.ts'), 'utf8');
     const decided = 'const lineRedirect = recordsLineRedirect(description)';
     expect(src.split(decided).length - 1).toBe(1);
-    expect(src.split('const redirect = thirdPartyRecordsHold ? null : lineRedirect').length - 1).toBe(1);
+    // An urgent symptom's After Hours route (ai-bridge #124) comes first; the hold is unchanged.
+    expect(src.split('const redirect = urgentRoute ?? (thirdPartyRecordsHold ? null : lineRedirect)').length - 1).toBe(1);
     expect(src.indexOf(decided)).toBeLessThan(src.indexOf('formAskOutcome(callSid, FORM_CHANNEL_ASK)'));
     // The records line no longer asks `detectCrossQueue` (#381).
     expect(src).not.toContain('detectCrossQueue(description');

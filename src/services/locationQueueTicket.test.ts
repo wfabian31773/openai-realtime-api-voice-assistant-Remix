@@ -166,6 +166,31 @@ describe('the ticket-number writeback', () => {
     expect(getCallLogByCallSid).not.toHaveBeenCalled();
   });
 
+  it('createTicketExplicit (azul urgent, ai-bridge #124): posts once, writes the number back', async () => {
+    // Warm-up is the shared warmUpIfStale, cached by the tests above.
+    const r = await ticketingApiClient.createTicketExplicit({
+      body: { departmentId: 8, requestTypeId: 34, requestReasonId: 159, priority: 'urgent' },
+      callSid: 'CAtest',
+    });
+    expect(r.ok).toBe(true);
+    const posts = fetchMock.mock.calls.filter((c) => !isProbe(String(c[0])));
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body as string)).not.toHaveProperty('queue');
+    expect(updateCallLog).toHaveBeenCalledWith('log-1', { ticketNumber: 'VA-53000' });
+  });
+
+  it('createTicketExplicit never re-files a 422 itself: the caller owns the fallback', async () => {
+    let posts = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (isProbe(url)) return res(200, {});
+      posts += 1;
+      return res(422, 'name gate');
+    });
+    const r = await ticketingApiClient.createTicketExplicit({ body: { departmentId: 8 } });
+    expect(r).toMatchObject({ ok: false, status: 422 });
+    expect(posts).toBe(1);
+  });
+
   it('treats a non-JSON 200 as a filed ticket', async () => {
     fetchMock.mockImplementation(async (url: string) =>
       isProbe(url) ? res(200, {}) : res(200, 'OK'),

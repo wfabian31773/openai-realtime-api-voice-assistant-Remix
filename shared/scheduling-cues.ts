@@ -38,7 +38,23 @@ export const SCHEDULING: SchedulingCue[] = [
            'cancelar mi cita', 'cancelar la cita', 'cancelar cita', 'cancelación de la cita', 'cancelación de cita', 'cancelar su cita'] },
   { reasonId: 147, reason: 'Reschedule Existing Appointment',
     cues: ['reschedule', 'change my appointment', 'move my appointment', 'different day for my appointment',
-           'reprogram', 'cambiar mi cita', 'cambiar la cita', 'mover mi cita', 'mover la cita'] },
+           'reprogram', 'cambiar mi cita', 'cambiar la cita', 'mover mi cita', 'mover la cita',
+           // The OFFICE cancelled it, or the caller asks for it back in other
+           // words. "You canceled my visit, please rebook" and "cancelled by
+           // the office, call me to set a new date" matched nothing, filed as
+           // type 69, and missed the HVA rule that only reads type 32. The
+           // office is named as the subject: "the doctor cancelled" can be a
+           // prescription, and a caller's own "I cancelled" can be a report.
+           'rebook', 're-book', 'set a new date', 'pick a new date', 'get a new date',
+           // Review E #9: the office as subject needs a visit as object; "the
+           // office cancelled my prescription" is not a reschedule. A surgery
+           // is not on this list (a surgery date stays with Surgery).
+           ...['office cancelled', 'office canceled', 'clinic cancelled', 'clinic canceled', 'you cancelled', 'you canceled']
+             .flatMap((who) => ['my', 'her', 'his', 'the']
+               .flatMap((whose) => ['appointment', 'appt', 'visit', 'exam', 'eye exam', 'follow-up', 'follow up', 'checkup', 'check-up']
+                 .map((what) => `${who} ${whose} ${what}`))),           'cancelled by the office', 'canceled by the office', 'cancelled by your office', 'canceled by your office',
+           'cancelled by the clinic', 'canceled by the clinic',
+           'la oficina cancelo', 'la clinica cancelo', 'me cancelaron la cita', 'me cancelaron mi cita', 'cancelaron mi cita'] },
   { reasonId: 149, reason: 'Appointment Confirmation Call',
     cues: ['confirm my appointment', 'confirming my appointment', 'is my appointment', 'what time is my appointment',
            'confirmar mi cita', 'confirmar la cita', 'confirmar cita', 'confirmación de la cita', 'confirmación de cita', 'confirmar si tiene', 'confirmar si tengo'] },

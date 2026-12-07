@@ -58,6 +58,9 @@ import { NAME_SCAFFOLDING } from "./nameScaffolding";
 import { detectCrossQueue, type QueueRedirect } from "../tools/queueRouting";
 import { hasClinicalComplaint } from "../tools/requestClassification";
 import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
+import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
+import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
+import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
 
 /** The lanes this runs on. Each is a queue whose department is its routing. */
 const DEPARTMENT_BY_SLUG: Record<string, number> = {
@@ -653,6 +656,24 @@ export function sweptTechRequestForOptical(
 export const SWEPT_TO_OPTICAL_NOTE =
   `FILED IN OPTICAL at teardown: the request is about glasses or contact lenses, which the tech line's own filing sends to Optical.`;
 
+export const SWEPT_URGENT_SYMPTOM_NOTE =
+  `URGENT SYMPTOM in the caller's own words — filed to After Hours at urgent priority (this line cannot transfer).`;
+
+/**
+ * ai-bridge #124 (VA-94247): a call the sweep files whose caller lines name an
+ * urgent symptom goes where the live filing tools send it, After Hours
+ * (urgentSymptomOnLine.ts). 'clarify' files as before: nobody is left to ask.
+ * On the records lane a records request is never judged urgent, as in
+ * file_records_ticket (operator ruling 2026-11-09).
+ */
+export function sweptUrgentSymptom(input: Pick<SweepInput, "slug" | "transcript">): boolean {
+  const said = callerLines(input.transcript);
+  if (input.slug === "records" && RECORDS_REQUEST.test(` ${said.join(". ").toLowerCase().replace(/[’‘]/g, "'")} `)) {
+    return false;
+  }
+  return assessUrgentSymptom({ texts: said }).status === "urgent";
+}
+
 export type SweepReasonSource = "captured" | "drafted" | "summary" | "transcript" | "placeholder";
 
 export interface SweepReason {
@@ -971,7 +992,7 @@ export interface SweptTicket {
   patientLastName?: string;
   patientPhone: string;
   description: string;
-  priority: "low" | "medium" | "high";
+  priority: "low" | "medium" | "high" | "urgent";
   callSid: string;
   idempotencyKey: string;
   /**
@@ -1052,8 +1073,13 @@ export function buildSweptTicket(
   const readFromRecording =
     !input.draftedRequest?.trim() && input.requestFromRecording?.trim() ? input.requestFromRecording.trim() : undefined;
   const sentenceDescribes = readFromRecording;
-  const toOptical = sweptTechRequestForOptical(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
-  const departmentId = toOptical ? toOptical.departmentId : homeDepartmentId;
+  const urgentSymptom = sweptUrgentSymptom(input);
+  const toOptical = urgentSymptom
+    ? null
+    : sweptTechRequestForOptical(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
+  const departmentId = urgentSymptom
+    ? URGENT_NON_TRANSFER_FILING.departmentId
+    : toOptical ? toOptical.departmentId : homeDepartmentId;
   const homeReason = resolveSweepReason({
     departmentId: homeDepartmentId,
     capturedReason: input.capturedReason,
@@ -1062,7 +1088,13 @@ export function buildSweptTicket(
     draftedRequest: input.draftedRequest,
     toolEvents: input.toolEvents,
   });
-  const reason: SweepReason = toOptical
+  const reason: SweepReason = urgentSymptom
+    ? {
+        requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
+        requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
+        source: homeReason.source,
+      }
+    : toOptical
     ? { requestTypeId: toOptical.requestTypeId, requestReasonId: toOptical.requestReasonId, source: homeReason.source }
     : homeReason;
   const infoOnly = looksInfoOnly(input);
@@ -1131,12 +1163,13 @@ export function buildSweptTicket(
       (readFromRecording ? `${REQUEST_FROM_RECORDING_NOTE} ${readFromRecording}\n` : "") +
       (infoOnly ? `${INFO_ONLY_NOTE}\n` : "") +
       (toOptical ? `${SWEPT_TO_OPTICAL_NOTE}\n` : "") +
+      (urgentSymptom ? `${SWEPT_URGENT_SYMPTOM_NOTE}\n` : "") +
       `Call back on ${input.callerPhone}. Call reference ${input.callSid}.\n` +
       `What the caller said: ${callerSaid}`,
     // Not "medium". Nobody has looked at this request yet and the caller has
     // been told nothing true about it; on three of today's five the agent said
-    // it was filed when it was not.
-    priority: "high",
+    // it was filed when it was not. An urgent symptom files urgent (#124).
+    priority: urgentSymptom ? URGENT_NON_TRANSFER_FILING.priority : "high",
     callSid: input.callSid,
     /**
      * THE SAME KEY THE AGENT'S OWN TOOLS USE — `call-<sid>`, deliberately.

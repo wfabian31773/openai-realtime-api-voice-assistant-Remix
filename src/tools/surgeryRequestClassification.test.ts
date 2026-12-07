@@ -220,11 +220,14 @@ it('still routes an explicit exam appointment when a symptom is named', async ()
   expect(result).toMatchObject({ department_id: 9, request_type_id: 32, request_reason_id: 146 });
 });
 
+// Wayne 2026-12-06 (ai-bridge #124): a symptom on the urgent list files to
+// After Hours, department 8, from this line that cannot transfer; redness
+// alone is not on the list and stays in Surgery at the urgent flag's priority.
 it.each([
-  'I have severe eye pain when I wear my glasses.',
-  'My eye is red after taking out my contacts.',
-  'I see sudden flashes and floaters while wearing glasses.',
-])('does not redirect a clinical complaint as routine eyewear: %s', async (request_description) => {
+  ['I have severe eye pain when I wear my glasses.', 8],
+  ['My eye is red after taking out my contacts.', 2],
+  ['I see sudden flashes and floaters while wearing glasses.', 8],
+])('does not redirect a clinical complaint as routine eyewear: %s', async (request_description, filedTo) => {
   expect(detectCrossQueue(request_description, 2)).toBeNull();
   expect(detectCrossQueue(request_description, 9)).toBeNull();
   const result = await runTool('classify_surgery_request', { request_description });
@@ -233,7 +236,7 @@ it.each([
     first_name: 'Avery', last_name: 'Example', date_of_birth: '01/02/1980',
     callback_number: '2025550142', request_description, urgent: 'true', surgeon: 'Synthetic Surgeon', location: 'Testville',
   });
-  expect(create.mock.calls[0][0]).toMatchObject({ departmentId: 2, priority: 'urgent' });
+  expect(create.mock.calls[0][0]).toMatchObject({ departmentId: filedTo, priority: 'urgent' });
 });
 
 it.each([undefined, 'Synthetic Caller Clinic'])('#6 VA-75838: a redirect hydrates an omitted office and preserves a supplied office (%s)', async (location) => {

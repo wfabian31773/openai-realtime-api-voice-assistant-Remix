@@ -37,22 +37,25 @@ import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from 
 import { gateRefusalAgeMs, gateRefusalsSoFar, noteGateRefusal } from "../tools/gateAttempts";
 import { missingFieldsFromRefusal, routingFieldFromRefusal, spokenFieldName, spokenMissingFields } from "../services/missingFieldsRefusal";
 import { buildCompactLocationReference } from "../config/azulVisionKnowledge";
-import { buildNoIvrGrokBody, noIvrPromptShape } from "./noIvrPromptForGrok";
+import { buildNoIvrGrokBody, noIvrPromptShape, SUDDEN_OR_GRADUAL_ASK } from "./noIvrPromptForGrok";
 import { getNextBusinessDayContext } from "../utils/timeAware";
 import { type TriageOutcome } from "../config/afterHoursTicketing";
 import { storage } from "../../server/storage";
 import { escalationDetailsMap } from "../services/escalationStore";
-import { judgeEscalation } from "../services/afterHoursEscalationGate";
+import { judgeEscalation, mentionsProcedure } from "../services/afterHoursEscalationGate";
+import { matchUrgentCategories, urgentReasonFor, visionTiming } from "../config/urgentSymptomList";
 import {
   afterHoursRouteNote,
   appointmentTodayHolds,
   POST_PROCEDURE_REQUEST,
+  postOpFlagHolds,
   routeAfterHoursTicket,
   sameDayTimeConflict,
   sameDayTimeConflictNote,
+  schedulingHintFor,
 } from "../services/afterHoursRouting";
 import { callbackNeeded } from "../services/callbackRequested";
-import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID } from "../tools/afterHoursTaxonomy";
+import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID, afterHoursReasonById } from "../tools/afterHoursTaxonomy";
 import { OPTICAL_DEPARTMENT_ID } from "../tools/opticalTaxonomy";
 import { otherReasonFor } from "../tools/otherReason";
 import { billingPairFor, isAfterTheFactBillingQuestion } from "../tools/queueRouting";
@@ -318,6 +321,41 @@ export const FUNNEL_REFUSAL_CODES: ReadonlySet<string> = new Set<FunnelRefusalCo
 
 export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
   return FUNNEL_REFUSAL_CODES.has(code);
+}
+
+/**
+ * Wayne 2026-12-06: a refused escalation whose reason or summary names
+ * anything on the urgent list (src/config/urgentSymptomList.ts) files URGENT
+ * to After Hours, whatever the refusal code. VA-94251 was sent only a
+ * classifier hint and the server's keywords filed it as scheduling; the
+ * explicit department, priority and type-34 pair win over those. Never 159:
+ * this goes through submit-ticket, which refuses a hinted 159 by agreement.
+ * A vision change told as gradual, with nothing else listed, is not forced
+ * urgent (over time with an appointment ask is routine). Null: file as before.
+ */
+export function urgentRefusalFiling(text: string): {
+  departmentId: number;
+  priority: 'urgent';
+  suggestedRequestTypeId: 34;
+  suggestedRequestReasonId: number;
+  suggestedRequestReason: string | undefined;
+  suggestedUrgent: true;
+} | null {
+  const gradual = visionTiming(text) === 'gradual';
+  const listed = matchUrgentCategories(text, { procedureContext: mentionsProcedure(text) }).filter(
+    (m) => !(gradual && m.categoryId === 'sudden_vision_loss_or_drop'),
+  );
+  if (listed.length === 0) return null;
+  const pair = urgentReasonFor(listed);
+  return {
+    departmentId: AFTER_HOURS_ROUTE_DEPARTMENT_ID,
+    priority: 'urgent',
+    suggestedRequestTypeId: pair.requestTypeId,
+    suggestedRequestReasonId: pair.requestReasonId,
+    // Undefined still overwrites a stale name from the classifier hint.
+    suggestedRequestReason: afterHoursReasonById(pair.requestReasonId)?.requestReason,
+    suggestedUrgent: true,
+  };
 }
 
 export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
@@ -1761,6 +1799,7 @@ post-op symptom, or pain the caller did not call severe: still
 call it; it gives ONE question, a yes calls it again. Severe
 pain: first say to go to the ER if it worsens, 911 if
 life-threatening; then call it.
+${SUDDEN_OR_GRADUAL_ASK}
 
 NOT a transfer, however the caller phrases it:
 ❌ "urgent" appointment, refill, glasses, authorization, fax
@@ -2841,8 +2880,17 @@ The ticket will include schedule context (last appointment info) automatically.`
           `[AFTER-HOURS ROUTE] appointment_today set, but the request names another day — not same-day on ${metadata.callSid}`,
         );
       }
+      // The post-op flag stands only when the words put the surgery inside the
+      // window or say post-op with no old time. Text only: the record's
+      // surgery date is read by the on-call runtime, not held on this path.
+      const postOpFlag = postOpFlagHolds(params.post_op_prescription, routeText);
+      if (params.post_op_prescription === true && !postOpFlag) {
+        console.info(
+          `[AFTER-HOURS ROUTE] post_op_prescription set, but no recent surgery in the request — not honoured on ${metadata.callSid}`,
+        );
+      }
       const route = routeAfterHoursTicket({
-        postOpMedication: params.post_op_prescription,
+        postOpMedication: postOpFlag,
         appointmentToday: params.appointment_today,
         recordsRequest,
         opticalRequest: params.request_category === 'optical_request',
@@ -2877,7 +2925,9 @@ The ticket will include schedule context (last appointment info) automatically.`
           ? otherReasonFor(OPTICAL_DEPARTMENT_ID)
           : route.kind === 'billing'
             ? billingPairFor(routeText)
-            : null;
+            : route.kind === 'scheduling'
+              ? schedulingHintFor(params.request_category, routeText)
+              : null;
 
       // v186: THE OFFICE OR THE SURGEON IS ASKED ONCE. /submit-ticket refuses
       // an Optical request with no office and a Surgery request with no surgeon,
@@ -3263,6 +3313,15 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
               .filter(Boolean)
               .join('\n');
       const ahHint = classifyAfterHoursRequest(reasonForCalling);
+      // Review E (15): the gate just found the model's symptoms were not the
+      // caller's, so urgency is read on what the caller said (ledger by SID,
+      // then by call id) and the model's words only when nothing was heard.
+      const heardBySid = callerUtterances(metadata.callSid);
+      const heard = heardBySid.length > 0 ? heardBySid : callerUtterances(callId);
+      const urgencyText =
+        code === 'symptoms_not_stated_by_caller' && heard.length > 0
+          ? heard.join('. ')
+          : [params.reason, params.symptoms_summary].filter(Boolean).join('\n');
       // A post-op medication refusal files URGENT to After Hours (operator,
       // 2026-10-02) — the same route create_ticket takes for it, so the
       // ticket lands in the same place whichever tool the model reached for.
@@ -3326,6 +3385,8 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
                 suggestedRequestReason: ahHint.classification.requestReason,
                 suggestedUrgent: Boolean(ahHint.classification.urgent),
               }),
+        // Last, so a listed symptom beats every route above (urgentRefusalFiling).
+        ...urgentRefusalFiling(urgencyText),
         callStartTime: new Date().toISOString(),
       });
       if (result.success) {

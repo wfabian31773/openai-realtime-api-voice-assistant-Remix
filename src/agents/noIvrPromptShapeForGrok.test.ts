@@ -157,8 +157,10 @@ describe("the Grok body is the shape xAI's Prompting Guide prescribes", () => {
       // can file the ticket and hand back its one question. Measured 15,151
       // by day and 15,181 overnight. Then 15,200 to 15,250 (#543 r8): severe
       // pain says the ER advice BEFORE the tool call, so the dial never waits
-      // on it. Measured 15,202 by day and 15,232 overnight.
-      expect(grok.length).toBeLessThan(15_250);
+      // on it. Measured 15,202 by day and 15,232 overnight. Then 15,250 to
+      // 15,500 (Wayne 2026-12-06): the one sudden-or-gradual question for an
+      // unclear vision change. Measured 15,452 by day and 15,482 overnight.
+      expect(grok.length).toBeLessThan(15_500);
     } finally {
       vi.useRealTimers();
     }
@@ -239,7 +241,22 @@ const RULINGS: Array<[string, RegExp]> = [
   ['the technical-issue line is a fixed sentence', /I'm sorry, I'm having a technical issue on my end right now\. I have your information and our team will call you back at \[callback number\] as soon as possible\./],
   ['the urgent-symptom list is present', /URGENT SYMPTOMS/],
   ['the triage block is present', /Triage — ask one question, then decide/i],
+  // Wayne 2026-12-06: sudden versus over time decides a vision change; unclear, ask.
+  ['an unclear vision change gets one sudden-or-gradual question', /ask ONE question, "Did that come on suddenly, or gradually over time\?" Sudden: escalate_to_human\. Gradual and they want an appointment: a routine appointment request via create_ticket\./],
 ];
+
+describe('the sudden-or-gradual ask (Wayne 2026-12-06)', () => {
+  it('adds no 911, ER, on-call or emergency wording for the caller', async () => {
+    const { SUDDEN_OR_GRADUAL_ASK } = await import('./noIvrPromptForGrok');
+    expect(SUDDEN_OR_GRADUAL_ASK).not.toMatch(/911|\bER\b|emergency|on-call|on call/i);
+  });
+
+  it('appears once in each body', async () => {
+    for (const meta of [{ pipeline: 'runtime' as const }, {}]) {
+      expect((await prompt(meta)).match(/gradually over time\?/g), JSON.stringify(meta)).toHaveLength(1);
+    }
+  });
+});
 
 describe('every ruling survives in both bodies', () => {
   it.each(RULINGS)('%s', async (_label, pattern) => {
