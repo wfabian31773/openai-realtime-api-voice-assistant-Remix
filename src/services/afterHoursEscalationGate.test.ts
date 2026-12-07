@@ -12,7 +12,7 @@
  * live human. Every ALLOWED case is a real one that should have.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { judgeEscalation, withoutDeniedSymptoms } from './afterHoursEscalationGate';
+import { describesAcuteEvent, judgeEscalation, withoutDeniedSymptoms } from './afterHoursEscalationGate';
 import { corroborate, recordCallerSpeech, releaseCallerSpeech } from './symptomCorroboration';
 
 const verdict = (reason: string, over: Record<string, unknown> = {}) =>
@@ -540,9 +540,7 @@ describe('v284 patient-safety pass — urgent events the replay found refused (s
     [['I have a new floater and I think my retina is torn.'], 'New floater, possible retinal tear.'],
     [['My eye is red and swollen and I cannot see well.'], 'Redness, swelling and decreased vision.'],
     [['Redness, very dry, and cloudiness of the vision.'], 'Redness, dry eye and cloudy vision.'],
-    [["My left eye is hurting and water is coming out and I couldn't keep the light."], 'Eye pain, tearing and light sensitivity.'],
     [["I'm having major eye pain in my left eye."], 'Major eye pain in the left eye.'],
-    [['My mom has a white spot near the center of her eye since yesterday. She had a corneal transplant.'], 'White spot on the eye, corneal transplant history.'],
     [['No veo bien del ojo derecho.'], 'Decreased vision in the right eye.'],
   ])('rings: %s', (lines, reason) => {
     expect(judge(lines, reason).allowed).toBe(true);
@@ -554,6 +552,65 @@ describe('v284 patient-safety pass — urgent events the replay found refused (s
     [['I had major surgery last year and my eye is a bit red.'], 'Eye redness.'],
   ])('still gets the funnel question: %s', (lines, reason) => {
     expect(judge(lines, reason).allowed).toBe(false);
+  });
+});
+
+describe('v294 (Wayne 2026-12-06 9:25 PM PT): the gate rings only on the signed-off urgent list (synthetic)', () => {
+  // The three earlier per-ticket rulings (eye pain with light intolerance,
+  // a white spot on the eye, a new symptom on a corneal transplant) are
+  // dropped. Alone they no longer ring; beside a listed symptom they still do.
+  const callId = 'synthetic-v294';
+  afterEach(() => releaseCallerSpeech(callId));
+  const judge = (lines: string[], reason: string) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    return judgeEscalation({ reason, corroboration: corroborate(callId, reason) });
+  };
+  const LIGHT = "My left eye is hurting and water is coming out and I couldn't keep the light.";
+  const WHITE_SPOT = 'There is a white spot near the center of my eye since yesterday.';
+  const TRANSPLANT = 'I had a corneal transplant and the eye is blurry and a little red.';
+
+  it.each([
+    [[LIGHT], 'Eye pain, tearing and light sensitivity.'],
+    [[WHITE_SPOT], 'White spot on the eye.'],
+    [[TRANSPLANT], 'Blurry, slightly red eye with corneal transplant history.'],
+    [['Me duele el ojo y no puedo tolerar la luz.'], 'Eye pain with light sensitivity.'],
+    [['Tengo una mancha blanca en el ojo.'], 'White spot on the eye.'],
+  ])('alone no longer rings: %s', (lines, reason) => {
+    expect(judge(lines, reason).allowed).toBe(false);
+  });
+
+  it.each([
+    "My left eye is hurting and I couldn't keep the light.",
+    'There is a white spot on my eye.',
+    'I had a keratoplasty and now there is a red spot.',
+    'Tengo una mancha blanca en el ojo.',
+  ])('describesAcuteEvent no longer counts it: %s', (line) => {
+    expect(describesAcuteEvent(line)).toBe(false);
+  });
+
+  it.each([
+    [["My eye has severe pain and I couldn't keep the light."], 'Severe eye pain with light sensitivity.'],
+    [['I suddenly lost the vision in my eye and there is a white spot on it.'], 'Sudden vision loss, white spot on the eye.'],
+    [['I had a corneal transplant and I suddenly lost vision in that eye.'], 'Sudden vision loss in a corneal transplant eye.'],
+    [['I had a corneal transplant and now I have severe eye pain.'], 'Severe eye pain, corneal transplant history.'],
+  ])('beside a listed symptom still rings: %s', (lines, reason) => {
+    expect(judge(lines, reason).allowed).toBe(true);
+  });
+
+  it('a dark spot over the vision is still on the list and rings', () => {
+    expect(judge(['A dark spot suddenly appeared over my vision.'], 'Dark spot over the vision.').allowed).toBe(true);
+  });
+
+  it('a white spot alone gets the severity question, not default-open', () => {
+    expect(judge([WHITE_SPOT], 'White spot on the eye.')).toMatchObject({ allowed: false, code: 'symptom_not_severe' });
+  });
+
+  it('floaters unchanged: a shower of floaters and a sudden floater ring, plain floaters get the one question', () => {
+    expect(judge(['I suddenly see a shower of floaters in my right eye.'], 'Shower of floaters.').allowed).toBe(true);
+    releaseCallerSpeech(callId);
+    expect(judge(['I have a sudden dark floater.'], 'Sudden dark floater.').allowed).toBe(true);
+    releaseCallerSpeech(callId);
+    expect(judge(['I have some floaters.'], 'Floaters.')).toMatchObject({ allowed: false, code: 'floaters_only' });
   });
 });
 

@@ -2448,8 +2448,16 @@ import { callEnvironment } from "./callRecord";
  * (ai-bridge #124, VA-94247, VA-94251). Above v291, which it contains;
  * numbered above v292 (#552, merged). No migration.
  */
+/*
+ * v294 (2026-12-06): the urgent symptom list is signed off by providers via
+ * Wayne, and the after-hours gate rings only on that list. The three earlier
+ * per-ticket rulings (eye pain with light intolerance, VA-77461; a white spot
+ * on the eye and a new symptom on a corneal transplant, VA-74590) are
+ * dropped; alone they now get the severity question. Floaters unchanged.
+ * Above v293 (#556, on main), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v293-urgent-symptoms-and-type32-20261206";
+  "voice-runtime-v294-urgent-list-only-20261206";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
