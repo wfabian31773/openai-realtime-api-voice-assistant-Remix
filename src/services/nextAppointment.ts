@@ -186,7 +186,7 @@ export function nextClaimDates(text: string, today: string = pacificToday()): st
   const out: string[] = [];
   for (const m of String(text ?? '').matchAll(CLAIM)) {
     if (REQUEST_BEFORE.test(text.slice(Math.max(0, m.index! - 60), m.index!))) continue;
-    if (NOT_THE_DATE.test(m[2]) || REQUEST_INSIDE.test(m[2])) continue;
+    if (NOT_THE_DATE.test(m[2]) || REQUEST_INSIDE.test(m[2]) || m[2].includes(',')) continue;
     const d = toIsoDate(m[3].replace(/^(?:[a-z]+day),?\s+/i, ''), today);
     if (d) out.push(d);
   }
@@ -217,7 +217,10 @@ export function reconcileNextAppointmentClaims(
     // "wants to schedule her next appointment on March 2" is a REQUEST, not a
     // claim about the record. Leave requests alone.
     if (REQUEST_BEFORE.test(text.slice(Math.max(0, offset - 60), offset))) return whole;
-    if (NOT_THE_DATE.test(middle) || REQUEST_INSIDE.test(middle)) return whole;
+    // A comma between "next appointment" and the date usually starts another
+    // clause ("For her next appointment, staff should follow up on March 2").
+    // Missing a claim is safer than rewriting a callback date (Codex P2 on #560).
+    if (NOT_THE_DATE.test(middle) || REQUEST_INSIDE.test(middle) || middle.includes(',')) return whole;
     const claimed = toIsoDate(dateText.replace(/^(?:[a-z]+day),?\s+/i, ''), today);
     if (!claimed || claimed === actual) return whole;
     corrected.push({ claimed, actual });

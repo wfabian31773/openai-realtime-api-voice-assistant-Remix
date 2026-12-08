@@ -247,7 +247,11 @@ registerTool({
           // The schedule read's own earliest (date- and time-ordered) wins over
           // the held routing copy, which can name another same-day visit or be
           // absent when its office is unknown (Codex P2 on #560).
-          next_appointment: ('next_appointment' in appointments ? appointments.next_appointment : null) ?? locked.nextAppointment ?? null,
+          // A full read that found nothing upcoming is an explicit null, never the
+          // held copy of a since-cancelled visit (Codex P2 on #560).
+          next_appointment: 'next_appointment' in appointments &&
+            (appointments.next_appointment || appointments.appointment_access === 'available')
+            ? appointments.next_appointment : locked.nextAppointment ?? null,
         };
       }
     }

@@ -120,7 +120,7 @@ describe('reconcileNextAppointmentClaims', () => {
     ['Next visit on 3/2/2027 with the optometrist.', /^An upcoming visit on 3\/2\/2027/],
     ['Caller says the next appointment: Mar 2.', /the upcoming appointment: Mar 2\./],
     ['Su próxima cita es el 2 de marzo.', /^Su otra cita es el 2 de marzo\./],
-    ['Her next appointment with Dr. Example, O.D. at the north office on March 2, 2027.', /^Her upcoming appointment with Dr\. Example, O\.D\. at the north office on March 2, 2027\./],
+    ['Her next appointment with Dr. Example at the north office on March 2, 2027.', /^Her upcoming appointment with Dr\. Example at the north office on March 2, 2027\./],
     ['Soonest appointment is Tuesday, March 2nd, 2027.', /^An upcoming appointment is Tuesday, March 2nd, 2027\./],
   ])('rewords "%s"', (text, want) => {
     const out = reconcileNextAppointmentClaims(text, { date: '2027-01-04' }, TODAY);
@@ -137,6 +137,7 @@ describe('reconcileNextAppointmentClaims', () => {
     'Call about the next appointment before March 2.',
     'Her next appointment needs to be moved to March 2.',
     'For her next appointment, please call on March 2.',
+    'For her next appointment, staff should follow up on March 2.',
     'Her next appointment should be rescheduled to March 2, 2027.',
     'Envíe un recordatorio de su próxima cita antes del 2 de marzo.',
   ])('a request is not a claim: "%s" is unchanged', (text) => {

@@ -44,6 +44,15 @@ beforeEach(() => {
 });
 
 describe('item #15 joined appointment access', () => {
+  it('#560: a full read with nothing upcoming says next_appointment null, not the held visit', async () => {
+    rememberVerifiedIdentity(sid, { ...context.patientData, certain: true,
+      nextAppointment: { date: '2026-11-04', location: 'Example North' } });
+    lookupByPersonId.mockResolvedValue({ ...context, upcomingAppointments: [] });
+    const result = await getTool('lookup_patient')!.handler({ call_sid: sid }) as any;
+    expect(result.has_upcoming_appointments).toBe(false);
+    expect(result.next_appointment).toBeNull();
+  });
+
   it('VA-95061 / #560: a repeat lookup_patient names the schedule read\'s earliest as next_appointment, not the held routing copy', async () => {
     const later = { ...appointment, startTime: '2:00 PM', timeOfDay: '2:00 PM', location: 'Example South' };
     lookupPatient.mockResolvedValue({ ...context, upcomingAppointments: [later, appointment] });
