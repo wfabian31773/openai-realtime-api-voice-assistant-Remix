@@ -25,35 +25,9 @@
  * This module is the one place that says where such a request goes instead.
  */
 import { SCHEDULING, SPECIALIST_CUES, fold } from '../tools/queueRouting';
-import { callLanguageFor } from './callLanguage';
 
 /** HVA Hub, appointment request: the same pair #556 settled for reasons 146-149 and 152. */
 export const NO_SURGEON_FILING = { departmentId: 9, departmentName: 'HVA Hub', requestTypeId: 32 } as const;
-
-/**
- * THE LANGUAGE RULE WINS (routing table R-028 and R-038; voice-table-contract.md
- * section 2.3 and 4.2: "Spanish calls are not a don't-file path ... appointment,
- * reschedule and consult requests file to OCS Hub"). A Spanish-speaking caller
- * with no surgeon gets the same appointment request, filed to the OCS Hub as
- * type 57, which the table sends with no reason (`taxonomy: ocs_hub: { requestTypeId: 57 }`).
- * Decided 2026-12-08: this defers to the language rule rather than keeping the
- * HVA Hub for Spanish, because the table is the contract Remix is moving onto.
- */
-export const NO_SURGEON_FILING_SPANISH = { departmentId: 15, departmentName: 'OCS Hub', requestTypeId: 57 } as const;
-
-/** The language tag the call was switched to (callLanguageFor), or words that are plainly Spanish. */
-const SPANISH_WORDS = /\b(?:necesito|quiero|quisiera|cita|cirug[ií]a|cataratas?|para|mi|una?|el|la|los|las|que|con|por|favor|doctor|doctora|ojo|ojos|gracias|tengo|hacer|saber|fecha|llamar|llamada|n[uú]mero|hola)\b/g;
-export function isSpanishCall(language: string | undefined, text: string): boolean {
-  if (language && /^(?:es\b|spanish|espa)/i.test(language.trim())) return true;
-  if (language && language.trim()) return false;
-  const hits = (text.normalize('NFC').toLowerCase().match(SPANISH_WORDS) ?? []).length;
-  const words = text.trim().split(/\s+/).length;
-  return hits >= 3 && hits / Math.max(words, 1) >= 0.25;
-}
-
-export function noSurgeonDestination(language: 'es' | 'en') {
-  return language === 'es' ? NO_SURGEON_FILING_SPANISH : NO_SURGEON_FILING;
-}
 
 /** Reasons a no-surgeon request may carry. 150 (availability inquiry) is not one: this asks for a visit. */
 const REASONS_THAT_ACT_ON_A_HELD_VISIT = new Set([147, 148, 149, 151]);
@@ -88,7 +62,7 @@ export const NO_SURGEON_DESCRIPTION_NOTE =
 /** Staff-only, on callData.transcript. Never the description. */
 export const NO_SURGEON_STAFF_NOTE =
   'SURGERY LINE, NO SURGEON: no cataract-consult surgeon or past-surgery surgeon could be established for this caller ' +
-  '(Wayne, Dec 7: a Surgery ticket needs a surgeon tie). Filed as an appointment request (HVA Hub, or OCS Hub for a Spanish call), not to Surgery. ' +
+  '(Wayne, Dec 7: a Surgery ticket needs a surgeon tie). Filed as an appointment request (HVA Hub; a Spanish call moves to the OCS Hub at the shared filing point), not to Surgery. ' +
   'Book the consult; the surgeon\'s coordinator takes it from there.';
 
 interface RefileParams {
@@ -108,31 +82,18 @@ interface RefileParams {
  * Surgery ticket carries (the surgeon fields and the unassigned exit) and adds
  * the staff note. `text` is what the caller asked for; it picks the reason.
  */
-function languageOfCall(params: { callSid?: string; callData?: { callSid?: string } }): string | undefined {
-  const sid = params.callSid ?? params.callData?.callSid;
-  return sid ? callLanguageFor(sid) : undefined;
-}
-
 export function refileWithoutSurgeon<T extends RefileParams>(
   params: T,
   text: string,
-  options: { noteInDescription?: boolean; language?: string } = {},
+  options: { noteInDescription?: boolean } = {},
 ): T {
   const { providerId: _p, lastProviderSeen: _l, routingAskExhausted: _r, ...rest } = params;
-  // An explicit language tag decides; with none, the words themselves (the teardown
-  // filers have only the transcript's text).
-  const spanish = isSpanishCall(options.language ?? languageOfCall(params), text);
   const existing = params.callData?.transcript?.trim();
   const base = {
     ...rest,
     description: options.noteInDescription ? `${NO_SURGEON_DESCRIPTION_NOTE}\n\n${params.description}` : params.description,
     callData: { ...params.callData, transcript: existing ? `${existing}\n${NO_SURGEON_STAFF_NOTE}` : NO_SURGEON_STAFF_NOTE },
   };
-  if (spanish) {
-    // Table: type 57, no reason.
-    const { requestReasonId: _r2, ...noReason } = base as typeof base & { requestReasonId?: number };
-    return { ...noReason, departmentId: NO_SURGEON_FILING_SPANISH.departmentId, requestTypeId: NO_SURGEON_FILING_SPANISH.requestTypeId } as unknown as T;
-  }
   const reason = noSurgeonReason(text);
   return {
     ...base,
