@@ -795,7 +795,7 @@ registerTool({
      */
     const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
     const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
-    if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket');
+    if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket', onLine.ask);
     const urgentRoute: QueueRedirect | null = onLine?.status === 'urgent'
       ? {
           departmentId: URGENT_NON_TRANSFER_FILING.departmentId,

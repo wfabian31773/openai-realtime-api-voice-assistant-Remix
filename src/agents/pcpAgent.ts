@@ -15,7 +15,7 @@ import { withToolDirection } from '../services/toolDirection';
 import { missingFieldFromError } from '../services/durableTicketFiling';
 import { isTerminalRefusal } from '../services/terminalRefusal';
 import { isTwilioCallSid } from '../tools/callSid';
-import { onsetClarifyResult, ONSET_QUESTION, urgentSymptomOnLine } from '../services/urgentSymptomOnLine';
+import { onsetClarifyResult, urgentSymptomOnLine } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
 import { scheduleLookupService } from '../services/scheduleLookupService';
@@ -1207,9 +1207,9 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         // vision change of unclear timing is asked about once, then filed.
         const onLine = urgentSymptomOnLine({ callSid: patientCallId, callId, texts: [narrative] });
         if (onLine.status === 'clarify') {
-          return refusePcp('missing_required_field:symptomOnset', {
-            say: ONSET_QUESTION,
-            guidance: onsetClarifyResult('create_pcp_task').fix,
+          return refusePcp(`missing_required_field:${onLine.ask === 'onset' ? 'symptomOnset' : onLine.ask === 'severity' ? 'symptomSeverity' : 'symptomDetails'}`, {
+            say: onLine.question,
+            guidance: onsetClarifyResult('create_pcp_task', onLine.ask).fix,
           });
         }
         const urgentSymptom = onLine.status === 'urgent';

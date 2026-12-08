@@ -226,7 +226,7 @@ registerTool({
     // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
     // of unclear timing is asked about once, then filed.
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
-    if (onLine.status === 'clarify') return onsetClarifyResult(OPTICAL_FILE_TOOL);
+    if (onLine.status === 'clarify') return onsetClarifyResult(OPTICAL_FILE_TOOL, onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
 
     const { OPTICAL_DEPARTMENT_ID, classificationByReasonId, classifyOptical } = await import(
