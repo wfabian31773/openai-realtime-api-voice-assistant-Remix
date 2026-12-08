@@ -2456,8 +2456,19 @@ import { callEnvironment } from "./callRecord";
  * dropped; alone they now get the severity question. Floaters unchanged.
  * Above v293 (#556, on main), which it contains. No migration.
  */
+/*
+ * v295 urgent-pain-blood-every-line (2026-12-08): the non-transfer lines
+ * (pcp patient path, tech, optical, surgery, records; scheduling and the
+ * request sweep read the same check) file URGENT to After Hours for eye pain
+ * after a procedure and for eye pain the caller calls severe, and ask the
+ * gate's one question for plain eye pain (how bad) and blood at the eye (an
+ * injury, severe pain or a sudden vision change). VA-94954 and VA-94826
+ * (Dec 8 Support Desk run). One question per call still; no new payload
+ * fields; pcp-ticket untouched. Above v294 (#557, on main). No migration.
+ * A parallel PR may also take v295: the suffix names this one.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v294-urgent-list-only-20261206";
+  "voice-runtime-v295-urgent-pain-blood-every-line-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
