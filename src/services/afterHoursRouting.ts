@@ -653,6 +653,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
     ...(input.callerTime ? [input.callerTime] : []),
     ...Array.from((input.text ?? '').matchAll(STATED_TIME), (m) => m[0]),
   ];
+  // A time said in words ("two thirty", "half past one", "a las dos y media")
+  // can't be checked against the record, so it files (Codex P1 round 9 on #564).
+  if (SPELLED_TIME.test(fold(`${input.callerTime ?? ''} ${input.text ?? ''}`))) return null;
   // A named clock time ("noon", "midnight") must be the visit's too
   // (Codex P1 round 6 on #564).
   for (const hit of fold(`${input.callerTime ?? ''} ${input.text ?? ''}`).matchAll(NAMED_TIME)) {
@@ -680,6 +683,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
 const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) (days?|weeks?|months?)|proxim[oa]|siguiente|que viene)\b/;
 /** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
 const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])|\b(?<=(?:at|a las|around|for)\s)\d{1,2}\b(?![:/\d])|\b\d{1,2}(?=\s*o'?\s?clock)/gi;
+/** A clock time or number in words, English or Spanish. Fails closed: any hit files. */
+const SPELLED_TIME = /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty|fifty|half past|quarter|o'?\s?clock|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|media|cuarto|quince|treinta)\b/;
 /** A clock time said by name: noon, midday, midnight, mediodia, medianoche. */
 const NAMED_TIME = /\b(noon|midday|mid-day|midnight|mediodia|medianoche)\b/g;
 /** A part of the day: "this morning", "tonight", "por la tarde". */

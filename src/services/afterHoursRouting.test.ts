@@ -352,6 +352,11 @@ describe('v298: an existing-appointment action goes to the HVA Hub, today too', 
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at midnight' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy al mediodia' })).toBeNull();
     });
+    it('a time said in words files (Codex P1 round 9 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at two thirty' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at half past one' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy a las dos y media' })).toBeNull();
+    });
     it('a zero-padded 24-hour time (01:10) is not the 1:10 PM visit (Codex P1 round 8 on #564)', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 01:10' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, callerTime: '01:10' })).toBeNull();
