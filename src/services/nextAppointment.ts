@@ -171,6 +171,9 @@ const CLAIM = new RegExp(
 /** A date after one of these is a deadline or a range, not the appointment's date (Codex P2 on #560). */
 const NOT_THE_DATE = /\b(?:by|before|until|till|after|from|through|since|no\s+later\s+than|antes(?:\s+del?)?|hasta|desde|para)\s*(?:el\s+)?$/i;
 
+/** "next appointment needs to be moved to March 2": a change request, not a claim (Codex P2 on #560). */
+const REQUEST_INSIDE = /\b(?:mov|reschedul|chang|cancel|push|switch|bump|reprogram|cambi|mover|cancelar)\w*\b/i;
+
 const REQUEST_BEFORE =
   /\b(?:schedul\w*|book\w*|make|set\s+up|request\w*|reschedul\w*|move\w*|chang\w*|want\w*|need\w*|like|prefer\w*|agendar|hacer|cambiar|programar|quiere|desea)\s+(?:\w+\s+){0,3}$/i;
 
@@ -179,7 +182,7 @@ export function nextClaimDates(text: string, today: string = pacificToday()): st
   const out: string[] = [];
   for (const m of String(text ?? '').matchAll(CLAIM)) {
     if (REQUEST_BEFORE.test(text.slice(Math.max(0, m.index! - 60), m.index!))) continue;
-    if (NOT_THE_DATE.test(m[2])) continue;
+    if (NOT_THE_DATE.test(m[2]) || REQUEST_INSIDE.test(m[2])) continue;
     const d = toIsoDate(m[3].replace(/^(?:[a-z]+day),?\s+/i, ''), today);
     if (d) out.push(d);
   }
@@ -210,7 +213,7 @@ export function reconcileNextAppointmentClaims(
     // "wants to schedule her next appointment on March 2" is a REQUEST, not a
     // claim about the record. Leave requests alone.
     if (REQUEST_BEFORE.test(text.slice(Math.max(0, offset - 60), offset))) return whole;
-    if (NOT_THE_DATE.test(middle)) return whole;
+    if (NOT_THE_DATE.test(middle) || REQUEST_INSIDE.test(middle)) return whole;
     const claimed = toIsoDate(dateText.replace(/^(?:[a-z]+day),?\s+/i, ''), today);
     if (!claimed || claimed === actual) return whole;
     corrected.push({ claimed, actual });
