@@ -65,6 +65,7 @@ export type AfterHoursRoute =
   | { kind: 'optical'; departmentId: number }
   | { kind: 'medical_records'; departmentId: number }
   | { kind: 'scheduling'; departmentId: number }
+  | { kind: 'existing_appointment'; departmentId: number }
   | { kind: 'billing'; departmentId: number }
   | { kind: 'default' };
 
@@ -415,6 +416,18 @@ export function routeAfterHoursTicket(input: {
    * `billing_question` category alone never routes: a price question is one.
    */
   billingQuestion?: boolean;
+  /**
+   * v295: the request is a cancel, confirm or reschedule of an EXISTING
+   * appointment (`existingAppointmentAction`). Files to the HVA Hub even when
+   * it is about today (master routing table R-005, R-030, R-037).
+   */
+  existingAppointmentAction?: ExistingAppointmentAction | null;
+  /**
+   * v295: the request names a symptom on the signed-off urgent list
+   * (`urgentRefusalFiling`, #556/#557). Keeps an existing-appointment request
+   * on today's routing: urgent stays in After Hours.
+   */
+  urgentListed?: boolean;
   now?: Date;
 }): AfterHoursRoute {
   const now = input.now ?? new Date();
@@ -438,6 +451,28 @@ export function routeAfterHoursTicket(input: {
   // A bill for today's visit is still Billing's work, not a same-day ticket.
   if (input.billingQuestion === true) {
     return { kind: 'billing', departmentId: BILLING };
+  }
+  /**
+   * v295 — A CANCEL, CONFIRM OR RESCHEDULE GOES TO THE HVA HUB, TODAY TOO.
+   *
+   * The same-day branch below (operator, 2026-10-02) ran first, and the line
+   * runs 5 PM–8 AM, so every call from midnight to 8 AM about today's visit
+   * filed to After Hours and stayed there: 10 on the morning of 2026-12-08
+   * (VA-94991..VA-95010, Support Desk audit). The master routing table
+   * (ticketing-app #478) supersedes the ruling for these: after hours changes
+   * nothing, only urgent goes to After Hours (R-037); a reschedule is the
+   * Hub's, type 32 / 147 (R-005); a cancel or confirm that was not done live
+   * is the Hub's, type 32 / 148 or 149 (R-030). Urgent (the taxonomy's
+   * reading or a listed symptom) and a named operation keep today's routing.
+   * Running late or standing outside is not one of these and stays same-day.
+   */
+  if (
+    input.existingAppointmentAction &&
+    input.urgent !== true &&
+    input.urgentListed !== true &&
+    !namesAProcedure(input.text)
+  ) {
+    return { kind: 'existing_appointment', departmentId: HUB_DEPARTMENT_ID };
   }
   if (pacificNow(now).minutes < OFFICE_DAY_ENDS_AT) {
     // The record says WHEN the caller is due, never WHAT they are calling about:
@@ -512,6 +547,74 @@ export function schedulingHintFor(
   const pair = reasonId === undefined ? null : hubReasonById(reasonId);
   if (!pair || pair.requestTypeId !== 32) return null;
   return { requestTypeId: pair.requestTypeId, requestReasonId: pair.requestReasonId, requestReason: pair.requestReason };
+}
+
+/** v295: what a request does to an appointment the patient already has. */
+export type ExistingAppointmentAction = 'reschedule' | 'cancel' | 'confirm';
+const EXISTING_ACTION_BY_REASON: Partial<Record<number, ExistingAppointmentAction>> = {
+  147: 'reschedule',
+  148: 'cancel',
+  149: 'confirm',
+};
+
+/**
+ * The request's action on an existing appointment, read the way its type-32
+ * hint is (`schedulingHintFor`): the model's category, or for the legacy
+ * `appointment_request` the shared SCHEDULING cues. A new appointment (146),
+ * any other category, or no cue is null.
+ */
+export function existingAppointmentAction(category: string | undefined, text: string): ExistingAppointmentAction | null {
+  const hint = schedulingHintFor(category, text);
+  return hint ? EXISTING_ACTION_BY_REASON[hint.requestReasonId] ?? null : null;
+}
+
+/**
+ * v295 — A CONFIRM THE CONFIRMED RECORD ALREADY HOLDS IS ANSWERED ON THE CALL.
+ *
+ * Master routing table R-030: a confirm is done on the call and is not filed
+ * (DF-05: read back the date, time, provider and office). This line has no
+ * scheduling write, but the appointment is already on the book; what the
+ * caller asked was whether it is, and the record answers it (Support Desk
+ * resolves these on sight: Wayne, 2026-12-04, "confirm-only calls answered
+ * live get resolved"). VA-94996, 2026-12-08: filed to After Hours, resolved
+ * with nothing to do.
+ *
+ * Only on a CONFIRMED record (a phone candidate's appointments are somebody
+ * else's), only with an upcoming appointment on it, never when the caller's
+ * own time for today disagrees with the record (that files high), never when
+ * the caller asked to be contacted, and never on anything urgent. Otherwise
+ * the confirm files to the Hub, type 32 / 149, as R-030 says for a confirm
+ * that was not done live.
+ */
+export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTime?: string }>(input: {
+  action: ExistingAppointmentAction | null;
+  recordConfirmed: boolean;
+  confirmedUpcoming?: ReadonlyArray<A>;
+  timeConflict: boolean;
+  callbackRequired: boolean;
+  urgent: boolean;
+  urgentListed: boolean;
+}): A | null {
+  if (input.action !== 'confirm' || !input.recordConfirmed) return null;
+  if (input.timeConflict || input.callbackRequired || input.urgent || input.urgentListed) return null;
+  const upcoming = (input.confirmedUpcoming ?? []).filter((apt) => apt.isoDate);
+  if (upcoming.length === 0) return null;
+  return [...upcoming].sort((a, b) => String(a.isoDate).localeCompare(String(b.isoDate)))[0];
+}
+
+/** What the agent is told when a confirm is answered from the record. No ticket exists. */
+export function confirmAnsweredMessage(apt: {
+  date?: string; isoDate?: string; startTime?: string; provider?: string; location?: string;
+}): string {
+  const when = [apt.date || apt.isoDate, apt.startTime ? `at ${apt.startTime}` : null].filter(Boolean).join(' ');
+  const who = apt.provider ? ` with ${apt.provider}` : '';
+  const where = apt.location ? ` at the ${apt.location} office` : '';
+  return (
+    `No ticket was created: the patient's confirmed record already shows this appointment on the schedule (${when}${who}${where}). ` +
+    'Read that appointment back to the caller and tell them it is on the schedule and they are all set. ' +
+    'Do not say the confirmation was logged, noted, recorded, submitted or passed along, and do not promise a callback. ' +
+    'Then ask whether they need anything else.'
+  );
 }
 
 /**
@@ -596,6 +699,8 @@ export function afterHoursRouteNote(kind: AfterHoursRoute['kind']): string | nul
       return 'MEDICAL RECORDS: an after-hours records request. Filed to Medical Records; records requests never ring the on-call (operator ruling 2026-11-09).';
     case 'scheduling':
       return 'SCHEDULING: an appointment request that is not about today. Filed to the HVA Hub, who schedule.';
+    case 'existing_appointment':
+      return 'SCHEDULING: a cancel, confirm or reschedule of an existing appointment (today included). Filed to the HVA Hub, who schedule (routing table R-005 / R-030; after hours changes nothing, R-037).';
     case 'billing':
       return 'BILLING: a question about a bill, charge, balance, statement, refund or claim that already happened. Filed to Billing.';
     default:

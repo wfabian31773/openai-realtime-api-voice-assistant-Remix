@@ -53,8 +53,11 @@ import {
   sameDayTimeConflict,
   sameDayTimeConflictNote,
   schedulingHintFor,
+  existingAppointmentAction,
+  confirmAnsweredFromRecord,
+  confirmAnsweredMessage,
 } from "../services/afterHoursRouting";
-import { callbackNeeded } from "../services/callbackRequested";
+import { callbackNeeded, callerAskedToBeContacted } from "../services/callbackRequested";
 import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID, afterHoursReasonById } from "../tools/afterHoursTaxonomy";
 import { OPTICAL_DEPARTMENT_ID } from "../tools/opticalTaxonomy";
 import { otherReasonFor } from "../tools/otherReason";
@@ -322,6 +325,18 @@ export const FUNNEL_REFUSAL_CODES: ReadonlySet<string> = new Set<FunnelRefusalCo
 export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
   return FUNNEL_REFUSAL_CODES.has(code);
 }
+
+/**
+ * v295: calls whose confirm was answered from the record (no ticket), so a
+ * second confirm on the same call files instead of answering again. Bounded.
+ */
+const CONFIRMS_ANSWERED_FROM_RECORD = new Set<string>();
+const CONFIRMS_ANSWERED_CAP = 5000;
+const _addConfirm = CONFIRMS_ANSWERED_FROM_RECORD.add.bind(CONFIRMS_ANSWERED_FROM_RECORD);
+CONFIRMS_ANSWERED_FROM_RECORD.add = (key: string) => {
+  if (CONFIRMS_ANSWERED_FROM_RECORD.size >= CONFIRMS_ANSWERED_CAP) CONFIRMS_ANSWERED_FROM_RECORD.clear();
+  return _addConfirm(key);
+};
 
 /**
  * Wayne 2026-12-06: a refused escalation whose reason or summary names
@@ -2531,7 +2546,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       appointment_today: z
         .boolean()
         .optional()
-        .describe("TRUE when the request is about an appointment or visit TODAY: confirming, cancelling or moving it, running late, at the office now, or needing to be seen today. Files to the After Hours team."),
+        .describe("TRUE when the request is about an appointment or visit TODAY: confirming, cancelling or moving it, running late, at the office now, or needing to be seen today."),
       post_op_prescription: z
         .boolean()
         .optional()
@@ -2576,6 +2591,8 @@ The ticket will include schedule context (last appointment info) automatically.`
       // model's FALSE (v166, ticket 70202 — "Call, please" filed as NO
       // CALLBACK). A chosen contact method alone does not (v269): the prompt
       // asks it on every call, including of a caller who declined.
+      // v295: the model's own answer, before a chosen contact method overrides it.
+      const modelSaysCallbackOwed = params.requires_callback === true;
       const callback = callbackNeeded({
         modelSays: params.requires_callback,
         categoryDefault: SyncAgentService.requiresCallback(params.request_category as TriageOutcome),
@@ -2889,7 +2906,14 @@ The ticket will include schedule context (last appointment info) automatically.`
           `[AFTER-HOURS ROUTE] post_op_prescription set, but no recent surgery in the request — not honoured on ${metadata.callSid}`,
         );
       }
+      // v295: a cancel, confirm or reschedule of an existing appointment goes
+      // to the HVA Hub even about today (routing table R-005 / R-030 / R-037);
+      // a listed urgent symptom keeps it on today's routing (#556/#557).
+      const appointmentAction = existingAppointmentAction(params.request_category, routeText);
+      const urgentListed = urgentRefusalFiling(routeText) !== null;
       const route = routeAfterHoursTicket({
+        existingAppointmentAction: appointmentAction,
+        urgentListed,
         postOpMedication: postOpFlag,
         appointmentToday: params.appointment_today,
         recordsRequest,
@@ -2920,12 +2944,39 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (timeConflict) {
         console.warn(`[AFTER-HOURS ROUTE] same-day appointment time conflict on ${metadata.callSid} — filed high`);
       }
+      // v295: a confirm the confirmed record already holds is answered on the
+      // call (routing table R-030 / DF-05): no ticket, a read-back, and never
+      // "logged". Once per call: a second confirm on the same call files.
+      const answeredConfirm = confirmAnsweredFromRecord({
+        action: appointmentAction,
+        recordConfirmed,
+        confirmedUpcoming: enrichedContext?.upcomingAppointments,
+        timeConflict: Boolean(timeConflict),
+        // The caller ASKED to be contacted, or the model said a callback is
+        // owed. A contact method alone is not that: the prompt asks it on
+        // every call (v269), so it would make every confirm a callback.
+        callbackRequired: modelSaysCallbackOwed || callerAskedToBeContacted(callerSaid(metadata.callId)),
+        urgent: Boolean(ahHint.classification.urgent),
+        urgentListed,
+      });
+      const confirmKey = metadata.callSid ?? metadata.callId;
+      if (answeredConfirm && !CONFIRMS_ANSWERED_FROM_RECORD.has(confirmKey)) {
+        CONFIRMS_ANSWERED_FROM_RECORD.add(confirmKey);
+        console.info(`[AFTER-HOURS ROUTE] confirm answered from the confirmed record — no ticket (R-030 / DF-05) on ${metadata.callSid}`);
+        return {
+          success: true,
+          ticketCreated: false,
+          callbackRequired: false,
+          disposition: 'DF-05',
+          message: confirmAnsweredMessage(answeredConfirm),
+        };
+      }
       const routedHint =
         route.kind === 'optical'
           ? otherReasonFor(OPTICAL_DEPARTMENT_ID)
           : route.kind === 'billing'
             ? billingPairFor(routeText)
-            : route.kind === 'scheduling'
+            : route.kind === 'scheduling' || route.kind === 'existing_appointment'
               ? schedulingHintFor(params.request_category, routeText)
               : null;
 
@@ -2999,7 +3050,7 @@ The ticket will include schedule context (last appointment info) automatically.`
                 suggestedRequestReasonId: routedHint.requestReasonId,
                 suggestedRequestReason: routedHint.requestReason,
               }
-          : ahHint.isCatchAll || route.kind === 'medical_records' || route.kind === 'scheduling'
+          : ahHint.isCatchAll || route.kind === 'medical_records' || route.kind === 'scheduling' || route.kind === 'existing_appointment'
             ? {}
             : {
                 suggestedRequestTypeId: ahHint.classification.requestTypeId,

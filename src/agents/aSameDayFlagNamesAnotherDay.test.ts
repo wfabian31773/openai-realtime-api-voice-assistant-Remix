@@ -332,8 +332,10 @@ describe('on the real agent: the two calls whose stored arguments carry the flag
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {
       ...TICKET,
-      request_category: 'reschedule_appointment',
-      request_summary: 'Wants to move the appointment this morning, Monday, November 16 at 8:45 AM.',
+      // v295: a reschedule is the HVA Hub's even about today (R-005), so
+      // the same-day control is a request the Hub does not own.
+      request_category: 'general_question',
+      request_summary: 'Is outside the office for the appointment this morning, Monday, November 16 at 8:45 AM.',
       appointment_today: true,
     });
     const p = lastSubmit();

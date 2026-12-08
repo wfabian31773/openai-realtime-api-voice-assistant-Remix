@@ -216,11 +216,13 @@ describe('a post-op medication ticket needs a recent surgery (the 2026-12-05 ref
 
 describe('a same-day request files to After Hours', () => {
   it('on the model flag, in the morning, with no priority of its own', async () => {
+    // v295: a cancel, confirm or reschedule is the HVA Hub's now (routing
+    // table R-030 / R-005); the same-day flag still routes the rest.
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {
       ...TICKET,
-      request_category: 'confirm_appointment',
-      request_summary: 'Confirming the 8 o clock',
+      request_category: 'general_question',
+      request_summary: 'At the office for the 8 o clock and the doors are locked',
       appointment_today: true,
     });
     const p = lastSubmit();
@@ -250,10 +252,28 @@ describe('a same-day request files to After Hours', () => {
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {
       ...TICKET,
+      request_category: 'appointment_request',
+      request_summary: 'Asking where to park for her appointment',
+    });
+    expect(lastSubmit().departmentId).toBe(8);
+  });
+
+  it('v295: a reschedule backed by a later-today record files to the HVA Hub, not same-day (R-005 / R-037)', async () => {
+    h.byNameAndDob.mockResolvedValue({
+      ...NOT_FOUND,
+      patientFound: true,
+      matchedBy: 'name_and_dob',
+      identity: { unique: true, candidateCount: 1, candidates: [] },
+      upcomingAppointments: [{ isoDate: '2026-10-02', startTime: '9:20 AM' }],
+    });
+    const { agent } = await agentFor();
+    await call(agent, 'create_ticket', {
+      ...TICKET,
       request_category: 'reschedule_appointment',
       request_summary: 'Wants to move her appointment',
     });
-    expect(lastSubmit().departmentId).toBe(8);
+    expect(lastSubmit().departmentId).toBe(9);
+    expect(lastSubmit().suggestedRequestReasonId).toBe(147);
   });
 
   it('the record backs up an appointment CATEGORY even with no appointment word in the summary', async () => {
@@ -270,7 +290,9 @@ describe('a same-day request files to After Hours', () => {
       request_category: 'cancel_appointment',
       request_summary: 'Wants to cancel, feeling unwell',
     });
-    expect(lastSubmit().departmentId).toBe(8);
+    // v295: a cancel is the HVA Hub's, today too (R-030), type 32 / 148.
+    expect(lastSubmit().departmentId).toBe(9);
+    expect(lastSubmit().suggestedRequestReasonId).toBe(148);
   });
 
   it('but never routes a request that is not about the appointment (Codex P2, #345)', async () => {
@@ -518,16 +540,17 @@ describe('caller-requested callback handling — VA-76095 / 74600 / VA-71404', (
       upcomingAppointments: [{ isoDate: '2026-10-02', startTime: '9:20 AM' }],
     });
     const { agent } = await agentFor();
-    await call(agent, 'create_ticket', {
+    const result = await call(agent, 'create_ticket', {
       ...TICKET,
       request_category: 'confirm_appointment',
       request_summary: 'Confirming the appointment today',
       appointment_today: true,
       appointment_time: '9:20 AM',
     });
-    const p = lastSubmit();
-    expect(p.priority).toBeUndefined();
-    expect(String(p.additionalDetails ?? '')).not.toContain('APPOINTMENT TIME CONFLICT');
+    // v295: no conflict, and the confirmed record holds the appointment, so
+    // the confirm is answered on the call (R-030 / DF-05): nothing filed.
+    expect(result).toMatchObject({ success: true, ticketCreated: false, callbackRequired: false });
+    expect(h.submitSimplifiedTicket).not.toHaveBeenCalled();
   });
 
   // v166, the 70202 shape on the pipeline the lane runs on: the runtime hands
