@@ -183,3 +183,16 @@ describe('spanishSubmitRoute: the /submit-ticket shape (after-hours line)', () =
     expect(spanishSubmitRoute({ callSid: SID, departmentId: 9, suggestedRequestTypeId: 32, suggestedRequestReasonId: 146 }).rule).toBeNull();
   });
 });
+
+describe('one OCS triple, whoever chose the Hub', () => {
+  it('fills reason 299 on a 15/57 filing that arrives without a reason (PR #562 landing first)', () => {
+    const out = routeSpanishSchedulingToOcs({ departmentId: 15, requestTypeId: 57, priority: 'medium' }, 'en');
+    expect(out.params).toMatchObject({ departmentId: 15, requestTypeId: 57, requestReasonId: 299 });
+    expect(out.rule).toBeNull();
+  });
+  it('leaves a 15/57 filing that already has a reason alone', () => {
+    const p = { departmentId: 15, requestTypeId: 57, requestReasonId: 298, priority: 'medium' };
+    expect(routeSpanishSchedulingToOcs(p, 'es').params).toBe(p);
+  });
+});
+

@@ -2474,7 +2474,10 @@ import { callEnvironment } from "./callRecord";
  * Urgent still goes to After Hours; English unchanged; cancel/confirm and
  * records untouched. Support Desk audit 2026-12-08 (VA-95039, VA-95268,
  * VA-95347, VA-95009, VA-95141, VA-95253, ...). Above v295 (#561, on main, c498bbb),
- * which it contains; v296 is taken by a parallel branch. No migration.
+ * which it contains; v296 is taken by a parallel branch. The call's language
+ * now lives until the teardown sweep and floors have filed (voiceRuntime), so a
+ * swept Spanish request moves too; a 15/57 filing with no reason gets 299.
+ * 30-day replay: 370 of 10,523 voice tickets move, 0 English, 0 urgent. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v297-spanish-scheduling-to-ocs-20261208";

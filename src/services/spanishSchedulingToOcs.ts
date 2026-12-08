@@ -138,6 +138,17 @@ export function routeSpanishSchedulingToOcs<
   T extends SchedulingFiling & { callData?: { callSid?: string }; lastProviderSeen?: string },
 >(params: T, language?: string): { params: T; rule: OcsRule | null } {
   const callSid = params.callData?.callSid;
+  // A filing another path already sent to the OCS Hub as type 57 with NO
+  // reason (PR #562's no-surgeon Spanish branch, if it lands first) would be
+  // refused by /create-ticket, whose schema requires a reason id. It gets
+  // the same reason this rule files: one triple, whoever chose the Hub.
+  if (
+    params.departmentId === OCS_HUB_DEPARTMENT_ID &&
+    params.requestTypeId === SPANISH_OUTREACH_REQUEST_TYPE_ID &&
+    params.requestReasonId == null
+  ) {
+    return { params: { ...params, requestReasonId: SPANISH_OUTREACH_SCHEDULING_REASON_ID }, rule: null };
+  }
   const lang = language ?? (callSid ? callLanguageFor(callSid) : undefined);
   const rule = spanishSchedulingRule(params, lang);
   if (!rule) return { params, rule: null };
