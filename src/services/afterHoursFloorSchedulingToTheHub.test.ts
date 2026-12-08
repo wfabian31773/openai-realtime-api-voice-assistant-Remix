@@ -151,6 +151,12 @@ describe('v298: the teardown floor files scheduling to the HVA Hub', () => {
     expect(payload.departmentId).toBe(AFTER_HOURS_DEPARTMENT_ID);
   });
 
+  it('a same-day booking the reader reduced to a generic booking keeps After Hours (Codex P2 round 11 on #564)', async () => {
+    at(MORNING);
+    const { payload } = await sweep(say('Can I get in today? I need to be seen today if possible.'), { identity: ID, request: { request: 'Wants to make an appointment.' } });
+    expect(payload.departmentId).toBe(AFTER_HOURS_DEPARTMENT_ID);
+  });
+
   it('a cancel with an urgent-list symptom never goes to the Hub', async () => {
     at(EVENING);
     const { payload } = await sweep(say('I need to cancel my appointment next week, I suddenly lost vision in my right eye.'), { identity: ID, request: { request: 'Wants to cancel an appointment next week.' } });

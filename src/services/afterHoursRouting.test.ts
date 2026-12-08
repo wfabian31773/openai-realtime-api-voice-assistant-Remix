@@ -352,6 +352,11 @@ describe('v298: an existing-appointment action goes to the HVA Hub, today too', 
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at midnight' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy al mediodia' })).toBeNull();
     });
+    it('another day or a different time the caller said files, whatever the summary says (Codex P1 round 11 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today at 1:10 PM', callerWords: 'I want to confirm my appointment tomorrow at 1:10' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today at 1:10 PM', callerWords: 'confirming today at 3:30 pm' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today at 1:10 PM', callerWords: 'yes I am confirming my appointment today at 1:10' })).not.toBeNull();
+    });
     it('a bare hour with a part of day files (Codex P1 round 10 on #564)', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: "Wants to confirm today's appointment, which she has down for 2 in the afternoon" })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: "Wants to confirm today's appointment, she has it down as 2 in the afternoon" })).toBeNull();

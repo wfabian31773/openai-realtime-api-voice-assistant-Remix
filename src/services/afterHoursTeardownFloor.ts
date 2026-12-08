@@ -87,8 +87,10 @@ export function floorHubPair(
   const text = schedulingHintFor('appointment_request', requestText) ? requestText : callerText;
   const hint = schedulingHintFor('appointment_request', text);
   if (!hint) return null;
-  // A same-day request (151) keeps the 2026-10-02 same-day ruling: After Hours.
+  // A same-day request (151) keeps the 2026-10-02 same-day ruling: After Hours,
+  // in the reader's sentence or the caller's own words (Codex P2 round 11 on #564).
   if (hint.requestReasonId === 151) return null;
+  if (schedulingHintFor('appointment_request', callerText)?.requestReasonId === 151) return null;
   const listed = (text: string) => {
     const gradual = visionTiming(text) === 'gradual';
     return matchUrgentCategories(text, { procedureContext: mentionsProcedure(text) }).some(
@@ -100,7 +102,8 @@ export function floorHubPair(
   const urgentListed = listed(requestText) || listed(callerText);
   if (urgentListed) return null;
   const route = routeAfterHoursTicket({
-    text,
+    // The caller's words too, so "today" they said still reads as same-day.
+    text: text === callerText ? text : `${text}\n${callerText}`,
     appointmentIntent: true,
     existingAppointmentAction: existingAppointmentAction('appointment_request', text),
     urgent,

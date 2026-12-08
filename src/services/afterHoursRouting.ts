@@ -608,6 +608,12 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
    */
   text?: string;
   callerTime?: string;
+  /**
+   * Everything the caller said on the call (Codex P1 round 11 on #564). The
+   * summary can be wrong; any other day or a different clock time the caller
+   * named files the ticket.
+   */
+  callerWords?: string;
   /** The model's `appointment_today`, already checked by `appointmentTodayHolds`. */
   appointmentToday?: boolean;
   now?: Date;
@@ -623,6 +629,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   // visit today on the record. Any other day ("next Friday", a numeric date)
   // or no day at all files (Codex P1 rounds 2-3 on #564: never guess).
   if (!named.today || named.other || NEXT_OR_LATER.test(fold(words)) || NUMERIC_DATE.test(words)) return null;
+  const heard = input.callerWords ?? '';
+  if (heard && (daysNamed(heard, now).other || NEXT_OR_LATER.test(fold(heard)))) return null;
   // The model must have read the request as about TODAY's visit (a caller
   // "calling today" about another visit is not), and it must have stated the
   // visit's time in `appointment_time`, which must be the record's (Codex P1
@@ -652,6 +660,7 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   const stated = [
     ...(input.callerTime ? [input.callerTime] : []),
     ...Array.from((input.text ?? '').matchAll(STATED_TIME), (m) => m[0]),
+    ...Array.from(heard.matchAll(STATED_TIME), (m) => m[0]),
   ];
   // Any other number left in the words (a bare "2 in the afternoon", "at 2
   // pm-ish") is a time the check can't place, so it files (Codex P1 round 10
