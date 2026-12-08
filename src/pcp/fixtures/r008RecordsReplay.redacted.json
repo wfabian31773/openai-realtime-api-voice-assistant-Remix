@@ -1,0 +1,28 @@
+{
+  "_note": "Redacted from real PCP-line calls named in the Support Desk audit of 2026-12-08 (and one from the 30-day regression). No PHI: caller and patient names, dates, DOBs and numbers are replaced. Organisation names are businesses and are kept because the route reads them. Live result: every one filed to PCP Support (dept 18).",
+  "calls": [
+    {
+      "ticket": "PCP-95198",
+      "liveDepartment": 18,
+      "callerOrganization": "Central City Community Health Center",
+      "callerRole": "Medical record coordinator",
+      "narrative": "[CALLER], Medical record coordinator at Central City Community Health Center, is requesting medical records for patient [PATIENT] (DOB [DOB]). Records to be delivered by fax to [FAX]. Callback number on file: [PHONE].",
+      "delivery": "fax"
+    },
+    {
+      "ticket": "PCP-95222",
+      "liveDepartment": 18,
+      "callerOrganization": "My Place Health",
+      "narrative": "[CALLER] from My Place Health is requesting visit notes for mutual patient [PATIENT], DOB [DOB], for date of service [DATE]. Delivery method: fax to [FAX].",
+      "delivery": "fax"
+    },
+    {
+      "ticket": "PCP-94489",
+      "liveDepartment": 18,
+      "callerOrganization": "Center for Family Health and Education",
+      "callerRole": "Authorization Coordinator",
+      "narrative": "[CALLER], Authorization Coordinator at Center for Family Health and Education, is requesting ophthalmology notes for patient [PATIENT], DOB [DOB]. Records delivery method: fax to [FAX]. Callback number on file: [PHONE].",
+      "delivery": "fax"
+    }
+  ]
+}
