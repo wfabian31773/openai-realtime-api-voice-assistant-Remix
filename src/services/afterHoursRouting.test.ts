@@ -341,6 +341,11 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
     it('every part of the day said must agree, not only the first (Codex P1 round 5 on #564)', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 1:10 PM this afternoon, though I was told this morning' })).toBeNull();
     });
+    it('a named clock time (noon, midnight) must equal the visit\'s (Codex P1 round 6 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at noon' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at midnight' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy al mediodia' })).toBeNull();
+    });
     it('a stated time must equal the visit\'s', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '2:30 PM', now: MORNING_TODAY })).toBeNull();

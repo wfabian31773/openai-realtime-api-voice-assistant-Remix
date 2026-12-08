@@ -651,6 +651,13 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
     ...(input.callerTime ? [input.callerTime] : []),
     ...Array.from((input.text ?? '').matchAll(STATED_TIME), (m) => m[0]),
   ];
+  // A named clock time ("noon", "midnight") must be the visit's too
+  // (Codex P1 round 6 on #564).
+  for (const hit of fold(`${input.callerTime ?? ''} ${input.text ?? ''}`).matchAll(NAMED_TIME)) {
+    const at = minutesOf(apt.startTime);
+    const named = /midnight|medianoche/.test(hit[1]) ? 0 : 12 * 60;
+    if (at !== named) return null;
+  }
   for (const said of stated) {
     // A bare hour ("at 2", "3 o'clock") reads only with its "at".
     const spoken = spokenTimeOf(said) ?? (/^\d{1,2}$/.test(said.trim()) ? spokenTimeOf(`at ${said.trim()}`) : undefined);
@@ -666,6 +673,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
 const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) (days?|weeks?|months?)|proxim[oa]|siguiente|que viene)\b/;
 /** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
 const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])|\b(?<=(?:at|a las|around|for)\s)\d{1,2}\b(?![:/\d])|\b\d{1,2}(?=\s*o'?\s?clock)/gi;
+/** A clock time said by name: noon, midday, midnight, mediodia, medianoche. */
+const NAMED_TIME = /\b(noon|midday|mid-day|midnight|mediodia|medianoche)\b/g;
 /** A part of the day: "this morning", "tonight", "por la tarde". */
 const PART_OF_DAY = /\b(morning|afternoon|evening|tonight|(?:esta|la|por la) (?:manana|tarde|noche))\b/g;
 /** A numeric date: 12/10, 12/10/2026, 12-10-2026. */
