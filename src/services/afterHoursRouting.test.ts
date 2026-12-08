@@ -346,6 +346,9 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at midnight' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy al mediodia' })).toBeNull();
     });
+    it('a stated time it cannot read (00:30) files instead of being skipped (Codex P1 round 7 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 00:30' })).toBeNull();
+    });
     it('a stated time must equal the visit\'s', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '2:30 PM', now: MORNING_TODAY })).toBeNull();

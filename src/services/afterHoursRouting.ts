@@ -661,7 +661,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   for (const said of stated) {
     // A bare hour ("at 2", "3 o'clock") reads only with its "at".
     const spoken = spokenTimeOf(said) ?? (/^\d{1,2}$/.test(said.trim()) ? spokenTimeOf(`at ${said.trim()}`) : undefined);
-    if (!spoken) continue;
+    // A time it can't read (00:30, 24-hour) files rather than being skipped
+    // (Codex P1 round 7 on #564).
+    if (!spoken) return null;
     const at = minutesOf(apt.startTime);
     if (at === undefined) return null;
     const same = spoken.meridiemStated ? at === spoken.minutes : at % 720 === spoken.minutes % 720;
