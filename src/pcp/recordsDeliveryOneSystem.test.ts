@@ -91,6 +91,9 @@ const PROFESSIONAL = {
 
 beforeEach(() => {
   ticketing.createPcpTicket.mockClear();
+  // Since R-008 (v296) every records-classified call reaches createTicket, so
+  // an earlier test's filing must not be read as this one's.
+  ticketing.createTicket.mockClear();
   clearAllLedgers();
 });
 

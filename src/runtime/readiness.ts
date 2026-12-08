@@ -2467,8 +2467,20 @@ import { callEnvironment } from "./callRecord";
  * fields; pcp-ticket untouched. Above v294 (#557, on main). No migration.
  * A parallel PR may also take v295: the suffix names this one.
  */
+/*
+ * v296 pcp-records-to-medrecords (2026-12-08): every PCP-line call the agent
+ * classified as a records request files to Medical Records (dept 16), per the
+ * routing table's R-008. Before, the professional route declined when it
+ * could not name the requester type or the narrative had no records cue word,
+ * and the records line's keyword redirect sent some to the HVA Hub, so 130 of
+ * 272 in 30 days sat in PCP Support (PCP-95198, PCP-95222). Unnameable
+ * requesters file OFF the clock (provider or other, never patient). Non-records
+ * PCP calls unchanged (854 replayed, 0 moved). No new payload fields;
+ * pcp-ticket untouched. Above v295 (#561, on main). No migration. A parallel
+ * PR may also take v296: the suffix names this one.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v295-urgent-pain-blood-every-line-20261208";
+  "voice-runtime-v296-pcp-records-to-medrecords-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

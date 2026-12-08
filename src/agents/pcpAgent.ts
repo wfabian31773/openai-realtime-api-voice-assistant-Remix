@@ -2490,7 +2490,20 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
             floorReached: ticketBlocksUsed >= MAX_BLOCKS,
             spendBlock: () => (ticketBlocksUsed += 1),
           });
-      if (toMedicalRecords) return toMedicalRecords as never;
+      if (toMedicalRecords) {
+        /**
+         * READ THE ROUTE BACK ON THIS DOOR TOO (R-008, v296). The PCP-ticket
+         * fallback below always confirmed "we will send them by fax to …";
+         * the Medical Records door did not. Now that every records call takes
+         * this door, the caller keeps the confirmation. A read-back, not a
+         * second question: the delivery ask is still once per call.
+         */
+        const filed = toMedicalRecords as Record<string, unknown>;
+        if (filed.success === true && typeof filed.message === 'string') {
+          return { ...filed, message: `${filed.message}${spokenDeliveryLine(state)}` } as never;
+        }
+        return toMedicalRecords as never;
+      }
 
       const response = await submitPcpTicketDurable(
         buildPayload(metadata, state, 'CREATE_TASK', narrative, 'high', undefined, 'patient_medical_records_request_isolated', missing),
@@ -2744,6 +2757,17 @@ const STATED_SCHEDULING_INTENT: Partial<Record<PcpCallPurposeSlug, StatedSchedul
   cancel_appointment: 'cancel',
 };
 
+/**
+ * A care organisation's name, read ONLY on the PCP professional records route
+ * after every existing classifier has declined (R-008, v296). Kept local on
+ * purpose: the shared requester cue list feeds the records line too, where a
+ * patient saying "I'm calling from the hospital" must not read as a provider.
+ * On this route the caller has already named an organisation and has not said
+ * they are the patient, and both answers it can give are off the clock.
+ */
+const CARE_ORGANISATION =
+  /\b(health|medical|hospital|clinic|physicians?|doctors?|dr|family medicine|optometr\w*|ophthalm\w*|urgent care|nursing|rehab\w*|convalescent|post acute|medical records?)\b/i;
+
 async function fileToMedicalRecords(
   callId: string,
   metadata: PcpAgentMetadata,
@@ -2805,8 +2829,27 @@ async function fileToMedicalRecords(
     spendBlock: () => number;
   },
 ): Promise<Record<string, unknown> | null> {
-  const { classifyRecords, classifyRequester, requesterTypeForFacility, mentionsRecordsIntent } =
+  const { classifyRecords, classifyRecordsRequest, classifyRequester, requesterTypeForFacility, mentionsRecordsIntent } =
     await import('../tools/medicalRecordsTaxonomy');
+  /**
+   * R-008 (ticketing-app #478 master routing table): "records go to Medical
+   * Records whoever calls." Support Desk audit, 2026-12-08.
+   *
+   * When the agent has ALREADY classified the call as a records request — the
+   * records tool sets this purpose on entry, and the intake can set it too —
+   * this function used to re-decide it and decline, leaving the request in
+   * PCP Support. Replayed over 2026-11-08..12-08: 130 PCP-line records
+   * requests sat in dept 18 against 142 in dept 16. Of the 126 the replay
+   * reproduces, 100 declined because the professional requester type could
+   * not be named, and 26 because the narrative held no cue word
+   * ("ophthalmology notes", "medical notes").
+   *
+   * So for a call classified as records, neither check may decline any more.
+   * Every OTHER purpose keeps both checks exactly as before: a referral
+   * question that names a primary care office must not become a records case
+   * (Codex P1, #297).
+   */
+  const classifiedAsRecords = state.callPurpose === 'patient_medical_records_request';
   /**
    * INTENT FIRST, CLASSIFICATION SECOND — Codex P1, #297.
    *
@@ -2821,8 +2864,10 @@ async function fileToMedicalRecords(
    * population is a separate before-and-after measurement rather than
    * something to slip into this one.
    */
-  if (budget.route === 'professional' && !mentionsRecordsIntent(narrative)) return null;
-  const recordsHit = classifyRecords(narrative);
+  if (budget.route === 'professional' && !classifiedAsRecords && !mentionsRecordsIntent(narrative)) return null;
+  // A records-classified call with no cue word files under Medical Records'
+  // own catch-all reason (dept 16), not back to PCP Support.
+  const recordsHit = classifiedAsRecords ? classifyRecordsRequest(narrative).classification : classifyRecords(narrative);
   if (!recordsHit) return null;
 
   const fileRecords = getTool('file_records_ticket');
@@ -2881,7 +2926,27 @@ async function fileToMedicalRecords(
           const t = text ? classifyRequester(String(text)) : null;
           if (offClockType(t)) return t;
         }
-        return fromFacility;
+        if (fromFacility || !classifiedAsRecords) return fromFacility;
+        /**
+         * R-008: A RECORDS REQUEST WHOSE REQUESTER WE CANNOT NAME STILL FILES,
+         * OFF THE CLOCK. This used to return null and leave it in PCP Support
+         * — 100 calls in 30 days, e.g. PCP-95198 ("Community Health Center")
+         * and PCP-95222 ("My Place Health").
+         *
+         * The reason it declined still holds and is still honoured: a
+         * professional-route caller is never defaulted to `patient`, so no
+         * stranger's request opens a patient's statutory clock. Only OFF-clock
+         * types are produced here. The narrative is read next ("mutual
+         * patient", "our patient" are provider cues), then a care
+         * organisation's name, and only then the generic `other`
+         * (third_party_other) — the label a clerk re-labels, never a deadline.
+         * `resolveRequesterType` still puts it back ON the clock if the prose
+         * says the caller is the patient or their representative.
+         */
+        const fromNarrative = classifyRequester(narrative);
+        if (offClockType(fromNarrative)) return fromNarrative;
+        if (CARE_ORGANISATION.test(`${state.callerOrganization ?? ''} ${state.callerRole ?? ''}`)) return 'provider';
+        return 'other';
       })()
     : state.callerIsThePatient === true
       ? null
@@ -3001,6 +3066,10 @@ async function fileToMedicalRecords(
      * its gate is untouched.
      */
     on_clock_ask_exhausted: true,
+    // Not a schema field (R-008, v296): a call the agent already classified as
+    // a records request files to Medical Records, not wherever the records
+    // line's own keyword reading would send it.
+    ...(classifiedAsRecords ? { pcp_classified_records: true } : {}),
     // Not a schema field: the records tool keys its POST on the call, and a
     // second patient on this call needs their own key. Codex P1, #351.
     ...(pcpDirector.patientKeySuffix(callId) ? { patient_scope: pcpDirector.patientKeySuffix(callId) } : {}),
