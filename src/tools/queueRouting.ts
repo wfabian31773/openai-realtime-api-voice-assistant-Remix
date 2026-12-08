@@ -775,6 +775,58 @@ function hasSeparateAppointmentAsk(folded: string): boolean {
 }
 
 /**
+ * v295 — OPTICAL_LINE_VISIT_ASK: A VISIT ASKED FOR IN THE THIRD PERSON, ON
+ * THE OPTICAL LINE, IS THE HVA HUB'S.
+ *
+ * Standing rule: scheduling goes to the HVA Hub from every queue, except a
+ * surgery date. The shared `SCHEDULING` cues are first-person ("cancel my
+ * appointment"), and the optical agent writes the request in the third
+ * person ("Cancel upcoming appointment on ...", "Patient wants to change her
+ * upcoming appointment", "New patient requesting an eye appointment"), so 10
+ * of the 13 optical-line scheduling tickets staff moved on 2026-12-07 were
+ * filed in Optical. The surgery line already reads these (rule 5); the
+ * optical line had nothing.
+ *
+ * The ask is `APPOINTMENT_ASK` (the records line's verb-then-visit reading),
+ * not bound to a document. It stands aside when the request names eyewear, an
+ * operation (Surgery's own rules decide those) or a clinical complaint
+ * (`hasClinicalComplaint`): a symptom keeps today's path rather than going to
+ * a booking queue. An urgent symptom is never redirected at all (the tool's
+ * urgent filing runs first).
+ */
+const OPTICAL_LINE_EYEWEAR =
+  /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|lentes|gafas|optical|optician|eyewear|sunglasses|bifocals?|progressives?)\b/;
+export function opticalLineAsksForAVisit(text: string): boolean {
+  const t = fold(text);
+  if (!hasSeparateAppointmentAsk(t)) return false;
+  if (OPTICAL_LINE_EYEWEAR.test(t) || CONTACT_LENS.test(t) || hit(t, OPTICAL_CUES)) return false;
+  if (namesAnOperation(text) || hasClinicalComplaint(text)) return false;
+  return true;
+}
+/**
+ * The department 9 type-32 reason for a third-person visit ask, read from the
+ * ask itself ("wants to CONFIRM her appointment"), not the whole request, so
+ * "no office could be confirmed" beside a new-patient ask is still a new
+ * appointment. The office cancelling is a reschedule, as in rule 5.
+ */
+function visitAskPair(t: string): { requestTypeId: number; requestReasonId: number; requestReason: string } {
+  const asks = [...t.matchAll(APPOINTMENT_ASK)]
+    .filter((m) => !BOUND_AFTER.test(t.slice(m.index! + m[0].length)))
+    .map((m) => m[0])
+    .join(' ');
+  if (RESCHEDULE_WORD.test(asks) || /\b(?:chang\w*|mov(?:e|ing)|postpon\w*|push\w*|cambiar|mover)\b/.test(asks) ||
+      (CANCEL_WORD.test(asks) && CANCELLED_BY_THE_OFFICE.test(t))) {
+    return { requestTypeId: 32, requestReasonId: 147, requestReason: 'Reschedule Existing Appointment' };
+  }
+  if (CANCEL_WORD.test(asks)) return { requestTypeId: 32, requestReasonId: 148, requestReason: 'Cancel Appointment' };
+  if (/\b(?:confirm\w*|confirmar)\b/.test(asks)) {
+    return { requestTypeId: 32, requestReasonId: 149, requestReason: 'Appointment Confirmation Call' };
+  }
+  if (specialistReferral(t)) return { requestTypeId: 32, requestReasonId: 152, requestReason: 'Specialist Referral Appointment' };
+  return { requestTypeId: 32, requestReasonId: 146, requestReason: 'New Appointment Request' };
+}
+
+/**
  * EVERY APPOINTMENT NAMED IS THE DOCUMENT'S TOO — Codex P2 on #376, head
  * `abe568e`.
  *
@@ -1123,6 +1175,17 @@ export function detectCrossQueue(
         };
       }
     }
+  }
+
+  // 1b. v295: the same ruling on the optical line, for a visit asked for in
+  // the third person. See OPTICAL_LINE_VISIT_ASK.
+  if (homeDepartmentId === OPTICAL && opticalLineAsksForAVisit(text)) {
+    return {
+      departmentId: HVA_HUB,
+      departmentName: 'HVA Hub',
+      ...visitAskPair(t),
+      note: 'Scheduling request — taken on another line and routed here.',
+    };
   }
 
   // v202 (3): contact lenses on the medication line are Optical's — every one

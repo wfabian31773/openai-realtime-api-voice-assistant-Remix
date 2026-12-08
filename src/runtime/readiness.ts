@@ -2456,8 +2456,16 @@ import { callEnvironment } from "./callRecord";
  * dropped; alone they now get the severity question. Floaters unchanged.
  * Above v293 (#556, on main), which it contains. No migration.
  */
+/*
+ * v295 (2026-12-08): on the optical line, a visit asked for in the third
+ * person ("Cancel upcoming appointment ...", "wants to change her upcoming
+ * appointment", "New patient requesting an eye appointment") files in the
+ * HVA Hub as type 32, unless it names eyewear, an operation or a clinical
+ * complaint (queueRouting.ts, OPTICAL_LINE_VISIT_ASK). Above v294 (#557, on
+ * main), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v294-urgent-list-only-20261206";
+  "voice-runtime-v295-optical-third-person-scheduling-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
