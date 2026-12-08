@@ -17,8 +17,8 @@
  * with an upcoming appointment; the record's appointment time is not on the
  * row, so the record-only same-day arm is not replayed (identical inputs on
  * both sides, so it cannot create a difference). The caller asking for a
- * callback is not on the row either, so the no-ticket confirm count is an
- * upper bound.
+ * callback, a second visit on the record, and the stated time are not on the
+ * row either, so the no-ticket confirm count is an upper bound.
  *
  * Run it once on main and once on the branch; the module is imported as a
  * namespace so exports the old code lacks are simply absent.
@@ -83,10 +83,13 @@ export function decide(row: Row): Decision {
   const answer = (routing as Record<string, unknown>).confirmAnsweredFromRecord as
     | ((i: Record<string, unknown>) => unknown)
     | undefined;
-  const answered = answer?.({
+  const answered = route.kind !== ('existing_appointment' as string) ? null : answer?.({
+    text: row.text,
+    now,
     action,
     recordConfirmed: row.hasNextAppt,
-    confirmedUpcoming: row.hasNextAppt ? [{ isoDate: '9999-12-31' }] : [],
+    // One upcoming visit: today when the words say today, else a later day.
+    confirmedUpcoming: row.hasNextAppt ? [{ isoDate: today ? routing.pacificNow(now).isoDate : '9999-12-31' }] : [],
     timeConflict: row.timeConflict,
     callbackRequired: false,
     urgent: Boolean(ah.classification.urgent),

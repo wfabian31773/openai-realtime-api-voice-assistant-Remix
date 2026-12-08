@@ -302,6 +302,29 @@ describe('controls', () => {
     expect(lastSent().departmentId).not.toBe(9);
   });
 
+  it('a confirm that also asks about a bill files to Billing, never answered (Codex P2 on #564)', async () => {
+    h.byNameAndDob.mockResolvedValue(confirmedRecord('1:10 PM'));
+    const { agent } = await agentFor();
+    const r = await call(agent, 'create_ticket', {
+      ...TICKET, request_category: 'confirm_appointment',
+      request_summary: 'Patient confirms her appointment today at 1:10 PM and has a question about a charge on her last statement.',
+      appointment_today: true,
+    });
+    expect(r.ticketCreated).toBe(true);
+    expect(lastSent().departmentId).toBe(4);
+  });
+
+  it('a confirm of another day than the record\'s visit files (Codex P1 on #564)', async () => {
+    h.byNameAndDob.mockResolvedValue(confirmedRecord('1:10 PM'));
+    const { agent } = await agentFor();
+    const r = await call(agent, 'create_ticket', {
+      ...TICKET, request_category: 'confirm_appointment',
+      request_summary: 'Patient wants to confirm her appointment on Friday.',
+    });
+    expect(r.ticketCreated).toBe(true);
+    expect(lastSent().suggestedRequestReasonId).toBe(149);
+  });
+
   it('running late for today is still a same-day After Hours ticket (not a cancel, confirm or reschedule)', async () => {
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {

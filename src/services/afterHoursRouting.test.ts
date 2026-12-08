@@ -290,9 +290,23 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
     const apt = { isoDate: '2026-10-06', startTime: '1:10 PM' };
     const ok = { action: 'confirm' as const, recordConfirmed: true, confirmedUpcoming: [apt], timeConflict: false, callbackRequired: false, urgent: false, urgentListed: false };
     it('answers a confirm the confirmed record holds', () => expect(confirmAnsweredFromRecord(ok)).toEqual(apt));
-    it('picks the earliest upcoming appointment', () => {
-      const later = { isoDate: '2026-10-20', startTime: '9:00 AM' };
-      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later, apt] })).toEqual(apt);
+    const later = { isoDate: '2026-10-09', startTime: '9:00 AM' };
+    it('"today" picks the one visit today out of several', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later, apt], text: 'Confirms her appointment today', now: MORNING_TODAY })).toEqual(apt);
+    });
+    it('files when the record holds several visits and no day is named (Codex P1 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [apt, later], text: 'Confirms her appointment', now: MORNING_TODAY })).toBeNull();
+    });
+    it('files when the caller names another day, even with one visit on the record', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later], text: 'Confirms her appointment on Friday', now: MORNING_TODAY })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [apt, later], text: 'Confirms her appointment on Friday', now: MORNING_TODAY })).toBeNull();
+    });
+    it('files when "today" is said and the only visit is another day', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later], text: 'Confirms her appointment today', now: MORNING_TODAY })).toBeNull();
+    });
+    it('a stated time must equal the visit\'s', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '2:30 PM', now: MORNING_TODAY })).toBeNull();
     });
     for (const [label, change] of [
       ['not a confirm', { action: 'cancel' as const }],

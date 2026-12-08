@@ -594,12 +594,36 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   callbackRequired: boolean;
   urgent: boolean;
   urgentListed: boolean;
+  /**
+   * The caller's request words and stated time. The answer must be THE
+   * appointment the caller asked about (Codex P1 on #564): with no day named
+   * the record must hold exactly one upcoming visit; "today" must match
+   * exactly one visit today; any other day named files (we do not guess which
+   * of several later visits was meant). A stated time must equal the visit's.
+   */
+  text?: string;
+  callerTime?: string;
+  now?: Date;
 }): A | null {
   if (input.action !== 'confirm' || !input.recordConfirmed) return null;
   if (input.timeConflict || input.callbackRequired || input.urgent || input.urgentListed) return null;
   const upcoming = (input.confirmedUpcoming ?? []).filter((apt) => apt.isoDate);
   if (upcoming.length === 0) return null;
-  return [...upcoming].sort((a, b) => String(a.isoDate).localeCompare(String(b.isoDate)))[0];
+  const now = input.now ?? new Date();
+  const named = daysNamed([input.text, input.callerTime].filter(Boolean).join(' '), now);
+  if (named.other) return null;
+  const { isoDate } = pacificNow(now);
+  const candidates = named.today ? upcoming.filter((apt) => apt.isoDate === isoDate) : upcoming;
+  if (candidates.length !== 1) return null;
+  const apt = candidates[0];
+  const spoken = spokenTimeOf(input.callerTime);
+  if (spoken) {
+    const at = minutesOf(apt.startTime);
+    if (at === undefined) return null;
+    const same = spoken.meridiemStated ? at === spoken.minutes : at % 720 === spoken.minutes % 720;
+    if (!same) return null;
+  }
+  return apt;
 }
 
 /** What the agent is told when a confirm is answered from the record. No ticket exists. */

@@ -2947,7 +2947,11 @@ The ticket will include schedule context (last appointment info) automatically.`
       // v296: a confirm the confirmed record already holds is answered on the
       // call (routing table R-030 / DF-05): no ticket, a read-back, and never
       // "logged". Once per call: a second confirm on the same call files.
-      const answeredConfirm = confirmAnsweredFromRecord({
+      // Only on the existing-appointment route: Billing, Medical Records,
+      // post-op medication and the surgery exception still file (Codex P2 on #564).
+      const answeredConfirm = route.kind !== 'existing_appointment' ? null : confirmAnsweredFromRecord({
+        text: routeText,
+        callerTime: params.appointment_time,
         action: appointmentAction,
         recordConfirmed,
         confirmedUpcoming: enrichedContext?.upcomingAppointments,
