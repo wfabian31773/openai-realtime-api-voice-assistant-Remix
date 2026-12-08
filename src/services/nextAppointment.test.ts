@@ -161,6 +161,14 @@ describe('appointmentAccess names the next appointment', () => {
     expect(out.appointment_instruction).toMatch(/next_appointment/);
   });
 
+  it('same day: the earlier start time is next even when listed second', () => {
+    const out = appointmentAccess({
+      patientFound: true, scheduleReadStatus: 'available', totalAppointmentsFound: 2, pastAppointments: [],
+      upcomingAppointments: [row('2027-01-04', '2:00 PM'), row('2027-01-04', '9:00 AM')],
+    } as any, true) as any;
+    expect(out.next_appointment).toMatchObject({ date: '2027-01-04', time: '9:00 AM' });
+  });
+
   it('no upcoming appointments: next_appointment is null', () => {
     const out = appointmentAccess({ patientFound: true, scheduleReadStatus: 'available', totalAppointmentsFound: 0,
       pastAppointments: [], upcomingAppointments: [] } as any, true) as any;

@@ -99,7 +99,7 @@ export function toIsoDate(raw: unknown, today: string = pacificToday()): string 
 }
 
 /** "1050", "10:50", "10:50 AM" -> minutes since midnight; unknown sorts last in its day. */
-function minutesOf(raw: unknown): number {
+export function minutesOf(raw: unknown): number {
   const s = String(raw ?? '').trim().toUpperCase();
   let m = s.match(/^(\d{1,2}):?(\d{2})\s*(AM|PM)?$/);
   if (!m) return 24 * 60;

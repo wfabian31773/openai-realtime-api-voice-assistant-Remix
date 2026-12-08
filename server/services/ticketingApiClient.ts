@@ -428,9 +428,9 @@ function describeFailure(error: unknown): unknown {
  * record's next appointment is stated; nothing else in the text changes.
  * Logs dates only.
  */
-function nextClaimChecked(text: string, validated: ValidatedPatient | undefined, callSid?: string): string {
-  if (typeof text !== 'string' || !validated?.nextAppointment) return text;
-  const { text: out, corrected } = reconcileNextAppointmentClaims(text, validated.nextAppointment);
+function nextClaimChecked(text: string, recordNext: ValidatedPatient['nextAppointment'], callSid?: string): string {
+  if (typeof text !== 'string' || !recordNext) return text;
+  const { text: out, corrected } = reconcileNextAppointmentClaims(text, recordNext);
   for (const c of corrected) {
     console.warn(`[TICKETING API] next-appointment claim corrected: said ${c.claimed}, record ${c.actual} (call ${callSid ?? 'unknown'})`);
   }
@@ -845,10 +845,13 @@ export class TicketingApiClient {
     const unnamed = /^unknown caller$/i.test(`${params.patientFirstName ?? ''} ${params.patientLastName ?? ''}`.trim());
     const suppliedDob = params.patientBirthYear && params.patientBirthMonth && params.patientBirthDay
       ? `${params.patientBirthYear}-${params.patientBirthMonth.padStart(2, '0')}-${params.patientBirthDay.padStart(2, '0')}` : undefined;
-    params = await filterTicketRouting({ ...params, validatedPatient:
-      params.validatedPatient ?? validatedPatientFor(params.callData?.callSid,
-        unnamed ? undefined : params.patientFirstName, unnamed ? undefined : params.patientLastName, suppliedDob),
-    });
+    const validatedBeforeRouting = params.validatedPatient ?? validatedPatientFor(params.callData?.callSid,
+      unnamed ? undefined : params.patientFirstName, unnamed ? undefined : params.patientLastName, suppliedDob);
+    // The record's next appointment is read BEFORE routing filters: optical
+    // routing may drop it from the payload (surgery-centre or office-less
+    // visit), but its date is still the patient's next appointment (Codex P2 on #560).
+    const recordNext = validatedBeforeRouting?.nextAppointment;
+    params = await filterTicketRouting({ ...params, validatedPatient: validatedBeforeRouting });
     // v258: the payload carries the validated patient's own names when the
     // ones it was given are names that person answers to (recordNamesFor).
     // A birth year, month or day given alone is a date of birth that does not
@@ -858,7 +861,7 @@ export class TicketingApiClient {
     const recordNames = anyBirthPart && !suppliedDob ? undefined : recordNamesFor(params.callData?.callSid,
       params.patientFirstName, params.patientLastName, suppliedDob, params.validatedPatient);
     if (recordNames) params = { ...params, patientFirstName: recordNames.firstName, patientLastName: recordNames.lastName };
-    params = { ...params, description: nextClaimChecked(params.description, params.validatedPatient, params.callData?.callSid) };
+    params = { ...params, description: nextClaimChecked(params.description, recordNext, params.callData?.callSid) };
     console.info("[TICKETING API] Creating ticket:", {
       patient: maskName(params.patientFirstName, params.patientLastName),
       phone: maskPhone(params.patientPhone),
@@ -1117,8 +1120,9 @@ export class TicketingApiClient {
       fullNameMatchesPatient(params.patientFullName, held)) ? held : undefined);
     if (match) params = { ...params, validatedPatient: match, patientFullName: unnamed ? `${match.firstName} ${match.lastName}` : params.patientFullName,
       patientDOB: readDobQuietly(params.patientDOB) ? params.patientDOB : match.dateOfBirth || params.patientDOB };
+    const recordNext = params.validatedPatient?.nextAppointment; // before routing filters (Codex P2 on #560)
     params = await filterTicketRouting(params, true);
-    params = { ...params, reasonForCalling: nextClaimChecked(params.reasonForCalling, params.validatedPatient, params.callData?.callSid) };
+    params = { ...params, reasonForCalling: nextClaimChecked(params.reasonForCalling, recordNext, params.callData?.callSid) };
     console.info("[TICKETING API] Submitting ticket (simplified endpoint):", {
       patientName: maskName(params.patientFullName),
       hasPhone: !!params.patientPhone,

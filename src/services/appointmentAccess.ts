@@ -1,5 +1,5 @@
 import type { PatientScheduleContext } from './scheduleLookupService';
-import { toIsoDate } from './nextAppointment';
+import { minutesOf, toIsoDate } from './nextAppointment';
 
 export interface AppointmentClaim {
   provider?: string;
@@ -42,11 +42,11 @@ export function appointmentAccess(
    * VA-95061: date order is guaranteed HERE, not trusted from upstream, and
    * the earliest is named `next_appointment` so the model never has to pick
    * "next" itself. It picked the visit that fit the caller's request instead,
-   * and the ticket said so. Stable sort: same-day rows keep their order.
+   * and the ticket said so. Same day: earlier start time first (Codex P2 on #560); no time sorts last.
    */
   const ordered = (context.upcomingAppointments ?? [])
-    .map((a, i) => ({ a, i, d: toIsoDate(a.isoDate) ?? String(a.isoDate ?? '') }))
-    .sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : x.i - y.i))
+    .map((a, i) => ({ a, i, d: toIsoDate(a.isoDate) ?? String(a.isoDate ?? ''), t: minutesOf(a.startTime) }))
+    .sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : x.t - y.t || x.i - y.i))
     .map(({ a, d }) => ({ ...a, isoDate: d }));
   const appointments = ordered.map((a) => ({
     date: a.isoDate, time: a.startTime || a.timeOfDay || null,
