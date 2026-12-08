@@ -133,6 +133,9 @@ describe('reconcileNextAppointmentClaims', () => {
     'Caller wants to schedule her next appointment on March 2, 2027.',
     'Would like to move the next appointment to March 2.',
     'Please book my next visit for March 2.',
+    'Please text a reminder for her next appointment by December 30, 2026.',
+    'Call about the next appointment before March 2.',
+    'Envíe un recordatorio de su próxima cita antes del 2 de marzo.',
   ])('a request is not a claim: "%s" is unchanged', (text) => {
     expect(reconcileNextAppointmentClaims(text, { date: '2027-01-04' }, TODAY)).toEqual({ text, corrected: [] });
   });
