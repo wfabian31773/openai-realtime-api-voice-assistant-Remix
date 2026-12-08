@@ -250,10 +250,10 @@ const POST_PROCEDURE =
 const EYE_PRESSURE = /\b(?<!blood\s)pressure\b|\bpresi[oó]n\b/;
 
 /** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
-const BLOOD =
+export const BLOOD =
   /\b(?:bleed|bleeding|bleeds|bloody|sangr\w*|hemorrhag\w*|haemorrhag\w*)\b|\bblood(?!\s+(?:pressure|sugar|thinner|thinners|test|work|glucose))\b/;
 
-const PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
+export const PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
 
 /** Word-bounded, so "a discharged patient" is not discharge from an eye. */
 const DISCHARGE = /\b(?:discharge|pus|oozing|ooze)\b|secreci[oó]n/;
@@ -275,7 +275,7 @@ const MINOR_SYMPTOM =
   /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|red|redness|pink eye|swollen|swelling|discharge|pus|crust\w*|pressure|itch\w*|burning|sting\w*|watering|watery|tearing|dry|dryness|irritat\w*|gritty|light sensitiv\w*|sensitiv\w* to light|photophobia|nausea\w*|vomit\w*|fever|headache\w*|twitch\w*|stye|bump|lump|spots?|(?:white|whitish|gr[ae]y|yellow\w*|cloudy)\s+(?:patch\w*|dots?|areas?)|cloud\w*|hazy|haze|haziness|fog(?:gy|ged|ging)?|mancha\w*|dolor|duele|rojo|roja|hinchad\w*|comez[oó]n|picaz[oó]n|lagrim\w*|ardor|arde)\b/;
 
 /** A severity word in the model's text. Counts only under the rule at `severe`. */
-const SEVERITY =
+export const SEVERITY =
   /\b(?:severe|severely|sudden|suddenly|sharp|stabbing|worst|unbearable|excruciating|intense|extreme|extremely|terrible|acute|severo|severa|fuerte|de repente|insoportable)\b/;
 
 /** What turns pain into the urgent list's "halos around lights with pain/nausea". */
