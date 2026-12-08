@@ -796,9 +796,19 @@ function hasSeparateAppointmentAsk(folded: string): boolean {
  */
 const OPTICAL_LINE_EYEWEAR =
   /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|lentes|gafas|optical|optician|eyewear|sunglasses|bifocals?|progressives?)\b/;
+/**
+ * The asks for a visit a request makes: `APPOINTMENT_ASK` matches not bound to
+ * a document and not negated just before ("does not want to cancel her
+ * appointment" asks for nothing; Codex P2 on #559).
+ */
+function liveVisitAsks(t: string): string[] {
+  return [...t.matchAll(APPOINTMENT_ASK)]
+    .filter((m) => !BOUND_AFTER.test(t.slice(m.index! + m[0].length)) && !NEGATED_BEFORE.test(t.slice(0, m.index!)))
+    .map((m) => m[0]);
+}
 export function opticalLineAsksForAVisit(text: string): boolean {
   const t = fold(text);
-  if (!hasSeparateAppointmentAsk(t)) return false;
+  if (!liveVisitAsks(t).length) return false;
   if (OPTICAL_LINE_EYEWEAR.test(t) || CONTACT_LENS.test(t) || hit(t, OPTICAL_CUES)) return false;
   if (namesAnOperation(text) || hasClinicalComplaint(text)) return false;
   return true;
@@ -810,16 +820,14 @@ export function opticalLineAsksForAVisit(text: string): boolean {
  * appointment. The office cancelling is a reschedule, as in rule 5.
  */
 function visitAskPair(t: string): { requestTypeId: number; requestReasonId: number; requestReason: string } {
-  const asks = [...t.matchAll(APPOINTMENT_ASK)]
-    .filter((m) => !BOUND_AFTER.test(t.slice(m.index! + m[0].length)))
-    .map((m) => m[0])
-    .join(' ');
+  const asks = liveVisitAsks(t).join(' ');
   if (RESCHEDULE_WORD.test(asks) || /\b(?:chang\w*|mov(?:e|ing)|postpon\w*|push\w*|cambiar|mover)\b/.test(asks) ||
       (CANCEL_WORD.test(asks) && CANCELLED_BY_THE_OFFICE.test(t))) {
     return { requestTypeId: 32, requestReasonId: 147, requestReason: 'Reschedule Existing Appointment' };
   }
   if (CANCEL_WORD.test(asks)) return { requestTypeId: 32, requestReasonId: 148, requestReason: 'Cancel Appointment' };
-  if (/\b(?:confirm\w*|confirmar)\b/.test(asks)) {
+  // "check on her appointment" asks about one already held (Codex P2 on #559).
+  if (/\b(?:confirm\w*|confirmar|check(?:ing)?\s+on)\b/.test(asks)) {
     return { requestTypeId: 32, requestReasonId: 149, requestReason: 'Appointment Confirmation Call' };
   }
   if (specialistReferral(t)) return { requestTypeId: 32, requestReasonId: 152, requestReason: 'Specialist Referral Appointment' };

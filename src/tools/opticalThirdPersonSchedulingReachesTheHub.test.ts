@@ -58,6 +58,9 @@ describe('what the optical line keeps, or another rule decides', () => {
     'Wants a copy of the visit notes from her last appointment.',
     // No visit asked for.
     'Wants to know if her order is ready.',
+    // A negated ask asks for nothing (Codex P2 on #559).
+    'Patient does not want to cancel her appointment, only wants to know the address.',
+    "Caller doesn't need to reschedule the appointment.",
   ])('not this rule: %s', (text) => {
     expect(opticalLineAsksForAVisit(text)).toBe(false);
   });
@@ -80,6 +83,7 @@ describe('what the optical line keeps, or another rule decides', () => {
     ['Patient wants to postpone their appointment on Wednesday.', 147],
     ['New patient wants an appointment with a retina specialist.', 152],
     ['Quiere cambiar su cita de mañana a otro día.', 147],
+    ['Caller wants to check on her upcoming appointment.', 149],
   ])('reason for "%s"', (text, reason) => {
     const r = detectCrossQueue(text, OPTICAL);
     expect(r?.departmentId).toBe(HVA_HUB);
