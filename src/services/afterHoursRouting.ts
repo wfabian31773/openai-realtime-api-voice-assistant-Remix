@@ -417,13 +417,13 @@ export function routeAfterHoursTicket(input: {
    */
   billingQuestion?: boolean;
   /**
-   * v296: the request is a cancel, confirm or reschedule of an EXISTING
+   * v298: the request is a cancel, confirm or reschedule of an EXISTING
    * appointment (`existingAppointmentAction`). Files to the HVA Hub even when
    * it is about today (master routing table R-005, R-030, R-037).
    */
   existingAppointmentAction?: ExistingAppointmentAction | null;
   /**
-   * v296: the request names a symptom on the signed-off urgent list
+   * v298: the request names a symptom on the signed-off urgent list
    * (`urgentRefusalFiling`, #556/#557). Keeps an existing-appointment request
    * on today's routing: urgent stays in After Hours.
    */
@@ -453,7 +453,7 @@ export function routeAfterHoursTicket(input: {
     return { kind: 'billing', departmentId: BILLING };
   }
   /**
-   * v296 — A CANCEL, CONFIRM OR RESCHEDULE GOES TO THE HVA HUB, TODAY TOO.
+   * v298 — A CANCEL, CONFIRM OR RESCHEDULE GOES TO THE HVA HUB, TODAY TOO.
    *
    * The same-day branch below (operator, 2026-10-02) ran first, and the line
    * runs 5 PM–8 AM, so every call from midnight to 8 AM about today's visit
@@ -512,9 +512,11 @@ export function routeAfterHoursTicket(input: {
   if (
     input.appointmentIntent === true &&
     input.urgent !== true &&
-    // v296: a listed urgent symptom is never a routine Hub booking either
-    // (Codex P2 round 5 on #564); it keeps the app's routing.
-    input.urgentListed !== true &&
+    // v298: a cancel, confirm or reschedule with a listed urgent symptom does
+    // not reach the Hub through this fallback either (Codex P2 round 5 on
+    // #564); it keeps the app's routing. A NEW booking is unchanged from main:
+    // the 23-day replay found one (VA-88341) and staff kept it in the Hub.
+    !(input.urgentListed === true && input.existingAppointmentAction) &&
     !namesAProcedure(input.text)
   ) {
     return { kind: 'scheduling', departmentId: HUB_DEPARTMENT_ID };
@@ -552,7 +554,7 @@ export function schedulingHintFor(
   return { requestTypeId: pair.requestTypeId, requestReasonId: pair.requestReasonId, requestReason: pair.requestReason };
 }
 
-/** v296: what a request does to an appointment the patient already has. */
+/** v298: what a request does to an appointment the patient already has. */
 export type ExistingAppointmentAction = 'reschedule' | 'cancel' | 'confirm';
 const EXISTING_ACTION_BY_REASON: Partial<Record<number, ExistingAppointmentAction>> = {
   147: 'reschedule',
@@ -572,7 +574,7 @@ export function existingAppointmentAction(category: string | undefined, text: st
 }
 
 /**
- * v296 — A CONFIRM THE CONFIRMED RECORD ALREADY HOLDS IS ANSWERED ON THE CALL.
+ * v298 — A CONFIRM THE CONFIRMED RECORD ALREADY HOLDS IS ANSWERED ON THE CALL.
  *
  * Master routing table R-030: a confirm is done on the call and is not filed
  * (DF-05: read back the date, time, provider and office). This line has no

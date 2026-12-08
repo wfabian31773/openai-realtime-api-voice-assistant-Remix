@@ -142,7 +142,7 @@ describe('the corpus: routine appointment requests file to the HVA Hub with no d
       // with department 9), where the category or a cue names one.
       expect([undefined, 32]).toContain(sent.suggestedRequestTypeId);
       expect(sent.suggestedUrgent).not.toBe(true);
-      // v296: a cancel carries the existing-appointment note; both are SCHEDULING.
+      // v298: a cancel carries the existing-appointment note; both are SCHEDULING.
       expect(String(sent.additionalDetails)).toMatch(/SCHEDULING: (an appointment request that is not about today|a cancel, confirm or reschedule)/);
     });
   }
@@ -159,7 +159,7 @@ describe('controls', () => {
     });
     expect(lastSubmit().departmentId).toBe(8);
   });
-  it('v296: a same-day confirm in the morning files to the HVA Hub, type 32 / 149 (routing table R-030 / R-037)', async () => {
+  it('v298: a same-day confirm in the morning files to the HVA Hub, type 32 / 149 (routing table R-030 / R-037)', async () => {
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {
       ...TICKET,

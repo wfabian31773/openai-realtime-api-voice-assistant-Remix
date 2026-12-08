@@ -2468,17 +2468,20 @@ import { callEnvironment } from "./callRecord";
  * A parallel PR may also take v295: the suffix names this one.
  */
 /*
- * v296 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
+ * v298 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
  * (routing table R-005 / R-030 / R-037; Support Desk audit, VA-94996,
  * VA-94999, VA-95010). A confirm the confirmed record already holds is
  * answered on the call with a read-back and no ticket (R-030 / DF-05), never
- * "logged". Urgent and listed urgent symptoms keep After Hours (#556/#557).
- * Above v295 (#561, on main), which it contains. No migration.
+ * "logged". The end-of-call teardown floor, which pinned dept 8 for every
+ * request (VA-95009), files a scheduling request to the Hub with its type-32
+ * pair the same way. Urgent and listed urgent symptoms keep After Hours
+ * (#556/#557). Above v295 (#561, on main), which it contains; v296 and v297
+ * are taken by open PRs. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v296-afterhours-appointments-to-hva-20261208";
+  "voice-runtime-v298-afterhours-appointments-to-hva-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

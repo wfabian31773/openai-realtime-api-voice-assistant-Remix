@@ -216,7 +216,7 @@ describe('a post-op medication ticket needs a recent surgery (the 2026-12-05 ref
 
 describe('a same-day request files to After Hours', () => {
   it('on the model flag, in the morning, with no priority of its own', async () => {
-    // v296: a cancel, confirm or reschedule is the HVA Hub's now (routing
+    // v298: a cancel, confirm or reschedule is the HVA Hub's now (routing
     // table R-030 / R-005); the same-day flag still routes the rest.
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {
@@ -258,7 +258,7 @@ describe('a same-day request files to After Hours', () => {
     expect(lastSubmit().departmentId).toBe(8);
   });
 
-  it('v296: a reschedule backed by a later-today record files to the HVA Hub, not same-day (R-005 / R-037)', async () => {
+  it('v298: a reschedule backed by a later-today record files to the HVA Hub, not same-day (R-005 / R-037)', async () => {
     h.byNameAndDob.mockResolvedValue({
       ...NOT_FOUND,
       patientFound: true,
@@ -290,7 +290,7 @@ describe('a same-day request files to After Hours', () => {
       request_category: 'cancel_appointment',
       request_summary: 'Wants to cancel, feeling unwell',
     });
-    // v296: a cancel is the HVA Hub's, today too (R-030), type 32 / 148.
+    // v298: a cancel is the HVA Hub's, today too (R-030), type 32 / 148.
     expect(lastSubmit().departmentId).toBe(9);
     expect(lastSubmit().suggestedRequestReasonId).toBe(148);
   });
@@ -547,7 +547,7 @@ describe('caller-requested callback handling — VA-76095 / 74600 / VA-71404', (
       appointment_today: true,
       appointment_time: '9:20 AM',
     });
-    // v296: no conflict, and the confirmed record holds the appointment, so
+    // v298: no conflict, and the confirmed record holds the appointment, so
     // the confirm is answered on the call (R-030 / DF-05): nothing filed.
     expect(result).toMatchObject({ success: true, ticketCreated: false, callbackRequired: false });
     expect(h.submitSimplifiedTicket).not.toHaveBeenCalled();

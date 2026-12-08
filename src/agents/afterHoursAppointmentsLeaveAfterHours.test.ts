@@ -1,5 +1,5 @@
 /**
- * v296 — A CANCEL, CONFIRM OR RESCHEDULE ON THE AFTER-HOURS LINE NO LONGER
+ * v298 — A CANCEL, CONFIRM OR RESCHEDULE ON THE AFTER-HOURS LINE NO LONGER
  * STAYS IN AFTER HOURS.
  *
  * Support Desk audit, 2026-12-08: the after-hours line filed cancels, confirms
@@ -140,8 +140,12 @@ async function replay(fx: (typeof DEC8_AFTER_HOURS_APPOINTMENT_CALLS)[number]) {
   vi.setSystemTime(pacific(fx.pacificTime));
   h.byNameAndDob.mockResolvedValue(confirmedRecord(fx.recordStartTime));
   const { agent } = await agentFor();
+  const { preferred_contact: _pc, ...base } = TICKET;
   const r = await call(agent, 'create_ticket', {
-    ...TICKET,
+    ...base,
+    // The call's own contact and callback fields, as the model sent them.
+    ...(fx.preferredContact ? { preferred_contact: fx.preferredContact } : {}),
+    ...(fx.requiresCallback !== undefined ? { requires_callback: fx.requiresCallback } : {}),
     request_category: fx.category,
     request_summary: fx.summary,
     appointment_today: fx.appointmentToday,
@@ -195,10 +199,17 @@ describe('the Dec 8 replay: today\'s cancels and reschedules file to the HVA Hub
   }
 });
 
-describe('the Dec 8 replay: a confirm the confirmed record already holds is answered on the call', () => {
+describe('the Dec 8 replay: VA-94996, a confirm of today\'s visit', () => {
   const fx = DEC8_AFTER_HOURS_APPOINTMENT_CALLS.find((f) => f.ticket === 'VA-94996')!;
-  it('VA-94996 files nothing and reads the appointment back, never "logged"', async () => {
-    const { r, o } = await replay(fx);
+  it('as sent (the model asked for a callback) it files to the HVA Hub, 32/149 (R-030 fallback), not After Hours', async () => {
+    expect(fx.requiresCallback).toBe(true);
+    const { r, o, p } = await replay(fx);
+    expect(r).toMatchObject({ success: true, ticketCreated: true });
+    expect(o).toMatchObject({ filed: true, departmentId: 9, requestTypeId: 32, requestReasonId: 149, route: 'scheduling' });
+    expect(p.suggestedUrgent).not.toBe(true);
+  });
+  it('with no callback owed it files nothing and reads the appointment back, never "logged" (R-030 DF-05)', async () => {
+    const { r, o } = await replay({ ...fx, requiresCallback: false });
     expect(o.filed).toBe(false);
     expect(r).toMatchObject({ success: true, ticketCreated: false, callbackRequired: false });
     expect(String(r.message)).toContain('1:10 PM');

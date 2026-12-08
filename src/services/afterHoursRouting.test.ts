@@ -236,7 +236,7 @@ describe('the staff note', () => {
   });
 });
 
-describe('v296: an existing-appointment action goes to the HVA Hub, today too', async () => {
+describe('v298: an existing-appointment action goes to the HVA Hub, today too', async () => {
   const { routeAfterHoursTicket: route, existingAppointmentAction, confirmAnsweredFromRecord } = await import('./afterHoursRouting');
   // Tuesday 2026-10-06 07:15 Pacific: inside the same-day window.
   const MORNING_TODAY = new Date('2026-10-06T14:15:00Z');
@@ -273,6 +273,12 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
     const later = new Date('2026-10-07T03:00:00Z'); // 20:00 Pacific, after the office day
     const r = route({ text: 'Wants to cancel next week\'s appointment', appointmentIntent: true, existingAppointmentAction: 'cancel', urgentListed: true, now: later });
     expect(r.kind).toBe('default');
+  });
+
+  it('a NEW booking with a listed symptom keeps main\'s Hub route (VA-88341 shape; staff kept it there)', () => {
+    const later = new Date('2026-10-07T03:00:00Z');
+    const r = route({ text: 'Wants a new appointment next week', appointmentIntent: true, existingAppointmentAction: null, urgentListed: true, now: later });
+    expect(r.kind).toBe('scheduling');
   });
 
   it('a named operation keeps the surgery-date exception', () => {

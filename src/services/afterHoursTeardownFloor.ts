@@ -17,6 +17,11 @@ import { getAzulTimeline } from './toolTimeline';
 import { scheduleLookupService } from './scheduleLookupService';
 import { AZUL_VISION_LOCATIONS, currentClinicName } from '../config/azulVisionKnowledge';
 import type { TicketLocationSource } from '../tools/ticketIdentity';
+import { existingAppointmentAction, routeAfterHoursTicket, schedulingHintFor } from './afterHoursRouting';
+import { mentionsProcedure } from './afterHoursEscalationGate';
+import { matchUrgentCategories, visionTiming } from '../config/urgentSymptomList';
+import { HUB_DEPARTMENT_ID } from '../tools/hubTaxonomy';
+import { namesAProcedure } from '../tools/queueRouting';
 import { afterHoursRecordsRequestFor, forgetAfterHoursRecordsRequest, MEDICAL_RECORDS_DEPARTMENT_ID, recordsRequesterPayload } from './afterHoursRecordsRequest';
 
 /** Bound on the caller-ID history read at teardown; the caller is already gone. */
@@ -52,6 +57,57 @@ export const FLOOR_DIALED_LOCATION_NOTE =
  */
 export const FLOOR_REQUEST_NOT_CONFIRMED_NOTE =
   'REQUEST NOT CONFIRMED — the request reader could not run at teardown, so this was filed as before so nothing is lost. Please review the conversation.';
+
+/**
+ * v298 — A SCHEDULING REQUEST THE FLOOR FILES GOES TO THE HVA HUB.
+ *
+ * VA-95009 (2026-12-08): a new-appointment request, hung up before
+ * create_ticket, filed by this floor to After Hours with no type; staff moved
+ * it by hand. The floor pinned department 8 for every request that was not
+ * records. Master routing table (ticketing-app #478): R-005 new/reschedule and
+ * R-030 cancel/confirm not done live file to the HVA Hub, type 32 / 146-149;
+ * R-037 after hours changes nothing; only urgent goes to After Hours.
+ *
+ * The request is read the way create_ticket reads it (`routeAfterHoursTicket`):
+ * the reader's own sentence when it gave one (the floor's counterpart of the
+ * model's summary), else what the caller said; a cancel, confirm or
+ * reschedule (any day), or a booking not for today, takes the Hub and its
+ * type-32 pair. A same-day booking, anything urgent or on the urgent list
+ * (read over everything the caller said too), and a named operation keep the
+ * old After Hours filing. Null: file as before.
+ */
+export function floorHubPair(
+  requestText: string,
+  callerText: string,
+  urgent: boolean | undefined,
+  now: Date = new Date(),
+): { requestTypeId: number; requestReasonId: number; requestReason: string } | null {
+  // The reader's sentence first; its words ("cancel an appointment") can miss
+  // the shared cues the caller's own ("cancel my appointment") carry.
+  const text = schedulingHintFor('appointment_request', requestText) ? requestText : callerText;
+  const hint = schedulingHintFor('appointment_request', text);
+  if (!hint) return null;
+  // A same-day request (151) keeps the 2026-10-02 same-day ruling: After Hours.
+  if (hint.requestReasonId === 151) return null;
+  const listed = (text: string) => {
+    const gradual = visionTiming(text) === 'gradual';
+    return matchUrgentCategories(text, { procedureContext: mentionsProcedure(text) }).some(
+      (m) => !(gradual && m.categoryId === 'sudden_vision_loss_or_drop'),
+    );
+  };
+  const route = routeAfterHoursTicket({
+    text,
+    appointmentIntent: true,
+    existingAppointmentAction: existingAppointmentAction('appointment_request', text),
+    urgent,
+    urgentListed: listed(requestText) || listed(callerText),
+    now,
+  });
+  // A named operation anywhere the caller spoke keeps the surgery exception.
+  if (namesAProcedure(callerText)) return null;
+  if (route.kind !== 'existing_appointment' && route.kind !== 'scheduling') return null;
+  return hint;
+}
 
 const last10 = (v?: string) => (v ?? '').replace(/\D/g, '').slice(-10);
 
@@ -278,6 +334,8 @@ export async function sweepAfterHoursUnfiledCall(
     const clinic = named ?? fromHistory ?? fromDialed;
     const locationSource: TicketLocationSource | undefined = named ? 'caller' : clinic ? 'history' : undefined;
     const requestType = floorRequestType(callerText);
+    const sentence = reading?.kind === 'request' ? reading.sentence?.trim() : undefined;
+    const hub = records ? null : floorHubPair(sentence || callerText, callerText, requestType.urgent);
     const recordsRequester = records ? recordsRequesterPayload(records.requester, records.requesterName) : undefined;
     const { SyncAgentService } = await import('./syncAgentService');
     const result = await SyncAgentService.submitSimplifiedTicket({
@@ -286,12 +344,18 @@ export async function sweepAfterHoursUnfiledCall(
       reasonForCalling: callerText,
       preferredContactMethod: 'phone',
       patientPhone: metadata.callerPhone,
-      departmentId: records ? MEDICAL_RECORDS_DEPARTMENT_ID : AFTER_HOURS_DEPARTMENT_ID,
+      departmentId: records ? MEDICAL_RECORDS_DEPARTMENT_ID : hub ? HUB_DEPARTMENT_ID : AFTER_HOURS_DEPARTMENT_ID,
       ...(clinic && locationSource ? { locationOfLastVisit: clinic, locationSource } : {}),
       // The department-8 pair, so the hint and the pinned department agree —
       // and none on a records request, which is not department 8's.
       ...(records
         ? recordsRequester ? { recordsRequester } : {}
+        : hub
+        ? {
+            suggestedRequestTypeId: hub.requestTypeId,
+            suggestedRequestReasonId: hub.requestReasonId,
+            suggestedRequestReason: hub.requestReason,
+          }
         : {
             suggestedRequestTypeId: requestType.requestTypeId,
             suggestedRequestReasonId: requestType.requestReasonId,
