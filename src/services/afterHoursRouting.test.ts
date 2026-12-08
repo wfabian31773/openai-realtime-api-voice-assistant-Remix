@@ -236,7 +236,7 @@ describe('the staff note', () => {
   });
 });
 
-describe('v298: an existing-appointment action goes to the HVA Hub, today too', async () => {
+describe('v300: an existing-appointment action goes to the HVA Hub, today too', async () => {
   const { routeAfterHoursTicket: route, existingAppointmentAction, confirmAnsweredFromRecord } = await import('./afterHoursRouting');
   // Tuesday 2026-10-06 07:15 Pacific: inside the same-day window.
   const MORNING_TODAY = new Date('2026-10-06T14:15:00Z');

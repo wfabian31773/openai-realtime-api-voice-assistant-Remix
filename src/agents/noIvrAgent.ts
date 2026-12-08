@@ -327,7 +327,7 @@ export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
 }
 
 /**
- * v298: calls whose confirm was answered from the record (no ticket), so a
+ * v300: calls whose confirm was answered from the record (no ticket), so a
  * second confirm on the same call files instead of answering again. Bounded.
  */
 const CONFIRMS_ANSWERED_FROM_RECORD = new Set<string>();
@@ -2591,7 +2591,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       // model's FALSE (v166, ticket 70202 — "Call, please" filed as NO
       // CALLBACK). A chosen contact method alone does not (v269): the prompt
       // asks it on every call, including of a caller who declined.
-      // v298: the model's own answer, before a chosen contact method overrides it.
+      // v300: the model's own answer, before a chosen contact method overrides it.
       const modelSaysCallbackOwed = params.requires_callback === true;
       const callback = callbackNeeded({
         modelSays: params.requires_callback,
@@ -2906,7 +2906,7 @@ The ticket will include schedule context (last appointment info) automatically.`
           `[AFTER-HOURS ROUTE] post_op_prescription set, but no recent surgery in the request — not honoured on ${metadata.callSid}`,
         );
       }
-      // v298: a cancel, confirm or reschedule of an existing appointment goes
+      // v300: a cancel, confirm or reschedule of an existing appointment goes
       // to the HVA Hub even about today (routing table R-005 / R-030 / R-037);
       // a listed urgent symptom keeps it on today's routing (#556/#557).
       const appointmentAction = existingAppointmentAction(params.request_category, routeText);
@@ -2948,7 +2948,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (timeConflict) {
         console.warn(`[AFTER-HOURS ROUTE] same-day appointment time conflict on ${metadata.callSid} — filed high`);
       }
-      // v298: a confirm the confirmed record already holds is answered on the
+      // v300: a confirm the confirmed record already holds is answered on the
       // call (routing table R-030 / DF-05): no ticket, a read-back, and never
       // "logged". Once per call: a second confirm on the same call files.
       // Only on the existing-appointment route: Billing, Medical Records,

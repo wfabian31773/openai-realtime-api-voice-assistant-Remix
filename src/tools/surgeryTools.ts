@@ -40,8 +40,7 @@ import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedI
 import { spokenDobFor } from './spokenDob';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
-import { isSpanishCall, noSurgeonDestination, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
-import { callLanguageFor } from '../services/callLanguage';
+import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
 import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 
 /** This tool's own name, for the per-call gate counter. */
@@ -784,11 +783,9 @@ registerTool({
       // Rule 1: the consult is booked at an office. No office anywhere, so ask.
       return missing(['location'], 'Which of our offices would be easiest for you to come to?');
     }
-    // The language rule wins over the HVA default: a Spanish call files to the OCS Hub, type 57 (R-028, R-038).
-    const callLanguage = noSurgeonRefile ? callLanguageFor(callSid) : undefined;
-    const noSurgeonSpanish = noSurgeonRefile && isSpanishCall(callLanguage, description);
-    const noSurgeonDest = noSurgeonDestination(noSurgeonSpanish ? 'es' : 'en');
-    const noSurgeonPair = noSurgeonRefile && !noSurgeonSpanish ? noSurgeonReason(description) : null;
+    // A Spanish call files like an English one here; spanishSchedulingToOcs at the shared filing point moves it to OCS 15/57/299 (R-028, R-038).
+    const noSurgeonDest = NO_SURGEON_FILING;
+    const noSurgeonPair = noSurgeonRefile ? noSurgeonReason(description) : null;
     if (noSurgeonRefile) {
       console.warn(
         `[surgery] NO SURGEON TIE after the ask - filing to the ${noSurgeonDest.departmentName} as an appointment request ` +
@@ -965,7 +962,7 @@ registerTool({
     };
     const res = await createTicketDurable(
       noSurgeonRefile
-        ? refileWithoutSurgeon(ticketParams, description, { noteInDescription: true, language: noSurgeonSpanish ? 'es' : callLanguage ?? 'en' })
+        ? refileWithoutSurgeon(ticketParams, description, { noteInDescription: true })
         : ticketParams,
     );
 
@@ -1000,7 +997,7 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: urgentSymptom ? URGENT_FILING_REASON : noSurgeonRefile ? noSurgeonPair?.requestReason ?? 'Spanish Outreach Request' : redirect ? redirect.requestReason : cls.requestReason,
+      request_reason: urgentSymptom ? URGENT_FILING_REASON : noSurgeonRefile ? noSurgeonPair?.requestReason : redirect ? redirect.requestReason : cls.requestReason,
       request_reason_id: noSurgeonRefile ? noSurgeonPair?.requestReasonId ?? null : filedReasonId,
       priority,
       location_id: lookup.locationId ?? null,

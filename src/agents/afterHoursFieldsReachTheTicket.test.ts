@@ -139,7 +139,7 @@ describe('the teardown floor (the 70150 shape)', () => {
   });
 
   it('takes department 8\'s catch-all when no cue matches, so the ticket is never type-less (70157 shape)', async () => {
-    // v298: a cancel now files to the HVA Hub (32/148, routing table R-030),
+    // v300: a cancel now files to the HVA Hub (32/148, routing table R-030),
     // so the catch-all is shown on a request no cue matches.
     const c = await call('AGENT: How may I assist you?\nCALLER: I have a question about a letter I got in the mail.');
     await c.finish();

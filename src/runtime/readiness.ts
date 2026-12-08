@@ -2489,7 +2489,19 @@ import { callEnvironment } from "./callRecord";
  * main). No migration.
  */
 /*
- * v298 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
+ * v298 (2026-12-08): a Spanish-speaking caller's appointment or consult files
+ * to the OCS Hub (15 / type 57 / reason 299) on every patient line, per the
+ * ticketing app's routing table R-028 and R-038 (src/services/spanishSchedulingToOcs.ts).
+ * Urgent still goes to After Hours; English unchanged; cancel/confirm and
+ * records untouched. Support Desk audit 2026-12-08 (VA-95039, VA-95268,
+ * VA-95347, VA-95009, VA-95141, VA-95253, ...). Above v297 (#562, on main),
+ * which it contains. The call's language
+ * now lives until the teardown sweep and floors have filed (voiceRuntime), so a
+ * swept Spanish request moves too; a 15/57 filing with no reason gets 299.
+ * 30-day replay: 370 of 10,523 voice tickets move, 0 English, 0 urgent. No migration.
+ */
+/*
+ * v300 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
  * (routing table R-005 / R-030 / R-037; Support Desk audit, VA-94996,
@@ -2498,11 +2510,12 @@ import { callEnvironment } from "./callRecord";
  * "logged". The end-of-call teardown floor, which pinned dept 8 for every
  * request (VA-95009), files a scheduling request to the Hub with its type-32
  * pair the same way. Urgent and listed urgent symptoms keep After Hours
- * (#556/#557). Above v297 (#562), v296 (#560) and v295 (#561), all on main and
- * contained here. No migration.
+ * (#556/#557). Above v298 (#563), v297 (#562), v296 (#560) and v295 (#561), all on
+ * main and contained here (v299 is reserved for #565). No migration. A Spanish
+ * request goes to OCS (#563) before this route is read.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v298-afterhours-appointments-to-hva-20261208";
+  "voice-runtime-v300-afterhours-appointments-to-hva-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

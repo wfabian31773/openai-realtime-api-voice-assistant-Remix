@@ -1,5 +1,5 @@
 /**
- * v298 — THE TEARDOWN FLOOR SENDS A SCHEDULING REQUEST TO THE HVA HUB, NOT
+ * v300 — THE TEARDOWN FLOOR SENDS A SCHEDULING REQUEST TO THE HVA HUB, NOT
  * AFTER HOURS.
  *
  * VA-95009 (2026-12-08, 07:52 PT): a caller asked for a new appointment and
@@ -117,7 +117,7 @@ const ID = { firstName: 'Synthetic', lastName: 'Caller', dateOfBirth: '01/01/195
 const say = (...lines: string[]) => [GREETING, ...lines.flatMap((l) => [`CALLER: ${l}`, 'AGENT: Okay.'])].join('\n');
 const at = (now: Date) => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now); };
 
-describe('v298: the teardown floor files scheduling to the HVA Hub', () => {
+describe('v300: the teardown floor files scheduling to the HVA Hub', () => {
   afterEach(() => vi.useRealTimers());
 
   it('VA-95009 shape: a Spanish new appointment, hung up before filing -> dept 9, 32/146', async () => {

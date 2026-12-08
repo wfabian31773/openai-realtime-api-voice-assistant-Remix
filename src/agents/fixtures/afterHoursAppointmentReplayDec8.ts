@@ -15,7 +15,7 @@
  * record's appointment is placed on that synthetic day. The model's
  * `request_category`, `requires_callback` and `preferred_contact` are the
  * call's own, read from the Operations Hub `tool_call_payloads` row of its
- * create_ticket (v298 rework, 2026-12-08).
+ * create_ticket (v300 rework, 2026-12-08).
  */
 export interface AppointmentReplayFixture {
   ticket: string;

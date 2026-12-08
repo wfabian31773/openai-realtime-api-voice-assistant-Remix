@@ -227,7 +227,7 @@ describe("a swept surgery request the app refuses for want of a surgeon", () => 
     expect(second.callData.transcript).toMatch(/NO SURGEON/);
   });
 
-  it("a Spanish call is filed to the OCS Hub (15), type 57, with no reason (R-028 / R-038)", async () => {
+  it("a Spanish call refiles like an English one (HVA 9/32); the Spanish-to-OCS rule moves it at createTicketDurable (R-028 / R-038)", async () => {
     const { noteCallLanguage, resetCallLanguagesForTests } = await import("../services/callLanguage");
     resetCallLanguagesForTests();
     noteCallLanguage(SID, "es");
@@ -237,9 +237,9 @@ describe("a swept surgery request the app refuses for want of a surgeon", () => 
     const first = createTicketDurable.mock.calls[0][0] as Record<string, any>;
     const second = createTicketDurable.mock.calls[1][0] as Record<string, any>;
     expect(first.departmentId).toBe(2);
-    expect(second.departmentId).toBe(15);
-    expect(second.requestTypeId).toBe(57);
-    expect(second.requestReasonId).toBeUndefined();
+    expect(second.departmentId).toBe(9);
+    expect(second.requestTypeId).toBe(32);
+    expect([146, 152]).toContain(second.requestReasonId);
     expect(second).not.toHaveProperty("routingAskExhausted");
     expect(second).not.toHaveProperty("providerId");
     resetCallLanguagesForTests();

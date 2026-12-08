@@ -59,7 +59,7 @@ export const FLOOR_REQUEST_NOT_CONFIRMED_NOTE =
   'REQUEST NOT CONFIRMED — the request reader could not run at teardown, so this was filed as before so nothing is lost. Please review the conversation.';
 
 /**
- * v298 — A SCHEDULING REQUEST THE FLOOR FILES GOES TO THE HVA HUB.
+ * v300 — A SCHEDULING REQUEST THE FLOOR FILES GOES TO THE HVA HUB.
  *
  * VA-95009 (2026-12-08): a new-appointment request, hung up before
  * create_ticket, filed by this floor to After Hours with no type; staff moved
