@@ -2910,7 +2910,11 @@ The ticket will include schedule context (last appointment info) automatically.`
       // to the HVA Hub even about today (routing table R-005 / R-030 / R-037);
       // a listed urgent symptom keeps it on today's routing (#556/#557).
       const appointmentAction = existingAppointmentAction(params.request_category, routeText);
-      const urgentListed = urgentRefusalFiling(routeText) !== null;
+      // The caller's own words too: a symptom the summary left out still keeps
+      // the call off the Hub override and the no-ticket confirm (Codex P1
+      // round 10 on #564).
+      const urgentListed =
+        urgentRefusalFiling(routeText) !== null || urgentRefusalFiling(callerSaid(metadata.callId)) !== null;
       const route = routeAfterHoursTicket({
         existingAppointmentAction: appointmentAction,
         urgentListed,

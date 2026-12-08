@@ -219,6 +219,23 @@ describe('the Dec 8 replay: VA-94996, a confirm of today\'s visit', () => {
   });
 });
 
+describe('a listed symptom the caller said, left out of the summary (Codex P1 round 10 on #564)', () => {
+  it('keeps the confirm off the no-ticket path and off the Hub', async () => {
+    const { recordCallerSpeech } = await import('../services/symptomCorroboration');
+    const fx = DEC8_AFTER_HOURS_APPOINTMENT_CALLS.find((f) => f.ticket === 'VA-94996')!;
+    vi.setSystemTime(pacific(fx.pacificTime));
+    h.byNameAndDob.mockResolvedValue(confirmedRecord(fx.recordStartTime));
+    const { agent, callSid } = await agentFor();
+    recordCallerSpeech(`call-${callSid}`, 'I am confirming today, and I suddenly lost vision in my right eye this morning.');
+    const r = await call(agent, 'create_ticket', {
+      ...TICKET, request_category: 'confirm_appointment', request_summary: fx.summary,
+      appointment_today: true, appointment_time: fx.appointmentTime, requires_callback: false,
+    });
+    expect(r.ticketCreated).toBe(true);
+    expect(lastSent().departmentId).not.toBe(9);
+  });
+});
+
 describe('the answered confirm is a disposition the teardown floor honours, once per call', () => {
   it('the result reads as answered without a ticket (no NEEDS REVIEW floor ticket)', async () => {
     const { answeredWithoutTicket } = await import('../services/answeredCallDisposition');
