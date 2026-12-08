@@ -95,12 +95,16 @@ export function floorHubPair(
       (m) => !(gradual && m.categoryId === 'sudden_vision_loss_or_drop'),
     );
   };
+  // A listed urgent symptom anywhere keeps After Hours, a new booking
+  // included (Codex P1 round 8 on #564): on main the floor files it there.
+  const urgentListed = listed(requestText) || listed(callerText);
+  if (urgentListed) return null;
   const route = routeAfterHoursTicket({
     text,
     appointmentIntent: true,
     existingAppointmentAction: existingAppointmentAction('appointment_request', text),
     urgent,
-    urgentListed: listed(requestText) || listed(callerText),
+    urgentListed,
     now,
   });
   // A named operation anywhere the caller spoke keeps the surgery exception.

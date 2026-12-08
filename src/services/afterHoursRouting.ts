@@ -666,6 +666,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
     // A time it can't read (00:30, 24-hour) files rather than being skipped
     // (Codex P1 round 7 on #564).
     if (!spoken) return null;
+    // A zero-padded hour with no a.m./p.m. ("01:10") is a 24-hour clock, not
+    // an ambiguous one: it files (Codex P1 round 8 on #564).
+    if (!spoken.meridiemStated && /(?:^|\D)0\d:\d{2}/.test(said)) return null;
     const at = minutesOf(apt.startTime);
     if (at === undefined) return null;
     const same = spoken.meridiemStated ? at === spoken.minutes : at % 720 === spoken.minutes % 720;

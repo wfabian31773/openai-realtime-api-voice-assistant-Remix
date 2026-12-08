@@ -158,6 +158,13 @@ describe('v298: the teardown floor files scheduling to the HVA Hub', () => {
     expect(payload.suggestedRequestTypeId).not.toBe(32);
   });
 
+  it('a NEW booking with an urgent-list symptom stays in After Hours (Codex P1 round 8 on #564)', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I want to make an appointment next week, I have severe eye pain.'), { identity: ID, request: { request: 'Wants a new appointment next week.' } });
+    expect(payload.departmentId).toBe(AFTER_HOURS_DEPARTMENT_ID);
+    expect(payload.suggestedRequestTypeId).not.toBe(32);
+  });
+
   it('a surgery date keeps its exception', async () => {
     at(EVENING);
     const { payload } = await sweep(say('I need to reschedule my cataract surgery.'), { identity: ID, request: { request: 'Wants to reschedule an appointment.' } });

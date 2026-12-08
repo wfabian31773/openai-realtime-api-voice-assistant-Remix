@@ -352,6 +352,10 @@ describe('v298: an existing-appointment action goes to the HVA Hub, today too', 
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at midnight' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy al mediodia' })).toBeNull();
     });
+    it('a zero-padded 24-hour time (01:10) is not the 1:10 PM visit (Codex P1 round 8 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 01:10' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, callerTime: '01:10' })).toBeNull();
+    });
     it('a stated time it cannot read (00:30) files instead of being skipped (Codex P1 round 7 on #564)', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 00:30' })).toBeNull();
     });
