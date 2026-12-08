@@ -171,8 +171,12 @@ const CLAIM = new RegExp(
 /** A date after one of these is a deadline or a range, not the appointment's date (Codex P2 on #560). */
 const NOT_THE_DATE = /\b(?:by|before|until|till|after|from|through|since|no\s+later\s+than|antes(?:\s+del?)?|hasta|desde|para)\s*(?:el\s+)?$/i;
 
-/** "next appointment needs to be moved to March 2": a change request, not a claim (Codex P2 on #560). */
-const REQUEST_INSIDE = /\b(?:mov|reschedul|chang|cancel|push|switch|bump|reprogram|cambi|mover|cancelar)\w*\b/i;
+/**
+ * "next appointment needs to be moved to March 2", "for her next appointment,
+ * please call on March 2": a change or callback request, not a claim about
+ * the record (Codex P2s on #560).
+ */
+const REQUEST_INSIDE = /\b(?:mov|reschedul|chang|cancel|push|switch|bump|reprogram|cambi|mover|cancelar|call|text|contact|reach|email|remind|notify|please|llam|avis|contact)\w*\b/i;
 
 const REQUEST_BEFORE =
   /\b(?:schedul\w*|book\w*|make|set\s+up|request\w*|reschedul\w*|move\w*|chang\w*|want\w*|need\w*|like|prefer\w*|agendar|hacer|cambiar|programar|quiere|desea)\s+(?:\w+\s+){0,3}$/i;

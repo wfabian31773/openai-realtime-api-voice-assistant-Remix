@@ -136,6 +136,7 @@ describe('reconcileNextAppointmentClaims', () => {
     'Please text a reminder for her next appointment by December 30, 2026.',
     'Call about the next appointment before March 2.',
     'Her next appointment needs to be moved to March 2.',
+    'For her next appointment, please call on March 2.',
     'Her next appointment should be rescheduled to March 2, 2027.',
     'Envíe un recordatorio de su próxima cita antes del 2 de marzo.',
   ])('a request is not a claim: "%s" is unchanged', (text) => {

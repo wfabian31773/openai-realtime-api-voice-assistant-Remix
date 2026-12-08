@@ -44,6 +44,16 @@ beforeEach(() => {
 });
 
 describe('item #15 joined appointment access', () => {
+  it('VA-95061 / #560: a repeat lookup_patient names the schedule read\'s earliest as next_appointment, not the held routing copy', async () => {
+    const later = { ...appointment, startTime: '2:00 PM', timeOfDay: '2:00 PM', location: 'Example South' };
+    lookupPatient.mockResolvedValue({ ...context, upcomingAppointments: [later, appointment] });
+    lookupByPersonId.mockResolvedValue({ ...context, upcomingAppointments: [later, appointment] });
+    resetVerifiedIdentities();
+    await getTool('lookup_patient')!.handler({ caller_phone: '+15555550115', call_sid: sid });
+    const repeated = await getTool('lookup_patient')!.handler({ caller_phone: '+15555550115', call_sid: sid }) as any;
+    expect(repeated.next_appointment).toMatchObject({ date: '2026-11-04', time: '9:30 AM', office: 'Example North' });
+  });
+
   it('VA-74600: lookup_patient carries provider, office and date/time it already read', async () => {
     // Exercise the initial joined lookup before any identity is held.
     resetVerifiedIdentities();
