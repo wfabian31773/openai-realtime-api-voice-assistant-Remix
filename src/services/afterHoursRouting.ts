@@ -612,10 +612,12 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   const now = input.now ?? new Date();
   const words = [input.text, input.callerTime].filter(Boolean).join(' ');
   const named = daysNamed(words, now);
-  // "next Friday" on a Friday is not today (Codex P1 round 2 on #564).
-  if (named.other || NEXT_OR_LATER.test(fold(words))) return null;
+  // Only a confirm of TODAY's visit, said in so many words, with exactly one
+  // visit today on the record. Any other day ("next Friday", a numeric date)
+  // or no day at all files (Codex P1 rounds 2-3 on #564: never guess).
+  if (!named.today || named.other || NEXT_OR_LATER.test(fold(words)) || NUMERIC_DATE.test(words)) return null;
   const { isoDate } = pacificNow(now);
-  const candidates = named.today ? upcoming.filter((apt) => apt.isoDate === isoDate) : upcoming;
+  const candidates = upcoming.filter((apt) => apt.isoDate === isoDate);
   if (candidates.length !== 1) return null;
   const apt = candidates[0];
   // Every time the caller stated, in the field or in the summary, must be
@@ -625,7 +627,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
     ...Array.from((input.text ?? '').matchAll(STATED_TIME), (m) => m[0]),
   ];
   for (const said of stated) {
-    const spoken = spokenTimeOf(said);
+    // A bare hour ("at 2", "3 o'clock") reads only with its "at".
+    const spoken = spokenTimeOf(said) ?? (/^\d{1,2}$/.test(said.trim()) ? spokenTimeOf(`at ${said.trim()}`) : undefined);
     if (!spoken) continue;
     const at = minutesOf(apt.startTime);
     if (at === undefined) return null;
@@ -637,7 +640,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
 /** A later day without a date: next week, next Friday, the following Monday, in two weeks. */
 const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) (days?|weeks?|months?)|proxim[oa]|siguiente|que viene)\b/;
 /** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
-const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])/gi;
+const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])|\b(?<=(?:at|a las|around|for)\s)\d{1,2}\b(?![:/\d])|\b\d{1,2}(?=\s*o'?\s?clock)/gi;
+/** A numeric date: 12/10, 12/10/2026, 12-10-2026. */
+const NUMERIC_DATE = /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/;
 
 /** What the agent is told when a confirm is answered from the record. No ticket exists. */
 export function confirmAnsweredMessage(apt: {
