@@ -269,6 +269,12 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
     expect(route({ ...base, urgentListed: true }).kind).toBe('same_day');
   });
 
+  it('a listed urgent symptom on a later-day request never gets the Hub either (Codex P2 round 5 on #564)', () => {
+    const later = new Date('2026-10-07T03:00:00Z'); // 20:00 Pacific, after the office day
+    const r = route({ text: 'Wants to cancel next week\'s appointment', appointmentIntent: true, existingAppointmentAction: 'cancel', urgentListed: true, now: later });
+    expect(r.kind).toBe('default');
+  });
+
   it('a named operation keeps the surgery-date exception', () => {
     const r = route({ text: 'Needs to move her cataract surgery this morning', appointmentToday: true, appointmentIntent: true, existingAppointmentAction: 'reschedule', now: MORNING_TODAY });
     expect(r.kind).not.toBe('existing_appointment');
@@ -331,6 +337,9 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
     it('a part of the day must be the visit\'s (Codex P1 round 4 on #564)', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment this morning, today' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment this afternoon, today' })).toEqual(apt);
+    });
+    it('every part of the day said must agree, not only the first (Codex P1 round 5 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 1:10 PM this afternoon, though I was told this morning' })).toBeNull();
     });
     it('a stated time must equal the visit\'s', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);

@@ -512,6 +512,9 @@ export function routeAfterHoursTicket(input: {
   if (
     input.appointmentIntent === true &&
     input.urgent !== true &&
+    // v296: a listed urgent symptom is never a routine Hub booking either
+    // (Codex P2 round 5 on #564); it keeps the app's routing.
+    input.urgentListed !== true &&
     !namesAProcedure(input.text)
   ) {
     return { kind: 'scheduling', departmentId: HUB_DEPARTMENT_ID };
@@ -632,8 +635,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   const startsAt = minutesOf(apt.startTime);
   if (startsAt === undefined) return null;
   // A part of the day said anywhere must be the visit's.
-  const part = PART_OF_DAY.exec(fold(words))?.[1];
-  if (part) {
+  // Every one of them (Codex P1 round 5 on #564).
+  for (const hit of fold(words).matchAll(PART_OF_DAY)) {
+    const part = hit[1];
     const morning = startsAt < 12 * 60;
     const evening = startsAt >= 17 * 60;
     const saysMorning = /morning|manana/.test(part);
@@ -663,7 +667,7 @@ const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) 
 /** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
 const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])|\b(?<=(?:at|a las|around|for)\s)\d{1,2}\b(?![:/\d])|\b\d{1,2}(?=\s*o'?\s?clock)/gi;
 /** A part of the day: "this morning", "tonight", "por la tarde". */
-const PART_OF_DAY = /\b(morning|afternoon|evening|tonight|(?:esta|la|por la) (?:manana|tarde|noche))\b/;
+const PART_OF_DAY = /\b(morning|afternoon|evening|tonight|(?:esta|la|por la) (?:manana|tarde|noche))\b/g;
 /** A numeric date: 12/10, 12/10/2026, 12-10-2026. */
 const NUMERIC_DATE = /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/;
 
