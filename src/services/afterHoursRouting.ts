@@ -417,13 +417,13 @@ export function routeAfterHoursTicket(input: {
    */
   billingQuestion?: boolean;
   /**
-   * v295: the request is a cancel, confirm or reschedule of an EXISTING
+   * v296: the request is a cancel, confirm or reschedule of an EXISTING
    * appointment (`existingAppointmentAction`). Files to the HVA Hub even when
    * it is about today (master routing table R-005, R-030, R-037).
    */
   existingAppointmentAction?: ExistingAppointmentAction | null;
   /**
-   * v295: the request names a symptom on the signed-off urgent list
+   * v296: the request names a symptom on the signed-off urgent list
    * (`urgentRefusalFiling`, #556/#557). Keeps an existing-appointment request
    * on today's routing: urgent stays in After Hours.
    */
@@ -453,7 +453,7 @@ export function routeAfterHoursTicket(input: {
     return { kind: 'billing', departmentId: BILLING };
   }
   /**
-   * v295 — A CANCEL, CONFIRM OR RESCHEDULE GOES TO THE HVA HUB, TODAY TOO.
+   * v296 — A CANCEL, CONFIRM OR RESCHEDULE GOES TO THE HVA HUB, TODAY TOO.
    *
    * The same-day branch below (operator, 2026-10-02) ran first, and the line
    * runs 5 PM–8 AM, so every call from midnight to 8 AM about today's visit
@@ -549,7 +549,7 @@ export function schedulingHintFor(
   return { requestTypeId: pair.requestTypeId, requestReasonId: pair.requestReasonId, requestReason: pair.requestReason };
 }
 
-/** v295: what a request does to an appointment the patient already has. */
+/** v296: what a request does to an appointment the patient already has. */
 export type ExistingAppointmentAction = 'reschedule' | 'cancel' | 'confirm';
 const EXISTING_ACTION_BY_REASON: Partial<Record<number, ExistingAppointmentAction>> = {
   147: 'reschedule',
@@ -569,7 +569,7 @@ export function existingAppointmentAction(category: string | undefined, text: st
 }
 
 /**
- * v295 — A CONFIRM THE CONFIRMED RECORD ALREADY HOLDS IS ANSWERED ON THE CALL.
+ * v296 — A CONFIRM THE CONFIRMED RECORD ALREADY HOLDS IS ANSWERED ON THE CALL.
  *
  * Master routing table R-030: a confirm is done on the call and is not filed
  * (DF-05: read back the date, time, provider and office). This line has no

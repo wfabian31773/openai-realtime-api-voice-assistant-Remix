@@ -1,5 +1,5 @@
 /**
- * v295 — A CANCEL, CONFIRM OR RESCHEDULE ON THE AFTER-HOURS LINE NO LONGER
+ * v296 — A CANCEL, CONFIRM OR RESCHEDULE ON THE AFTER-HOURS LINE NO LONGER
  * STAYS IN AFTER HOURS.
  *
  * Support Desk audit, 2026-12-08: the after-hours line filed cancels, confirms
@@ -122,6 +122,7 @@ const confirmedRecord = (startTime: string) => ({
 });
 
 const submitted = () => h.submitSimplifiedTicket.mock.calls.map((c) => c[0] as Record<string, any>);
+const lastSent = () => { const s = submitted(); return s[s.length - 1]; };
 
 interface Outcome {
   ticket: string;
@@ -232,7 +233,7 @@ describe('the answered confirm is a disposition the teardown floor honours, once
     expect(first.ticketCreated).toBe(false);
     const second = await call(agent, 'create_ticket', args);
     expect(second.ticketCreated).toBe(true);
-    const p = submitted().at(-1)!;
+    const p = lastSent();
     expect(p.departmentId).toBe(9);
     expect(p.suggestedRequestReasonId).toBe(149);
   });
@@ -248,7 +249,7 @@ describe('controls', () => {
       request_summary: 'Wants to confirm the appointment this morning', appointment_today: true,
     });
     expect(r.ticketCreated).toBe(true);
-    const p = submitted().at(-1)!;
+    const p = lastSent();
     expect(p.departmentId).toBe(9);
     expect(p.suggestedRequestTypeId).toBe(32);
     expect(p.suggestedRequestReasonId).toBe(149);
@@ -274,7 +275,7 @@ describe('controls', () => {
       appointment_today: true, requires_callback: true,
     });
     expect(r.ticketCreated).toBe(true);
-    expect(submitted().at(-1)!.departmentId).toBe(9);
+    expect(lastSent().departmentId).toBe(9);
   });
 
   it('a cancel that names an urgent-list symptom stays in After Hours (#556/#557), never the Hub', async () => {
@@ -285,7 +286,7 @@ describe('controls', () => {
       request_summary: "Patient wants to cancel today's 9:30 AM appointment because she has sudden vision loss in her right eye since last night.",
       appointment_today: true,
     });
-    const p = submitted().at(-1)!;
+    const p = lastSent();
     expect(p.departmentId).not.toBe(9);
   });
 
@@ -298,7 +299,7 @@ describe('controls', () => {
       appointment_today: true,
     });
     expect(r.ticketCreated).toBe(true);
-    expect(submitted().at(-1)!.departmentId).not.toBe(9);
+    expect(lastSent().departmentId).not.toBe(9);
   });
 
   it('running late for today is still a same-day After Hours ticket (not a cancel, confirm or reschedule)', async () => {
@@ -307,7 +308,7 @@ describe('controls', () => {
       ...TICKET, request_category: 'appointment_request',
       request_summary: 'Patient is running late for the appointment this morning.', appointment_today: true,
     });
-    expect(submitted().at(-1)!.departmentId).toBe(8);
+    expect(lastSent().departmentId).toBe(8);
   });
 
   it('rescheduling a surgery today keeps the surgery-date exception (not the Hub)', async () => {
@@ -316,6 +317,6 @@ describe('controls', () => {
       ...TICKET, request_category: 'reschedule_appointment',
       request_summary: 'Needs to reschedule her cataract surgery set for this morning', appointment_today: true,
     });
-    expect(submitted().at(-1)!.departmentId).not.toBe(9);
+    expect(lastSent().departmentId).not.toBe(9);
   });
 });

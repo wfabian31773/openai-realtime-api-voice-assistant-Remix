@@ -1,5 +1,5 @@
 /**
- * v295 regression: replay after-hours (/voice/no-ivr) tickets through the
+ * v296 regression: replay after-hours (/voice/no-ivr) tickets through the
  * after-hours routing decision and print what changes. Ids and counts only.
  *
  *   tsx scripts/replay-afterhours-appointments.ts <corpus.json> [--out result.json]
@@ -9,9 +9,10 @@
  *   { ticket, createdAt, header, text, hasNextAppt, timeConflict, departmentNow, priority }
  * `header` is the filed "Request Type:" line ("Appointment Request" for the
  * five appointment categories). The model's category is not on the ticket,
- * so for an Appointment Request it is read with the code's own shared
- * SCHEDULING cues (`schedulingHintFor('appointment_request', text)`), on the
- * old and the new code alike. `appointment_today` is read as the words naming
+ * so for an Appointment Request it is read from the filed summary with the
+ * repo's own appointment intent patterns (src/shadow/reasoning.ts: cancel,
+ * reschedule, confirm; anything else is the legacy `appointment_request`,
+ * read by the shared SCHEDULING cues), on the old and the new code alike. `appointment_today` is read as the words naming
  * today. A "(from next appointment)" office stands in for a confirmed record
  * with an upcoming appointment; the record's appointment time is not on the
  * row, so the record-only same-day arm is not replayed (identical inputs on
@@ -41,6 +42,15 @@ interface Row {
 
 const ACTION_BY_REASON: Record<number, 'reschedule' | 'cancel' | 'confirm'> = { 147: 'reschedule', 148: 'cancel', 149: 'confirm' };
 
+/** src/shadow/reasoning.ts's appointment intents, first match wins; confirm widened to any "confirm". */
+function appointmentCategory(text: string): string {
+  if (/cancel(?!.*resched)/i.test(text)) return 'cancel_appointment';
+  if (/reschedul|move (my|the|his|her) appointment|change (my|the|his|her) appointment|different (day|time)/i.test(text)) return 'reschedule_appointment';
+  if (/\bconfirm/i.test(text)) return 'confirm_appointment';
+  if (/\bnew (patient|appointment)\b/i.test(text)) return 'new_appointment';
+  return 'appointment_request';
+}
+
 /** The same read as noIvrAgent's `urgentRefusalFiling(text) !== null`. */
 function urgentListed(text: string): boolean {
   const gradual = visionTiming(text) === 'gradual';
@@ -53,7 +63,7 @@ export interface Decision { ticket: string; outcome: string; departmentId: numbe
 export function decide(row: Row): Decision {
   const now = new Date(row.createdAt);
   const isAppointment = row.header === 'Appointment Request';
-  const category = isAppointment ? 'appointment_request' : row.header === null ? 'general_question' : 'other';
+  const category = isAppointment ? appointmentCategory(row.text) : row.header === null ? 'general_question' : 'other';
   const finalSummary = row.header ? `Request Type: ${row.header}\n${row.text}` : row.text;
   const ah = classifyAfterHoursRequest(finalSummary);
   const urgent = Boolean(ah.classification.urgent) || row.priority === 'urgent' || row.header === 'Urgent/Emergency Transfer';
