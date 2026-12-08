@@ -2477,8 +2477,19 @@ import { callEnvironment } from "./callRecord";
  * re-worded and the record's next appointment is stated. Dates normalised
  * before the upcoming/past split. Above v295 (#561, on main), which it contains. No migration.
  */
+/*
+ * v297 (2026-12-08): a Surgery ticket needs a surgeon tie (Wayne, 2026-12-07,
+ * Rules 1 and 2). file_surgery_ticket, the teardown sweep, the setup-failure
+ * floor and the outbox replay no longer send a surgeon-less request to Surgery
+ * with the unassigned exit; it files as an appointment request: HVA Hub type 32,
+ * or OCS Hub type 57 for a Spanish call (R-028/R-038, the language rule wins).
+ * The provider ladder no longer attaches an optometrist as the surgeon, the
+ * surgery line files nothing without a date of birth, and the surgery prompt
+ * never tells a caller a surgeon is not needed (VA-95049). Above v296 (#560, on
+ * main). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v296-next-appointment-is-earliest-20261208";
+  "voice-runtime-v297-surgery-needs-a-surgeon-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

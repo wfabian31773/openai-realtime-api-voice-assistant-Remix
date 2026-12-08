@@ -211,10 +211,11 @@ ${appointmentReadReminder('check_patient_appointments')}
 
 4. Take the office if it comes up. Never hold the call over it.
 
-5. THE SURGEON, only for a surgery request and if the CALLER names one — pass it as surgeon. Ask once,
-   but do NOT hold the call hostage over it. Do NOT pass last_provider: it is
-   often the optometrist, and this queue is assigned by SURGEON, so it would
-   override the surgeon file_surgery_ticket reads off the record.
+5. THE SURGEON. A surgery ticket needs a surgeon (consult or past surgery);
+   this queue is assigned by SURGEON. Ask which, pass it as surgeon. With none,
+   file_surgery_ticket files it as an appointment
+   request; follow its result. NEVER tell the caller a surgeon is not needed
+   (VA-95049). Do NOT pass last_provider: often the optometrist.
 
 6. classify_surgery_request, then file_surgery_ticket, then read the ticket
    number back.

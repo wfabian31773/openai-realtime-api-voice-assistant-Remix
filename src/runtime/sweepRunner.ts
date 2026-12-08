@@ -214,8 +214,8 @@ export type SweepFiler = (ticket: SweepTicket) => Promise<{
  * DATABASE_URL.
  */
 const fileOnce: SweepFiler = async (ticket) => {
-  const { createTicketDurable } = await import("../services/durableTicketFiling");
-  const res = await createTicketDurable({
+  const { createTeardownTicket } = await import("../services/teardownTicketFiling");
+  const res = await createTeardownTicket({
     ...(ticket.validatedPatient ? { validatedPatient: ticket.validatedPatient } : {}),
     ...(ticket.patientBirthYear ? { patientBirthYear: ticket.patientBirthYear, patientBirthMonth: ticket.patientBirthMonth, patientBirthDay: ticket.patientBirthDay } : {}),
     ...(ticket.locationOfLastVisit ? { locationOfLastVisit: ticket.locationOfLastVisit, locationSource: ticket.locationSource } : {}),
