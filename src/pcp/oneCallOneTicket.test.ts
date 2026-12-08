@@ -108,7 +108,10 @@ describe('a PCP ticket is enriched, never joined by a second one', () => {
 
   it('the title arriving after a PCP filing enriches that ticket instead of opening a records one', async () => {
     const { agent } = freshCall();
-    await call(agent, 'record_pcp_intake', UNIDENTIFIED_CLINIC);
+    // `peer_to_peer`: since R-008 (v296) a call classified as records files to
+    // Medical Records even with an unnameable caller, so the PCP-first shape
+    // this guards is now reached from a professional purpose asking for records.
+    await call(agent, 'record_pcp_intake', { ...UNIDENTIFIED_CLINIC, callPurpose: 'peer_to_peer' });
     const first = await call(agent, 'create_pcp_task', RECORDS);
     expect(first.ticketNumber).toBe('PCP-70001');
 

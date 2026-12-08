@@ -273,7 +273,12 @@ describe('the delivery gate cannot be walked around', () => {
 
     const filed = await call(agent, 'handle_patient_medical_records_request', { narrative: 'Records.' });
     expect(filed.success).toBe(true);
-    const blob = JSON.stringify((ticketing.createPcpTicket.mock.calls as any[])[0][0]);
+    // R-008 (v296): a records-classified call files to Medical Records even
+    // when the narrative is one bare word, so the note is read off that filing.
+    const toRecords = (ticketing.createTicket.mock.calls as any[])[0]?.[0];
+    expect(toRecords?.departmentId, 'files to Medical Records, not PCP Support').toBe(16);
+    expect(ticketing.createPcpTicket).not.toHaveBeenCalled();
+    const blob = JSON.stringify(toRecords);
     /**
      * "NOT CHOSEN", not "not captured" — and the distinction is the staffer's,
      * not ours. `ticketDeliveryNote` writes three different sentences because

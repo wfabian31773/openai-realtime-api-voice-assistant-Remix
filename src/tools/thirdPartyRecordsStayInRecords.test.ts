@@ -759,7 +759,9 @@ describe('the hold overrides only the records line\'s HVA Hub decision (merging 
 describe('the source: one decision, before the channel ask', () => {
   it('the records line\'s redirect is decided exactly once, before the channel ask', () => {
     const src = readFileSync(join(__dirname, 'medicalRecordsTools.ts'), 'utf8');
-    const decided = 'const lineRedirect = recordsLineRedirect(description)';
+    // R-008 (v296): a PCP call already classified as records skips the
+    // reading entirely; it is still decided once, in one place.
+    const decided = 'const lineRedirect = input.pcp_classified_records === true ? null : recordsLineRedirect(description)';
     expect(src.split(decided).length - 1).toBe(1);
     // An urgent symptom's After Hours route (ai-bridge #124) comes first; the hold is unchanged.
     expect(src.split('const redirect = urgentRoute ?? (thirdPartyRecordsHold ? null : lineRedirect)').length - 1).toBe(1);

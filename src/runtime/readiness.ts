@@ -2500,8 +2500,19 @@ import { callEnvironment } from "./callRecord";
  * swept Spanish request moves too; a 15/57 filing with no reason gets 299.
  * 30-day replay: 370 of 10,523 voice tickets move, 0 English, 0 urgent. No migration.
  */
+/*
+ * v299 pcp-records-to-medrecords (2026-12-08): every PCP-line call the agent
+ * classified as a records request files to Medical Records (dept 16), per the
+ * routing table's R-008. Before, the professional route declined when it
+ * could not name the requester type or the narrative had no records cue word,
+ * and the records line's keyword redirect sent some to the HVA Hub, so 130 of
+ * 272 in 30 days sat in PCP Support (PCP-95198, PCP-95222). Unnameable
+ * requesters file OFF the clock (provider or other, never patient). Non-records
+ * PCP calls unchanged (854 replayed, 0 moved). No new payload fields;
+ * pcp-ticket untouched. Above v298 (#563, on main). No migration. The suffix names this one.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v298-spanish-scheduling-to-ocs-20261208";
+  "voice-runtime-v299-pcp-records-to-medrecords-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

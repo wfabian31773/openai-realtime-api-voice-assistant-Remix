@@ -683,7 +683,18 @@ registerTool({
     // on these words. A third party's document request or a request with no
     // name... (no longer: see the name gate) — `redirect` is the decision
     // after the third-party hold.
-    const lineRedirect = recordsLineRedirect(description);
+    /**
+     * R-008 (v296): A PCP-LINE CALL ALREADY CLASSIFIED AS A RECORDS REQUEST
+     * STAYS IN MEDICAL RECORDS. The routing table files records to dept 16
+     * whoever calls. This reading belongs to the records line, where the
+     * caller has not been classified yet; read over a PCP narrative it sent
+     * "medical notes" / "clinic note" requests to the HVA Hub (17 of the
+     * replayed 30 days) and a "pre-op exam faxed" one to Surgery. Set only by
+     * pcpAgent's `fileToMedicalRecords` for a records-classified call. It is
+     * NOT a schema field (like `patient_scope`), so no model can send it, and
+     * the urgent route below is untouched.
+     */
+    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineRedirect(description);
     // v225: a correction, or withdrawing a request, on the same words. Never a
     // redirect (`recordsLineRedirect` is null for both), and never access: see
     // NOT_ACCESS_HEADER for everything below that stands down for it.
