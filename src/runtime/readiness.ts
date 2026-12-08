@@ -2468,6 +2468,16 @@ import { callEnvironment } from "./callRecord";
  * A parallel PR may also take v295: the suffix names this one.
  */
 /*
+ * v296 next-appointment-is-earliest (2026-12-08): the next appointment is the earliest upcoming one, on
+ * every line. VA-95061 (optical): the schedule read was right (record next
+ * 2027-01-04) but the filed ticket said "next appointment is March 2". Tool
+ * output now names `next_appointment` (date-ordered here, not trusted from
+ * upstream), and every ticket description is checked at the client
+ * chokepoint: a "next" claim that disagrees with the validated record is
+ * re-worded and the record's next appointment is stated. Dates normalised
+ * before the upcoming/past split. Above v295 (#561, on main), which it contains. No migration.
+ */
+/*
  * v298 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
@@ -2477,8 +2487,8 @@ import { callEnvironment } from "./callRecord";
  * "logged". The end-of-call teardown floor, which pinned dept 8 for every
  * request (VA-95009), files a scheduling request to the Hub with its type-32
  * pair the same way. Urgent and listed urgent symptoms keep After Hours
- * (#556/#557). Above v295 (#561, on main), which it contains; v296 and v297
- * are taken by open PRs. No migration.
+ * (#556/#557). Above v296 (#560, on main) and v295 (#561), which it contains;
+ * v297 is taken by an open PR. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v298-afterhours-appointments-to-hva-20261208";
