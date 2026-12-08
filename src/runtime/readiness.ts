@@ -2488,8 +2488,20 @@ import { callEnvironment } from "./callRecord";
  * never tells a caller a surgeon is not needed (VA-95049). Above v296 (#560, on
  * main). No migration.
  */
+/*
+ * v298 (2026-12-08): a Spanish-speaking caller's appointment or consult files
+ * to the OCS Hub (15 / type 57 / reason 299) on every patient line, per the
+ * ticketing app's routing table R-028 and R-038 (src/services/spanishSchedulingToOcs.ts).
+ * Urgent still goes to After Hours; English unchanged; cancel/confirm and
+ * records untouched. Support Desk audit 2026-12-08 (VA-95039, VA-95268,
+ * VA-95347, VA-95009, VA-95141, VA-95253, ...). Above v297 (#562, on main),
+ * which it contains. The call's language
+ * now lives until the teardown sweep and floors have filed (voiceRuntime), so a
+ * swept Spanish request moves too; a 15/57 filing with no reason gets 299.
+ * 30-day replay: 370 of 10,523 voice tickets move, 0 English, 0 urgent. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v297-surgery-needs-a-surgeon-20261208";
+  "voice-runtime-v298-spanish-scheduling-to-ocs-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

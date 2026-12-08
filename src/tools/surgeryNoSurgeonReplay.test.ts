@@ -33,7 +33,9 @@ const { sent, standIn } = vi.hoisted(() => {
 });
 vi.mock('../services/durableTicketFiling', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/durableTicketFiling')>();
-  return { ...actual, createTicketDurable: standIn };
+  // The real createTicketDurable runs the Spanish-to-OCS rule first (spanishSchedulingToOcs, R-028/R-038), then files. The stand-in keeps that step.
+  const { routeSpanishSchedulingToOcs } = await import('../services/spanishSchedulingToOcs');
+  return { ...actual, createTicketDurable: (p: Record<string, any>) => standIn(routeSpanishSchedulingToOcs(p as never).params as Record<string, any>) };
 });
 vi.mock('../services/patientVerification', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/patientVerification')>();
@@ -92,7 +94,8 @@ beforeEach(() => {
 describe('real calls, replayed (redacted fixtures)', () => {
   it.each(fx.calls)('$ticket ($path, $language): filed where Wayne\'s rule puts it', async (c) => {
     await seedRecord(c.record);
-    if (c.language === 'es' && c.path === 'live') noteCallLanguage(SID, 'es');
+    // The bridge tags the call on set_spoken_language, and (v298) keeps the tag until the sweep and floors have filed.
+    if (c.language === 'es') noteCallLanguage(SID, 'es');
 
     if (c.path === 'live') {
       const args = { first_name: 'Alex', last_name: 'Synthetic', date_of_birth: '01/02/1970', location: 'Synthetic Clinic',

@@ -135,7 +135,7 @@ describe("runtime readiness", () => {
    * quietly drop it and put us back where we were.
    */
   it("carries the date it was set, so a build's age is readable from the marker", () => {
-    expect(VOICE_RUNTIME_DEPLOY_MARKER).toBe("voice-runtime-v297-surgery-needs-a-surgeon-20261208");
+    expect(VOICE_RUNTIME_DEPLOY_MARKER).toBe("voice-runtime-v298-spanish-scheduling-to-ocs-20261208");
     expect(VOICE_RUNTIME_DEPLOY_MARKER).toMatch(/-\d{8}$/);
     expect(markerSetOn()).not.toBeNull();
   });

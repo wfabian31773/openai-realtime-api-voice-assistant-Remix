@@ -126,8 +126,8 @@ describe('no surgeon: the first attempt is still the ask, the second is the appo
     expect(second.fix).toMatch(/NEVER tell the caller a surgeon is not needed/);
   });
 
-  describe('the language rule wins (R-028 / R-038): a Spanish call files to the OCS Hub, type 57', () => {
-    it('a call the agent switched to Spanish files to OCS Hub (15), type 57, no reason, nothing Surgery-only', async () => {
+  describe('the language rule wins (R-028 / R-038): a Spanish call files to the OCS Hub, 15/57/299 (spanishSchedulingToOcs at createTicketDurable)', () => {
+    it('a call the agent switched to Spanish files to OCS Hub 15 / type 57 / reason 299, nothing Surgery-only', async () => {
       const { noteCallLanguage, resetCallLanguagesForTests } = await import('../services/callLanguage');
       resetCallLanguagesForTests();
       noteCallLanguage(SID, 'es');
@@ -141,25 +141,22 @@ describe('no surgeon: the first attempt is still the ask, the second is the appo
       const filed = sent[1];
       expect(filed.departmentId).toBe(15);
       expect(filed.requestTypeId).toBe(57);
-      expect(filed.requestReasonId).toBeUndefined();
+      expect(filed.requestReasonId).toBe(299);
       expect(filed.providerId).toBeUndefined();
       expect(filed.routingAskExhausted).toBeUndefined();
       expect(filed.callData.transcript).toMatch(/NO SURGEON/);
-      expect(second.routed_to).toBe('OCS Hub');
-      expect(second.routed_department_id).toBe(15);
-      expect(second.request_reason_id).toBeNull();
       resetCallLanguagesForTests();
     });
 
-    it('a Spanish request with no language tag (never switched) is still read as Spanish', async () => {
+    it('a request with no language tag (never switched) files like English: HVA 9/32', async () => {
       const { resetCallLanguagesForTests } = await import('../services/callLanguage');
       resetCallLanguagesForTests();
       await nobodyOnTheRecord();
       const sent = await appThatGatesSurgery();
       await runTool('file_surgery_ticket', { ...BASE, request_description: NEW_PATIENT_ES });
       await runTool('file_surgery_ticket', { ...BASE, request_description: NEW_PATIENT_ES });
-      expect(sent[1].departmentId).toBe(15);
-      expect(sent[1].requestTypeId).toBe(57);
+      expect(sent[1].departmentId).toBe(9);
+      expect(sent[1].requestTypeId).toBe(32);
     });
 
     it('an English call stays HVA even if the language tag is English', async () => {

@@ -1,0 +1,1256 @@
+{
+ "_about": "Redacted replay corpus for v297 (Spanish appointment/consult -> OCS Hub). Ticket ids, routing ids, counts and categories only; routingText is hand-redacted (no names, dates of birth, phone numbers, provider names or exact dates). Source: Support Center tickets read 2026-12-08 via the Support Desk plugin API: every voice (VA-) ticket created 2026-12-08T00:00Z..21:58Z (Dec 7 4 PM to Dec 8 1:58 PM PT) that is now in the HVA Hub (type 32 or none), the OCS Hub, or Surgery with no provider (the only places a filing this rule can touch can end up without a staff move elsewhere), plus the eight audit examples. 'filed' is the department the agent filed to (the first department_transferred event's from, else the ticket); type and reason are omitted when staff moved the ticket, because a move clears them. language is read from the call transcript (caller and agent lines).",
+ "auditExamples": [
+  "VA-95039",
+  "VA-95268",
+  "VA-95347",
+  "VA-95177",
+  "VA-95009",
+  "VA-95279",
+  "VA-95253",
+  "VA-95141"
+ ],
+ "calls": [
+  {
+   "ticket": "VA-94937",
+   "line": "pcp",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94941",
+   "line": "pcp",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 16,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94953",
+   "line": "tech",
+   "filed": {
+    "departmentId": 3,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 15,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 8,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 36
+   }
+  },
+  {
+   "ticket": "VA-94975",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 10,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94976",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 32,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94977",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 149,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 8,
+    "callerEnglishWords": 1,
+    "agentSpanishWords": 10
+   }
+  },
+  {
+   "ticket": "VA-94978",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94979",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 9,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 10
+   }
+  },
+  {
+   "ticket": "VA-94980",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 148,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 24,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94981",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "providerPresent": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94983",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 11,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 17
+   }
+  },
+  {
+   "ticket": "VA-94985",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 34,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94986",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 8,
+    "priority": "urgent"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 15,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 13,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94987",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 8,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 4,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94994",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 61,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-94998",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 1,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 11,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95002",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 5,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95003",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 8,
+    "priority": "high"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 19,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95006",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 149,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 36,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95009",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 8,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 15,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 7,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 21
+   },
+   "routingText": "(Spanish, read from the recording by the after-hours teardown floor) Hacer una cita nueva. Nueva. Which offices are available near [CITY]? Caller wants a new appointment for a new patient."
+  },
+  {
+   "ticket": "VA-95011",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 151,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 37,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95014",
+   "line": "no-ivr",
+   "filed": {
+    "departmentId": 8,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 29,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95019",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 11,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 9
+   }
+  },
+  {
+   "ticket": "VA-95034",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "providerPresent": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 2,
+    "callerEnglishWords": 33,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95035",
+   "line": "pcp",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 5,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95039",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 38,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 14
+   },
+   "routingText": "Patient reports worsening vision with double vision, feeling desperate. Wants to move up an existing appointment scheduled for later this month at the [OFFICE] office. Existing booking must be preserved and the request to reschedule earlier included."
+  },
+  {
+   "ticket": "VA-95049",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 5,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95052",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "requestTypeId": 65,
+    "requestReasonId": 534,
+    "priority": "medium",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 21,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95053",
+   "line": "optical",
+   "filed": {
+    "departmentId": 1,
+    "priority": "high"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 23,
+    "callerEnglishWords": 17,
+    "agentSpanishWords": 5
+   }
+  },
+  {
+   "ticket": "VA-95061",
+   "line": "optical",
+   "filed": {
+    "departmentId": 1,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 18,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 18
+   }
+  },
+  {
+   "ticket": "VA-95069",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 7,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 11
+   }
+  },
+  {
+   "ticket": "VA-95082",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 15,
+    "callerEnglishWords": 1,
+    "agentSpanishWords": 14
+   }
+  },
+  {
+   "ticket": "VA-95103",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 7,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95109",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 5,
+    "callerEnglishWords": 1,
+    "agentSpanishWords": 14
+   }
+  },
+  {
+   "ticket": "VA-95140",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 4,
+    "callerEnglishWords": 1,
+    "agentSpanishWords": 15
+   }
+  },
+  {
+   "ticket": "VA-95141",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "high",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 12,
+    "callerEnglishWords": 1,
+    "agentSpanishWords": 21
+   },
+   "routingText": "Wants to schedule an appointment for a family member and inquire about the consultation fee."
+  },
+  {
+   "ticket": "VA-95147",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 4,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95159",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 5,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 13
+   }
+  },
+  {
+   "ticket": "VA-95166",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 148,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 9,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95168",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 25,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95177",
+   "line": "optical",
+   "filed": {
+    "departmentId": 1,
+    "requestTypeId": 66,
+    "requestReasonId": 536,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 4,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 19
+   },
+   "routingText": "New patient needs an appointment at Azul Vision [OFFICE] for ophthalmology."
+  },
+  {
+   "ticket": "VA-95180",
+   "line": "pcp",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 148,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 5,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95189",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 6,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95206",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 10,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 13
+   }
+  },
+  {
+   "ticket": "VA-95211",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "requestTypeId": 65,
+    "requestReasonId": 535,
+    "priority": "high",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95224",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 14,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95228",
+   "line": "records",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 5,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95253",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 24,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 15
+   },
+   "routingText": "Patient has cataracts, was referred by his primary care doctor to schedule an appointment for cataract evaluation at the [OFFICE] office. No upcoming appointments on file. Caller had a check-up elsewhere, no surgeon named."
+  },
+  {
+   "ticket": "VA-95255",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 53,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95256",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 30,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95266",
+   "line": "tech",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 27,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95267",
+   "line": "pcp",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 148,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 15,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95268",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 11,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 4
+   },
+   "routingText": "First-time patient referral for the caller's mother to see an ophthalmologist and schedule an appointment at the [OFFICE] office. Caller is requesting a callback."
+  },
+  {
+   "ticket": "VA-95278",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 1,
+    "callerEnglishWords": 13,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95279",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "priority": "medium",
+    "providerPresent": true
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 9,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 10,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 10
+   },
+   "routingText": "Patient needs to schedule a cataract surgery appointment, next available date. No surgery date set yet. Doctor referred him for cataract surgery."
+  },
+  {
+   "ticket": "VA-95283",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 19,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95288",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 2,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 6
+   }
+  },
+  {
+   "ticket": "VA-95291",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 10,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95304",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 151,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 20,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 10
+   }
+  },
+  {
+   "ticket": "VA-95305",
+   "line": "pcp",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 15,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95314",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 18,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95316",
+   "line": "tech",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 151,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 10,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95322",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 14,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 7
+   }
+  },
+  {
+   "ticket": "VA-95325",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 152,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 1,
+    "callerEnglishWords": 75,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95340",
+   "line": "optical",
+   "filed": {
+    "departmentId": 3,
+    "priority": "medium"
+   },
+   "filedFrom": "events: first department_transferred.from",
+   "staffMovedTo": 15,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 9,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 9
+   }
+  },
+  {
+   "ticket": "VA-95347",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 147,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 19,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 30
+   },
+   "routingText": "Patient is blind. His appointment was moved to next Thursday. He tried to call before but could not get through. He sent a text message. He wants follow-up on the rescheduled appointment."
+  },
+  {
+   "ticket": "VA-95365",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "requestTypeId": 65,
+    "requestReasonId": 534,
+    "priority": "high",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 3,
+    "agentSpanishWords": 0
+   }
+  },
+  {
+   "ticket": "VA-95367",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 151,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 13,
+    "callerEnglishWords": 0,
+    "agentSpanishWords": 16
+   }
+  },
+  {
+   "ticket": "VA-95371",
+   "line": "surgery",
+   "filed": {
+    "departmentId": 2,
+    "requestTypeId": 65,
+    "requestReasonId": 535,
+    "priority": "high",
+    "routingAskExhausted": true
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "es",
+   "languageEvidence": {
+    "callerSpanishWords": 17,
+    "callerEnglishWords": 2,
+    "agentSpanishWords": 6
+   }
+  },
+  {
+   "ticket": "VA-95372",
+   "line": "optical",
+   "filed": {
+    "departmentId": 9,
+    "requestTypeId": 32,
+    "requestReasonId": 146,
+    "priority": "medium"
+   },
+   "filedFrom": "ticket as filed (never transferred)",
+   "staffMovedTo": null,
+   "language": "en",
+   "languageEvidence": {
+    "callerSpanishWords": 0,
+    "callerEnglishWords": 12,
+    "agentSpanishWords": 0
+   }
+  }
+ ]
+}
