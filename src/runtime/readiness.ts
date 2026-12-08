@@ -2468,7 +2468,40 @@ import { callEnvironment } from "./callRecord";
  * A parallel PR may also take v295: the suffix names this one.
  */
 /*
- * v296 pcp-records-to-medrecords (2026-12-08): every PCP-line call the agent
+ * v296 next-appointment-is-earliest (2026-12-08): the next appointment is the earliest upcoming one, on
+ * every line. VA-95061 (optical): the schedule read was right (record next
+ * 2027-01-04) but the filed ticket said "next appointment is March 2". Tool
+ * output now names `next_appointment` (date-ordered here, not trusted from
+ * upstream), and every ticket description is checked at the client
+ * chokepoint: a "next" claim that disagrees with the validated record is
+ * re-worded and the record's next appointment is stated. Dates normalised
+ * before the upcoming/past split. Above v295 (#561, on main), which it contains. No migration.
+ */
+/*
+ * v297 (2026-12-08): a Surgery ticket needs a surgeon tie (Wayne, 2026-12-07,
+ * Rules 1 and 2). file_surgery_ticket, the teardown sweep, the setup-failure
+ * floor and the outbox replay no longer send a surgeon-less request to Surgery
+ * with the unassigned exit; it files as an appointment request: HVA Hub type 32,
+ * or OCS Hub type 57 for a Spanish call (R-028/R-038, the language rule wins).
+ * The provider ladder no longer attaches an optometrist as the surgeon, the
+ * surgery line files nothing without a date of birth, and the surgery prompt
+ * never tells a caller a surgeon is not needed (VA-95049). Above v296 (#560, on
+ * main). No migration.
+ */
+/*
+ * v298 (2026-12-08): a Spanish-speaking caller's appointment or consult files
+ * to the OCS Hub (15 / type 57 / reason 299) on every patient line, per the
+ * ticketing app's routing table R-028 and R-038 (src/services/spanishSchedulingToOcs.ts).
+ * Urgent still goes to After Hours; English unchanged; cancel/confirm and
+ * records untouched. Support Desk audit 2026-12-08 (VA-95039, VA-95268,
+ * VA-95347, VA-95009, VA-95141, VA-95253, ...). Above v297 (#562, on main),
+ * which it contains. The call's language
+ * now lives until the teardown sweep and floors have filed (voiceRuntime), so a
+ * swept Spanish request moves too; a 15/57 filing with no reason gets 299.
+ * 30-day replay: 370 of 10,523 voice tickets move, 0 English, 0 urgent. No migration.
+ */
+/*
+ * v299 pcp-records-to-medrecords (2026-12-08): every PCP-line call the agent
  * classified as a records request files to Medical Records (dept 16), per the
  * routing table's R-008. Before, the professional route declined when it
  * could not name the requester type or the narrative had no records cue word,
@@ -2476,11 +2509,10 @@ import { callEnvironment } from "./callRecord";
  * 272 in 30 days sat in PCP Support (PCP-95198, PCP-95222). Unnameable
  * requesters file OFF the clock (provider or other, never patient). Non-records
  * PCP calls unchanged (854 replayed, 0 moved). No new payload fields;
- * pcp-ticket untouched. Above v295 (#561, on main). No migration. A parallel
- * PR may also take v296: the suffix names this one.
+ * pcp-ticket untouched. Above v298 (#563, on main). No migration. The suffix names this one.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v296-pcp-records-to-medrecords-20261208";
+  "voice-runtime-v299-pcp-records-to-medrecords-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

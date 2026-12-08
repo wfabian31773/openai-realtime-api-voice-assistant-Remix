@@ -1,4 +1,11 @@
 /**
+ * SUPERSEDED 2026-12-08 by Wayne's 2026-12-07 rule (a Surgery ticket needs a
+ * surgeon tie). The second attempt still says the ask is spent, but it no longer
+ * sends `routingAskExhausted` into Surgery: it files as an HVA Hub appointment
+ * request (type 32). What these tests still pin is the NARROWNESS of the ask
+ * counter (when the second attempt counts), now asserted on the department the
+ * ticket goes to. The full behaviour is in surgeryNoSurgeonIsNotSurgery.test.ts.
+ *
  * THE SECOND ATTEMPT SAYS THE ASK IS SPENT — surgery, operator ruling 2026-09-30.
  *
  * This tool has never had a surgeon gate of its own. It always files; the
@@ -87,7 +94,7 @@ describe('the first attempt is still the ask', () => {
 });
 
 describe('the second attempt says the ask is spent — operator ruling 2026-09-30', () => {
-  it('carries routingAskExhausted once the app has refused this call once', async () => {
+  it('files as an HVA appointment request once the app has refused this call once', async () => {
     const api = await client();
     const create = vi
       .spyOn(api, 'createTicket')
@@ -97,7 +104,8 @@ describe('the second attempt says the ask is spent — operator ruling 2026-09-3
     await runTool('file_surgery_ticket', NO_SURGEON);
     const res = await runTool('file_surgery_ticket', NO_SURGEON);
 
-    expect(create.mock.calls[1][0].routingAskExhausted).toBe(true);
+    expect(create.mock.calls[1][0].departmentId).toBe(9);
+    expect(create.mock.calls[1][0].routingAskExhausted).toBeUndefined();
     expect((res as { success: boolean; ticket_number?: string }).ticket_number).toBe('VA-EXIT-1');
   });
 
@@ -125,7 +133,8 @@ describe('the second attempt says the ask is spent — operator ruling 2026-09-3
     expect(create.mock.calls[0][0].routingAskExhausted).toBeUndefined();
 
     await runTool('file_surgery_ticket', NO_SURGEON); // one surgeon refusal noted: the exit
-    expect(create.mock.calls[1][0].routingAskExhausted).toBe(true);
+    expect(create.mock.calls[1][0].departmentId).toBe(9);
+    expect(create.mock.calls[1][0].routingAskExhausted).toBeUndefined();
   });
 
   it('never lets one call spend another call’s ask', async () => {
@@ -138,7 +147,8 @@ describe('the second attempt says the ask is spent — operator ruling 2026-09-3
     await runTool('file_surgery_ticket', NO_SURGEON);
     await runTool('file_surgery_ticket', NO_SURGEON);
     // Call A has now spent its ask — prove that, or the next line is vacuous.
-    expect(create.mock.calls[1][0].routingAskExhausted).toBe(true);
+    expect(create.mock.calls[1][0].departmentId).toBe(9);
+    expect(create.mock.calls[1][0].routingAskExhausted).toBeUndefined();
 
     const OTHER = { ...NO_SURGEON, call_sid: 'CAcf07a0202a54d64eb10fbc2e4525d668' };
     await runTool('file_surgery_ticket', OTHER);
@@ -147,7 +157,7 @@ describe('the second attempt says the ask is spent — operator ruling 2026-09-3
     // B's first refusal is its own, not inherited from A; its second attempt
     // is where B earns its own exit.
     expect(create.mock.calls[2][0].routingAskExhausted).toBeUndefined();
-    expect(create.mock.calls[3][0].routingAskExhausted).toBe(true);
+    expect(create.mock.calls[3][0].departmentId).toBe(9);
   });
 
   it('does not spend the ask on a sentinel call_sid', async () => {
@@ -250,7 +260,7 @@ describe('the residue the threshold cannot reach — recorded, not hidden', () =
     // Both refusals are noted now; a third attempt made after them is the exit.
     create.mockResolvedValueOnce(FILED);
     const res = await runTool('file_surgery_ticket', NO_SURGEON);
-    expect(create.mock.calls[2][0].routingAskExhausted).toBe(true);
+    expect(create.mock.calls[2][0].departmentId).toBe(9);
     expect((res as { ticket_number?: string }).ticket_number).toBe('VA-EXIT-1');
   });
 });
