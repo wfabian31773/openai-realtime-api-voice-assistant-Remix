@@ -803,8 +803,11 @@ const OPTICAL_LINE_EYEWEAR =
  */
 // A negation reaches only its own clause: "does not want to cancel BUT wants
 // to confirm her appointment" still asks to confirm (Codex P2 on #559, r2).
+// "and"/"or" do not end it: "does not want to cancel OR reschedule" negates
+// both verbs (r3); an affirmative joined by "and" stays in Optical, the safe
+// direction.
 function sameClause(before: string): string {
-  const cut = [...before.matchAll(/\b(?:but|and|or|pero|y)\b|[,;.]/g)].pop();
+  const cut = [...before.matchAll(/\b(?:but|pero|sino)\b|[,;.]/g)].pop();
   return cut ? before.slice(cut.index! + cut[0].length) : before;
 }
 function liveVisitAsks(t: string): string[] {

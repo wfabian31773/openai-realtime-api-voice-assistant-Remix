@@ -63,6 +63,8 @@ describe('what the optical line keeps, or another rule decides', () => {
     "Caller doesn't need to reschedule the appointment.",
     // A visit already cancelled names no ask (Codex r2 on #559).
     'Patient canceled her appointment last week and wants the address.',
+    // Coordinated verbs share the negation (Codex r3 on #559).
+    'Patient does not want to cancel or reschedule her appointment and only needs the office address.',
   ])('not this rule: %s', (text) => {
     expect(opticalLineAsksForAVisit(text)).toBe(false);
   });
