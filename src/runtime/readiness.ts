@@ -2467,8 +2467,17 @@ import { callEnvironment } from "./callRecord";
  * fields; pcp-ticket untouched. Above v294 (#557, on main). No migration.
  * A parallel PR may also take v295: the suffix names this one.
  */
+/*
+ * v297 (2026-12-08): a Spanish-speaking caller's appointment or consult files
+ * to the OCS Hub (15 / type 57 / reason 299) on every patient line, per the
+ * ticketing app's routing table R-028 and R-038 (src/services/spanishSchedulingToOcs.ts).
+ * Urgent still goes to After Hours; English unchanged; cancel/confirm and
+ * records untouched. Support Desk audit 2026-12-08 (VA-95039, VA-95268,
+ * VA-95347, VA-95009, VA-95141, VA-95253, ...). Above v295 (#561, on main, c498bbb),
+ * which it contains; v296 is taken by a parallel branch. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v295-urgent-pain-blood-every-line-20261208";
+  "voice-runtime-v297-spanish-scheduling-to-ocs-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

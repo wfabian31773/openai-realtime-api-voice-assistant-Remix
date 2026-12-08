@@ -37,6 +37,7 @@ import { getTool } from '../tools/registry';
 import { createHash } from 'node:crypto';
 import { bareReplay, higherPriority, type TicketPriority } from './ticketPriority';
 import type { CreateTicketParams, CreateTicketResponse } from '../../server/services/ticketingApiClient';
+import { routeSpanishSchedulingToOcs } from './spanishSchedulingToOcs';
 
 export interface DurableCreateResult extends CreateTicketResponse {
   /** The POST failed and the payload is now persisted; the worker owns it. */
@@ -348,9 +349,16 @@ export interface DurableFilingOptions {
 }
 
 export async function createTicketDurable(
-  params: CreateTicketParams,
+  requested: CreateTicketParams,
   options: DurableFilingOptions = {},
 ): Promise<DurableCreateResult> {
+  /**
+   * v297: a Spanish-speaking caller's appointment or consult files to the OCS
+   * Hub (ticketing-app routing table R-028 / R-038), whichever line took it.
+   * Here, before the outbox write, so a replay carries the same department.
+   * Urgent filings and English calls come back unchanged (spanishSchedulingToOcs.ts).
+   */
+  const params = routeSpanishSchedulingToOcs(requested).params;
   /**
    * v279: every first filing carries the routing exit. `wrapCreateTicketPayload`
    * keeps it only on an Optical or Surgery payload that has not taken the exit
