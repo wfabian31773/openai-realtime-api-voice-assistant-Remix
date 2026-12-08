@@ -801,9 +801,15 @@ const OPTICAL_LINE_EYEWEAR =
  * a document and not negated just before ("does not want to cancel her
  * appointment" asks for nothing; Codex P2 on #559).
  */
+// A negation reaches only its own clause: "does not want to cancel BUT wants
+// to confirm her appointment" still asks to confirm (Codex P2 on #559, r2).
+function sameClause(before: string): string {
+  const cut = [...before.matchAll(/\b(?:but|and|or|pero|y)\b|[,;.]/g)].pop();
+  return cut ? before.slice(cut.index! + cut[0].length) : before;
+}
 function liveVisitAsks(t: string): string[] {
   return [...t.matchAll(APPOINTMENT_ASK)]
-    .filter((m) => !BOUND_AFTER.test(t.slice(m.index! + m[0].length)) && !NEGATED_BEFORE.test(t.slice(0, m.index!)))
+    .filter((m) => !BOUND_AFTER.test(t.slice(m.index! + m[0].length)) && !NEGATED_BEFORE.test(sameClause(t.slice(0, m.index!))))
     .map((m) => m[0]);
 }
 export function opticalLineAsksForAVisit(text: string): boolean {
