@@ -1,3 +1,4 @@
+import { reconcileNextAppointmentClaims } from '../../src/services/nextAppointment';
 import { recordNamesFor, validatedPatientFor, type ValidatedPatient, type TicketLocationSource } from '../../src/tools/ticketIdentity';
 import { filterTicketRouting } from '../../src/tools/acceptableLocation';
 import { nameKey } from '../../src/tools/verifiedIdentity';
@@ -417,6 +418,23 @@ function describeFailure(error: unknown): unknown {
   // An error carrying a status holds the far side's text; one without is ours
   // (a timeout, an unreachable host) and is printed as it is.
   return statusCode !== undefined ? { statusCode, message: '(response text withheld)' } : error;
+}
+
+/**
+ * VA-95061 (v295): a ticket must not call a later appointment the "next" one.
+ * Every voice ticket passes here, so this is the one place the description is
+ * checked against the validated record's next appointment (the earliest
+ * upcoming, `joinedAppointments`). A disagreeing claim is re-worded and the
+ * record's next appointment is stated; nothing else in the text changes.
+ * Logs dates only.
+ */
+function nextClaimChecked(text: string, validated: ValidatedPatient | undefined, callSid?: string): string {
+  if (typeof text !== 'string' || !validated?.nextAppointment) return text;
+  const { text: out, corrected } = reconcileNextAppointmentClaims(text, validated.nextAppointment);
+  for (const c of corrected) {
+    console.warn(`[TICKETING API] next-appointment claim corrected: said ${c.claimed}, record ${c.actual} (call ${callSid ?? 'unknown'})`);
+  }
+  return out;
 }
 
 export class TicketingApiClient {
@@ -840,6 +858,7 @@ export class TicketingApiClient {
     const recordNames = anyBirthPart && !suppliedDob ? undefined : recordNamesFor(params.callData?.callSid,
       params.patientFirstName, params.patientLastName, suppliedDob, params.validatedPatient);
     if (recordNames) params = { ...params, patientFirstName: recordNames.firstName, patientLastName: recordNames.lastName };
+    params = { ...params, description: nextClaimChecked(params.description, params.validatedPatient, params.callData?.callSid) };
     console.info("[TICKETING API] Creating ticket:", {
       patient: maskName(params.patientFirstName, params.patientLastName),
       phone: maskPhone(params.patientPhone),
@@ -1099,6 +1118,7 @@ export class TicketingApiClient {
     if (match) params = { ...params, validatedPatient: match, patientFullName: unnamed ? `${match.firstName} ${match.lastName}` : params.patientFullName,
       patientDOB: readDobQuietly(params.patientDOB) ? params.patientDOB : match.dateOfBirth || params.patientDOB };
     params = await filterTicketRouting(params, true);
+    params = { ...params, reasonForCalling: nextClaimChecked(params.reasonForCalling, params.validatedPatient, params.callData?.callSid) };
     console.info("[TICKETING API] Submitting ticket (simplified endpoint):", {
       patientName: maskName(params.patientFullName),
       hasPhone: !!params.patientPhone,
