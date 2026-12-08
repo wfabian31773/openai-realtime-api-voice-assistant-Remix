@@ -628,8 +628,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   // Only a confirm of TODAY's visit, said in so many words, with exactly one
   // visit today on the record. Any other day ("next Friday", a numeric date)
   // or no day at all files (Codex P1 rounds 2-3 on #564: never guess).
-  if (!named.today || named.other || NEXT_OR_LATER.test(fold(words)) || NUMERIC_DATE.test(words)) return null;
   const heard = input.callerWords ?? '';
+  // The numeric-date guard reads the caller's own words too (Codex P1 round 12 on #564).
+  if (!named.today || named.other || NEXT_OR_LATER.test(fold(words)) || NUMERIC_DATE.test(words) || NUMERIC_DATE.test(heard)) return null;
   if (heard && (daysNamed(heard, now).other || NEXT_OR_LATER.test(fold(heard)))) return null;
   // The model must have read the request as about TODAY's visit (a caller
   // "calling today" about another visit is not), and it must have stated the
@@ -672,10 +673,10 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   if (/\d/.test(leftover)) return null;
   // A time said in words ("two thirty", "half past one", "a las dos y media")
   // can't be checked against the record, so it files (Codex P1 round 9 on #564).
-  if (SPELLED_TIME.test(fold(`${input.callerTime ?? ''} ${input.text ?? ''}`))) return null;
+  if (SPELLED_TIME.test(fold(`${input.callerTime ?? ''} ${input.text ?? ''} ${heard}`))) return null;
   // A named clock time ("noon", "midnight") must be the visit's too
   // (Codex P1 round 6 on #564).
-  for (const hit of fold(`${input.callerTime ?? ''} ${input.text ?? ''}`).matchAll(NAMED_TIME)) {
+  for (const hit of fold(`${input.callerTime ?? ''} ${input.text ?? ''} ${heard}`).matchAll(NAMED_TIME)) {
     const at = minutesOf(apt.startTime);
     const named = /midnight|medianoche/.test(hit[1]) ? 0 : 12 * 60;
     if (at !== named) return null;
