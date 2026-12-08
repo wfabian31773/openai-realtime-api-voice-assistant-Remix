@@ -580,7 +580,15 @@ export const SWEPT_TICKET_DESCRIPTION =
  * read the SAME set — two copies of a department list is the drift this repo
  * has already paid for (`explicitAsk.ts`).
  */
-export const TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS: ReadonlySet<number> = new Set([1, 2]);
+export const TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS: ReadonlySet<number> = new Set([1]);
+
+/**
+ * Surgery (2) left the set above on 2026-12-08. A Surgery ticket needs a surgeon
+ * tie (Wayne, 2026-12-07), so a swept surgery request is sent to the app as it
+ * is and, if the app refuses it for the surgeon, filed as an HVA appointment
+ * request instead (`createTeardownTicket`). It never takes the unassigned exit.
+ */
+export const TEARDOWN_SURGEON_REFILE_DEPARTMENT = 2;
 
 /**
  * v253: A TECH-LINE REQUEST ABOUT GLASSES OR CONTACT LENSES FILES IN OPTICAL.
