@@ -2478,6 +2478,17 @@ import { callEnvironment } from "./callRecord";
  * before the upcoming/past split. Above v295 (#561, on main), which it contains. No migration.
  */
 /*
+ * v297 (2026-12-08): a Surgery ticket needs a surgeon tie (Wayne, 2026-12-07,
+ * Rules 1 and 2). file_surgery_ticket, the teardown sweep, the setup-failure
+ * floor and the outbox replay no longer send a surgeon-less request to Surgery
+ * with the unassigned exit; it files as an appointment request: HVA Hub type 32,
+ * or OCS Hub type 57 for a Spanish call (R-028/R-038, the language rule wins).
+ * The provider ladder no longer attaches an optometrist as the surgeon, the
+ * surgery line files nothing without a date of birth, and the surgery prompt
+ * never tells a caller a surgeon is not needed (VA-95049). Above v296 (#560, on
+ * main). No migration.
+ */
+/*
  * v298 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
@@ -2487,8 +2498,8 @@ import { callEnvironment } from "./callRecord";
  * "logged". The end-of-call teardown floor, which pinned dept 8 for every
  * request (VA-95009), files a scheduling request to the Hub with its type-32
  * pair the same way. Urgent and listed urgent symptoms keep After Hours
- * (#556/#557). Above v296 (#560, on main) and v295 (#561), which it contains;
- * v297 is taken by an open PR. No migration.
+ * (#556/#557). Above v297 (#562), v296 (#560) and v295 (#561), all on main and
+ * contained here. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v298-afterhours-appointments-to-hva-20261208";

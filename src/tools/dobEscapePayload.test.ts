@@ -13,6 +13,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// These cases pin the shared ask-once-then-file mechanism across every lane. The
+// surgery line withdrew it on 2026-12-08 (Wayne's Rule 1, see
+// config/surgeryIntakeRules.ts), so the switch is put back ON here, and the
+// surgery line's own refusal is pinned in surgeryNoSurgeonIsNotSurgery.test.ts.
+vi.mock('../config/surgeryIntakeRules', () => ({ SURGERY_FILES_WITHOUT_DOB: true }));
+
+
 process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:5432/unused';
 
 // Typed with its parameter so `mock.calls` is not inferred as an empty tuple —
