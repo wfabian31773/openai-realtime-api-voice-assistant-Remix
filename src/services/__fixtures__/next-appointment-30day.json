@@ -1,0 +1,1100 @@
+{
+ "_about": "Read-only replay, Operations Hub call_logs + tool_call_payloads, calls 2026-11-15..2026-12-08 PT (payloads start 2026-11-15). Redacted: no ids, names, offices, providers. recordFirsts = the first (earliest) upcoming date of each appointment read on that call; claimed = the date the agent called \"next\" in a filed ticket text or a spoken line. qualified = the agent said \"next ... after today/that\".",
+ "window": {
+  "from": "2026-11-15",
+  "to": "2026-12-08"
+ },
+ "callsWithToolPayloads": 10260,
+ "callsWithAScheduleRead": 6781,
+ "callsWithAnUpcomingAppointment": 4503,
+ "callsThatFiled": 5955,
+ "filedTextsWithANextClaimWord": 9,
+ "callsWithAnUnsortedList": 0,
+ "cases": [
+  {
+   "kind": "filed",
+   "day": "2026-12-01",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-03-23"
+   ],
+   "claimed": "2027-03-23"
+  },
+  {
+   "kind": "filed",
+   "day": "2026-12-01",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-03-23"
+   ],
+   "claimed": "2027-03-23"
+  },
+  {
+   "kind": "filed",
+   "day": "2026-12-07",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-01-22"
+   ],
+   "claimed": "2027-01-22"
+  },
+  {
+   "kind": "filed",
+   "day": "2026-12-07",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-01-22"
+   ],
+   "claimed": "2027-01-22"
+  },
+  {
+   "kind": "filed",
+   "day": "2026-12-08",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-01-04"
+   ],
+   "claimed": "2027-03-02"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-16",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-11-18"
+   ],
+   "claimed": "2026-11-18"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-16",
+   "line": "pcp",
+   "recordFirsts": [
+    "2026-11-25"
+   ],
+   "claimed": "2026-11-25"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-16",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-16",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-02-01"
+   ],
+   "claimed": "2027-02-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-16",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-02-11"
+   ],
+   "claimed": "2027-02-11"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-16",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-04-12"
+   ],
+   "claimed": "2027-04-12"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-11-19"
+   ],
+   "claimed": "2026-11-19"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-11-19"
+   ],
+   "claimed": "2026-11-19"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-01"
+   ],
+   "claimed": "2026-12-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-02"
+   ],
+   "claimed": "2026-12-02"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-04"
+   ],
+   "claimed": "2026-12-04"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-01-08"
+   ],
+   "claimed": "2027-01-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-18",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-01-18"
+   ],
+   "claimed": "2027-01-18"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-19",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-22"
+   ],
+   "claimed": "2026-12-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-19",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-01-15"
+   ],
+   "claimed": "2027-01-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-20",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-11-20"
+   ],
+   "claimed": "2026-11-20"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-20",
+   "line": "pcp",
+   "recordFirsts": [
+    "2027-02-05"
+   ],
+   "claimed": "2027-02-05"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-22",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-22"
+   ],
+   "claimed": "2026-12-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-22",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-22"
+   ],
+   "claimed": "2026-12-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-11-23"
+   ],
+   "claimed": "2026-11-23"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-11-24"
+   ],
+   "claimed": "2026-11-24"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-11-25"
+   ],
+   "claimed": "2026-11-25"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-01"
+   ],
+   "claimed": "2026-12-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-05-05"
+   ],
+   "claimed": "2027-05-05"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-23",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-05-20"
+   ],
+   "claimed": "2027-05-20"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-01"
+   ],
+   "claimed": "2026-12-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-04"
+   ],
+   "claimed": "2026-12-04"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "pcp",
+   "recordFirsts": [
+    "2026-12-08"
+   ],
+   "claimed": "2026-12-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "tech",
+   "recordFirsts": [
+    "2027-01-04"
+   ],
+   "claimed": "2027-01-04"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "tech",
+   "recordFirsts": [
+    "2027-01-15"
+   ],
+   "claimed": "2027-01-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-02-01"
+   ],
+   "claimed": "2027-02-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-24",
+   "line": "tech",
+   "recordFirsts": [
+    "2027-04-26"
+   ],
+   "claimed": "2027-04-26"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-01"
+   ],
+   "claimed": "2026-12-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-16"
+   ],
+   "claimed": "2026-12-16"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-18"
+   ],
+   "claimed": "2026-12-18"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-29"
+   ],
+   "claimed": "2026-12-29"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-29"
+   ],
+   "claimed": "2026-12-29"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-01-26"
+   ],
+   "claimed": "2027-01-26"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-25",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-03-10"
+   ],
+   "claimed": "2027-03-10"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-26",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-26",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-01"
+   ],
+   "claimed": "2026-12-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-01"
+   ],
+   "claimed": "2026-12-01"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-02"
+   ],
+   "claimed": "2026-12-02"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-15"
+   ],
+   "claimed": "2026-12-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-15"
+   ],
+   "claimed": "2026-12-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-17"
+   ],
+   "claimed": "2026-12-17"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-18"
+   ],
+   "claimed": "2026-12-18"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-22"
+   ],
+   "claimed": "2026-12-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-28"
+   ],
+   "claimed": "2026-12-28"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-28"
+   ],
+   "claimed": "2026-12-28"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-27",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-28"
+   ],
+   "claimed": "2026-12-28"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-28",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-07"
+   ],
+   "claimed": "2026-12-07"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-28",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-11"
+   ],
+   "claimed": "2026-12-11"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-28",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-01-08"
+   ],
+   "claimed": "2027-01-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-29",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-08"
+   ],
+   "claimed": "2026-12-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-29",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-15"
+   ],
+   "claimed": "2026-12-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-29",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-22"
+   ],
+   "claimed": "2026-12-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-29",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-01-21"
+   ],
+   "claimed": "2027-01-21"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-29",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-02-22"
+   ],
+   "claimed": "2027-02-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "tech",
+   "recordFirsts": [
+    "2026-12-04"
+   ],
+   "claimed": "2026-12-04"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-07"
+   ],
+   "claimed": "2026-12-07"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-07"
+   ],
+   "claimed": "2026-12-07"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-08"
+   ],
+   "claimed": "2026-12-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-15"
+   ],
+   "claimed": "2026-12-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-16"
+   ],
+   "claimed": "2026-12-16"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-21"
+   ],
+   "claimed": "2026-12-21"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-01-05"
+   ],
+   "claimed": "2027-01-05"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-11-30",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-03-24"
+   ],
+   "claimed": "2027-03-24"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-01",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-03"
+   ],
+   "claimed": "2026-12-03"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-01",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-07"
+   ],
+   "claimed": "2026-12-07"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-01",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-08"
+   ],
+   "claimed": "2026-12-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-01",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-10"
+   ],
+   "claimed": "2026-12-10"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-01",
+   "line": "tech",
+   "recordFirsts": [
+    "2027-01-19"
+   ],
+   "claimed": "2027-01-19"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-01",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-03-23"
+   ],
+   "claimed": "2027-03-23"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-09"
+   ],
+   "claimed": "2026-12-09"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-10"
+   ],
+   "claimed": "2026-12-10"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-10"
+   ],
+   "claimed": "2026-12-10"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-10"
+   ],
+   "claimed": "2026-12-10"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-23"
+   ],
+   "claimed": "2026-12-23"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "tech",
+   "recordFirsts": [
+    "2027-01-18"
+   ],
+   "claimed": "2027-01-18"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-02-10"
+   ],
+   "claimed": "2027-02-10"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-02",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-04-13"
+   ],
+   "claimed": "2027-04-13"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-03",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-17"
+   ],
+   "claimed": "2026-12-17"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-03",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-23"
+   ],
+   "claimed": "2026-12-23"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-03",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-01-25"
+   ],
+   "claimed": "2027-01-25"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-03",
+   "line": "surgery",
+   "recordFirsts": [
+    "2027-01-29"
+   ],
+   "claimed": "2027-01-29"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-03",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-02-22"
+   ],
+   "claimed": "2027-02-22"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-04",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-07"
+   ],
+   "claimed": "2026-12-07"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-04",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-08"
+   ],
+   "claimed": "2026-12-08"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-04",
+   "line": "pcp",
+   "recordFirsts": [
+    "2026-12-19"
+   ],
+   "claimed": "2026-12-19"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-04",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-04"
+   ],
+   "claimed": "2027-01-04",
+   "qualified": true
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-05",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-21"
+   ],
+   "claimed": "2026-12-21"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-07",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-14"
+   ],
+   "claimed": "2026-12-14"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-07",
+   "line": "optical",
+   "recordFirsts": [
+    "2026-12-17"
+   ],
+   "claimed": "2026-12-17"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-07",
+   "line": "records",
+   "recordFirsts": [
+    "2027-01-08"
+   ],
+   "claimed": "2027-01-08",
+   "qualified": true
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-07",
+   "line": "records",
+   "recordFirsts": [
+    "2027-01-08"
+   ],
+   "claimed": "2027-01-08",
+   "qualified": true
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-07",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2027-01-20"
+   ],
+   "claimed": "2027-01-21",
+   "qualified": true
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-08",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-15"
+   ],
+   "claimed": "2026-12-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-08",
+   "line": "surgery",
+   "recordFirsts": [
+    "2026-12-18"
+   ],
+   "claimed": "2026-12-18"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-08",
+   "line": "no-ivr",
+   "recordFirsts": [
+    "2026-12-11",
+    "2027-01-12"
+   ],
+   "claimed": "2027-01-12"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-08",
+   "line": "optical",
+   "recordFirsts": [
+    "2027-01-15"
+   ],
+   "claimed": "2027-01-15"
+  },
+  {
+   "kind": "spoken",
+   "day": "2026-12-08",
+   "line": "pcp",
+   "recordFirsts": [
+    "2027-02-02"
+   ],
+   "claimed": "2027-02-02"
+  }
+ ]
+}

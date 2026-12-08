@@ -2467,8 +2467,18 @@ import { callEnvironment } from "./callRecord";
  * fields; pcp-ticket untouched. Above v294 (#557, on main). No migration.
  * A parallel PR may also take v295: the suffix names this one.
  */
+/*
+ * v296 next-appointment-is-earliest (2026-12-08): the next appointment is the earliest upcoming one, on
+ * every line. VA-95061 (optical): the schedule read was right (record next
+ * 2027-01-04) but the filed ticket said "next appointment is March 2". Tool
+ * output now names `next_appointment` (date-ordered here, not trusted from
+ * upstream), and every ticket description is checked at the client
+ * chokepoint: a "next" claim that disagrees with the validated record is
+ * re-worded and the record's next appointment is stated. Dates normalised
+ * before the upcoming/past split. Above v295 (#561, on main), which it contains. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v295-urgent-pain-blood-every-line-20261208";
+  "voice-runtime-v296-next-appointment-is-earliest-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
