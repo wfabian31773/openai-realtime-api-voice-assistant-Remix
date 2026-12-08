@@ -610,14 +610,23 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   const upcoming = (input.confirmedUpcoming ?? []).filter((apt) => apt.isoDate);
   if (upcoming.length === 0) return null;
   const now = input.now ?? new Date();
-  const named = daysNamed([input.text, input.callerTime].filter(Boolean).join(' '), now);
-  if (named.other) return null;
+  const words = [input.text, input.callerTime].filter(Boolean).join(' ');
+  const named = daysNamed(words, now);
+  // "next Friday" on a Friday is not today (Codex P1 round 2 on #564).
+  if (named.other || NEXT_OR_LATER.test(fold(words))) return null;
   const { isoDate } = pacificNow(now);
   const candidates = named.today ? upcoming.filter((apt) => apt.isoDate === isoDate) : upcoming;
   if (candidates.length !== 1) return null;
   const apt = candidates[0];
-  const spoken = spokenTimeOf(input.callerTime);
-  if (spoken) {
+  // Every time the caller stated, in the field or in the summary, must be
+  // the visit's (Codex P1 round 2 on #564).
+  const stated = [
+    ...(input.callerTime ? [input.callerTime] : []),
+    ...Array.from((input.text ?? '').matchAll(STATED_TIME), (m) => m[0]),
+  ];
+  for (const said of stated) {
+    const spoken = spokenTimeOf(said);
+    if (!spoken) continue;
     const at = minutesOf(apt.startTime);
     if (at === undefined) return null;
     const same = spoken.meridiemStated ? at === spoken.minutes : at % 720 === spoken.minutes % 720;
@@ -625,6 +634,10 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   }
   return apt;
 }
+/** A later day without a date: next week, next Friday, the following Monday, in two weeks. */
+const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) (days?|weeks?|months?)|proxim[oa]|siguiente|que viene)\b/;
+/** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
+const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])/gi;
 
 /** What the agent is told when a confirm is answered from the record. No ticket exists. */
 export function confirmAnsweredMessage(apt: {

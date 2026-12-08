@@ -304,6 +304,15 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
     it('files when "today" is said and the only visit is another day', () => {
       expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later], text: 'Confirms her appointment today', now: MORNING_TODAY })).toBeNull();
     });
+    it('a time stated only in the summary must equal the visit\'s (Codex P1 round 2 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Wants to confirm her 2:30 PM appointment today', now: MORNING_TODAY })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Wants to confirm her 1:10 PM appointment today', now: MORNING_TODAY })).toEqual(apt);
+    });
+    it('"next <today\'s weekday>" is not today (Codex P1 round 2 on #564)', () => {
+      // MORNING_TODAY is a Tuesday.
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment next Tuesday', now: MORNING_TODAY })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment next week', now: MORNING_TODAY })).toBeNull();
+    });
     it('a stated time must equal the visit\'s', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '2:30 PM', now: MORNING_TODAY })).toBeNull();
