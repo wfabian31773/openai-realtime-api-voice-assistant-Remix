@@ -1,0 +1,16 @@
+{
+  "_about": "VA-95061 (optical line, call 2026-12-08 08:59 PT). Redacted: dates, times, statuses, formats and categories only. No names, MRNs, DOBs, phones, providers or offices; those are placeholders. Source: the ticket's validated call record (identity_context event) and the description the agent filed.",
+  "callDate": "2026-12-08",
+  "line": "optical",
+  "scheduleRowsAsReturned": [
+    { "appointmentDate": "2027-03-17", "appointmentStart": "1110", "appointmentStatus": "Active", "appointmentKept": null, "category": "post-op 1 week", "officeLocation": "[OFFICE_D]", "renderingPhysician": "[PROVIDER_MD]", "doctorType": "MD" },
+    { "appointmentDate": "2027-03-02", "appointmentStart": "1110", "appointmentStatus": "Active", "appointmentKept": null, "category": "post-op 1 day", "officeLocation": "[OFFICE_B]", "renderingPhysician": "[PROVIDER_OD]", "doctorType": "OD" },
+    { "appointmentDate": "2027-03-01", "appointmentStart": "1400", "appointmentStatus": "Active", "appointmentKept": null, "category": "surgery", "officeLocation": "[OFFICE_C]", "renderingPhysician": "[PROVIDER_MD]", "doctorType": "MD" },
+    { "appointmentDate": "2027-01-04", "appointmentStart": "1050", "appointmentStatus": "Active", "appointmentKept": null, "category": "refraction + dilated exam", "officeLocation": "[OFFICE_A]", "renderingPhysician": "[PROVIDER_A]", "doctorType": "OD" },
+    { "appointmentDate": "2026-09-01", "appointmentStart": "0900", "appointmentStatus": "Active", "appointmentKept": true, "category": "last visit", "officeLocation": "[OFFICE_E]", "renderingPhysician": "[PROVIDER_MD]", "doctorType": "MD" }
+  ],
+  "validatedRecordNextAppointment": { "date": "2027-01-04", "location": "[OFFICE_A]", "provider": "[PROVIDER_A]" },
+  "spokenOrder": ["2027-01-04", "2027-03-02", "2027-03-17"],
+  "filedDescription": "Patient requests that her upcoming appointment details be sent to her via text message as a reminder, because she tends to forget them. Her next appointment is March 2, 2027 at 11:10 AM with [PROVIDER_OD] at the [OFFICE_B] office. She also has appointments on January 4, 2027 with [PROVIDER_A] at [OFFICE_A], March 1, 2027 with [PROVIDER_MD] at [OFFICE_C], and March 17, 2027 with [PROVIDER_MD] at [OFFICE_D].",
+  "expected": { "next": "2027-01-04", "wronglyNamedNext": "2027-03-02" }
+}

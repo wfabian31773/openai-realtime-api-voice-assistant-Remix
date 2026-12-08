@@ -177,8 +177,8 @@ const defaultNumberLookup: NumberLookup = async (phone) =>
   (await import("./sweepRunner")).lookUpTheCallingNumber(phone);
 
 const defaultFiler: SetupFailureFiler = async (ticket) => {
-  const { createTicketDurable } = await import("../services/durableTicketFiling");
-  const res = await createTicketDurable({
+  const { createTeardownTicket } = await import("../services/teardownTicketFiling");
+  const res = await createTeardownTicket({
     departmentId: ticket.departmentId,
     requestTypeId: ticket.requestTypeId,
     requestReasonId: ticket.requestReasonId,

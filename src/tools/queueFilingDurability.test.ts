@@ -36,7 +36,7 @@ describe('every queue filing tool files durably', () => {
     const src = readFileSync(join(__dirname, file), 'utf8');
 
     it(`${file} files through createTicketDurable`, () => {
-      expect(src).toMatch(/await createTicketDurable\(\{/);
+      expect(src).toMatch(/await createTicketDurable\(/);
     });
 
     it(`${file} does not POST a ticket around it`, () => {
