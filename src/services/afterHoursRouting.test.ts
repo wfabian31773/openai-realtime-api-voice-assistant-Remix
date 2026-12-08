@@ -288,7 +288,7 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
 
   describe('confirmAnsweredFromRecord', () => {
     const apt = { isoDate: '2026-10-06', startTime: '1:10 PM' };
-    const ok = { action: 'confirm' as const, recordConfirmed: true, confirmedUpcoming: [apt], timeConflict: false, callbackRequired: false, urgent: false, urgentListed: false, text: 'Confirms her appointment today', now: MORNING_TODAY };
+    const ok = { action: 'confirm' as const, recordConfirmed: true, confirmedUpcoming: [apt], timeConflict: false, callbackRequired: false, urgent: false, urgentListed: false, text: 'Confirms her appointment today', callerTime: '1:10 PM', appointmentToday: true, now: MORNING_TODAY };
     it('answers a confirm of today\'s visit the confirmed record holds', () => expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today', now: MORNING_TODAY })).toEqual(apt));
     const later = { isoDate: '2026-10-09', startTime: '9:00 AM' };
     it('"today" picks the one visit today out of several', () => {
@@ -322,6 +322,15 @@ describe('v296: an existing-appointment action goes to the HVA Hub, today too', 
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at 2', now: MORNING_TODAY })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: "Confirm my 3 o'clock today", now: MORNING_TODAY })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at 1:10', now: MORNING_TODAY })).toEqual(apt);
+    });
+    it('needs the model\'s today reading and a stated time (Codex P1 round 4 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, appointmentToday: false })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, callerTime: undefined })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, callerTime: 'today' })).toBeNull();
+    });
+    it('a part of the day must be the visit\'s (Codex P1 round 4 on #564)', () => {
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment this morning, today' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment this afternoon, today' })).toEqual(apt);
     });
     it('a stated time must equal the visit\'s', () => {
       expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);

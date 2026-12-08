@@ -25,6 +25,8 @@ export interface AppointmentReplayFixture {
   appointmentToday: boolean;
   /** The confirmed record's appointment today, as the schedule lookup returns it. */
   recordStartTime: string;
+  /** `appointment_time` as filed (the ticket's "Appointment:" line), time only. */
+  appointmentTime?: string;
 }
 
 /** The synthetic "today": Tuesday 2026-10-06, Pacific. */
@@ -37,7 +39,7 @@ export const DEC8_AFTER_HOURS_APPOINTMENT_CALLS: readonly AppointmentReplayFixtu
     summary: 'Patient is sick today and cannot attend her appointment scheduled today at 8:40 AM with an optometrist at the Example office. She is requesting to reschedule.' },
   { ticket: 'VA-94995', pacificTime: '07:12', category: 'reschedule_appointment', appointmentToday: true, recordStartTime: '8:20 AM',
     summary: 'Patient states he has called twice to cancel his appointment today at 8:20 AM but keeps receiving text reminders that it is still active. He wants the appointment cancelled and rescheduled for another time.' },
-  { ticket: 'VA-94996', pacificTime: '07:14', category: 'confirm_appointment', appointmentToday: true, recordStartTime: '1:10 PM',
+  { ticket: 'VA-94996', pacificTime: '07:14', category: 'confirm_appointment', appointmentToday: true, recordStartTime: '1:10 PM', appointmentTime: 'today at 1:10 PM',
     summary: 'Patient confirms her appointment today at 1:10 PM with an optometrist at the Example office. She is frustrated about receiving repeated confirmation texts.' },
   { ticket: 'VA-94997', pacificTime: '07:14', category: 'cancel_appointment', appointmentToday: true, recordStartTime: '9:20 AM',
     summary: 'Patient requests cancellation of her appointment today at 9:20 AM with an optometrist at the Example office.' },

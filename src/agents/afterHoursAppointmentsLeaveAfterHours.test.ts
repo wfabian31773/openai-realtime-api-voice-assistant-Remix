@@ -145,6 +145,7 @@ async function replay(fx: (typeof DEC8_AFTER_HOURS_APPOINTMENT_CALLS)[number]) {
     request_category: fx.category,
     request_summary: fx.summary,
     appointment_today: fx.appointmentToday,
+    ...(fx.appointmentTime ? { appointment_time: fx.appointmentTime } : {}),
   });
   const sent = submitted();
   const p = sent[sent.length - 1];
@@ -215,7 +216,7 @@ describe('the answered confirm is a disposition the teardown floor honours, once
     const { agent } = await agentFor();
     const r = await call(agent, 'create_ticket', {
       ...TICKET, request_category: 'confirm_appointment',
-      request_summary: 'Patient confirms her appointment today at 1:10 PM.', appointment_today: true,
+      request_summary: 'Patient confirms her appointment today at 1:10 PM.', appointment_today: true, appointment_time: '1:10 PM',
     });
     expect(r.ticketCreated).toBe(false);
     expect(answeredWithoutTicket({ events: [{ tool: 'create_ticket', outcome: r }] })).toBe(true);
@@ -227,7 +228,7 @@ describe('the answered confirm is a disposition the teardown floor honours, once
     const { agent } = await agentFor();
     const args = {
       ...TICKET, request_category: 'confirm_appointment',
-      request_summary: 'Patient confirms her appointment today at 1:10 PM.', appointment_today: true,
+      request_summary: 'Patient confirms her appointment today at 1:10 PM.', appointment_today: true, appointment_time: '1:10 PM',
     };
     const first = await call(agent, 'create_ticket', args);
     expect(first.ticketCreated).toBe(false);

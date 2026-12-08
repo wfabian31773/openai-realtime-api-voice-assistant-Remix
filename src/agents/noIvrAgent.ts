@@ -2952,6 +2952,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       const answeredConfirm = route.kind !== 'existing_appointment' ? null : confirmAnsweredFromRecord({
         text: routeText,
         callerTime: params.appointment_time,
+        appointmentToday,
         action: appointmentAction,
         recordConfirmed,
         confirmedUpcoming: enrichedContext?.upcomingAppointments,

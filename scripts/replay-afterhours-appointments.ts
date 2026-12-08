@@ -86,6 +86,10 @@ export function decide(row: Row): Decision {
   const answered = route.kind !== ('existing_appointment' as string) ? null : answer?.({
     text: row.text,
     now,
+    appointmentToday: today,
+    // The filed "Appointment:" time is past the row's 500-character cut, so
+    // no time: the answer needs one, and these replay as filed (conservative).
+    callerTime: undefined,
     action,
     recordConfirmed: row.hasNextAppt,
     // One upcoming visit: today when the words say today, else a later day.

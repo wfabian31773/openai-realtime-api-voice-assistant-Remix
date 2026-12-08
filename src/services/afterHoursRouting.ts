@@ -603,6 +603,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
    */
   text?: string;
   callerTime?: string;
+  /** The model's `appointment_today`, already checked by `appointmentTodayHolds`. */
+  appointmentToday?: boolean;
   now?: Date;
 }): A | null {
   if (input.action !== 'confirm' || !input.recordConfirmed) return null;
@@ -616,10 +618,29 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   // visit today on the record. Any other day ("next Friday", a numeric date)
   // or no day at all files (Codex P1 rounds 2-3 on #564: never guess).
   if (!named.today || named.other || NEXT_OR_LATER.test(fold(words)) || NUMERIC_DATE.test(words)) return null;
+  // The model must have read the request as about TODAY's visit (a caller
+  // "calling today" about another visit is not), and it must have stated the
+  // visit's time in `appointment_time`, which must be the record's (Codex P1
+  // round 4 on #564): no time, no answer.
+  if (input.appointmentToday !== true) return null;
+  const fieldTime = spokenTimeOf(input.callerTime);
+  if (!fieldTime) return null;
   const { isoDate } = pacificNow(now);
   const candidates = upcoming.filter((apt) => apt.isoDate === isoDate);
   if (candidates.length !== 1) return null;
   const apt = candidates[0];
+  const startsAt = minutesOf(apt.startTime);
+  if (startsAt === undefined) return null;
+  // A part of the day said anywhere must be the visit's.
+  const part = PART_OF_DAY.exec(fold(words))?.[1];
+  if (part) {
+    const morning = startsAt < 12 * 60;
+    const evening = startsAt >= 17 * 60;
+    const saysMorning = /morning|manana/.test(part);
+    const saysEvening = /evening|tonight|noche/.test(part);
+    const saysAfternoon = /afternoon|tarde/.test(part);
+    if ((saysMorning && !morning) || (saysEvening && !evening) || (saysAfternoon && (morning || evening))) return null;
+  }
   // Every time the caller stated, in the field or in the summary, must be
   // the visit's (Codex P1 round 2 on #564).
   const stated = [
@@ -641,6 +662,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
 const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) (days?|weeks?|months?)|proxim[oa]|siguiente|que viene)\b/;
 /** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
 const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])|\b(?<=(?:at|a las|around|for)\s)\d{1,2}\b(?![:/\d])|\b\d{1,2}(?=\s*o'?\s?clock)/gi;
+/** A part of the day: "this morning", "tonight", "por la tarde". */
+const PART_OF_DAY = /\b(morning|afternoon|evening|tonight|(?:esta|la|por la) (?:manana|tarde|noche))\b/;
 /** A numeric date: 12/10, 12/10/2026, 12-10-2026. */
 const NUMERIC_DATE = /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/;
 
