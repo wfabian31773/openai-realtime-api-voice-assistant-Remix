@@ -101,10 +101,23 @@ describe('a date the caller takes back is gone', () => {
     expect(dobAnywhereInCall([...taken, A('Sorry about that. Again?'), C('Born March 4, 1950.')])).toBe('1950-03-04');
   });
 
-  it('the ask-window answer is never replaced by the fallback', () => {
+  it('a birthday said otherwise later voids the ask answer, in the reader and the store (Codex P1 on #567)', () => {
+    const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks. Which office?'), C('Sorry, my birthday is March 4, 1950.')];
+    expect(dobAnywhereInCall(lines)).toBeUndefined();
+    noteSpokenDob(SID, lines);
+    expect(spokenDobFor(SID)).toBeUndefined();
+    expect(spokenDobAnywhereFor(SID)).toBeUndefined();
+  });
+
+  it('the same birthday said again keeps it', () => {
+    const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks. Which office?'), C('My birthday is March 3, 1950, like I said.')];
+    expect(dobAnywhereInCall(lines)).toBe('1950-03-03');
+  });
+
+  it('two different birthdays on one call: the ask-window reader keeps its own, the whole-call reading keeps neither', () => {
     const lines = [GREETING, C('Born March 3, 1950.'), ASK, C('March 5, 1950.')];
     expect(dobFromCallerAnswer(lines)).toBe('1950-03-05');
-    expect(dobAnywhereInCall(lines)).toBe('1950-03-05');
+    expect(dobAnywhereInCall(lines)).toBeUndefined();
   });
 });
 
@@ -149,6 +162,9 @@ describe('isAboutTheBirthday: which caller lines a "no" can take the date back f
   it('a digit that is not a date is not a date (Codex P2 on #567)', () => {
     expect(isAboutTheBirthday([GREETING, C('Born March 3, 1950.'), A('Thanks. What is a good callback number?'), C('No, my callback number is 555-0100.')], 3)).toBe(false);
     expect(isAboutTheBirthday([GREETING, A('Which office?'), C('No, the one on 5th street, suite 12.')], 2)).toBe(false);
+  });
+  it('a denial that carries another date\'s subject is not about it (Codex P2 on #567)', () => {
+    expect(isAboutTheBirthday([GREETING, A('Do you have an upcoming appointment?'), C('No, my appointment was March 4, 2025.')], 2)).toBe(false);
   });
   it('a line that names the birthday, or carries a date, is about it whatever came before', () => {
     expect(isAboutTheBirthday([GREETING, A('Which office?'), C('No, my birthday is March 4, 1950.')], 2)).toBe(true);

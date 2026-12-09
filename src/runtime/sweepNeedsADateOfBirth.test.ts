@@ -137,6 +137,16 @@ describe('a callback number after the date is not a take-back (Codex P2 on #567)
   });
 });
 
+describe('an appointment date in a later "no" is not a take-back (Codex P2 on #567)', () => {
+  it('the date still files', async () => {
+    stated(SIDS.unrelatedNo);
+    const lines = [GREETING, REQUEST, ASK, C('March 3, 1950.'), A('Do you have an upcoming appointment?'), C('No, my appointment was March 4, 2025.')];
+    const { out, f } = await sweep(SIDS.unrelatedNo, 'tech', lines);
+    expect(out.filed).toBe(true);
+    expect(birth(f.calls[0])).toBe('1950-03-03');
+  });
+});
+
 describe('a certain identity whose chart holds no date carries the date the caller said (Codex P2 on #567)', () => {
   it('files with it, and the staff note says it is the caller\'s word', async () => {
     rememberVerifiedIdentity(SIDS.chart, { firstName: 'Testa', lastName: 'Lake', certain: true });

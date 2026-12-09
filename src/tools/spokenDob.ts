@@ -962,7 +962,10 @@ function agentLineIsAboutTheBirthday(agentLine: string): boolean {
  */
 export function isAboutTheBirthday(lines: readonly string[], at: number): boolean {
   const own = (lines[at] ?? '').slice(CALLER_PREFIX.length);
-  if (callerNamesTheBirthday(own) || own.split(/(?<=[.!?])\s+/).some((sentence) => readDobQuietly(sentence) !== null)) return true;
+  // A date of its own counts only in a sentence about no other date: "No, my
+  // appointment was March 4, 2025." is not about the birthday (Codex P2 on #567).
+  if (callerNamesTheBirthday(own)) return true;
+  if (own.split(/(?<=[.!?])\s+/).some((sentence) => !namesAnotherDate(fold(sentence)) && readDobQuietly(sentence) !== null)) return true;
   for (let j = at - 1; j >= 0; j -= 1) {
     const line = lines[j] ?? '';
     if (!line.startsWith(AGENT_PREFIX)) continue;
@@ -1014,13 +1017,30 @@ function readWholeCall(lines: readonly string[]): string | undefined {
 }
 
 /**
+ * v303 (Codex P1 on #567): the caller called ANOTHER date their birthday
+ * somewhere on the call ("Sorry, my birthday is March 4, 1950." after the agent
+ * moved on). The ask answer and that line disagree, and a wrong date of birth
+ * is worse than none, so neither is kept and the tools ask again.
+ */
+function birthdaySaidOtherwise(lines: readonly string[], iso: string): boolean {
+  for (const line of lines) {
+    if (!line.startsWith(CALLER_PREFIX)) continue;
+    const { text: about } = aboutTheBirthday(line.slice(CALLER_PREFIX.length));
+    if (!callerNamesTheBirthday(about)) continue;
+    const said = isoFromUtterance(about);
+    if (said && said !== iso) return true;
+  }
+  return false;
+}
+
+/**
  * The date of birth the caller said anywhere on the call, as `YYYY-MM-DD`: the
  * ask-window reader's answer when it has one, else the whole-call reading
  * above. A date that reader cleared is not looked for again.
  */
 export function dobAnywhereInCall(lines: readonly string[]): string | undefined {
   const read = readCallerAnswer(lines);
-  if (read.kind === 'date') return read.iso;
+  if (read.kind === 'date') return birthdaySaidOtherwise(lines, read.iso) ? undefined : read.iso;
   if (read.kind === 'cleared') return undefined;
   return readWholeCall(lines);
 }
@@ -1093,6 +1113,11 @@ export function noteSpokenDob(callSid: string | undefined, lines: readonly strin
   const read = readCallerAnswer(lines);
   const now = Date.now();
   sweep(now);
+  if (read.kind === 'date' && birthdaySaidOtherwise(lines, read.iso)) {
+    heard.delete(callSid);
+    heardAnywhere.delete(callSid);
+    return;
+  }
   if (read.kind === 'date') {
     heard.delete(callSid); // re-insert so insertion order tracks recency
     heard.set(callSid, { iso: read.iso, at: now });
