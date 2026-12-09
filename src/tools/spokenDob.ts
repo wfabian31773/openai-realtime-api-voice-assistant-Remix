@@ -978,6 +978,24 @@ export function isAboutTheBirthday(lines: readonly string[], at: number): boolea
   return false;
 }
 
+/**
+ * v303 (Codex P1 on #567): A DATE SAID UNASKED COUNTS ONLY AS A LABELLED DATE
+ * OF BIRTH, NOT AS THE CALLER'S OWN BIRTHDAY. "Refill for Nora Gale, date of
+ * birth 7 4 11" names the patient's date; "My birthday is March 3" on a call
+ * for a spouse names the caller's, and must not reach the spouse's ticket. So
+ * first-person birthday words ("my birthday", "I was born", "nací") are not a
+ * cue here unless a date-of-birth label is in the same words. The ask windows
+ * are unchanged: there the agent said whose date it wanted.
+ */
+const DOB_LABEL = /(^| )(date of birth|birth date|birthdate|dob|d o b|fecha de nacimiento)( |$)/;
+const OWN_BIRTHDAY = /(^| )(my birthday|i was born|im born|i m born|mi cumpleanos|naci)( |$)/;
+
+function volunteersTheBirthday(about: string): boolean {
+  const folded = fold(about);
+  if (DOB_LABEL.test(folded)) return true;
+  return CALLER_BIRTHDAY_WORDS.test(folded) && !OWN_BIRTHDAY.test(folded);
+}
+
 function readWholeCall(lines: readonly string[]): string | undefined {
   let held: string | undefined;
   for (let i = 0; i < lines.length; i += 1) {
@@ -998,7 +1016,7 @@ function readWholeCall(lines: readonly string[]): string | undefined {
       if (held && (rejectsADate(uttered) || negatesADate(uttered)) && isAboutTheBirthday(lines, i)) held = undefined;
       continue;
     }
-    if (callerNamesTheBirthday(about)) {
+    if (volunteersTheBirthday(about)) {
       held = iso;
       continue;
     }
@@ -1023,10 +1041,21 @@ function readWholeCall(lines: readonly string[]): string | undefined {
  * is worse than none, so neither is kept and the tools ask again.
  */
 function birthdaySaidOtherwise(lines: readonly string[], iso: string): boolean {
-  for (const line of lines) {
+  // Only what the caller said AFTER they last gave this date counts against it:
+  // a correction they then reconfirmed is the answer, not a conflict.
+  let lastGave = -1;
+  lines.forEach((line, k) => {
+    if (!line.startsWith(CALLER_PREFIX)) return;
+    const { text } = aboutTheBirthday(line.slice(CALLER_PREFIX.length));
+    if (isoFromUtterance(text) === iso) lastGave = k;
+  });
+  for (let k = lastGave + 1; k < lines.length; k += 1) {
+    const line = lines[k] ?? '';
     if (!line.startsWith(CALLER_PREFIX)) continue;
-    const { text: about } = aboutTheBirthday(line.slice(CALLER_PREFIX.length));
-    if (!callerNamesTheBirthday(about)) continue;
+    const { text: about, withdrew } = aboutTheBirthday(line.slice(CALLER_PREFIX.length), true);
+    // "Sorry, that was my surgery date." after the agent moved on.
+    if (withdrew) return true;
+    if (!volunteersTheBirthday(about)) continue;
     const said = isoFromUtterance(about);
     if (said && said !== iso) return true;
   }
