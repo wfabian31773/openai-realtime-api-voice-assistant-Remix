@@ -61,8 +61,8 @@ import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
-import { billingReasonById, classifyBillingRequest } from "../tools/billingTaxonomy";
-import { classifyResearchRequest, researchReasonById } from "../tools/researchTaxonomy";
+import { billingReasonById, classifyBillingRequest, redactCardNumbers } from "../tools/billingTaxonomy";
+import { classifyResearchRequest, isSideEffectReport, researchReasonById } from "../tools/researchTaxonomy";
 
 /** The lanes this runs on. Each is a queue whose department is its routing. */
 export const DEPARTMENT_BY_SLUG: Record<string, number> = {
@@ -1119,7 +1119,12 @@ export function buildSweptTicket(
   decision: Extract<SweepDecision, { file: true }>,
 ): SweptTicket {
   const homeDepartmentId = DEPARTMENT_BY_SLUG[input.slug]!;
-  const callerSaid = decision.callerSaid;
+  // v305: the Billing line never keeps a card number — not in the staff note,
+  // not in the drafted description (the in-call tool removes it the same way).
+  const scrub = (t: string | undefined): string | undefined =>
+    t !== undefined && input.slug === "billing" ? redactCardNumbers(t).value : t;
+  input = { ...input, draftedRequest: scrub(input.draftedRequest), requestFromRecording: scrub(input.requestFromRecording) };
+  const callerSaid = scrub(decision.callerSaid) ?? "";
   const readFromRecording =
     !input.draftedRequest?.trim() && input.requestFromRecording?.trim() ? input.requestFromRecording.trim() : undefined;
   const sentenceDescribes = readFromRecording;
@@ -1135,6 +1140,13 @@ export function buildSweptTicket(
   const departmentId = urgentSymptom
     ? URGENT_NON_TRANSFER_FILING.departmentId
     : toOptical ? toOptical.departmentId : billingPrice ? billingPrice.departmentId : homeDepartmentId;
+  // v305: a Research side-effect report is urgent swept or not, as in the
+  // in-call tool — which also means the sweep never drops it for want of a
+  // date of birth (sweepRunner exempts urgent tickets).
+  const researchSideEffect =
+    !urgentSymptom &&
+    input.slug === "research" &&
+    isSideEffectReport([input.draftedRequest, readFromRecording, callerSaid].filter(Boolean).join(" "));
   const homeReason = resolveSweepReason({
     departmentId: homeDepartmentId,
     capturedReason: input.capturedReason,
@@ -1153,6 +1165,8 @@ export function buildSweptTicket(
     ? { requestTypeId: toOptical.requestTypeId, requestReasonId: toOptical.requestReasonId, source: homeReason.source }
     : billingPrice
     ? { requestTypeId: billingPrice.requestTypeId, requestReasonId: billingPrice.requestReasonId, source: homeReason.source }
+    : researchSideEffect
+    ? { requestTypeId: 45, requestReasonId: 225, source: homeReason.source }
     : homeReason;
   const infoOnly = looksInfoOnly(input);
   const callerDob = callerDobFields(input);
@@ -1221,12 +1235,13 @@ export function buildSweptTicket(
       (infoOnly ? `${INFO_ONLY_NOTE}\n` : "") +
       (toOptical ? `${SWEPT_TO_OPTICAL_NOTE}\n` : "") +
       (urgentSymptom ? `${SWEPT_URGENT_SYMPTOM_NOTE}\n` : "") +
+      (researchSideEffect ? `SIDE EFFECT REPORT — filed urgent. The caller may not have heard the emergency advice.\n` : "") +
       `Call back on ${input.callerPhone}. Call reference ${input.callSid}.\n` +
       `What the caller said: ${callerSaid}`,
     // Not "medium". Nobody has looked at this request yet and the caller has
     // been told nothing true about it; on three of today's five the agent said
     // it was filed when it was not. An urgent symptom files urgent (#124).
-    priority: urgentSymptom ? URGENT_NON_TRANSFER_FILING.priority : "high",
+    priority: urgentSymptom ? URGENT_NON_TRANSFER_FILING.priority : researchSideEffect ? "urgent" : "high",
     callSid: input.callSid,
     /**
      * THE SAME KEY THE AGENT'S OWN TOOLS USE — `call-<sid>`, deliberately.

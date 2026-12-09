@@ -49,5 +49,9 @@ export const SWEEP_FILES_WITHOUT_DOB: Readonly<Record<string, boolean>> = {
   optical: OPTICAL_FILES_WITHOUT_DOB,
   records: RECORDS_FILES_WITHOUT_DOB,
   billing: BILLING_FILES_WITHOUT_DOB,
-  research: RESEARCH_FILES_WITHOUT_DOB,
+  // The Research tool asks a date of birth only of a patient or participant;
+  // at teardown the sweep cannot tell a sponsor, monitor or other office from
+  // a patient, so a swept Research message files without one rather than
+  // dropping a business caller's request (Codex, PR #570).
+  research: true,
 };
