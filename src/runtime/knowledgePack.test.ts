@@ -62,3 +62,32 @@ describe("the knowledge pack every agent knows by heart", () => {
     expect(KNOWLEDGE_PACK_VERSION).toMatch(/^v\d+$/);
   });
 });
+
+describe("the office holidays in the pack (Wayne's ruling, 2026-12-09)", () => {
+  const pack = buildKnowledgePack().replace(/\s+/g, " ");
+
+  it("says plainly the offices are OPEN on MLK Day, Juneteenth, Columbus Day and Veterans Day", () => {
+    expect(pack).toMatch(/OPEN at normal hours on Martin Luther King Jr\. Day, Juneteenth, Columbus Day and Veterans Day/);
+    expect(pack).toMatch(/We are open on Martin Luther King Jr\. Day, Juneteenth, Columbus Day and Veterans Day/);
+  });
+
+  it("lists the closed dates, Christmas Eve and New Year's Eve included, and not MLK Day", () => {
+    expect(pack).toContain("Friday, November 27, 2026: the Friday after Thanksgiving (Black Friday)");
+    expect(pack).toContain("Thursday, December 24, 2026: Christmas Eve");
+    expect(pack).toContain("Thursday, December 31, 2026: New Year's Eve");
+    expect(pack).toContain("Friday, January 1, 2027: New Year's Day");
+    expect(pack).toContain("Monday, February 15, 2027: Presidents' Day");
+    expect(pack).not.toContain("Monday, January 18, 2027");
+    expect(pack).not.toContain("Friday, June 18, 2027");
+    expect(pack).not.toMatch(/Closed on major holidays/);
+  });
+
+  it("forbids calling an appointment impossible for a holiday that is not on the list, and says to look it up", () => {
+    expect(pack).toMatch(/Never tell a caller an appointment cannot happen, is cancelled or must be rescheduled because of a holiday unless that exact date is on the list/);
+    expect(pack).toMatch(/look the appointment up/);
+  });
+
+  it("is version v2, since its shape changed", () => {
+    expect(KNOWLEDGE_PACK_VERSION).toBe("v2");
+  });
+});

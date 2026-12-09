@@ -30,8 +30,9 @@ const DAY_AFTER_THANKSGIVING_2026 = new Date("2026-11-27T19:00:00Z");
 const CHRISTMAS_2026 = new Date("2026-12-25T19:00:00Z");
 
 describe("the holidays the practice keeps open", () => {
-  it("are Columbus Day and Veterans Day, and both are federal holidays", () => {
-    expect(practiceOpenHolidaysFor(2026)).toEqual(["2026-10-12", "2026-11-11"]);
+  it("are MLK Day, Juneteenth, Columbus Day and Veterans Day, and all are federal holidays", () => {
+    // Wayne, 2026-12-09: MLK Day and Juneteenth are open too.
+    expect(practiceOpenHolidaysFor(2026)).toEqual(["2026-01-19", "2026-06-19", "2026-10-12", "2026-11-11"]);
     for (const d of practiceOpenHolidaysFor(2026)) expect(isHoliday(d)).toBe(true);
   });
 

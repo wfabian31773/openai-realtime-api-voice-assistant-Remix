@@ -2543,8 +2543,25 @@ import { callEnvironment } from "./callRecord";
  * reads a "no" that is about the birthday, so a spoken date is no longer dropped
  * by an unrelated "no". Above v302 (#559, on main), which it contains; #564 (open) renumbers above it. No migration.
  */
+/*
+ * v309 practice-holiday-calendar (2026-12-09): one calendar says which days
+ * the offices are closed (src/config/practiceCalendar.ts, Wayne's ruling):
+ * closed New Year's Day, Presidents' Day, Memorial Day, Independence Day
+ * (observed), Labor Day, Thanksgiving and the day after, Christmas Eve,
+ * Christmas Day, New Year's Eve; OPEN Martin Luther King Jr. Day, Juneteenth,
+ * Columbus Day, Veterans Day. The knowledge pack (v2) lists the closed dates
+ * through 2028 and forbids saying an appointment cannot happen for a holiday
+ * that is not on the list, so an agent no longer decides which holidays
+ * count (VA-95957, VA-95694: told callers the offices close for MLK Day while
+ * all 34 clinics are scheduled; VA-83940 and VA-83650 on Veterans Day;
+ * VA-84352 on a day that is no holiday). The outbound dialler's holiday list
+ * and the on-call rotation read the same calendar: MLK Day and Juneteenth
+ * are now ordinary weekdays for on-call, Christmas Eve and New Year's Eve are
+ * closed days. Above v303 (main); pending PRs hold v300 (#564), v305-v308.
+ * No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v303-dob-required-tech-optical-records-20261208";
+  "voice-runtime-v309-practice-holiday-calendar-20261209";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

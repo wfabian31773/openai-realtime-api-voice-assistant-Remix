@@ -25,6 +25,12 @@ second transfer request and would read it as a failed transfer.
    decide those calls: the old fixed number stands. Holidays rotate like any
    other day. On a day the practice is closed, the daytime hours are on call
    too (`holiday_daytime` in the log), because nobody is in the office.
+   Which days the practice is closed is `src/config/practiceCalendar.ts` (Wayne,
+   2026-12-09): closed on New Year's Day, Presidents' Day, Memorial Day,
+   Independence Day (observed), Labor Day, Thanksgiving and the day after,
+   Christmas Eve, Christmas Day and New Year's Eve; **open** on Martin Luther
+   King Jr. Day, Juneteenth, Columbus Day and Veterans Day, which are ordinary
+   weekdays here.
    When that closed day is a Tuesday, its daytime hours (8:00 AM to 4:59 PM)
    belong to the **outgoing** week's provider, because the week does not turn
    over until 5:00 PM. Enter an override if the incoming provider should take
