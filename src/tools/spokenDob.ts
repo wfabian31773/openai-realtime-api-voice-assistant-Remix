@@ -1021,6 +1021,12 @@ function readWholeCall(lines: readonly string[]): string | undefined {
       held = iso;
       continue;
     }
+    // A first-person birthday with another date disputes the held one: keep
+    // neither (Codex P1 on #567, round 5).
+    if (held && callerNamesTheBirthday(about) && iso !== held) {
+      held = undefined;
+      continue;
+    }
     if (!isNothingButADate(about)) continue;
     let aboutIt = false;
     for (let j = i - 1; j >= 0; j -= 1) {
@@ -1048,7 +1054,10 @@ function birthdaySaidOtherwise(lines: readonly string[], iso: string): boolean {
   lines.forEach((line, k) => {
     if (!line.startsWith(CALLER_PREFIX)) return;
     const { text } = aboutTheBirthday(line.slice(CALLER_PREFIX.length));
-    if (isoFromUtterance(text) === iso) lastGave = k;
+    if (isoFromUtterance(text) !== iso) return;
+    // Only an answer or a reconfirmation: birthday words, or the date alone
+    // after an agent line about the birthday (Codex P1 on #567, round 5).
+    if (callerNamesTheBirthday(text) || (isNothingButADate(text) && isAboutTheBirthday(lines, k))) lastGave = k;
   });
   for (let k = lastGave + 1; k < lines.length; k += 1) {
     const line = lines[k] ?? '';

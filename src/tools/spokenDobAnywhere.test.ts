@@ -133,6 +133,17 @@ describe('a date the caller takes back is gone', () => {
     expect(dobAnywhereInCall(lines)).toBeUndefined();
   });
 
+  it('the old date said again in passing does not undo a correction (Codex P1 on #567, round 5)', () => {
+    const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks.'), C('Sorry, her date of birth is March 4, 1950.'),
+      A('Which pharmacy?'), C('The one I used on March 3, 1950 is closed, so the one on Main.')];
+    expect(dobAnywhereInCall(lines)).toBeUndefined();
+  });
+
+  it('a first-person birthday after a volunteered one disputes it (Codex P1 on #567, round 5)', () => {
+    const lines = [GREETING, C('Refill for Nora Gale, date of birth March 3, 1950.'), A('Thanks.'), C('My date of birth is March 4, 1950.')];
+    expect(dobAnywhereInCall(lines)).toBeUndefined();
+  });
+
   it('the same birthday said again keeps it', () => {
     const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks. Which office?'), C('Her date of birth is March 3, 1950, like I said.')];
     expect(dobAnywhereInCall(lines)).toBe('1950-03-03');
