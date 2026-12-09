@@ -37,7 +37,7 @@
 
 import { isTwilioCallSid } from './callSid';
 import { readDobQuietly } from './dobParts';
-import type { PatientScheduleContext } from '../services/scheduleLookupService';
+import type { PatientScheduleContext, SurgeonCandidate } from '../services/scheduleLookupService';
 
 export interface IdentityAppointment { date: string; location: string; provider?: string }
 
@@ -100,6 +100,8 @@ export interface VerifiedIdentity {
   nextAppointment?: IdentityAppointment;
   lastVisit?: IdentityAppointment;
   lastPhysicianSeen?: string;
+  /** v307: who could be the surgeon, physicians and untyped providers (scheduleLookupService). */
+  surgeonCandidates?: SurgeonCandidate[];
   lastProviderSeen?: string;
   /**
    * v179: the last names on this patient's OTHER charts (one person charted
@@ -359,6 +361,7 @@ export function rememberVerifiedIdentity(
         nextAppointment: existingFresh.certain && !certain ? existingFresh.nextAppointment : identity.nextAppointment ?? existingFresh.nextAppointment,
         lastVisit: existingFresh.certain && !certain ? existingFresh.lastVisit : identity.lastVisit ?? existingFresh.lastVisit,
         lastPhysicianSeen: existingFresh.certain && !certain ? existingFresh.lastPhysicianSeen : identity.lastPhysicianSeen ?? existingFresh.lastPhysicianSeen,
+        surgeonCandidates: existingFresh.certain && !certain ? existingFresh.surgeonCandidates : identity.surgeonCandidates ?? existingFresh.surgeonCandidates,
         lastProviderSeen: existingFresh.certain && !certain ? existingFresh.lastProviderSeen : identity.lastProviderSeen ?? existingFresh.lastProviderSeen,
         alsoKnownAs: existingFresh.certain && !certain ? existingFresh.alsoKnownAs : identity.alsoKnownAs ?? existingFresh.alsoKnownAs,
         ...((): { heardAs?: string[] } => {
@@ -388,6 +391,7 @@ export function rememberVerifiedIdentity(
     nextAppointment: identity.nextAppointment,
     lastVisit: identity.lastVisit,
     lastPhysicianSeen: identity.lastPhysicianSeen,
+    ...(identity.surgeonCandidates?.length ? { surgeonCandidates: identity.surgeonCandidates } : {}),
     lastProviderSeen: identity.lastProviderSeen,
     ...(identity.alsoKnownAs?.length ? { alsoKnownAs: identity.alsoKnownAs } : {}),
     ...(certain && keptHeardAs(firstName, identity.heardAs).length
@@ -589,6 +593,7 @@ export function verifiedIdentityFor(callSid: string | undefined): VerifiedIdenti
     ...(entry.nextAppointment ? { nextAppointment: entry.nextAppointment } : {}),
     ...(entry.lastVisit ? { lastVisit: entry.lastVisit } : {}),
     ...(entry.lastPhysicianSeen ? { lastPhysicianSeen: entry.lastPhysicianSeen } : {}),
+    ...(entry.surgeonCandidates?.length ? { surgeonCandidates: entry.surgeonCandidates } : {}),
     ...(entry.lastProviderSeen ? { lastProviderSeen: entry.lastProviderSeen } : {}),
     ...(entry.alsoKnownAs?.length ? { alsoKnownAs: entry.alsoKnownAs } : {}),
     ...(entry.heardAs?.length ? { heardAs: entry.heardAs } : {}),

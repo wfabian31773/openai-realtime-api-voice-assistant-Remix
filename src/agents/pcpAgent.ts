@@ -18,6 +18,8 @@ import { isTwilioCallSid } from '../tools/callSid';
 import { onsetClarifyResult, urgentSymptomOnLine } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
+import { guardSurgeonTie, refileAfterSurgeonRefusal } from '../services/surgeonTie';
+import { routeSpanishSchedulingToOcs } from '../services/spanishSchedulingToOcs';
 import { scheduleLookupService } from '../services/scheduleLookupService';
 import {
   PCP_FACILITY_TYPES,
@@ -1306,21 +1308,41 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         if (priorRoutingRefusal !== undefined) {
           return refusePcp(priorRoutingRefusal, { guidance: exhaustedRoutingGuidance });
         }
-        let patientResult = await ticketingApiClient.createTicket(patientPayload);
+        // v307: a Surgery ticket needs a surgeon on this path too (surgeonTie.ts,
+        // VA-95838). This path posts directly, so it runs the shared check here:
+        // an optometrist provider comes off, and a no-surgeon refile is an
+        // appointment request (Spanish to OCS, as at the shared filing point).
+        const tied = await guardSurgeonTie(patientPayload, { requestText: narrative });
+        const asAppointment = (p: CreateTicketParams) => routeSpanishSchedulingToOcs(p).params;
+        const sendPayload = tied.outcome === 'no_surgeon_refiled' ? asAppointment(tied.params) : tied.params;
+        let patientResult = await ticketingApiClient.createTicket(sendPayload);
         const missingRoutingField = missingFieldFromError(patientResult.error);
-        // PCP intake has no office/surgeon field to submit after a re-ask.
-        // A proven routing refusal uses the same unassigned exit as the queue
-        // tools. Persist an exhausted refusal for this payload.
-        // Outages and other fields keep their existing failure path; a
-        // rejected POST cannot have filed.
-        const unassignedExit = (!patientResult.success || !patientResult.ticketNumber)
-          && isTerminalRefusal(patientResult.statusCode)
-          && (patientPayload.departmentId === 1 || patientPayload.departmentId === 2)
-          && (missingRoutingField === 'office' || missingRoutingField === 'location'
-            || missingRoutingField === 'surgeon');
+        const refusedForRouting = (!patientResult.success || !patientResult.ticketNumber)
+          && isTerminalRefusal(patientResult.statusCode);
+        // PCP intake has no office field to submit after a re-ask, so an Optical
+        // refusal for the office takes the unassigned exit. Persist an exhausted
+        // refusal for this payload. Outages and other fields keep their existing
+        // failure path; a rejected POST cannot have filed.
+        const unassignedExit = refusedForRouting
+          && sendPayload.departmentId === 1
+          && (missingRoutingField === 'office' || missingRoutingField === 'location');
+        // A Surgery refusal for the surgeon is NOT sent back unassigned with
+        // `routingAskExhausted` (the exit #562 removed, which filed VA-95838 into
+        // Surgery with no surgeon): it refiles as an appointment request.
+        const surgeonRefile = refusedForRouting
+          ? refileAfterSurgeonRefusal(sendPayload, missingRoutingField, narrative, ['office', 'location'])
+          : null;
+        let filedPayload = sendPayload;
         if (unassignedExit) {
-          patientResult = await ticketingApiClient.createTicket({ ...patientPayload, routingAskExhausted: true });
+          patientResult = await ticketingApiClient.createTicket({ ...sendPayload, routingAskExhausted: true });
+        } else if (surgeonRefile) {
+          filedPayload = asAppointment(surgeonRefile);
+          patientResult = await ticketingApiClient.createTicket(filedPayload);
         }
+        // Where it actually went, when the surgeon check moved it off Surgery.
+        const refiledTo = filedPayload.departmentId !== patientPayload.departmentId
+          ? ({ 9: 'HVA Hub', 15: 'OCS Hub' } as Record<number, string>)[filedPayload.departmentId]
+          : undefined;
 
         if (!patientResult.success || !patientResult.ticketNumber) {
           // CAbf717457 reached six identical surgeon refusals. The unassigned
@@ -1330,7 +1352,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           const refused = isTerminalRefusal(status);
           // Only payload refusals are permanent; timeouts, rate limits and
           // credential failures can recover before a later tool invocation.
-          if (unassignedExit && isTerminalRefusal(status)) {
+          if ((unassignedExit || surgeonRefile) && isTerminalRefusal(status)) {
             const rejectedField = missingFieldFromError(patientResult.error);
             const cacheKey = rejectedField === missingRoutingField ? routingRefusalKey : refusalKey;
             pcpDirector.update(callId, {
@@ -1344,7 +1366,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
             ...(refused ? {} : { retryable: true }),
             ...(refused
               ? {
-                  guidance: unassignedExit
+                  guidance: unassignedExit || surgeonRefile
                     ? exhaustedRoutingGuidance
                     : 'The ticketing system refused this payload and will refuse it again unchanged — ' +
                       'do NOT call this tool again with the same details. Its own words were: ' +
@@ -1359,15 +1381,15 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         pcpDirector.recordDisposition(callId, 'CREATE_TASK');
         pcpDirector.markTicketFiled(callId, 'create_ticket', patientResult.ticketNumber);
         console.info(
-          `[PCP] patient caller filed to ${redirect ? redirect.departmentName : urgentSymptom ? 'After Hours (urgent symptom)' : 'PCP Support'} ` +
-            `(dept ${patientPayload.departmentId}) as ${patientResult.ticketNumber}`,
+          `[PCP] patient caller filed to ${refiledTo ?? (redirect ? redirect.departmentName : urgentSymptom ? 'After Hours (urgent symptom)' : 'PCP Support')} ` +
+            `(dept ${filedPayload.departmentId}) as ${patientResult.ticketNumber}`,
         );
         return {
           success: true,
           ticketNumber: patientResult.ticketNumber,
-          ...(redirect ? { routed_to: redirect.departmentName } : {}),
+          ...(redirect ? { routed_to: refiledTo ?? redirect.departmentName } : {}),
           message: redirect
-            ? `Filed as ${patientResult.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+            ? `Filed as ${patientResult.ticketNumber} with our ${refiledTo ?? redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
             : `Filed as ${patientResult.ticketNumber}. Read the ticket number back to the caller.`,
         };
       }

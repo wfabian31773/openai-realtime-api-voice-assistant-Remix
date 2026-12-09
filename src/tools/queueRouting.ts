@@ -194,6 +194,22 @@ export function namesAnOperation(text: string): boolean {
   return OPERATION_WORD.test(fold(text).replace(SURGERY_DENIAL, ' '));
 }
 
+/**
+ * v307 (VA-95626, Dec 9 2026): on the optical line the bare word "procedure"
+ * sent "what exam or procedure will be done at today's visit" to Surgery,
+ * filed on the optometrist. A procedure counts there only when its sentence
+ * names an operation kind ("cataract", "laser", "YAG", "surgical", a surgeon:
+ * VA-93760's "procedure question for a cataract" stays Surgery's); every
+ * other operation word counts as before.
+ */
+const OPERATION_KIND =
+  /\b(?:surg\w*|laser|cataracts?|retina\w*|yag|lasik|prk|glaucoma|eyelid|oculoplastic|cornea\w*|implants?|injections?|catarata\w*)\b/;
+export function namesAnOperationBeyondProcedure(text: string): boolean {
+  const t = fold(text).replace(SURGERY_DENIAL, ' ');
+  if (t.split(/[.;!?]/).some((c) => /\bprocedures?\b/.test(c) && OPERATION_KIND.test(c))) return true;
+  return OPERATION_WORD.test(t.replace(/\bprocedures?\b/g, ' '));
+}
+
 /** A visit, an appointment or an exam, by name. */
 const VISIT_WORD =
   /\b(?:appointments?|appts?|visits?|check[- ]?ups?|exams?|examinations?|new patient|first[- ]time patient|citas?)\b/;
@@ -1251,7 +1267,7 @@ export function detectCrossQueue(
   // is eyewear or a symptom — "urgent message for the surgical coordinator
   // about eye surgery" (2 of 2 in the window moved to Surgery by staff).
   const opticalLineOperation =
-    homeDepartmentId === OPTICAL && namesAnOperation(text) && !EYEWEAR.test(t) &&
+    homeDepartmentId === OPTICAL && namesAnOperationBeyondProcedure(text) && !EYEWEAR.test(t) &&
     !hit(t, TECH_CUES_STRONG) && !hasClinicalComplaint(text);
   if (
     homeDepartmentId !== SURGERY &&
