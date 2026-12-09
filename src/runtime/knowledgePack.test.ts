@@ -87,6 +87,12 @@ describe("the office holidays in the pack (Wayne's ruling, 2026-12-09)", () => {
     expect(pack).toMatch(/look the appointment up/);
   });
 
+  it("only calls an unlisted date open when it is a weekday in range; weekends stay closed", () => {
+    expect(pack).toMatch(/Monday to Friday between 2026 and 2028 and is not on the list, tell them the office is open/);
+    expect(pack).toMatch(/A Saturday or Sunday is closed, holiday or not/);
+    expect(pack).toMatch(/before 2026 or after 2028, say someone will confirm/);
+  });
+
   it("is version v2, since its shape changed", () => {
     expect(KNOWLEDGE_PACK_VERSION).toBe("v2");
   });

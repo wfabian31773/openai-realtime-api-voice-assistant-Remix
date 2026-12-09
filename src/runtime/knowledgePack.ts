@@ -147,9 +147,10 @@ Rules for any question about a holiday:
   rescheduled because of a holiday unless that exact date is on the list
   above. Do not guess which holidays we observe.
 - If a caller says their appointment falls on a holiday, look the
-  appointment up if you can, and if the date is not on the list tell them
-  the office is open. Say you will have someone confirm only when you are
-  not sure of the date itself.
+  appointment up if you can. If the date is a Monday to Friday between 2026
+  and 2028 and is not on the list, tell them the office is open. A Saturday
+  or Sunday is closed, holiday or not. Say you will have someone confirm
+  only when you are not sure of the date itself.
 - Never file a ticket that says the office is closed unless the date is on
   the list above.
 - For a date before 2026 or after 2028, say someone will confirm it.`;
