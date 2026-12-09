@@ -18,10 +18,9 @@
  *   - R-005: a reschedule files to the HVA Hub, type 32, reason 147.
  *   - R-030: a cancel or confirm is done live and is not filed (DF-04/DF-05);
  *     only when the live action did not happen does it file, HVA type 32,
- *     reason 148 / 149. This line has no live cancel or confirm tool, so a
- *     cancel files to the Hub. A confirm whose appointment the CONFIRMED
- *     record already holds is answered on the call (DF-05 read-back): no
- *     ticket, and the agent is told not to say it was "logged".
+ *     reason 148 / 149. The on-call cancel and confirm are tested in
+ *     afterHoursCancelConfirmOnTheCall.test.ts; the records here carry no
+ *     person id, so nothing can be done live and every one files to the Hub.
  * Urgent stays in After Hours (#556/#557): a request the after-hours taxonomy
  * reads as urgent, or one that names a symptom on the signed-off urgent list,
  * keeps today's routing. A named operation keeps the surgery-date exception.
@@ -208,19 +207,15 @@ describe('the Dec 8 replay: VA-94996, a confirm of today\'s visit', () => {
     expect(o).toMatchObject({ filed: true, departmentId: 9, requestTypeId: 32, requestReasonId: 149, route: 'scheduling' });
     expect(p.suggestedUrgent).not.toBe(true);
   });
-  it('with no callback owed it files nothing and reads the appointment back, never "logged" (R-030 DF-05)', async () => {
+  it('with no callback owed it still files 32/149: nothing was confirmed live on this record', async () => {
     const { r, o } = await replay({ ...fx, requiresCallback: false });
-    expect(o.filed).toBe(false);
-    expect(r).toMatchObject({ success: true, ticketCreated: false, callbackRequired: false });
-    expect(String(r.message)).toContain('1:10 PM');
-    expect(String(r.message)).toMatch(/do not say/i);
-    expect(String(r.message)).toMatch(/logged/i); // named only to forbid it
-    expect(o.saysLogged).toBe(false);
+    expect(r).toMatchObject({ success: true, ticketCreated: true });
+    expect(o).toMatchObject({ filed: true, departmentId: 9, requestTypeId: 32, requestReasonId: 149 });
   });
 });
 
 describe('a listed symptom the caller said, left out of the summary (Codex P1 round 10 on #564)', () => {
-  it('keeps the confirm off the no-ticket path and off the Hub', async () => {
+  it('keeps the confirm off the Hub', async () => {
     const { recordCallerSpeech } = await import('../services/symptomCorroboration');
     const fx = DEC8_AFTER_HOURS_APPOINTMENT_CALLS.find((f) => f.ticket === 'VA-94996')!;
     vi.setSystemTime(pacific(fx.pacificTime));
@@ -233,38 +228,6 @@ describe('a listed symptom the caller said, left out of the summary (Codex P1 ro
     });
     expect(r.ticketCreated).toBe(true);
     expect(lastSent().departmentId).not.toBe(9);
-  });
-});
-
-describe('the answered confirm is a disposition the teardown floor honours, once per call', () => {
-  it('the result reads as answered without a ticket (no NEEDS REVIEW floor ticket)', async () => {
-    const { answeredWithoutTicket } = await import('../services/answeredCallDisposition');
-    vi.setSystemTime(pacific('07:14'));
-    h.byNameAndDob.mockResolvedValue(confirmedRecord('1:10 PM'));
-    const { agent } = await agentFor();
-    const r = await call(agent, 'create_ticket', {
-      ...TICKET, request_category: 'confirm_appointment',
-      request_summary: 'Patient confirms her appointment today at 1:10 PM.', appointment_today: true, appointment_time: '1:10 PM',
-    });
-    expect(r.ticketCreated).toBe(false);
-    expect(answeredWithoutTicket({ events: [{ tool: 'create_ticket', outcome: r }] })).toBe(true);
-  });
-
-  it('a second confirm on the same call files to the Hub instead of answering again', async () => {
-    vi.setSystemTime(pacific('07:14'));
-    h.byNameAndDob.mockResolvedValue(confirmedRecord('1:10 PM'));
-    const { agent } = await agentFor();
-    const args = {
-      ...TICKET, request_category: 'confirm_appointment',
-      request_summary: 'Patient confirms her appointment today at 1:10 PM.', appointment_today: true, appointment_time: '1:10 PM',
-    };
-    const first = await call(agent, 'create_ticket', args);
-    expect(first.ticketCreated).toBe(false);
-    const second = await call(agent, 'create_ticket', args);
-    expect(second.ticketCreated).toBe(true);
-    const p = lastSent();
-    expect(p.departmentId).toBe(9);
-    expect(p.suggestedRequestReasonId).toBe(149);
   });
 });
 
@@ -284,7 +247,7 @@ describe('controls', () => {
     expect(p.suggestedRequestReasonId).toBe(149);
   });
 
-  it('a confirm whose stated time differs from the record files (a person about to miss a visit), never answered', async () => {
+  it('a confirm whose stated time differs from the record files (a person about to miss a visit)', async () => {
     h.byNameAndDob.mockResolvedValue(confirmedRecord('1:10 PM'));
     const { agent } = await agentFor();
     const r = await call(agent, 'create_ticket', {
@@ -319,7 +282,7 @@ describe('controls', () => {
     expect(p.departmentId).not.toBe(9);
   });
 
-  it('a confirm that names an urgent-list symptom is never answered without a ticket', async () => {
+  it('a confirm that names an urgent-list symptom files', async () => {
     h.byNameAndDob.mockResolvedValue(confirmedRecord('1:10 PM'));
     const { agent } = await agentFor();
     const r = await call(agent, 'create_ticket', {

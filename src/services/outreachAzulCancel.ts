@@ -68,7 +68,12 @@ export type AzulCancelRefusal =
 
 type Fetch = typeof fetch;
 
-async function tool(
+/**
+ * One Eye Care scheduling tool call, unfenced and with ids (see the header).
+ * Shared with the after-hours line's on-call cancel and confirm (v300), which
+ * name an appointment the Console handed them in the same way.
+ */
+export async function eyecareServiceTool(
   name: string,
   args: Record<string, unknown>,
   env: Record<string, string | undefined>,
@@ -125,7 +130,7 @@ export async function cancelAzulAppointment(
 
   // 1. Whose appointment is it, and is it still the one we offered to move?
   if (outOfTime()) return refuse('nextgen_timeout');
-  const details = await tool('get_appointment_details', { appointmentId: req.appointmentId }, env, fetchImpl, req.deadlineAt);
+  const details = await eyecareServiceTool('get_appointment_details', { appointmentId: req.appointmentId }, env, fetchImpl, req.deadlineAt);
   if (details === 'timeout') return refuse('nextgen_timeout');
   if (details === 'failed' || details.notFound === true || typeof details.personId !== 'string') {
     return refuse('appointment_not_found');
@@ -137,7 +142,7 @@ export async function cancelAzulAppointment(
 
   // 2. The configured NextGen reason, matched by its whole name.
   if (outOfTime()) return refuse('nextgen_timeout');
-  const list = await tool('list_cancel_reasons', {}, env, fetchImpl, req.deadlineAt);
+  const list = await eyecareServiceTool('list_cancel_reasons', {}, env, fetchImpl, req.deadlineAt);
   if (list === 'timeout') return refuse('nextgen_timeout');
   const reasons = list === 'failed' || !Array.isArray(list.reasons) ? [] : (list.reasons as Array<{ id?: unknown; name?: unknown }>);
   const reason = reasons.find((r) => String(r.name ?? '').trim().toLowerCase() === reasonName.toLowerCase());
@@ -145,7 +150,7 @@ export async function cancelAzulAppointment(
 
   // 3. Cancel.
   if (outOfTime()) return refuse('nextgen_timeout');
-  const res = await tool(
+  const res = await eyecareServiceTool(
     'cancel_appointment',
     { appointmentId: req.appointmentId, cancelReasonId: reason.id, comment: req.comment },
     env,

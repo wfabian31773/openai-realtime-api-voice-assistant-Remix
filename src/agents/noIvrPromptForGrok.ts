@@ -87,6 +87,17 @@ export const SUDDEN_OR_GRADUAL_ASK =
   'or gradually over time?" Sudden: escalate_to_human. Gradual and they want an appointment: a routine ' +
   'appointment request via create_ticket.';
 
+/**
+ * v300 (Wayne, 2026-12-08; routing table R-030): a cancel or a confirm is done
+ * on the call, never filed when it worked. One sentence, both bodies.
+ */
+export const ON_CALL_APPOINTMENT_ACTION =
+  'CANCEL or CONFIRM an existing appointment is done ON THE CALL: once lookup_schedule has confirmed the ' +
+  'caller, read the appointment back (day, time, office), get their yes, then call cancel_appointment or ' +
+  'confirm_appointment with its isoDate. status cancelled or confirmed: tell them it is done, and file NO ' +
+  'ticket, never "submitted", "logged" or a callback. status not_done: never say it was done; file it with ' +
+  'create_ticket. A new appointment or a reschedule is filed with create_ticket.';
+
 /** The runtime marks its calls; nothing else does. */
 export function noIvrPromptShape(
   metadata: { pipeline?: 'runtime' },
@@ -175,6 +186,7 @@ Goal: full name, DOB, clinic, callback, reason and contact method. Use the valid
 - Date of birth: "And your date of birth, starting with the month, then the day, then the year?"
 - Callback is the confirmed CALLER PHONE number; keep caller ID separate and flag a mismatch. Confirm once in the summary.
 - "Would you prefer we call, text, or email you back?" IF EMAIL: "What email address should we use? Please spell it out for me, letter by letter." Read the complete address back; confirm it; pass it unchanged. No address: ask once, then offer a phone callback. Never say anything failed.
+- ${ON_CALL_APPOINTMENT_ACTION}
 - Refill: "Which medication do you need refilled?" and "Which pharmacy should we send it to?" Appointment: new, reschedule, or confirm an existing one. Message for a provider: which doctor, and what to include.
 - Ask only about what they raised. Never add a detail the caller did not mention.
 - If the request is about an appointment TODAY — confirming, cancelling or moving it, running late, at the office now, or needing to be seen today — set appointment_today true on create_ticket. Same-day tickets go to the After Hours team, who work them.

@@ -178,6 +178,8 @@ describe('the packaging does not come back', () => {
     // the tool call, so the dial never waits on it. Measured 34,243.
     // Then 34,250 to 34,300 (Wayne 2026-12-06): the one sudden-or-gradual
     // question for an unclear vision change. Measured 34,268.
-    expect(promptSource().length).toBeLessThan(34_300);
+    // Then 34,300 to 34,350 (Wayne 2026-12-08, v300): cancel and confirm are
+    // done on the call (ON_CALL_APPOINTMENT_ACTION). Measured 34,318.
+    expect(promptSource().length).toBeLessThan(34_350);
   });
 });

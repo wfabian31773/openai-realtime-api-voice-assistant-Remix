@@ -54,6 +54,7 @@ vi.mock('./afterHoursCallFacts', async (importOriginal) => ({
 const floor = await import('./afterHoursTeardownFloor');
 const { noteAfterHoursRecordsRequest, MEDICAL_RECORDS_DEPARTMENT_ID } = await import('./afterHoursRecordsRequest');
 const { STAND_IN_FULL_NAME } = await import('./standInName');
+const { recordLiveAction } = await import('./afterHoursAppointmentActions');
 
 const GREETING =
   "AGENT: Thank you for calling Azul Vision. Our offices are currently closed. All calls are being recorded for quality assurance purposes. If this is a medical emergency, please hang up and dial 911. Otherwise, I'm happy to help — how may I assist you?";
@@ -76,6 +77,8 @@ async function sweep(
     identity?: { firstName: string; lastName: string; dateOfBirth?: string };
     /** A records request the escalation noted on the call (v190). */
     records?: boolean;
+    /** v300: what the agent did on the call with the on-call tools. */
+    live?: { action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done' };
   } = {},
 ) {
   const n = ++serial;
@@ -83,6 +86,7 @@ async function sweep(
   const callId = `synthetic-floor-hub-${n}`;
   floor.registerAfterHoursFloor({ callId, callSid, callerPhone: '+12025550100', dialedNumber: '+12025550199' }, 'no-ivr');
   if (opts.records) noteAfterHoursRecordsRequest(callSid);
+  if (opts.live) recordLiveAction(callSid, opts.live.action, opts.live.outcome);
   if (opts.identity) h.verifiedIdentityFor.mockReturnValue({ ...opts.identity, certain: true });
   const askName = vi.fn(async () => opts.heard ?? null);
   const given = opts.request;
@@ -194,5 +198,34 @@ describe('v300: the teardown floor files scheduling to the HVA Hub', () => {
     at(EVENING);
     const { payload } = await sweep(say('I need a copy of my records, and to reschedule my appointment.'), { identity: ID, records: true, request: { request: 'Wants records and to reschedule.' } });
     expect(payload.departmentId).toBe(MEDICAL_RECORDS_DEPARTMENT_ID);
+  });
+});
+
+describe('v300: a cancel or confirm done on the call is not filed by the floor (R-030)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['cancel', 'I need to cancel my appointment next week.', 'Wants to cancel an appointment next week.'],
+    ['confirm', 'I am calling to confirm my appointment for Thursday.', 'Wants to confirm an appointment on Thursday.'],
+  ] as const)('%s done live -> nothing filed', async (action, line, sentence) => {
+    at(EVENING);
+    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done' } });
+    expect(payload).toBeUndefined();
+  });
+
+  it('a cancel the tool could not do still files to the Hub, 32 / 148', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment next week.'), {
+      identity: ID, request: { request: 'Wants to cancel an appointment next week.' }, live: { action: 'cancel', outcome: 'not_done' },
+    });
+    expect(payload).toMatchObject({ departmentId: HUB, suggestedRequestTypeId: 32, suggestedRequestReasonId: 148 });
+  });
+
+  it('a confirm done live does not swallow a reschedule on the same call', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I want to reschedule my appointment to another day.'), {
+      identity: ID, request: { request: 'Wants to reschedule an appointment.' }, live: { action: 'confirm', outcome: 'done' },
+    });
+    expect(payload).toMatchObject({ departmentId: HUB, suggestedRequestReasonId: 147 });
   });
 });

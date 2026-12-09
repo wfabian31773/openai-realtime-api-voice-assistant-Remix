@@ -2516,9 +2516,13 @@ import { callEnvironment } from "./callRecord";
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
  * (routing table R-005 / R-030 / R-037; Support Desk audit, VA-94996,
- * VA-94999, VA-95010). A confirm the confirmed record already holds is
- * answered on the call with a read-back and no ticket (R-030 / DF-05), never
- * "logged". The end-of-call teardown floor, which pinned dept 8 for every
+ * VA-94999, VA-95010). A cancel or confirm is DONE ON THE CALL (Wayne,
+ * 2026-12-08; R-030 / DF-04 / DF-05): new cancel_appointment and
+ * confirm_appointment tools on /voice/no-ivr write through the Eye Care
+ * scheduling service for the person the call verified, and file no ticket
+ * when they worked; only one that could not be done files to the Hub, 32 /
+ * 148 or 149. Off switch AFTER_HOURS_LIVE_APPOINTMENT_ACTIONS=off. A
+ * reschedule has no on-call tool here and files 32 / 147. The end-of-call teardown floor, which pinned dept 8 for every
  * request (VA-95009), files a scheduling request to the Hub with its type-32
  * pair the same way. Urgent and listed urgent symptoms keep After Hours
  * (#556/#557). Above v299 (#565), v298 (#563), v297 (#562), v296 (#560) and v295 (#561), all on

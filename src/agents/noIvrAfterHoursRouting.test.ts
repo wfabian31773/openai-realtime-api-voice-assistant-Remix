@@ -540,17 +540,16 @@ describe('caller-requested callback handling — VA-76095 / 74600 / VA-71404', (
       upcomingAppointments: [{ isoDate: '2026-10-02', startTime: '9:20 AM' }],
     });
     const { agent } = await agentFor();
-    const result = await call(agent, 'create_ticket', {
+    await call(agent, 'create_ticket', {
       ...TICKET,
       request_category: 'confirm_appointment',
       request_summary: 'Confirming the appointment today',
       appointment_today: true,
       appointment_time: '9:20 AM',
     });
-    // v300: no conflict, and the confirmed record holds the appointment, so
-    // the confirm is answered on the call (R-030 / DF-05): nothing filed.
-    expect(result).toMatchObject({ success: true, ticketCreated: false, callbackRequired: false });
-    expect(h.submitSimplifiedTicket).not.toHaveBeenCalled();
+    const p = lastSubmit();
+    expect(p.priority).toBeUndefined();
+    expect(String(p.additionalDetails ?? '')).not.toContain('APPOINTMENT TIME CONFLICT');
   });
 
   // v166, the 70202 shape on the pipeline the lane runs on: the runtime hands

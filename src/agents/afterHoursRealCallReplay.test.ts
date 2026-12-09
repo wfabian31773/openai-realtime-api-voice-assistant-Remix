@@ -11,6 +11,13 @@
  * Every row goes through the real create_ticket / teardown floor at the
  * call's own clock time, and REPLAY_OUT gets ids and routing only. Run it on
  * main and on the branch and diff the two outputs; delete the folder after.
+ *
+ * v300 rework (Wayne, 2026-12-08): a cancel or confirm row on a verified
+ * record first does what the prompt now says — lookup_schedule, then the
+ * on-call cancel_appointment / confirm_appointment when the agent has it —
+ * and create_ticket after. The Console mirror is a fake pool built from the
+ * row's own appointment dates and times, and the Eye Care scheduling service
+ * a stubbed fetch that succeeds: no real write runs anywhere.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import * as fs from 'fs';
@@ -47,6 +54,32 @@ vi.mock('../tools/verifiedIdentity', async (importOriginal) => {
 vi.mock('../services/callerMemoryService', () => ({
   callerMemoryService: { getCallerMemory: async () => null, buildContextForPrompt: () => '' },
 }));
+const facts = vi.hoisted(() => ({ rows: [] as any[] }));
+vi.mock('../services/consoleScheduleFacts', async (importOriginal) => ({ ...(await importOriginal<any>()), isConsoleScheduleConfigured: () => true }));
+vi.mock('../services/patientVerification', async (importOriginal) => ({
+  ...(await importOriginal<any>()),
+  getConsolePool: () => ({ query: async () => ({ rows: facts.rows }) }),
+}));
+const PERSON = '00000000-0000-4000-8000-0000000000aa';
+const stubService = () => vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {
+  const name = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+  const body = JSON.parse(init?.body ?? '{}');
+  const reply = (result: unknown) => new Response(JSON.stringify({ tool: name, result }), { status: 200 });
+  if (name === 'get_appointment_details') {
+    const f = facts.rows.find((x) => x.appointment_id === body.appointmentId);
+    return reply(f ? { personId: PERSON, appointmentDate: `${f.appointment_date}T00:00:00`, isCancelled: false } : { notFound: true });
+  }
+  if (name === 'list_cancel_reasons') return reply({ reasons: [{ id: 'r-pt', name: 'Patient Cancelled Not Rescheduled' }] });
+  if (name === 'cancel_appointment') return reply({ cancelled: true });
+  if (name === 'confirm_appointment') return reply({ confirmed: true });
+  return new Response('not found', { status: 404 });
+}));
+const hhmmOf = (t: string | undefined): string | null => {
+  const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(String(t ?? '').trim());
+  if (!m) return null;
+  const hour = (Number(m[1]) % 12) + (/pm/i.test(m[3]) ? 12 : 0);
+  return `${String(hour).padStart(2, '0')}${m[2]}`;
+};
 const { createNoIvrAgent } = await import('./noIvrAgent');
 const { resetGateAttempts } = await import('../tools/gateAttempts');
 const floor = await import('../services/afterHoursTeardownFloor');
@@ -59,15 +92,23 @@ let n = 0;
 beforeEach(() => { resetGateAttempts(); h.submitSimplifiedTicket.mockClear(); vi.useFakeTimers({ toFake: ['Date'] }); });
 afterAll(() => { vi.useRealTimers(); if (DIR && process.env.REPLAY_OUT) fs.writeFileSync(process.env.REPLAY_OUT, JSON.stringify(out)); });
 
-const pick = (p: any) => p ? { dept: p.departmentId ?? null, type: p.suggestedRequestTypeId ?? null, reason: p.suggestedRequestReasonId ?? null, pri: p.priority ?? null, urgent: p.suggestedUrgent === true, sameDay: /SAME-DAY:/.test(String(p.additionalDetails ?? '')) } : null;
+const pick = (p: any) => p ? { dept: p.departmentId ?? null, type: p.suggestedRequestTypeId ?? null, reason: p.suggestedRequestReasonId ?? null, pri: p.priority ?? null, urgent: p.suggestedUrgent === true, sameDay: /SAME-DAY:/.test(String(p.additionalDetails ?? '')), doneNote: /DONE ON THE CALL:/.test(String(p.additionalDetails ?? '')) } : null;
 
 describe.skipIf(!DIR)('real-call replay (REAL_REPLAY_DIR)', () => {
   it('create_ticket rows', async () => {
     for (const r of rows) {
       vi.setSystemTime(new Date(r.at));
+      process.env.EYECARE_AGENT_API_KEY = 'replay-only';
+      stubService();
+      facts.rows = (r.record ?? []).map((a: any, k: number) => ({
+        appointment_id: `00000000-0000-4000-8000-${String(k + 1).padStart(12, '0')}`, person_id: PERSON,
+        appointment_date: a.isoDate, begin_time: hhmmOf(a.startTime), is_cancelled: false, is_rescheduled: false, is_kept: false,
+        event_name: a.appointmentType ?? null,
+      }));
       h.byNameAndDob.mockReset();
       h.byNameAndDob.mockResolvedValue(r.record ? {
         ...NOT_FOUND, patientFound: true, matchedBy: 'name_and_dob', identity: { unique: true, candidateCount: 1, candidates: [] },
+        patientData: { firstName: 'Testa', lastName: 'Example', dateOfBirth: '1980-01-15', personId: PERSON },
         upcomingAppointments: r.record.map((a: any) => ({ ...a, date: a.isoDate, location: 'Example', provider: 'Example Provider, OD', status: 'Scheduled' })),
         totalAppointmentsFound: r.record.length,
       } : NOT_FOUND);
@@ -83,13 +124,34 @@ describe.skipIf(!DIR)('real-call replay (REAL_REPLAY_DIR)', () => {
       if (r.postop !== null && r.postop !== undefined) args.post_op_prescription = r.postop;
       if (r.qfa !== null && r.qfa !== undefined) args.question_fully_answered = r.qfa;
       if (r.recreq) args.records_requester = r.recreq;
+      // v300: what the prompt now says for a cancel or confirm — verify, then
+      // do it on the call when this build has the tool, then create_ticket.
+      const verb = r.cat === 'cancel_appointment' ? 'cancel' : r.cat === 'confirm_appointment' ? 'confirm' : null;
+      let live: any = null;
+      if (verb && r.record) {
+        await agent.tools.find((x: any) => x.name === 'lookup_schedule')
+          .invoke({}, JSON.stringify({ first_name: 'Testa', last_name: 'Example', date_of_birth: 'January 15, 1980' }));
+        const lt = agent.tools.find((x: any) => x.name === `${verb}_appointment`);
+        if (lt) {
+          const days = [...new Set((r.record as any[]).map((a) => a.isoDate))];
+          // The agent reads the appointment back from lookup_schedule and passes
+          // its isoDate: the only day on the record, else today's when the call
+          // was about today, else the words the caller used.
+          const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(r.at));
+          const day = days.length === 1 ? days[0] : r.today === true && days.includes(todayIso) ? todayIso : r.time || undefined;
+          const raw = await lt.invoke({}, JSON.stringify({ ...(day ? { appointment_date: day } : {}), ...(r.time ? { appointment_time: r.time } : {}), caller_said_yes: true }));
+          const lr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          live = { status: lr.status ?? null, reason: lr.reason ?? null };
+        }
+      }
       let res: any;
       h.submitSimplifiedTicket.mockClear();
       try { const raw = await t.invoke({}, JSON.stringify(args)); res = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { res = { error: String(e).slice(0, 80) }; }
       const sent = h.submitSimplifiedTicket.mock.calls.map((c) => c[0]);
       const msg = String(res?.message ?? '');
       out.push({ kind: 'ct', i: r.i, sid: r.sid, ticket: r.ticket, cat: r.cat, filed: sent.length > 0, ...pick(sent[sent.length - 1]),
-        ticketCreated: res?.ticketCreated ?? null, disposition: res?.disposition ?? null,
+        ticketCreated: res?.ticketCreated ?? null, disposition: res?.disposition ?? null, live,
+        verified: Boolean(r.record), upcoming: r.record ? r.record.length : null, today: r.today ?? null,
         saysLogged: /\blogged\b/i.test(msg) && !/not\b[^.]*\blogged/i.test(msg) });
     }
     expect(out.length).toBe(rows.length);

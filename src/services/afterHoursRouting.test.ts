@@ -237,7 +237,7 @@ describe('the staff note', () => {
 });
 
 describe('v300: an existing-appointment action goes to the HVA Hub, today too', async () => {
-  const { routeAfterHoursTicket: route, existingAppointmentAction, confirmAnsweredFromRecord } = await import('./afterHoursRouting');
+  const { routeAfterHoursTicket: route, existingAppointmentAction } = await import('./afterHoursRouting');
   // Tuesday 2026-10-06 07:15 Pacific: inside the same-day window.
   const MORNING_TODAY = new Date('2026-10-06T14:15:00Z');
 
@@ -296,121 +296,5 @@ describe('v300: an existing-appointment action goes to the HVA Hub, today too', 
 
   it('no action: a running-late call this morning is still same-day', () => {
     expect(route({ text: 'Running late for the appointment this morning', appointmentIntent: true, now: MORNING_TODAY }).kind).toBe('same_day');
-  });
-
-  describe('confirmAnsweredFromRecord', () => {
-    const apt = { isoDate: '2026-10-06', startTime: '1:10 PM' };
-    const ok = { action: 'confirm' as const, recordConfirmed: true, confirmedUpcoming: [apt], timeConflict: false, callbackRequired: false, urgent: false, urgentListed: false, text: 'Confirms her appointment today', callerTime: '1:10 PM', appointmentToday: true, now: MORNING_TODAY };
-    it('answers a confirm of today\'s visit the confirmed record holds', () => expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today', now: MORNING_TODAY })).toEqual(apt));
-    const later = { isoDate: '2026-10-09', startTime: '9:00 AM' };
-    it('"today" picks the one visit today out of several', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later, apt], text: 'Confirms her appointment today', now: MORNING_TODAY })).toEqual(apt);
-    });
-    it('files when the record holds several visits and no day is named (Codex P1 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [apt, later], text: 'Confirms her appointment', now: MORNING_TODAY })).toBeNull();
-    });
-    it('files when the caller names another day, even with one visit on the record', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later], text: 'Confirms her appointment on Friday', now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [apt, later], text: 'Confirms her appointment on Friday', now: MORNING_TODAY })).toBeNull();
-    });
-    it('files when "today" is said and the only visit is another day', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, confirmedUpcoming: [later], text: 'Confirms her appointment today', now: MORNING_TODAY })).toBeNull();
-    });
-    it('a time stated only in the summary must equal the visit\'s (Codex P1 round 2 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Wants to confirm her 2:30 PM appointment today', now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Wants to confirm her 1:10 PM appointment today', now: MORNING_TODAY })).toEqual(apt);
-    });
-    it('"next <today\'s weekday>" is not today (Codex P1 round 2 on #564)', () => {
-      // MORNING_TODAY is a Tuesday.
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment next Tuesday', now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment next week', now: MORNING_TODAY })).toBeNull();
-    });
-    it('a numeric date or no day named files; only "today" is answered (Codex P1 round 3 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment on 12/10/2026', now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today, 10/6', now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment', now: MORNING_TODAY })).toBeNull();
-    });
-    it('a bare hour in the summary must equal the visit\'s (Codex P1 round 3 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at 2', now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: "Confirm my 3 o'clock today", now: MORNING_TODAY })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at 1:10', now: MORNING_TODAY })).toEqual(apt);
-    });
-    it('needs the model\'s today reading and a stated time (Codex P1 round 4 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, appointmentToday: false })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, callerTime: undefined })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, callerTime: 'today' })).toBeNull();
-    });
-    it('a part of the day must be the visit\'s (Codex P1 round 4 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment this morning, today' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment this afternoon, today' })).toEqual(apt);
-    });
-    it('every part of the day said must agree, not only the first (Codex P1 round 5 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 1:10 PM this afternoon, though I was told this morning' })).toBeNull();
-    });
-    it('a named clock time (noon, midnight) must equal the visit\'s (Codex P1 round 6 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at noon' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at midnight' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy al mediodia' })).toBeNull();
-    });
-    it('another day or a different time the caller said files, whatever the summary says (Codex P1 round 11 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today at 1:10 PM', callerWords: 'I want to confirm my appointment tomorrow at 1:10' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today at 1:10 PM', callerWords: 'confirming today at 3:30 pm' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms her appointment today at 1:10 PM', callerWords: 'yes I am confirming my appointment today at 1:10' })).not.toBeNull();
-    });
-    it('a noon, spelled time or numeric date the caller said files, whatever the summary says (Codex P1 round 12 on #564)', () => {
-      const base = { ...ok, text: 'Confirms her appointment today at 1:10 PM' };
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at noon' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at two thirty' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'the one on 12/10' })).toBeNull();
-    });
-    it('a compact 24-hour time (1430) files; a year does not (Codex P1 round 14 on #564)', () => {
-      const base = { ...ok, text: 'Confirms her appointment today at 1:10 PM' };
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at 1430' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, text: 'Confirms her appointment today at 1:10 PM, October 6, 2026' })).not.toBeNull();
-    });
-    it('an evening 24-hour time files and every time in the field is checked (Codex P1 round 15 on #564)', () => {
-      const base = { ...ok, text: 'Confirms her appointment today at 1:10 PM' };
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at 2030' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, callerTime: '1:10 PM or 3:30 PM' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, callerTime: 'Tuesday, October 6, 2026 at 1:10 PM America/Los_Angeles' })).not.toBeNull();
-    });
-    it('a part of day or a bare hour the caller said files (Codex P1 round 13 on #564)', () => {
-      const base = { ...ok, text: 'Confirms her appointment today at 1:10 PM' };
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming for this morning' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at about 3' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at 1:10 this afternoon' })).not.toBeNull();
-    });
-    it('a bare hour with a part of day files (Codex P1 round 10 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: "Wants to confirm today's appointment, which she has down for 2 in the afternoon" })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: "Wants to confirm today's appointment, she has it down as 2 in the afternoon" })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Wants to confirm her appointment today, October 6, at 1:10 PM' })).not.toBeNull();
-    });
-    it('a time said in words files (Codex P1 round 9 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at two thirty' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm my appointment today at half past one' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirmar mi cita de hoy a las dos y media' })).toBeNull();
-    });
-    it('a zero-padded 24-hour time (01:10) is not the 1:10 PM visit (Codex P1 round 8 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 01:10' })).toBeNull();
-      expect(confirmAnsweredFromRecord({ ...ok, callerTime: '01:10' })).toBeNull();
-    });
-    it('a stated time it cannot read (00:30) files instead of being skipped (Codex P1 round 7 on #564)', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirm today at 00:30' })).toBeNull();
-    });
-    it('a stated time must equal the visit\'s', () => {
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '1:10 PM', now: MORNING_TODAY })).toEqual(apt);
-      expect(confirmAnsweredFromRecord({ ...ok, text: 'Confirms today', callerTime: '2:30 PM', now: MORNING_TODAY })).toBeNull();
-    });
-    for (const [label, change] of [
-      ['not a confirm', { action: 'cancel' as const }],
-      ['an unconfirmed record', { recordConfirmed: false }],
-      ['no upcoming appointment', { confirmedUpcoming: [] }],
-      ['a time conflict', { timeConflict: true }],
-      ['a callback asked for', { callbackRequired: true }],
-      ['urgent', { urgent: true }],
-      ['a listed urgent symptom', { urgentListed: true }],
-    ] as const) {
-      it(`files on ${label}`, () => expect(confirmAnsweredFromRecord({ ...ok, ...change })).toBeNull());
-    }
   });
 });
