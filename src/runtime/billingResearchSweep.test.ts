@@ -81,3 +81,24 @@ describe('codex round 3', () => {
     expect(decideSweep(input).file).toBe(true);
   });
 });
+
+describe('codex round 4', () => {
+  it('an open ticket elsewhere does not swallow a billing message at teardown', () => {
+    const input = {
+      ...base('billing', 'I got a statement and I already paid it at the visit.'),
+      toolEvents: [{ name: 'check_open_tickets', succeeded: true, foundOpenTicket: true }],
+    } as SweepInput;
+    expect(decideSweep(input).file).toBe(true);
+  });
+  it('the other queue lines still treat a found open ticket as a status check', () => {
+    const input = {
+      ...base('optical', 'Checking on my glasses order.'),
+      toolEvents: [{ name: 'check_open_tickets', succeeded: true, foundOpenTicket: true }],
+    } as SweepInput;
+    expect(decideSweep(input).file).toBe(false);
+  });
+  it('a reschedule swept on the Billing line leaves Billing, as in the call', () => {
+    const t = swept({ ...base('billing', 'I need to reschedule my appointment next week.'), draftedRequest: 'Wants to reschedule the appointment next week to a later date.' });
+    expect(t.departmentId).not.toBe(4);
+  });
+});

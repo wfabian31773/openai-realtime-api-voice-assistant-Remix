@@ -28,7 +28,6 @@
 import { registerTool, missing, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
-import { detectCrossQueue, namesABill } from './queueRouting';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
@@ -41,15 +40,12 @@ import {
   BILLING_DEPARTMENT_ID,
   CALLER_BELIEFS,
   CALLER_BELIEF_TEXT,
+  billingLineElsewhere,
   billingReasonById,
   classifyBillingRequest,
   redactCardNumbers,
   type CallerBelief,
 } from './billingTaxonomy';
-
-/** Any money word keeps a call on Billing, however vague. */
-const MONEY_WORDS =
-  /\b(?:bills?|billing|billed|balance|charges?|charged|payments?|pay|paid|paying|owe|owed|owes|statements?|invoices?|claims?|eob|collections?|refunds?|insurance|co-?pays?|deductibles?|account|money|dollars?|cost|price|factura|cobro|pago|saldo|seguro)\b/;
 
 /** The per-call marker that the details question has been asked once. */
 const DETAILS_ASKED = 'billing_details_asked';
@@ -174,9 +170,7 @@ registerTool({
     const clsBilling = classifyBillingRequest(description);
     // Not about money at all (an appointment, a refill, glasses status): the
     // shared cross-queue router sends it where the other queue lines would.
-    const notMoney =
-      clsBilling.kind === 'bill' && clsBilling.isCatchAll && !namesABill(description) && !MONEY_WORDS.test(description.toLowerCase());
-    const elsewhere = notMoney ? detectCrossQueue(description, BILLING_DEPARTMENT_ID) : null;
+    const elsewhere = billingLineElsewhere(description);
     const cls = elsewhere
       ? {
           kind: 'other' as const, departmentId: elsewhere.departmentId, departmentName: elsewhere.departmentName,

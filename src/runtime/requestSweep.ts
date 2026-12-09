@@ -61,7 +61,7 @@ import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
-import { billingReasonById, classifyBillingRequest, redactCardNumbers } from "../tools/billingTaxonomy";
+import { billingLineElsewhere, billingReasonById, classifyBillingRequest, redactCardNumbers } from "../tools/billingTaxonomy";
 import { classifyResearchRequest, isSideEffectReport, researchReasonById } from "../tools/researchTaxonomy";
 
 /** The lanes this runs on. Each is a queue whose department is its routing. */
@@ -472,9 +472,11 @@ export function decideSweep(input: SweepInput): SweepDecision {
     input.toolEvents.some(
       (e) => e.name === "check_open_tickets" && e.succeeded && e.foundOpenTicket === true,
     ) &&
-    // v305: an open ticket anywhere never swallows a Research side-effect report.
-    !(input.slug === "research" &&
-      isSideEffectReport([input.draftedRequest ?? "", ...callerLines(input.transcript)].join(" ")))
+    // v305: on the Billing and Research lines an open ticket does not mean the
+    // request is handled — check_open_tickets searches every department, and
+    // the ticketing app already folds a repeat into an open ticket in the same
+    // department (`consolidated`), so filing cannot duplicate one there.
+    input.slug !== "billing" && input.slug !== "research"
   ) {
     return { file: false, reason: "status-check" };
   }
@@ -683,7 +685,10 @@ export function sweptBillingPriceRoute(
   const text = request?.trim() || callerSaid?.trim();
   if (slug !== "billing" || !text) return null;
   const c = classifyBillingRequest(text);
-  return c.kind === "price" ? { departmentId: c.departmentId, requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId } : null;
+  if (c.kind === "price") return { departmentId: c.departmentId, requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId };
+  // Not about money at all: where the in-call tool would send it (Codex, PR #570).
+  const elsewhere = billingLineElsewhere(text);
+  return elsewhere ? { departmentId: elsewhere.departmentId, requestTypeId: elsewhere.requestTypeId, requestReasonId: elsewhere.requestReasonId } : null;
 }
 
 export const SWEPT_TO_OPTICAL_NOTE =

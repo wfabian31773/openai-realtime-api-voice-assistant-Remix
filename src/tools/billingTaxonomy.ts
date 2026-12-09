@@ -24,7 +24,7 @@
  * Resubmission (71) and others the line never files under: Support Desk's live
  * list for the line is the nine below.
  */
-import { billingPairFor, fold, isPriceQuestion, namesABill, namesAProcedure, BILLING } from './queueRouting';
+import { billingPairFor, detectCrossQueue, fold, isPriceQuestion, namesABill, namesAProcedure, BILLING, type QueueRedirect } from './queueRouting';
 import { otherReasonFor } from './otherReason';
 
 export const BILLING_DEPARTMENT_ID = BILLING;
@@ -184,3 +184,20 @@ export const CALLER_BELIEF_TEXT: Record<CallerBelief, string> = {
   does_not_recognize: 'Caller does not recognize the charge',
   other: 'Caller is asking about the charge',
 };
+
+/** Any money word keeps a call on Billing, however vague. */
+const MONEY_WORDS =
+  /\b(?:bills?|billing|billed|balance|charges?|charged|payments?|pay|paid|paying|owe|owed|owes|statements?|invoices?|claims?|eob|collections?|refunds?|insurance|co-?pays?|deductibles?|account|money|dollars?|cost|price|factura|cobro|pago|saldo|seguro)\b/;
+
+/**
+ * A Billing-line call that is not about money at all (an appointment, a
+ * refill, glasses status): where the shared cross-queue router sends it, the
+ * same place the other queue lines would. Null when it stays on Billing. Used
+ * by the in-call tool and the teardown sweep alike.
+ */
+export function billingLineElsewhere(text: string): QueueRedirect | null {
+  if (!text.trim()) return null;
+  const c = classifyBillingRequest(text);
+  if (c.kind !== 'bill' || !c.isCatchAll || namesABill(text) || MONEY_WORDS.test(fold(text))) return null;
+  return detectCrossQueue(text, BILLING_DEPARTMENT_ID);
+}
