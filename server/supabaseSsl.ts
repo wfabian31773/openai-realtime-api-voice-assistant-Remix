@@ -52,6 +52,10 @@ const SSL_QUERY_KEYS = new Set([
   'sslnegotiation',
 ]);
 
+// pg-connection-string reads these files during parse. A stale path throws
+// before this helper can discard them and apply the bundled CA.
+const CERT_FILE_QUERY_KEYS = new Set(['sslrootcert', 'sslcert', 'sslkey']);
+
 export function isProductionDatabaseEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.REPLIT_DEPLOYMENT === '1') return true; // pragma: allowlist secret
   const domains = env.REPLIT_DOMAINS || '';
@@ -94,6 +98,17 @@ export function readSupabaseRootCa(caPath = bundledSupabaseCaPath()): string {
   }
 }
 
+function withoutCertFileQuery(connectionString: string): string {
+  const queryAt = connectionString.indexOf('?');
+  if (queryAt === -1) return connectionString;
+  const params = new URLSearchParams(connectionString.slice(queryAt + 1));
+  for (const key of [...params.keys()]) {
+    if (CERT_FILE_QUERY_KEYS.has(key.toLowerCase())) params.delete(key);
+  }
+  const rest = params.toString();
+  return rest ? `${connectionString.slice(0, queryAt)}?${rest}` : connectionString.slice(0, queryAt);
+}
+
 function fieldsFromParsed(parsed: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(parsed)) {
@@ -131,7 +146,7 @@ export function applySupabaseSsl(config: PoolConfig, options?: SupabaseSslOption
 
   let parsed: Record<string, unknown>;
   try {
-    parsed = parseConnectionString(connectionString);
+    parsed = parseConnectionString(withoutCertFileQuery(connectionString));
   } catch {
     throw new Error(SUPABASE_URL_REFUSED);
   }

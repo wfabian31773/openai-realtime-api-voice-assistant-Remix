@@ -13,6 +13,7 @@ import {
 } from './supabaseSsl';
 
 const nodeRequire = createRequire(import.meta.url);
+const parseConnectionString = nodeRequire('pg-connection-string').parse as (connectionString: string) => unknown;
 const ConnectionParameters = nodeRequire('pg/lib/connection-parameters') as new (config: object) => {
   ssl: false | { rejectUnauthorized?: boolean; ca?: string | string[]; ecdhCurve?: string } | undefined; // pragma: allowlist secret
   host?: string;
@@ -74,6 +75,24 @@ describe('Supabase Postgres TLS', () => {
       expect(client.user).toBe('user');
       expect(client.password).toBe('fixture');
     }
+  });
+
+  it('applies the bundled CA when sslrootcert, sslcert, or sslkey names a missing file', () => {
+    const stale = '/no/such/supabase-client.crt';
+    const withFiles = `${FIXTURE}?sslmode=require&sslrootcert=${stale}&sslcert=${stale}&sslkey=${stale}`;
+    expect(() => parseConnectionString(withFiles)).toThrow();
+
+    const config = applySupabaseSsl({ connectionString: withFiles, max: 2 });
+    expect(config.connectionString).toBeUndefined();
+    expect(config.max).toBe(2);
+    const client = new ConnectionParameters(config);
+    if (!client.ssl || typeof client.ssl !== 'object') throw new Error('expected a verifying ssl object');
+    expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+    expect(caFingerprint(client.ssl)).toBe(SUPABASE_FINGERPRINT);
+    expect(client.ssl).not.toHaveProperty('cert');
+    expect(client.ssl).not.toHaveProperty('key');
+    expect(client.host).toBe('127.0.0.1');
+    expect(client.database).toBe('db');
   });
 
   it('refuses a production connection when the CA is missing, unreadable, or malformed', () => {
