@@ -194,7 +194,7 @@ registerTool({
     const org = str(input.organization);
     const lines = [
       spanish ? SPANISH_SPEAKER_LINE : '',
-      sideEffect ? 'SIDE EFFECT REPORT — urgent. Emergency advice given on the call.' : '',
+      sideEffect ? 'SIDE EFFECT REPORT — urgent. Confirm on callback that the caller has had emergency advice.' : '',
       description,
       `Caller role: ${RESEARCH_ROLE_TEXT[role]}${org ? ` (${org})` : ''}`,
       study ? `Study / condition: ${study}` : '',
