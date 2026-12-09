@@ -92,6 +92,10 @@ describe("the office holidays in the pack (Wayne's ruling, 2026-12-09)", () => {
     expect(pack).toMatch(/A Monday to Friday between 2026 and 2028 that is not on it is open\. Saturdays and Sundays are closed/);
   });
 
+  it("lets a ticket record a weekend closure but not an unlisted holiday closure", () => {
+    expect(pack).toMatch(/Never file a ticket that says the office is closed for a holiday unless the date is on the list above\. A ticket may say the office is closed on a Saturday or Sunday/);
+  });
+
   it("only calls an unlisted date open when it is a weekday in range; weekends stay closed", () => {
     expect(pack).toMatch(/Monday to Friday between 2026 and 2028 and is not on the list, tell them the office is open/);
     expect(pack).toMatch(/A Saturday or Sunday is closed, holiday or not/);

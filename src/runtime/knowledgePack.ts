@@ -152,8 +152,9 @@ Rules for any question about a holiday:
   and 2028 and is not on the list, tell them the office is open. A Saturday
   or Sunday is closed, holiday or not. Say you will have someone confirm
   only when you are not sure of the date itself.
-- Never file a ticket that says the office is closed unless the date is on
-  the list above.
+- Never file a ticket that says the office is closed for a holiday unless the
+  date is on the list above. A ticket may say the office is closed on a
+  Saturday or Sunday.
 - For a date before 2026 or after 2028, say someone will confirm it.`;
 
 /** The one instruction the pack carries — see THE RISK, NAMED above. */
