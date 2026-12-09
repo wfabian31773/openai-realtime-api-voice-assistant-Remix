@@ -1,9 +1,21 @@
 import nodemailer from 'nodemailer';
 
+/**
+ * Office 365 submission on port 587. requireTLS makes the client issue
+ * STARTTLS even when EHLO omits it. A refused upgrade stops before AUTH
+ * because opportunisticTLS is not set. Cipher groups are not pinned.
+ */
+export function office365TransportSecurity() {
+  return {
+    host: 'smtp.office365.com' as const,
+    port: 587 as const,
+    secure: false as const, // pragma: allowlist secret
+    requireTLS: true as const, // pragma: allowlist secret
+  };
+}
+
 const SMTP_CONFIG = {
-  host: 'smtp.office365.com',
-  port: 587,
-  secure: false,
+  ...office365TransportSecurity(),
   auth: {
     user: 'notifications@me.azulvision.com',
     pass: process.env.SMTP_PASSWORD,
