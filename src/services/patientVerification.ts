@@ -617,6 +617,88 @@ export function oneChartedTwice(rows: readonly Pick<Row, 'first_name' | 'date_of
 }
 
 /**
+ * v308 — THE OTHER CHART, UNDER ANOTHER SURNAME (VA-95820, Dec 9 2026).
+ *
+ * v179's duplicate-chart rule only ever saw charts that already shared the
+ * surname the caller said, because `verifyPatient` finds candidates by
+ * surname + date of birth. VA-95820 matched exactly one chart that way: an
+ * empty one, no visit past or future. The patient's real chart, with a
+ * cataract consult the next day, carries the same first name, date of birth
+ * and phone under a surname spelled one letter differently, and was never a
+ * candidate. The caller was told she had no appointment.
+ *
+ * So, for a chart the caller's name and date of birth verified: the OTHER
+ * charts with the same date of birth and folded first name that carry one of
+ * this chart's numbers (or `extraPhone`, the caller's own, when given). That
+ * is v179's definition of one person charted twice, with only the surname
+ * relaxed. The caller decides when to ask (an empty chart, see
+ * scheduleLookupService); this only reads. Counts only in the log. A failed or
+ * slow read answers [] so nothing changes.
+ */
+export async function siblingCharts(
+  personId: string,
+  firstName: string,
+  dob: string,
+  extraPhone?: string | null,
+): Promise<VerifiedPatient[]> {
+  const first = foldName(firstName);
+  const want = normalizeDob(dob);
+  if (!personId || !first || !want || !isVerificationConfigured() || mirrorIsDown()) return [];
+  const extra = phoneDigits(extraPhone);
+  try {
+    const q = getPool().query<Row>(
+      `WITH me AS (
+         SELECT array_remove(ARRAY[
+                  nullif(right(regexp_replace(coalesce(cell_phone,''),     '\\D', '', 'g'), 10), ''),
+                  nullif(right(regexp_replace(coalesce(home_phone,''),     '\\D', '', 'g'), 10), ''),
+                  nullif(right(regexp_replace(coalesce(day_phone,''),      '\\D', '', 'g'), 10), ''),
+                  nullif(right(regexp_replace(coalesce(alt_phone,''),      '\\D', '', 'g'), 10), ''),
+                  nullif(right(regexp_replace(coalesce(sec_home_phone,''), '\\D', '', 'g'), 10), ''),
+                  nullif($3, '')
+                ], NULL) AS ph
+           FROM public.patients_master
+          WHERE person_id = $1::uuid
+       )
+       SELECT p.person_id::text            AS person_id,
+              p.person_nbr,
+              p.first_name,
+              p.last_name,
+              to_char(p.date_of_birth, 'YYYY-MM-DD') AS date_of_birth,
+              p.has_medical_record,
+              p.language,
+              ARRAY[p.cell_phone, p.home_phone, p.day_phone, p.alt_phone, p.sec_home_phone] AS phones
+         FROM public.patients_master p, me
+        WHERE p.date_of_birth = $2::date
+          AND p.person_id <> $1::uuid
+          AND (right(regexp_replace(coalesce(p.cell_phone,''),     '\\D', '', 'g'), 10) = ANY(me.ph)
+            OR right(regexp_replace(coalesce(p.home_phone,''),     '\\D', '', 'g'), 10) = ANY(me.ph)
+            OR right(regexp_replace(coalesce(p.day_phone,''),      '\\D', '', 'g'), 10) = ANY(me.ph)
+            OR right(regexp_replace(coalesce(p.alt_phone,''),      '\\D', '', 'g'), 10) = ANY(me.ph)
+            OR right(regexp_replace(coalesce(p.sec_home_phone,''), '\\D', '', 'g'), 10) = ANY(me.ph))
+        LIMIT 10`,
+      [personId, want, extra.length >= 10 ? extra.slice(-10) : ''],
+    );
+    const { rows } = await Promise.race([
+      q,
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), lookupTimeoutMs())),
+    ]);
+    const same = rows.filter((r) => foldName(r.first_name) === first && r.date_of_birth === want);
+    if (same.length) console.info(`[VERIFY] ${same.length} other chart(s) for this patient under another surname (same first name, date of birth and phone)`);
+    return same.map(toPatient);
+  } catch (e) {
+    console.warn(`[VERIFY] sibling-chart read unavailable (${(e as Error).message}) — keeping the verified chart`);
+    return [];
+  }
+}
+
+/** v308: the folded first names agree, exactly or on the first three letters (`narrow`'s rule). */
+export function sameFirstName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = foldName(a);
+  const y = foldName(b);
+  return Boolean(x && y && (x === y || x.slice(0, 3) === y.slice(0, 3)));
+}
+
+/**
  * Which chart answers for the patient: the one with a medical record, then the
  * one with the most recent visit, then the most recently updated, then the
  * lowest person number (so the same call always gets the same chart).

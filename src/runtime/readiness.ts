@@ -2543,8 +2543,18 @@ import { callEnvironment } from "./callRecord";
  * reads a "no" that is about the birthday, so a spoken date is no longer dropped
  * by an unrelated "no". Above v302 (#559, on main), which it contains; #564 (open) renumbers above it. No migration.
  */
+/*
+ * v308 duplicate-chart-lookup (2026-12-09): an identified patient whose chart
+ * is empty is looked up under another surname (same first name, date of birth
+ * and phone; VA-95820); the PCP passes the caller's own number when the caller
+ * is the patient, used only when the chart carries the stated date of birth and
+ * first name (VA-95838); an empty chart is never read as "no appointments"; the
+ * PCP prompt forbids "matches the number on file" without a tool saying so.
+ * Above v303 (main), v304 (#564), v305 (#570), v306 (#571) and v307 (#572), all
+ * renumbered at merge. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v303-dob-required-tech-optical-records-20261208";
+  "voice-runtime-v308-duplicate-chart-lookup-20261209";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
