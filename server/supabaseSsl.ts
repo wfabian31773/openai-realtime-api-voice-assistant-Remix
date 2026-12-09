@@ -173,9 +173,22 @@ export function applySupabaseSsl(config: PoolConfig, options?: SupabaseSslOption
   } catch {
     throw new Error(SUPABASE_URL_REFUSED);
   }
-  const poolConfig: PoolConfig = { ...fieldsFromParsed(parsed), ...source, ssl };
+  const parsedFields = fieldsFromParsed(parsed);
+  const poolConfig: PoolConfig = { ...parsedFields, ...source, ssl };
+  // The caller spread would otherwise replace URL startup options. Keep the
+  // URL settings (search_path and the like) and put the caller's options
+  // after them, so read-only and statement_timeout still take effect.
+  const startupOptions = mergedStartupOptions(parsedFields.options, source.options);
+  if (startupOptions) poolConfig.options = startupOptions;
   delete poolConfig.connectionString;
   return poolConfig;
+}
+
+function mergedStartupOptions(urlOptions: unknown, callerOptions: unknown): string | undefined {
+  const url = typeof urlOptions === 'string' ? urlOptions.trim() : '';
+  const caller = typeof callerOptions === 'string' ? callerOptions.trim() : '';
+  if (url && caller) return `${url} ${caller}`;
+  return url || caller || undefined;
 }
 
 /**

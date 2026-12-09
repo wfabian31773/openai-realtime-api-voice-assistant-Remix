@@ -116,6 +116,20 @@ describe('Supabase Postgres TLS', () => {
     expect(client.database).toBe('db');
   });
 
+  it('keeps URL startup options and still applies the caller read-only and timeout settings', () => {
+    const caller = '-c default_transaction_read_only=on -c statement_timeout=15000';
+    const config = applySupabaseSsl({
+      connectionString: `${FIXTURE}?options=${encodeURIComponent('-c search_path=app -c statement_timeout=1')}`,
+      options: caller,
+    });
+    const startup = config.options ?? '';
+    expect(startup).toContain('-c search_path=app');
+    expect(startup).toContain('-c default_transaction_read_only=on');
+    expect(startup).toContain('-c statement_timeout=15000');
+    expect(startup.indexOf('search_path=app')).toBeLessThan(startup.indexOf('default_transaction_read_only=on'));
+    expect(startup.indexOf('statement_timeout=1')).toBeLessThan(startup.lastIndexOf('statement_timeout=15000'));
+  });
+
   it('refuses a production connection when the CA is missing, unreadable, or malformed', () => {
     const production = { REPLIT_DEPLOYMENT: '1' };
     expect(isProductionDatabaseEnv(production)).toBe(true); // pragma: allowlist secret
