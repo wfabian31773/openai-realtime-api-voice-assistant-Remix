@@ -2511,8 +2511,17 @@ import { callEnvironment } from "./callRecord";
  * PCP calls unchanged (854 replayed, 0 moved). No new payload fields;
  * pcp-ticket untouched. Above v298 (#563, on main). No migration. The suffix names this one.
  */
+/*
+ * v301 pcp-patient-last-name (2026-12-09): a PCP-line patient calling about
+ * themselves who gives only a first name is asked "And may I please have your
+ * last name?" before the date of birth, and the ticket carries it; a patient
+ * recorded only in the patient fields files under that name, not "Unknown
+ * Caller". Daybook 2026-12-07/08: 5 of 13 PCP no-name tickets (VA-95025,
+ * VA-95191, VA-94903, VA-94343, VA-94811). Professionals and relatives
+ * unchanged. Above v299 (main) and v300 (#564, open). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v299-pcp-records-to-medrecords-20261208";
+  "voice-runtime-v301-pcp-patient-last-name-20261209";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
