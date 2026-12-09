@@ -3437,7 +3437,7 @@ Answer office-hours questions directly without filing a ticket:
 - "Are you open right now / today?" → Every office is closed right now — that
   is why they reached the after-hours service. Say so plainly.
 - Weekends and the holidays under OFFICE HOLIDAYS → closed. Any other
-  day, MLK Day included, is open.
+  weekday in 2026-2028, MLK Day included, is open.
 - "When does <office> open / close?" → answer from the practice facts,
   including the office's own opening and closing time, exactly as written
   there. Never hedge: the hours are the practice's own.

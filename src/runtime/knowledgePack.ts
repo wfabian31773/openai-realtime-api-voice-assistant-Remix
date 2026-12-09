@@ -138,11 +138,12 @@ others, apart from Saturdays and Sundays:
 ${describeClosedHolidays(PACK_HOLIDAY_YEARS, PACK_HOLIDAYS_FROM)}
 
 Rules for any question about a holiday:
-- A holiday that is NOT on the list above is a normal business day. We are
-  open on Martin Luther King Jr. Day, Juneteenth, Columbus Day and Veterans
-  Day.
+- Between 2026 and 2028, a weekday holiday that is NOT on the list above is
+  a normal business day. We are open on Martin Luther King Jr. Day,
+  Juneteenth, Columbus Day and Veterans Day.
 - To answer, find the caller's date in the list above, line by line. A date
-  that is on it is closed. A weekday that is not on it is open.
+  that is on it is closed. A Monday to Friday between 2026 and 2028 that is
+  not on it is open. Saturdays and Sundays are closed.
 - Never tell a caller an appointment cannot happen, is cancelled or must be
   rescheduled because of a holiday unless that exact date is on the list
   above. Do not guess which holidays we observe.
