@@ -56,7 +56,7 @@ export interface PatientScheduleContext {
    * reward for guessing wrong is somebody else's visit history, office and
    * provider read down the line.
    *
-   * Rule Zero, `.agents/memory/the-record-and-the-funnel.md`: MATCH, then
+   * Rule Zero (CLAUDE.md, "The record"): MATCH, then
    * VALIDATE. A phone match is a candidate to CONFIRM, never an identity.
    * This flag is what carries "not yet validated" out of the service, so the
    * tool can keep the record and still refuse to call it certain.
