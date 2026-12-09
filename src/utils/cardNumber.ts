@@ -3,7 +3,7 @@
  * the Luhn check. The Billing line never takes one (Wayne, 2026-12-09), and
  * none is ever stored — not on a ticket, not in a tool payload (v305).
  */
-const CANDIDATE = /\b(?:\d[\s\u00a0\u2007\u202f\-\u2010-\u2015.]*){12,22}\d\b/g;
+const CANDIDATE = /\b(?:\d[ \t\u00a0\u2007\u202f\-\u2010-\u2015.]{0,3}){12,}\d\b/g;
 
 export function passesLuhn(digits: string): boolean {
   let sum = 0;
@@ -27,8 +27,11 @@ export function passesLuhn(digits: string): boolean {
  */
 function containsACard(digits: string): boolean {
   if (digits.length <= 19 && passesLuhn(digits)) return true;
-  for (let len = 13; len <= Math.min(19, digits.length - 1); len++) {
-    if (passesLuhn(digits.slice(0, len)) || passesLuhn(digits.slice(digits.length - len))) return true;
+  // Any 13-19 digit window: a card can sit after a callback number in one run.
+  for (let len = 13; len <= Math.min(19, digits.length); len++) {
+    for (let at = 0; at + len <= digits.length; at++) {
+      if (passesLuhn(digits.slice(at, at + len))) return true;
+    }
   }
   return false;
 }

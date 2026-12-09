@@ -45,3 +45,9 @@ describe('codex round 5', () => {
     expect(removeCardNumbers('4111\u20131111\u20131111\u20131111')).toBe('[card number removed]');
   });
 });
+
+describe('codex round 6', () => {
+  it('a card right after a callback number in one digit run is removed', () => {
+    expect(removeCardNumbers('5555550100 4111111111111111')).toBe('[card number removed]');
+  });
+});

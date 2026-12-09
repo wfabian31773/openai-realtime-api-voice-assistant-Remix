@@ -143,8 +143,9 @@ registerTool({
     required: ['first_name', 'last_name', 'callback_number', 'request_description'],
   },
   handler: async (input): Promise<ToolResult> => {
-    const first = str(input.first_name);
-    const last = str(input.last_name);
+    // No card number reaches any stored field (Codex, PR #570).
+    const first = redactCardNumbers(str(input.first_name)).value;
+    const last = redactCardNumbers(str(input.last_name)).value;
     const dob = str(input.date_of_birth);
     const callSid = str(input.call_sid);
 
@@ -251,7 +252,7 @@ registerTool({
       patientFirstName: first,
       patientLastName: last,
       patientPhone: normalizePhone(cb.base),
-      patientEmail: str(input.email) || undefined,
+      patientEmail: redactCardNumbers(str(input.email)).value || undefined,
       preferredContactMethod: 'phone',
       ...(d.parts ? { patientBirthMonth: d.parts.month, patientBirthDay: d.parts.day, patientBirthYear: d.parts.year } : {}),
       description: filedDescription,
@@ -281,7 +282,7 @@ registerTool({
       ...(routedElsewhere ? { routed_to: routedName, routed_department_id: departmentId } : {}),
       ...(appended ? { added_to_open_ticket: true } : {}),
       message: appended
-        ? `Added to the open request ${res.ticketNumber}. Tell the caller it was added to their existing request and the billing team will follow up.`
+        ? `Added to the open request ${res.ticketNumber}. Tell the caller it was added to their existing request and our ${routedElsewhere ? routedName : 'billing'} team will follow up.`
         : routedElsewhere
           ? `Filed as ${res.ticketNumber} with our ${routedName} team. Read the ticket number back and say that team will call them back.`
           : `Filed as ${res.ticketNumber}. Read the ticket number back and say the billing team will call them back.`,
