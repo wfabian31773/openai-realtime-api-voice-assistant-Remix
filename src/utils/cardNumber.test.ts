@@ -38,3 +38,10 @@ describe('codex round 4', () => {
     expect(removeCardNumbers('5555550100')).toBe('5555550100');
   });
 });
+
+describe('codex round 5', () => {
+  it('non-breaking spaces and typographic dashes do not hide a card', () => {
+    expect(removeCardNumbers('4111\u00a01111\u00a01111\u00a01111')).toBe('[card number removed]');
+    expect(removeCardNumbers('4111\u20131111\u20131111\u20131111')).toBe('[card number removed]');
+  });
+});

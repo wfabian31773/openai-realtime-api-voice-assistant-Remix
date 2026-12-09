@@ -82,6 +82,8 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
 import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
+import { RESEARCH_ROLE_VALUE } from "../tools/researchTaxonomy";
+import { callValue } from "../tools/gateAttempts";
 
 const CALLER_LINE = "CALLER: ";
 /** Optical Support, which routes by office (v253: a tech eyewear request files there too). */
@@ -658,7 +660,12 @@ export async function runRequestSweep(
      * tool refuses, and the log line is the count of them. An urgent symptom is
      * always filed (ai-bridge #124). `SWEEP_FILES_WITHOUT_DOB` puts a lane back.
      */
-    if (SWEEP_FILES_WITHOUT_DOB[record.slug] === false && !ticket.patientBirthYear && ticket.priority !== "urgent") {
+    // v305: Research files without a date of birth at teardown (a sponsor or
+    // monitor has none to give) unless the caller said they are a patient or
+    // participant on the call, in which case the in-call rule holds.
+    const researchPatient =
+      record.slug === "research" && /^(?:patient|participant)$/.test(callValue(record.callSid, RESEARCH_ROLE_VALUE) ?? "");
+    if ((SWEEP_FILES_WITHOUT_DOB[record.slug] === false || researchPatient) && !ticket.patientBirthYear && ticket.priority !== "urgent") {
       console.info(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );

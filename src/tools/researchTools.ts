@@ -32,6 +32,7 @@ import { RESEARCH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { ticketIdentityFields } from './ticketIdentity';
 import { dobStatusNote } from './dobEscape';
 import { callValue, noteCallValue } from './gateAttempts';
+import { RESEARCH_ROLE_VALUE } from './researchTaxonomy';
 import { checkCallback, resolveDob, spokeSpanish, SPANISH_SPEAKER_LINE } from './queueLineGuards';
 import {
   RESEARCH_CALLER_ROLES,
@@ -47,6 +48,7 @@ import {
 } from './researchTaxonomy';
 
 const DETAILS_ASKED = 'research_details_asked';
+
 
 registerTool({
   name: 'classify_research_request',
@@ -134,6 +136,9 @@ registerTool({
     const description = str(input.request_description);
     const role = (RESEARCH_CALLER_ROLES as readonly string[]).includes(str(input.caller_role))
       ? (str(input.caller_role) as ResearchCallerRole) : null;
+    // v305: the teardown sweep reads this, so a patient or participant the
+    // tool refused for want of a date of birth is refused there too.
+    if (role) noteCallValue(callSid, RESEARCH_ROLE_VALUE, role);
     if (!role) {
       return missing(['caller_role'], 'Are you a patient, a current study participant, a sponsor or monitor, or calling from another office?');
     }

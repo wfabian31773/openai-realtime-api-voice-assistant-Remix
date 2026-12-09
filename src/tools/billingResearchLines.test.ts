@@ -264,3 +264,10 @@ describe('codex round 3: a call that is not about money', () => {
     expect(sent().departmentId).toBe(4);
   });
 });
+
+describe('codex round 5', () => {
+  it('a card number in any field never reaches the ticket', async () => {
+    await bill(sid(), { date_of_service: '4111 1111 1111 1111', caller_name: '4111111111111111', caller_relationship: 'son' });
+    expect(sent().description).not.toMatch(/4111/);
+  });
+});

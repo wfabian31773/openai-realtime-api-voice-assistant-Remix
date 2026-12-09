@@ -239,7 +239,8 @@ registerTool({
       receipt ? `Receipt: ${receipt === 'yes' ? 'Yes' : 'No'}` : '',
     ].filter(Boolean);
     const { sanitizeForSms } = await import('../services/gsm7');
-    const filedDescription = sanitizeForSms(lines.join('\n')).value;
+    // Every field, not just the request: no card number reaches the ticket.
+    const filedDescription = redactCardNumbers(sanitizeForSms(lines.join('\n')).value).value;
 
     const staffNote = d.status ? dobStatusNote(d.status) : undefined;
     const res = await createTicketDurable({

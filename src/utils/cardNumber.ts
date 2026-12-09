@@ -3,7 +3,7 @@
  * the Luhn check. The Billing line never takes one (Wayne, 2026-12-09), and
  * none is ever stored — not on a ticket, not in a tool payload (v305).
  */
-const CANDIDATE = /\b(?:\d[ -]*){12,22}\d\b/g;
+const CANDIDATE = /\b(?:\d[\s\u00a0\u2007\u202f\-\u2010-\u2015.]*){12,22}\d\b/g;
 
 export function passesLuhn(digits: string): boolean {
   let sum = 0;

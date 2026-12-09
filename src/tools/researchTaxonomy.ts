@@ -114,3 +114,6 @@ export function roleIsAPatient(role: ResearchCallerRole): boolean {
  */
 export const RESEARCH_EMERGENCY_ADVICE =
   'If it is severe or getting worse, please go to the nearest emergency room, or call 911 if it is life-threatening.';
+
+/** The per-call value the research tool notes and the teardown sweep reads (v305). */
+export const RESEARCH_ROLE_VALUE = 'research_caller_role';
