@@ -2568,6 +2568,16 @@ import { callEnvironment } from "./callRecord";
  * No migration.
  */
 /*
+ * v308 duplicate-chart-lookup (2026-12-09): an identified patient whose chart
+ * is empty is looked up under another surname (same first name, date of birth
+ * and phone; VA-95820); the PCP passes the caller's own number when the caller
+ * is the patient, used only when the chart carries the stated date of birth and
+ * first name (VA-95838); an empty chart is never read as "no appointments"; the
+ * PCP prompt forbids "matches the number on file" without a tool saying so.
+ * Above v303 (main), v304 (#564), v305 (#570), v306 (#571, on main) and v307 (#572,
+ * on main); renumbered at merge. No migration.
+ */
+/*
  * v309 practice-holiday-calendar (2026-12-09): one calendar says which days
  * the offices are closed (src/config/practiceCalendar.ts, Wayne's ruling):
  * closed New Year's Day, Presidents' Day, Memorial Day, Independence Day
@@ -2581,7 +2591,7 @@ import { callEnvironment } from "./callRecord";
  * VA-84352 on a day that is no holiday). The outbound dialler's holiday list
  * and the on-call rotation read the same calendar: MLK Day and Juneteenth
  * are now ordinary weekdays for on-call, Christmas Eve and New Year's Eve are
- * closed days. Above v307 (#572, on main); pending PRs hold v300 (#564), v305 (#570), v308 (#573).
+ * closed days. Above v308 (#573, on main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =

@@ -292,12 +292,25 @@ skip it. Asking for what you were just told is the fastest way to lose a
 professional's confidence.`;
 }
 
+/**
+ * v308 — "THAT MATCHES THE NUMBER I HAVE ON FILE" (VA-95820, Dec 9 2026).
+ *
+ * The agent told a caller her number matched the one on file. No tool had
+ * read her chart's phone: the only number it held was the caller ID this
+ * prompt seeds as the callback. It sounds like verification and it is not, so
+ * the agent may say a number is on the patient's record ONLY when
+ * lookup_patient_appointments returned matched_on 'caller_number_and_dob'.
+ */
+export const PHONE_ON_FILE_RULE =
+  'It is caller ID, not a chart number: never say it "matches what we have on file" unless lookup_patient_appointments returned matched_on "caller_number_and_dob".';
+
 export function buildPcpPrompt(metadata: PcpAgentMetadata = {} as PcpAgentMetadata): string {
   const time = getPacificTimeContext();
   const phone = metadata.callerPhone || '';
 
   const callbackLine = phone
-    ? `You already have their number: ${formatPhoneForSpeech(phone)} (ending ${formatPhoneLast4(phone)}). It is seeded as the callback number, so do NOT ask for one unless they offer a different line. If they do, use theirs.`
+    ? `You already have their number: ${formatPhoneForSpeech(phone)} (ending ${formatPhoneLast4(phone)}). It is seeded as the callback number, so do NOT ask for one unless they offer a different line. If they do, use theirs. ` +
+      PHONE_ON_FILE_RULE
     : `Their number was withheld, so you will have to ask for a callback number.`;
 
   return `## Role & Persona
@@ -975,15 +988,22 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
          * a match there is joined to `Schedule` on `PersonID` — identity from
          * the mirror, history from the book, one key.
          *
-         * WHY NO `phone`. `lookupPatient` accepts one, and passing the
-         * caller's would be wrong here in a way that is easy to miss: on this
-         * line the caller is a PROFESSIONAL and the lookup is about SOMEBODY
-         * ELSE. A medical assistant who is also an Azul patient would match
-         * herself and we would answer a question about the wrong person. The
-         * patient's identity is the only thing that may key this lookup, so
-         * only the three patient fields are passed. Do not add the phone.
+         * WHY NO `phone` — UNLESS THE CALLER IS THE PATIENT. Passing the
+         * caller's number is wrong when the caller is a PROFESSIONAL asking
+         * about SOMEBODY ELSE: a medical assistant who is also an Azul patient
+         * would match herself and we would answer about the wrong person.
+         *
+         * v308 (VA-95838 and 10 more since Nov 16): when the person on the
+         * phone said they ARE the patient (`callerIsThePatient`), their number
+         * is theirs. It is passed, with `requireDobOnPhone`: a chart found on
+         * that number is used only when it carries the date of birth AND the
+         * first name the caller said, and only when the number resolves to one
+         * such person. A bare caller-ID hit still identifies nobody here.
          */
+        const callerIsPatient = state.callerIsThePatient === true;
+        const callerPhone = callerIsPatient ? metadata.callerPhone : undefined;
         const context = await scheduleLookupService.lookupPatient({
+          ...(callerPhone ? { phone: callerPhone, requireDobOnPhone: true } : {}),
           firstName: patient.patientFirstName,
           lastName: patient.patientLastName,
           dateOfBirth: patient.patientDob,
@@ -1021,9 +1041,11 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
          * date of birth in the caller's own words. It never claims the patient
          * has no appointments, because that is not what happened.
          */
+        const onCallerNumber =
+          callerIsPatient && context.matchedBy === 'phone' && context.dobConfirmedOnPhoneMatch === true;
         const confirmed =
           context.patientFound &&
-          context.matchedBy === 'name_and_dob' &&
+          (context.matchedBy === 'name_and_dob' || onCallerNumber) &&
           context.identity?.unique !== false;
         if (context.patientFound && !confirmed) {
           console.warn(
@@ -1050,6 +1072,9 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           ...appointmentAccess(context, confirmed),
           upcomingAppointments: context.upcomingAppointments,
           pastAppointments: context.pastAppointments,
+          // v308: the only case in which the agent may say the number is on their record.
+          ...(onCallerNumber ? { matched_on: 'caller_number_and_dob' } : {}),
+          ...(context.chartsOnFile && context.chartsOnFile > 1 ? { charts_on_file: context.chartsOnFile } : {}),
         };
       } catch {
         pcpDirector.recordToolFailure(callId, 'scheduling');
