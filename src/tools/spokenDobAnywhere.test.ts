@@ -33,8 +33,7 @@ describe('a date the caller called their birthday, in the same line', () => {
   it.each([
     ['English, long form', 'Refill for Testa Lake, date of birth February 18, 1943, for my drops.', '1943-02-18'],
     ['English, digits', 'Patient Hal Stone, date of birth 10/25/1941, says his drops irritate his eyes.', '1941-10-25'],
-    ['born', 'Hi, the patient was born March 3, 1950, and needs a refill.', '1950-03-03'],
-    ['Spanish', 'Hola, llamo por la paciente Ana Ruiz, fecha de nacimiento 5 de mayo de 1948, necesita sus gotas.', '1948-05-05'],
+        ['Spanish', 'Hola, llamo por la paciente Ana Ruiz, fecha de nacimiento 5 de mayo de 1948, necesita sus gotas.', '1948-05-05'],
   ])('%s', (_label, said, iso) => {
     const lines = [GREETING, C(said)];
     expect(dobFromCallerAnswer(lines)).toBeUndefined(); // the ask-window reader reads nothing here
@@ -49,7 +48,7 @@ describe('a date the caller called their birthday, in the same line', () => {
   });
 
   it('a date of birth given late, after the agent moved on', () => {
-    const lines = [GREETING, C('I need a refill.'), A('Sure. Who is the patient?'), C('Testa Lake, born March 3, 1950.')];
+    const lines = [GREETING, C('I need a refill.'), A('Sure. Who is the patient?'), C('Testa Lake, date of birth March 3, 1950.')];
     expect(dobAnywhereInCall(lines)).toBe('1950-03-03');
   });
 });
@@ -85,26 +84,26 @@ describe('what is not a date of birth', () => {
 
 describe('a date the caller takes back is gone', () => {
   it('a denial after a labelled date clears it', () => {
-    const lines = [GREETING, C('Born March 3, 1950.'), A('I have March third, nineteen fifty. Is that right?'), C("No, that's wrong.")];
+    const lines = [GREETING, C('Date of birth March 3, 1950.'), A('I have March third, nineteen fifty. Is that right?'), C("No, that's wrong.")];
     expect(dobAnywhereInCall(lines)).toBeUndefined();
   });
 
   it('"That was my surgery date" takes a volunteered date back (Codex P1 on #567)', () => {
-    const lines = [GREETING, C('Born March 3, 1950.'), A('Thanks.'), C('Sorry, that was my surgery date.')];
+    const lines = [GREETING, C('Date of birth March 3, 1950.'), A('Thanks.'), C('Sorry, that was my surgery date.')];
     expect(dobAnywhereInCall(lines)).toBeUndefined();
     noteSpokenDob(SID, lines);
     expect(spokenDobAnywhereFor(SID)).toBeUndefined();
   });
 
   it('the last labelled date wins', () => {
-    const lines = [GREETING, C('Born March 3, 1950.'), A('Thanks.'), C('Sorry, born March 4, 1950.')];
+    const lines = [GREETING, C('Date of birth March 3, 1950.'), A('Thanks.'), C('Sorry, date of birth March 4, 1950.')];
     expect(dobAnywhereInCall(lines)).toBe('1950-03-04');
   });
 
   it('a date the caller takes back stays gone until they say one again', () => {
-    const taken = [GREETING, C('Born March 3, 1950.'), A('I have March third, nineteen fifty. Is that right?'), C("No, that's wrong.")];
+    const taken = [GREETING, C('Date of birth March 3, 1950.'), A('I have March third, nineteen fifty. Is that right?'), C("No, that's wrong.")];
     expect(dobAnywhereInCall(taken)).toBeUndefined();
-    expect(dobAnywhereInCall([...taken, A('Sorry about that. Again?'), C('Born March 4, 1950.')])).toBe('1950-03-04');
+    expect(dobAnywhereInCall([...taken, A('Sorry about that. Again?'), C('Date of birth March 4, 1950.')])).toBe('1950-03-04');
   });
 
   it('a birthday said otherwise later voids the ask answer, in the reader and the store (Codex P1 on #567)', () => {
@@ -144,13 +143,23 @@ describe('a date the caller takes back is gone', () => {
     expect(dobAnywhereInCall(lines)).toBeUndefined();
   });
 
+  it('someone else\'s birth date is not read (Codex P1 on #567, round 6)', () => {
+    expect(dobAnywhereInCall([GREETING, C('Refill for Nora Gale, please.'), A('Sure.'), C('Her brother was born March 4, 1950, he takes the same drops.')])).toBeUndefined();
+  });
+
+  it('a bare date answering another question does not undo a correction (Codex P1 on #567, round 6)', () => {
+    const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks.'), C('Sorry, her date of birth is March 4, 1950.'),
+      A('What is the earliest date you need records from?'), C('March 3, 1950.')];
+    expect(dobAnywhereInCall(lines)).toBeUndefined();
+  });
+
   it('the same birthday said again keeps it', () => {
     const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks. Which office?'), C('Her date of birth is March 3, 1950, like I said.')];
     expect(dobAnywhereInCall(lines)).toBe('1950-03-03');
   });
 
   it('a date volunteered before the ask gives way to the answer to the ask', () => {
-    const lines = [GREETING, C('Born March 3, 1950.'), ASK, C('March 5, 1950.')];
+    const lines = [GREETING, C('Date of birth March 3, 1950.'), ASK, C('March 5, 1950.')];
     expect(dobFromCallerAnswer(lines)).toBe('1950-03-05');
     expect(dobAnywhereInCall(lines)).toBe('1950-03-05');
   });
@@ -178,7 +187,7 @@ describe('the per-call store', () => {
   });
 
   it('a call id that is not a Twilio call id holds nothing', () => {
-    noteSpokenDob('not-a-sid', [GREETING, C('Born March 3, 1950.')]);
+    noteSpokenDob('not-a-sid', [GREETING, C('Date of birth March 3, 1950.')]);
     expect(spokenDobAnywhereFor('not-a-sid')).toBeUndefined();
   });
 });
@@ -195,7 +204,7 @@ describe('isAboutTheBirthday: which caller lines a "no" can take the date back f
     expect(isAboutTheBirthday([GREETING, A('Is your callback number 5 5 5 0 1 0 0?'), C('No, wrong number.')], 2)).toBe(false);
   });
   it('a digit that is not a date is not a date (Codex P2 on #567)', () => {
-    expect(isAboutTheBirthday([GREETING, C('Born March 3, 1950.'), A('Thanks. What is a good callback number?'), C('No, my callback number is 555-0100.')], 3)).toBe(false);
+    expect(isAboutTheBirthday([GREETING, C('Date of birth March 3, 1950.'), A('Thanks. What is a good callback number?'), C('No, my callback number is 555-0100.')], 3)).toBe(false);
     expect(isAboutTheBirthday([GREETING, A('Which office?'), C('No, the one on 5th street, suite 12.')], 2)).toBe(false);
   });
   it('a denial that carries another date\'s subject is not about it (Codex P2 on #567)', () => {

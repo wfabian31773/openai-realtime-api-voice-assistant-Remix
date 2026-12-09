@@ -994,7 +994,9 @@ const OWN_BIRTHDAY =
 function volunteersTheBirthday(about: string): boolean {
   const folded = fold(about);
   if (OWN_BIRTHDAY.test(folded)) return false;
-  return DOB_LABEL.test(folded) || CALLER_BIRTHDAY_WORDS.test(folded);
+  // Only the label: "was born" / "birthday" can be anyone's ("her brother was
+  // born March 4", Codex P1 on #567, round 6).
+  return DOB_LABEL.test(folded);
 }
 
 function readWholeCall(lines: readonly string[]): string | undefined {
@@ -1041,6 +1043,14 @@ function readWholeCall(lines: readonly string[]): string | undefined {
   return held;
 }
 
+function previousAgentLineIsAboutTheBirthday(lines: readonly string[], at: number): boolean {
+  for (let j = at - 1; j >= 0; j -= 1) {
+    const line = lines[j] ?? '';
+    if (line.startsWith(AGENT_PREFIX)) return agentLineIsAboutTheBirthday(line.slice(AGENT_PREFIX.length));
+  }
+  return false;
+}
+
 /**
  * v303 (Codex P1 on #567): the caller called ANOTHER date their birthday
  * somewhere on the call ("Sorry, my birthday is March 4, 1950." after the agent
@@ -1057,7 +1067,7 @@ function birthdaySaidOtherwise(lines: readonly string[], iso: string): boolean {
     if (isoFromUtterance(text) !== iso) return;
     // Only an answer or a reconfirmation: birthday words, or the date alone
     // after an agent line about the birthday (Codex P1 on #567, round 5).
-    if (callerNamesTheBirthday(text) || (isNothingButADate(text) && isAboutTheBirthday(lines, k))) lastGave = k;
+    if (callerNamesTheBirthday(text) || (isNothingButADate(text) && previousAgentLineIsAboutTheBirthday(lines, k))) lastGave = k;
   });
   for (let k = lastGave + 1; k < lines.length; k += 1) {
     const line = lines[k] ?? '';
