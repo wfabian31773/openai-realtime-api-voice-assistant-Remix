@@ -2543,8 +2543,17 @@ import { callEnvironment } from "./callRecord";
  * reads a "no" that is about the birthday, so a spoken date is no longer dropped
  * by an unrelated "no". Above v302 (#559, on main), which it contains; #564 (open) renumbers above it. No migration.
  */
+/*
+ * v306 urgent-severity-answer (2026-12-09): on the lines that cannot transfer,
+ * the caller's turn after the severity question ("mild, moderate or severe?")
+ * is read as its answer, with negation handled and Spanish variants
+ * (VA-95635: "Pues, ah, severo, traigo dolor" filed routine). An intensifier
+ * alone ("me duele mucho") stays routine behind INTENSIFIERS_COUNT_AS_SEVERE
+ * until Wayne rules. Above v303 (main), v304 (#564) and v305 (#570), all
+ * renumbered at merge. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v303-dob-required-tech-optical-records-20261208";
+  "voice-runtime-v306-urgent-severity-answer-20261209";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

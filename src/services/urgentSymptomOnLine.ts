@@ -40,7 +40,7 @@ import {
 } from './afterHoursEscalationGate';
 import { callerUtterances } from './symptomCorroboration';
 import { affirmedMatch, withoutDeniedSymptoms } from './symptomDenial';
-import { gateRefusalsSoFar, noteGateRefusal } from '../tools/gateAttempts';
+import { callValue, gateRefusalsSoFar, noteCallValue, noteGateRefusal } from '../tools/gateAttempts';
 import { missing, type MissingFields } from '../tools/registry';
 
 export type UrgentSymptomStatus = 'urgent' | 'clarify' | 'none';
@@ -101,6 +101,71 @@ const CALLER_SEVERE = /(?<![a-z])(?:horrible|horribly|awful|tremendous|tremendou
 const BLOOD_NOT_AT_EYE = /(?<![a-z])(?:blood tests?|blood work|serum|laborator\w*|an[aá]lisis|(?:pa'|para) la sangre)(?![a-z])/;
 const sentences = (text: string) => text.split(/[.;!?]/).map((c) => ` ${c.trim()} `);
 
+/**
+ * THE ANSWER TO THE SEVERITY QUESTION (VA-95635, Dec 9 2026). The tech line
+ * asked "mild, moderate or severe?" and the caller answered "Pues, ah,
+ * severo, traigo dolor". SEVERITY_ANSWER takes a bare word and its listed
+ * fillers only, and that turn names no eye, so the call filed routine. The
+ * turn that answers the question is now known (the ledger length when the
+ * question went out) and read for a scale word anywhere in it, negation
+ * handled: "not severe" or "no tan fuerte" is the mild end, as is "moderate".
+ */
+
+/**
+ * WAYNE'S OPEN RULING: does an intensifier with no severity word ("me duele
+ * mucho", "it hurts so bad", "a lot") count as severe eye pain? Until he says
+ * so it does NOT: such an answer files routine, as before. Flipping this one
+ * constant makes INTENSIFIER count, in the answer and in the caller's own
+ * pain sentences.
+ */
+export const INTENSIFIERS_COUNT_AS_SEVERE = false;
+const INTENSIFIER =
+  /(?<![a-z])(?:mucho|much[ií]simo|bastante|a lot|so bad|so much|really bad|very bad|real bad)(?![a-z])/;
+/**
+ * A severity word in the answer turn. "demasiado" counts here only, as the
+ * answer to the scale question ("too much"), not in free speech.
+ */
+const SEVERE_ANSWER_WORD =
+  /(?<![a-z])(?:severe|severely|severo|severa|terrible|terribly|unbearable|excruciating|intense|extreme|extremely|insoportable|fuerte|horrible|awful|demasiado)(?![a-z])/;
+/** The mild or middle of the scale, in either language. */
+const MILD_ANSWER =
+  /(?<![a-z])(?:mild|mildly|moderate|moderately|medium|a little|a bit|slight|slightly|minor|so-so|not (?:that |too |very |really |so )?bad|leve|moderad[oa]|regular|poquito|un poco|m[aá]s o menos|medio)(?![a-z])/;
+/** How many caller turns after the question can carry its answer. */
+const ANSWER_TURNS = 3;
+const SEVERITY_ASKED_AT = 'urgent_severity_asked_at';
+
+/**
+ * One caller turn read as an answer to SEVERITY_QUESTION. An affirmed
+ * severity word wins ("moderate to severe"); a negated one is the mild end.
+ * Exported for tests.
+ */
+export function severityAnswer(turn: string): 'severe' | 'mild' | null {
+  const t = norm(turn);
+  if (affirmedMatch(SEVERE_ANSWER_WORD, t)) return 'severe';
+  if (INTENSIFIERS_COUNT_AS_SEVERE && affirmedMatch(INTENSIFIER, t)) return 'severe';
+  if (affirmedMatch(MILD_ANSWER, t)) return 'mild';
+  // Only negated words are left: "not severe", "no tan fuerte", "no mucho".
+  if (SEVERE_ANSWER_WORD.test(t) || (INTENSIFIER.test(t) && !affirmedMatch(INTENSIFIER, t))) return 'mild';
+  return null;
+}
+
+/** The ledger for this call: by SID, else by call id. */
+function ledgerOf(input: { callSid?: string; callId?: string }): readonly string[] {
+  const bySid = callerUtterances(input.callSid);
+  return bySid.length > 0 ? bySid : callerUtterances(input.callId);
+}
+
+/** The first scale word in the turns that answer the severity question, if it was asked. */
+function answerToSeverityQuestion(callSid: string | undefined, heard: readonly string[]): 'severe' | 'mild' | null {
+  const at = Number(callValue(callSid, SEVERITY_ASKED_AT));
+  if (!Number.isInteger(at) || at < 0) return null;
+  for (const turn of heard.slice(at, at + ANSWER_TURNS)) {
+    const a = severityAnswer(turn);
+    if (a) return a;
+  }
+  return null;
+}
+
 /** Pain in a sentence that names an eye, or right after one that does. */
 function eyePainSentences(affirmed: string): string[] {
   const all = sentences(affirmed);
@@ -128,8 +193,7 @@ export function assessUrgentSymptom(input: {
 }): UrgentSymptomAssessment {
   // The SIP core keys the ledger by the OpenAI call id (voiceAgentRoutes
   // recordCallerSpeech), the runtime by the Twilio SID; the tools hold the SID.
-  const bySid = callerUtterances(input.callSid);
-  const heard = bySid.length > 0 ? bySid : callerUtterances(input.callId);
+  const heard = ledgerOf(input);
   // Utterances joined as sentences so visionTiming's clause reading holds.
   const text = norm((heard.length > 0 ? heard : input.texts).filter(Boolean).join('. '));
   const timing = visionTiming(text);
@@ -150,8 +214,12 @@ export function assessUrgentSymptom(input: {
   if (painSentences.length > 0 && !painPlayedDown && mentionsProcedure(text)) {
     return { status: 'urgent', categories: ['worsening_after_surgery_or_injection'] };
   }
+  const answered = answerToSeverityQuestion(input.callSid, heard);
+  if (painSentences.length > 0 && answered === 'severe') return { status: 'urgent', categories: ['severe_eye_pain'] };
+  const severeWord = (c: string) =>
+    affirmedMatch(SEVERITY, c) || affirmedMatch(CALLER_SEVERE, c) || (INTENSIFIERS_COUNT_AS_SEVERE && affirmedMatch(INTENSIFIER, c));
   const severeSaid =
-    painSentences.some((c) => (affirmedMatch(SEVERITY, c) || affirmedMatch(CALLER_SEVERE, c)) && !MILD.test(c)) ||
+    painSentences.some((c) => severeWord(c) && !MILD.test(c)) ||
     sentences(affirmed).some((c) => SEVERITY_ANSWER.test(c.trim()));
   if (painSentences.length > 0 && severeSaid) return { status: 'urgent', categories: ['severe_eye_pain'] };
 
@@ -216,6 +284,9 @@ export function urgentSymptomOnLine(input: {
     noteGateRefusal(input.callSid, ONSET_TOOL, ONSET_FIELD) === 1
   ) {
     const ask = a.ask ?? 'onset';
+    // Where the answer starts: the caller's next turn after this question.
+    const heard = ledgerOf(input);
+    if (ask === 'severity' && heard.length > 0) noteCallValue(input.callSid, SEVERITY_ASKED_AT, String(heard.length));
     return { status: 'clarify', ask, question: QUESTION[ask] };
   }
   return { status: 'routine', categories: [] };
