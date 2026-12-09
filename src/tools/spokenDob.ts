@@ -962,7 +962,7 @@ function agentLineIsAboutTheBirthday(agentLine: string): boolean {
  */
 export function isAboutTheBirthday(lines: readonly string[], at: number): boolean {
   const own = (lines[at] ?? '').slice(CALLER_PREFIX.length);
-  if (callerNamesTheBirthday(own) || carriesADate(own)) return true;
+  if (callerNamesTheBirthday(own) || own.split(/(?<=[.!?])\s+/).some((sentence) => readDobQuietly(sentence) !== null)) return true;
   for (let j = at - 1; j >= 0; j -= 1) {
     const line = lines[j] ?? '';
     if (!line.startsWith(AGENT_PREFIX)) continue;
@@ -985,7 +985,9 @@ function readWholeCall(lines: readonly string[]): string | undefined {
       held = undefined;
       continue;
     }
-    const { text: about } = aboutTheBirthday(uttered, held !== undefined);
+    const { text: about, withdrew } = aboutTheBirthday(uttered, held !== undefined);
+    // "That was my surgery date": the caller took the date back (Codex P1 on #567).
+    if (withdrew) held = undefined;
     const iso = isoFromUtterance(about);
     if (!iso) {
       // No date of its own: a denial that answers the birthday (a readback, the

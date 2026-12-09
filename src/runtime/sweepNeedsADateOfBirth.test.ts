@@ -127,6 +127,32 @@ describe('a no that is not about the date no longer takes the date back (the spo
   });
 });
 
+describe('a callback number after the date is not a take-back (Codex P2 on #567)', () => {
+  it('the date still files', async () => {
+    stated(SIDS.unrelatedNo);
+    const lines = [GREETING, REQUEST, ASK, C('March 3, 1950.'), A('Thanks. What is a good callback number?'), C('No, my callback number is 555-0100.')];
+    const { out, f } = await sweep(SIDS.unrelatedNo, 'tech', lines);
+    expect(out.filed).toBe(true);
+    expect(birth(f.calls[0])).toBe('1950-03-03');
+  });
+});
+
+describe('a certain identity whose chart holds no date carries the date the caller said (Codex P2 on #567)', () => {
+  it('files with it, and the staff note says it is the caller\'s word', async () => {
+    rememberVerifiedIdentity(SIDS.chart, { firstName: 'Testa', lastName: 'Lake', certain: true });
+    const { out, f } = await sweep(SIDS.chart, 'optical', [GREETING, REQUEST, ASK, C('March 3, 1950.')]);
+    expect(out.filed).toBe(true);
+    expect(birth(f.calls[0])).toBe('1950-03-03');
+    expect(String(f.calls[0].staffNote)).toContain('DATE OF BIRTH AS THE CALLER SAID IT');
+  });
+
+  it('with no date said either, nothing files', async () => {
+    rememberVerifiedIdentity(SIDS.chart, { firstName: 'Testa', lastName: 'Lake', certain: true });
+    const { out } = await sweep(SIDS.chart, 'optical', [GREETING, REQUEST]);
+    expect(out).toMatchObject({ filed: false, reason: 'no-dob' });
+  });
+});
+
 describe('an urgent symptom is exempt', () => {
   for (const slug of ['tech', 'optical', 'surgery'] as const) {
     it(`${slug}: files to After Hours with no date`, async () => {

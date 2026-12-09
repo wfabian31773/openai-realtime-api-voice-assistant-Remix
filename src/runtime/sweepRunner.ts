@@ -36,6 +36,7 @@ import {
   buildSweptTicket,
   reasonCapturedOnTheCall,
   sweepMarker,
+  CALLER_DOB_NOTE,
   SWEPT_TICKET_DESCRIPTION,
   THE_NUMBER_NAMES_NOBODY_ON,
   type SweepInput,
@@ -602,6 +603,14 @@ export async function runRequestSweep(
       Object.assign(ticket, fields,
         { ...(dob ? { patientBirthYear: dob.year, patientBirthMonth: dob.month, patientBirthDay: dob.day } : {}),
           ...(office ? { locationOfLastVisit: office, locationSource: 'history' } : {}) });
+      // v301 (Codex P2 on #567): a certain identity whose chart holds no date has no
+      // `nameSource`, so `buildSweptTicket` dropped the date the caller said. The chart
+      // wins when it has one; when it has none, the caller's word goes on, marked as such.
+      const spoken = !dob && said ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(said) : null;
+      if (spoken) {
+        Object.assign(ticket, { patientBirthYear: spoken[1], patientBirthMonth: spoken[2], patientBirthDay: spoken[3] });
+        ticket.staffNote = `${ticket.staffNote ?? ''}\n${CALLER_DOB_NOTE}`;
+      }
     }
     /**
      * v257: THE OFFICE THE CALLER CONFIRMED ON THE CALL. `resolve_location`
