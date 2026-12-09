@@ -2512,7 +2512,7 @@ import { callEnvironment } from "./callRecord";
  * pcp-ticket untouched. Above v298 (#563, on main). No migration. The suffix names this one.
  */
 /*
- * v301 dob-required-tech-optical-records (2026-12-08): the tech, optical and
+ * v300 dob-required-tech-optical-records (2026-12-08): the tech, optical and
  * records lines file nothing without a date of birth, as the surgery line has
  * since #562 (Wayne, 2026-12-07 Rule 1; 2026-12-08 "tighten the tech, optical
  * and records lines the same way"). The tools refuse in the same words every
@@ -2523,10 +2523,10 @@ import { callEnvironment } from "./callRecord";
  * whole call for one the caller said (a birthday said unasked, or a bare date
  * after the agent named the date of birth), and the sweep's take-back guard only
  * reads a "no" that is about the birthday, so a spoken date is no longer dropped
- * by an unrelated "no". Above v299 (#565, on main) and v300 (#564, open). No migration.
+ * by an unrelated "no". Above v299 (#565, on main); #564 renumbers to v301. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v301-dob-required-tech-optical-records-20261208";
+  "voice-runtime-v300-dob-required-tech-optical-records-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

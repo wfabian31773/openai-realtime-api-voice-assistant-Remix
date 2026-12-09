@@ -111,7 +111,7 @@ const OPTICAL_DEPARTMENT_ID = 1;
  * at a caller line, so a date it reads always has one.
  */
 export function callerDobToCarry(lines: readonly string[]): string | undefined {
-  // v301: the ask-window answer, else a date the caller called their birthday
+  // v300: the ask-window answer, else a date the caller called their birthday
   // or said alone after the agent named the date of birth (spokenDob.ts).
   const said = dobAnywhereInCall(lines);
   if (!said) return undefined;
@@ -127,7 +127,7 @@ export function callerDobToCarry(lines: readonly string[]): string | undefined {
   });
   if (theAnsweringTurnTakesItBack((lines[answeredAt] ?? "").slice(CALLER_LINE.length))) return undefined;
   /**
-   * v301: ONLY A LATER LINE ABOUT THE BIRTHDAY CAN TAKE IT BACK. Any "no" or
+   * v300: ONLY A LATER LINE ABOUT THE BIRTHDAY CAN TAKE IT BACK. Any "no" or
    * "not" in any later caller line used to, and that dropped 20 of the 31
    * spoken dates this window lost: "No, they are too far." after a question
    * about an office, "Not the patient.", "I don't know the doctor." A denial
@@ -603,7 +603,7 @@ export async function runRequestSweep(
       Object.assign(ticket, fields,
         { ...(dob ? { patientBirthYear: dob.year, patientBirthMonth: dob.month, patientBirthDay: dob.day } : {}),
           ...(office ? { locationOfLastVisit: office, locationSource: 'history' } : {}) });
-      // v301 (Codex P2 on #567): a certain identity whose chart holds no date has no
+      // v300 (Codex P2 on #567): a certain identity whose chart holds no date has no
       // `nameSource`, so `buildSweptTicket` dropped the date the caller said. The chart
       // wins when it has one; when it has none, the caller's word goes on, marked as such.
       const spoken = !dob && said ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(said) : null;
@@ -649,7 +649,7 @@ export async function runRequestSweep(
     }
     if (callerClinic && carryCallerClinic) Object.assign(ticket, { locationOfLastVisit: callerClinic, locationSource: 'caller' });
     /**
-     * v301: NO DATE OF BIRTH, NO TICKET, ON THE FOUR QUEUE LINES. Wayne,
+     * v300: NO DATE OF BIRTH, NO TICKET, ON THE FOUR QUEUE LINES. Wayne,
      * 2026-12-07 (Rule 1) and 2026-12-08 ("tighten the tech, optical and records
      * lines the same way"). By here the chart's date (a certain identity) and
      * the one the caller said anywhere on the call (`callerDobToCarry`) have

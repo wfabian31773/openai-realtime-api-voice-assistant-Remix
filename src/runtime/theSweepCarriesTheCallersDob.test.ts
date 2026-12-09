@@ -180,7 +180,7 @@ describe('the corpus: still fails, and correctly refused (the reader reads no da
 });
 
 /**
- * A DATE THE CALLER VOLUNTEERED, WITH NO ASK (v237 left these uncarried; v301,
+ * A DATE THE CALLER VOLUNTEERED, WITH NO ASK (v237 left these uncarried; v300,
  * Wayne 2026-12-08: "sometimes a caller says their DOB on the call but the
  * agent never puts it on the ticket", changes it). The labelled reader built on
  * #480 was withdrawn because nothing binds a volunteered date to the patient the
@@ -190,7 +190,7 @@ describe('the corpus: still fails, and correctly refused (the reader reads no da
  * sentence defeats it), it is filed only under a name the caller gave, and the
  * ticket's staff note says it is the caller's word and not matched to a chart.
  */
-describe('a date of birth the caller volunteered with no ask (v301)', () => {
+describe('a date of birth the caller volunteered with no ask (v300)', () => {
   const VOLUNTEERED: Array<[string, string, 'optical' | 'surgery' | 'tech', [string, string], string, string | undefined]> = [
     // a phone number in the same sentence keeps the date from reading: not carried, as before
     ['VA-84249', 'CA0ae7b0b0184c3dbdc4ca7867d91897e0', 'surgery', ['Testa', 'Arden'],

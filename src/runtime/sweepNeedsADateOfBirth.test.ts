@@ -1,5 +1,5 @@
 /**
- * THE REQUEST SWEEP FILES NOTHING WITHOUT A DATE OF BIRTH ON THE FOUR LINES (v301).
+ * THE REQUEST SWEEP FILES NOTHING WITHOUT A DATE OF BIRTH ON THE FOUR LINES (v300).
  *
  * Wayne, 2026-12-07 (Rule 1) and 2026-12-08 ("tighten the tech, optical and
  * records lines the same way"). The in-call tools refuse a ticket with no date
