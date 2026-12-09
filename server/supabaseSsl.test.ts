@@ -130,6 +130,46 @@ describe('Supabase Postgres TLS', () => {
     expect(startup.indexOf('statement_timeout=1')).toBeLessThan(startup.lastIndexOf('statement_timeout=15000'));
   });
 
+  it('verifies Neon with the default trust store and Supabase with the bundled root', () => {
+    const missingCa = '/no/such/supabase-root.crt';
+    for (const query of ['sslmode=no-verify', 'sslmode=disable']) {
+      const neon = applySupabaseSsl({
+        connectionString: `postgres://user:fixture@ep-example.us-east-2.aws.neon.tech:5432/db?${query}`,
+        max: 2,
+      }, { caPath: missingCa });
+      expect(neon.connectionString).toBeUndefined();
+      expect(neon.host).toBe('ep-example.us-east-2.aws.neon.tech');
+      if (!neon.ssl || typeof neon.ssl !== 'object') throw new Error('expected a verifying ssl object');
+      expect(neon.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+      expect(neon.ssl.ca).toBeUndefined();
+      const client = new ConnectionParameters(neon);
+      expect(client.ssl).not.toBe(false); // pragma: allowlist secret
+      if (!client.ssl || typeof client.ssl !== 'object') throw new Error('expected a verifying ssl object');
+      expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+      expect(client.ssl.ca).toBeUndefined();
+    }
+
+    let created = 0;
+    openVerifiedPgPool(
+      { connectionString: 'postgres://user:fixture@ep-example.us-east-2.aws.neon.tech:5432/db?sslmode=no-verify' },
+      () => {
+        created += 1;
+        return { opened: true }; // pragma: allowlist secret
+      },
+      { caPath: missingCa, env: { REPLIT_DEPLOYMENT: '1' } },
+    );
+    expect(created).toBe(1);
+
+    const supabase = applySupabaseSsl({
+      connectionString: 'postgres://user:fixture@db.example.supabase.co:5432/db?sslmode=disable',
+    });
+    if (!supabase.ssl || typeof supabase.ssl !== 'object') throw new Error('expected a verifying ssl object');
+    expect(supabase.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+    const pem = supabase.ssl.ca;
+    if (typeof pem !== 'string') throw new Error('expected a CA pem');
+    expect(caFingerprint({ ca: pem })).toBe(SUPABASE_FINGERPRINT);
+  });
+
   it('refuses a production connection when the CA is missing, unreadable, or malformed', () => {
     const production = { REPLIT_DEPLOYMENT: '1' };
     expect(isProductionDatabaseEnv(production)).toBe(true); // pragma: allowlist secret
