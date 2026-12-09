@@ -14,6 +14,7 @@
  * console-backed widgets state that instead of failing.
  */
 import pg from 'pg';
+import { openVerifiedPgPool } from '../supabaseSsl';
 
 let pool: pg.Pool | null = null;
 
@@ -27,14 +28,13 @@ function getPool(): pg.Pool {
     if (!url) {
       throw new Error('[observatory] OBS_CONSOLE_DATABASE_URL is not set — console feeds cannot load.');
     }
-    pool = new pg.Pool({
+    pool = openVerifiedPgPool({
       connectionString: url,
       max: 3,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
-      ssl: { rejectUnauthorized: false },
       options: '-c default_transaction_read_only=on -c statement_timeout=15000',
-    });
+    }, (cfg) => new pg.Pool(cfg));
     pool.on('error', (err) => {
       console.error('[observatory] console pool error:', err.message);
     });

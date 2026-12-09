@@ -32,6 +32,7 @@
  *     handed a stream of names and birthdays.
  */
 import pg from 'pg';
+import { openVerifiedPgPool } from '../../server/supabaseSsl';
 
 export interface VerifiedPatient {
   /** The association the ticket carries, so staff open the right chart. */
@@ -147,17 +148,16 @@ function getPool(): pg.Pool {
   if (!pool) {
     const url = process.env.OBS_CONSOLE_DATABASE_URL;
     if (!url) throw new Error('OBS_CONSOLE_DATABASE_URL is not set');
-    pool = new pg.Pool({
+    pool = openVerifiedPgPool({
       connectionString: url,
       max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
-      ssl: { rejectUnauthorized: false },
       // Read-only at the session level as well as by role: this path has no
       // business writing to the console, and the guarantee should not depend
       // on remembering that.
       options: '-c default_transaction_read_only=on -c statement_timeout=2500',
-    });
+    }, (cfg) => new pg.Pool(cfg));
     pool.on('error', (e) => console.error('[VERIFY] console pool error:', e.message));
   }
   return pool;

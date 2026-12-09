@@ -203,14 +203,14 @@ export async function consoleMovableReader(
   if (!url) return null;
   if (!pool) {
     const pg = (await import("pg")).default;
-    const p = new pg.Pool({
+    const { openVerifiedPgPool } = await import("../../../server/supabaseSsl");
+    const p = openVerifiedPgPool({
       connectionString: url,
       max: 2,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
-      ssl: { rejectUnauthorized: false },
       options: "-c default_transaction_read_only=on -c statement_timeout=8000",
-    });
+    }, (cfg) => new pg.Pool(cfg));
     p.on("error", (e: Error) => console.error("[outbound] console pool error:", e.message));
     pool = { query: (text, values) => p.query(text, values) as Promise<{ rows: Record<string, unknown>[] }> };
   }

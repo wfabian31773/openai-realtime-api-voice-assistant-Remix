@@ -5,6 +5,7 @@ import pg from 'pg';
 import ws from "ws";
 import * as schema from "../shared/schema";
 import { getEnvironmentConfig } from "../src/config/environment";
+import { openVerifiedPgPool } from "./supabaseSsl";
 
 neonConfig.webSocketConstructor = ws;
 
@@ -36,10 +37,7 @@ function initializeDatabase() {
     // NOTE: the pooler URL is validated asynchronously after startup; if its
     // credentials are wrong we fail over to the direct URL (see validatePoolerOrFallback).
     const poolerUrl = process.env.SUPABASE_POOLER_URL;
-    let connectionUrl = poolerUrl || databaseUrl;
-    if (connectionUrl.includes('sslmode=')) {
-      connectionUrl = connectionUrl.replace(/[?&]sslmode=[^&]*/g, '').replace(/\?$/, '');
-    }
+    const connectionUrl = poolerUrl || databaseUrl;
     if (poolerUrl) {
       console.info('[DB] Using SUPABASE_POOLER_URL (PgBouncer transaction pooling)');
     }
@@ -53,7 +51,7 @@ function initializeDatabase() {
       console.warn('[DB] ⚠ For high-volume production, use PgBouncer URL (port 6543)');
     }
     
-    const poolConfig: pg.PoolConfig = { 
+    const poolConfig: pg.PoolConfig = openVerifiedPgPool({
       connectionString: connectionUrl,
       // PgBouncer (transaction mode): connections are cheap — the pooler multiplexes
       // them into fewer real Postgres connections, so a higher client max is fine.
@@ -66,10 +64,7 @@ function initializeDatabase() {
       idleTimeoutMillis: isPgBouncer ? 60000 : 10000,
       connectionTimeoutMillis: 15000,
       allowExitOnIdle: false,
-      ssl: {
-        rejectUnauthorized: false,
-      },
-    };
+    }, (cfg) => cfg);
     
     console.info(`[DB] Pool config: max=${poolConfig.max}, min=${poolConfig.min}, idleTimeout=${poolConfig.idleTimeoutMillis}ms, pgBouncer=${isPgBouncer}`);
     
@@ -126,19 +121,15 @@ export const dbReady: Promise<void> = (async () => {
       console.error('════════════════════════════════════════════════════════');
       const oldPool = pool as pg.Pool;
       const config = getEnvironmentConfig();
-      let directUrl = config.database.url;
-      if (directUrl.includes('sslmode=')) {
-        directUrl = directUrl.replace(/[?&]sslmode=[^&]*/g, '').replace(/\?$/, '');
-      }
-      const directPool = new pg.Pool({
+      const directUrl = config.database.url;
+      const directPool = openVerifiedPgPool({
         connectionString: directUrl,
         max: 5,
         min: 1,
         idleTimeoutMillis: 10000,
         connectionTimeoutMillis: 15000,
         allowExitOnIdle: false,
-        ssl: { rejectUnauthorized: false },
-      });
+      }, (cfg) => new pg.Pool(cfg));
       directPool.on('error', (e) => {
         console.error('[DB POOL] Unexpected error on idle client:', e.message);
       });

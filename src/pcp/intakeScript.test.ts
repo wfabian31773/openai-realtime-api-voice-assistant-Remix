@@ -126,6 +126,9 @@ describe('the model cannot read ahead, because it is not given the list', () => 
   const answerFor = (field: string): Record<string, unknown> => {
     if (field === 'callPurpose') return { callPurpose: 'peer_to_peer' };
     if (field === 'callerFacilityType') return { callerFacilityType: 'pcp_office' };
+    // A whole name: a one-word name on the patient path is asked its last
+    // name (v301, aPatientWithOneNameIsAskedTheLastName.test.ts).
+    if (field === 'callerName') return { callerName: 'Provided Name' };
     return { [field]: 'provided' };
   };
 
