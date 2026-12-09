@@ -1,0 +1,162 @@
+/**
+ * TLS for the live Supabase Postgres pools.
+ *
+ * node-postgres builds its config with
+ * `Object.assign({}, config, parse(connectionString))`. A sslmode, ssl,
+ * sslrootcert, sslcert, or sslkey on the URL replaces a supplied ssl object.
+ * sslmode=disable and ssl=0 turn TLS off. sslmode=no-verify leaves TLS on
+ * and turns certificate checking off. applySupabaseSsl() drops the connection
+ * string and sets ssl itself, so the URL cannot replace it.
+ *
+ * The bundled file is the public Supabase root (CN=Supabase Root 2021 CA).
+ * It is not a private key. Node replaces its default trust store when `ca`
+ * is set, so this root is the trust anchor for these pools.
+ *
+ * A missing, unreadable, or malformed file refuses the connection in every
+ * environment, including production. There is no unverified fallback: a
+ * missed production signal would otherwise connect without checking the
+ * certificate. This module does not set ecdhCurve, ciphers, or minVersion.
+ *
+ * The Replit session store in server/replitAuth.ts does not use this helper.
+ * That store passes DATABASE_URL through. Copying this ssl object onto it
+ * is a separate change and is intentionally not done here.
+ */
+import { X509Certificate } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import type { PoolConfig } from 'pg';
+
+const require = createRequire(import.meta.url);
+const parseConnectionString = require('pg-connection-string').parse as (
+  connectionString: string,
+) => Record<string, unknown>;
+
+const BUNDLED_FILE = 'supabase-prod-ca-2021.crt';
+
+export const SUPABASE_CA_REFUSED =
+  '[DB FATAL] Supabase root CA is missing, unreadable, or malformed. Refusing to connect.';
+
+export const SUPABASE_URL_REFUSED =
+  '[DB FATAL] Postgres connection settings could not be read. Refusing to connect.';
+
+const SSL_QUERY_KEYS = new Set([
+  'ssl',
+  'sslmode',
+  'sslrootcert',
+  'sslcert',
+  'sslkey',
+  'sslpassword',
+  'uselibpqcompat',
+  'sslnegotiation',
+]);
+
+export function isProductionDatabaseEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.REPLIT_DEPLOYMENT === '1') return true; // pragma: allowlist secret
+  const domains = env.REPLIT_DOMAINS || '';
+  return domains.includes('.replit.app') && !domains.includes('.replit.dev');
+}
+
+export function bundledSupabaseCaPath(): string {
+  const fromModule = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../certs', BUNDLED_FILE);
+  if (fs.existsSync(fromModule)) return fromModule;
+  return path.resolve(process.cwd(), 'certs', BUNDLED_FILE);
+}
+
+function caPemsFromText(text: string): string[] {
+  if (!text.includes('-----BEGIN CERTIFICATE-----')) return [];
+  const blocks = text.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+  if (!blocks) return [];
+  const pems: string[] = [];
+  for (const block of blocks) {
+    const cert = new X509Certificate(block);
+    if (!cert.ca) return [];
+    pems.push(`${cert.toString().trim()}\n`);
+  }
+  return pems;
+}
+
+export function readSupabaseRootCa(caPath = bundledSupabaseCaPath()): string {
+  let text: string;
+  try {
+    text = fs.readFileSync(caPath, 'utf8');
+  } catch {
+    throw new Error(SUPABASE_CA_REFUSED);
+  }
+  try {
+    const pems = caPemsFromText(text);
+    if (pems.length === 0) throw new Error(SUPABASE_CA_REFUSED);
+    return pems.join('');
+  } catch (err) {
+    if (err instanceof Error && err.message === SUPABASE_CA_REFUSED) throw err;
+    throw new Error(SUPABASE_CA_REFUSED);
+  }
+}
+
+function fieldsFromParsed(parsed: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (SSL_QUERY_KEYS.has(key.toLowerCase())) continue;
+    if (value === undefined || value === null || value === '') continue;
+    out[key] = value;
+  }
+  if (typeof out.port === 'string' && out.port !== '') {
+    const port = Number(out.port);
+    if (Number.isInteger(port)) out.port = port;
+  }
+  return out;
+}
+
+export interface SupabaseSslOptions {
+  /** Test-only path. Production callers omit this and use the bundled root. */
+  caPath?: string;
+  /** Test-only environment. Production callers omit this and use process.env. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Pool config pg will actually use. The returned object has no
+ * connectionString, so the URL parser cannot replace `ssl`.
+ */
+export function applySupabaseSsl(config: PoolConfig, options?: SupabaseSslOptions): PoolConfig {
+  const ca = readSupabaseRootCa(options?.caPath);
+  const ssl = { rejectUnauthorized: true, ca }; // pragma: allowlist secret
+  const source: PoolConfig = { ...config };
+  const connectionString = typeof source.connectionString === 'string' ? source.connectionString : '';
+  delete source.connectionString;
+  delete source.ssl;
+
+  if (!connectionString) return { ...source, ssl };
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = parseConnectionString(connectionString);
+  } catch {
+    throw new Error(SUPABASE_URL_REFUSED);
+  }
+  return { ...fieldsFromParsed(parsed), ...source, ssl };
+}
+
+/**
+ * Reads the CA and builds the verifying config before `create` runs.
+ * A bad CA throws first, so the pool is not constructed.
+ */
+function sslVerifies(ssl: PoolConfig['ssl']): boolean {
+  return Boolean(ssl) && typeof ssl === 'object' && ssl.rejectUnauthorized === true && Boolean(ssl.ca); // pragma: allowlist secret
+}
+
+export function openVerifiedPgPool<T>(
+  config: PoolConfig,
+  create: (config: PoolConfig) => T,
+  options?: SupabaseSslOptions,
+): T {
+  const verified = applySupabaseSsl(config, options);
+  // Production must not construct a pool that is plaintext or unverified.
+  // applySupabaseSsl already refuses a bad CA in every environment. This
+  // check is the production gate on the object pg would use.
+  if (isProductionDatabaseEnv(options?.env) && !sslVerifies(verified.ssl)) {
+    throw new Error(SUPABASE_CA_REFUSED);
+  }
+  return create(verified);
+}

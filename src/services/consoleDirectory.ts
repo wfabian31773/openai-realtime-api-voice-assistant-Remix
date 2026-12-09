@@ -22,6 +22,7 @@
  * rules in `ticketFieldSanitizers`, which are always safe.
  */
 import pg from 'pg';
+import { openVerifiedPgPool } from '../../server/supabaseSsl';
 import { RETIRED_CLINIC_NAMES } from '../config/azulVisionKnowledge';
 
 const REFRESH_MS = Number(process.env.CONSOLE_DIRECTORY_TTL_MS ?? 15 * 60_000);
@@ -69,17 +70,16 @@ function getPool(): pg.Pool {
   if (!pool) {
     const url = process.env.OBS_CONSOLE_DATABASE_URL;
     if (!url) throw new Error('OBS_CONSOLE_DATABASE_URL is not set');
-    pool = new pg.Pool({
+    pool = openVerifiedPgPool({
       connectionString: url,
       max: 3,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
-      ssl: { rejectUnauthorized: false },
       // Read-only by session as well as by role. This path has no business
       // writing to the console and that guarantee should not rest on anyone
       // remembering it.
       options: `-c default_transaction_read_only=on -c statement_timeout=${QUERY_TIMEOUT_MS}`,
-    });
+    }, (cfg) => new pg.Pool(cfg));
     pool.on('error', (e) => console.error('[DIRECTORY] console pool error:', e.message));
   }
   return pool;

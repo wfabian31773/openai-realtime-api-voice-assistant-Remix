@@ -1,0 +1,115 @@
+import { X509Certificate } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  SUPABASE_CA_REFUSED,
+  applySupabaseSsl,
+  isProductionDatabaseEnv,
+  openVerifiedPgPool,
+  readSupabaseRootCa,
+} from './supabaseSsl';
+
+const nodeRequire = createRequire(import.meta.url);
+const ConnectionParameters = nodeRequire('pg/lib/connection-parameters') as new (config: object) => {
+  ssl: false | { rejectUnauthorized?: boolean; ca?: string | string[]; ecdhCurve?: string } | undefined; // pragma: allowlist secret
+  host?: string;
+  database?: string;
+  user?: string;
+  password?: string;
+};
+
+const SUPABASE_FINGERPRINT =
+  '80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA';
+
+const FIXTURE = 'postgres://user:fixture@127.0.0.1:1/db';
+
+function caFingerprint(ssl: { ca?: string | string[] }): string {
+  const pem = Array.isArray(ssl.ca) ? ssl.ca[0] : ssl.ca;
+  if (!pem) throw new Error('expected a CA');
+  return new X509Certificate(pem).fingerprint256;
+}
+
+describe('Supabase Postgres TLS', () => {
+  const tempFiles: string[] = [];
+
+  afterEach(() => {
+    for (const file of tempFiles.splice(0)) fs.rmSync(file, { recursive: true, force: true }); // pragma: allowlist secret
+  });
+
+  it('keeps the verifying CA after the URL parser would replace ssl', () => {
+    const bundled = new X509Certificate(readSupabaseRootCa());
+    expect(bundled.fingerprint256).toBe(SUPABASE_FINGERPRINT);
+    expect(bundled.ca).toBe(true); // pragma: allowlist secret
+    expect(bundled.subject).toContain('CN=Supabase Root 2021 CA');
+
+    for (const query of ['sslmode=require', 'sslmode=no-verify', 'sslmode=disable', 'sslmode=verify-full', 'ssl=0']) {
+      const naive = new ConnectionParameters({
+        connectionString: `${FIXTURE}?${query}`,
+        ssl: { rejectUnauthorized: true, ca: readSupabaseRootCa() }, // pragma: allowlist secret
+      });
+      const naiveKeptCa = Boolean(naive.ssl && typeof naive.ssl === 'object' && naive.ssl.ca);
+      expect(naiveKeptCa).toBe(false); // pragma: allowlist secret
+
+      const config = applySupabaseSsl({
+        connectionString: `${FIXTURE}?${query}`,
+        max: 2,
+        options: '-c default_transaction_read_only=on',
+      });
+      expect(config.connectionString).toBeUndefined();
+      expect(config.max).toBe(2);
+      expect(config.options).toBe('-c default_transaction_read_only=on');
+      expect(config.ssl).not.toHaveProperty('ecdhCurve');
+
+      const client = new ConnectionParameters(config);
+      expect(client.ssl).not.toBe(false); // pragma: allowlist secret
+      if (!client.ssl || typeof client.ssl !== 'object') throw new Error('expected a verifying ssl object');
+      expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+      expect(caFingerprint(client.ssl)).toBe(SUPABASE_FINGERPRINT);
+      expect(client.ssl.ecdhCurve).toBeUndefined();
+      expect(client.host).toBe('127.0.0.1');
+      expect(client.database).toBe('db');
+      expect(client.user).toBe('user');
+      expect(client.password).toBe('fixture');
+    }
+  });
+
+  it('refuses a production connection when the CA is missing, unreadable, or malformed', () => {
+    const production = { REPLIT_DEPLOYMENT: '1' };
+    expect(isProductionDatabaseEnv(production)).toBe(true); // pragma: allowlist secret
+    expect(isProductionDatabaseEnv({ REPLIT_DOMAINS: 'voice.example.replit.app' })).toBe(true); // pragma: allowlist secret
+    expect(isProductionDatabaseEnv({ REPLIT_DOMAINS: 'dev.example.replit.dev' })).toBe(false); // pragma: allowlist secret
+    expect(isProductionDatabaseEnv({})).toBe(false); // pragma: allowlist secret
+
+    const missing = path.join(os.tmpdir(), 'missing-supabase-root.crt');
+    const malformed = path.join(os.tmpdir(), 'malformed-supabase-root.crt');
+    tempFiles.push(malformed);
+    fs.writeFileSync(malformed, '-----BEGIN CERTIFICATE-----\nbm90LWEtY2VydA==\n-----END CERTIFICATE-----\n');
+    const unreadable = fs.mkdtempSync(path.join(os.tmpdir(), 'supabase-ca-dir-'));
+    tempFiles.push(unreadable);
+
+    for (const caPath of [missing, malformed, unreadable]) {
+      let created = 0;
+      expect(() => openVerifiedPgPool(
+        { connectionString: `${FIXTURE}?sslmode=disable` },
+        () => {
+          created += 1;
+          return { opened: true }; // pragma: allowlist secret
+        },
+        { caPath, env: production },
+      )).toThrow(SUPABASE_CA_REFUSED);
+      expect(created).toBe(0);
+    }
+
+    expect(SUPABASE_CA_REFUSED).not.toMatch(/postgres:\/\//);
+    expect(SUPABASE_CA_REFUSED).not.toMatch(/fixture/);
+  });
+
+  it('does not attach this ssl object to the Replit session store', () => {
+    const source = fs.readFileSync(path.join(process.cwd(), 'server/replitAuth.ts'), 'utf8');
+    expect(source).not.toMatch(/supabaseSsl|openVerifiedPgPool|applySupabaseSsl/);
+    expect(source).toMatch(/conString:\s*process\.env\.DATABASE_URL/);
+  });
+});
