@@ -150,10 +150,11 @@ describe('the guards', () => {
   });
 
   it('the rule itself: one word on a caller who may be the patient, nothing else', () => {
-    expect(patientCallerNeedsALastName({ callerName: 'Testh' } as never)).toBe(true);
+    expect(patientCallerNeedsALastName({ callerName: 'Testh', callerIsThePatient: true } as never)).toBe(true);
+    expect(patientCallerNeedsALastName({ callerName: 'Testh' } as never)).toBe(false);
     expect(patientCallerNeedsALastName({ callerName: 'Testh', callerIsThePatient: false } as never)).toBe(false);
-    expect(patientCallerNeedsALastName({ callerName: 'Testh', patientLastName: 'Synthetic' } as never)).toBe(false);
-    expect(patientCallerNeedsALastName({ callerName: 'Test Synthetic' } as never)).toBe(false);
+    expect(patientCallerNeedsALastName({ callerName: 'Testh', callerIsThePatient: true, patientLastName: 'Synthetic' } as never)).toBe(false);
+    expect(patientCallerNeedsALastName({ callerName: 'Test Synthetic', callerIsThePatient: true } as never)).toBe(false);
     expect(patientCallerNeedsALastName({} as never)).toBe(false);
   });
 
@@ -169,14 +170,27 @@ describe('the guards', () => {
     expect(d.next('g4').intakeMissing).not.toContain('patientLastName');
   });
 
-  it('another person\'s last name is never borrowed onto the caller', () => {
+  it('a caller who has not said they are the patient is not filed under the patient fields\' surname (Codex P1 on #566)', () => {
     const name = patientNameOnTheTicket({
       callPurpose: 'patient_caller',
-      callerIsThePatient: true,
       callerName: 'Testg',
-      patientFirstName: 'Other',
       patientLastName: 'Person',
     } as never);
-    expect(name.lastName).toBe('Caller');
+    expect(name).toMatchObject({ firstName: 'Testg', lastName: 'Caller' });
+    const d = new PcpDirector({ lunchClosure: noLunch });
+    d.update('g5', { callPurpose: 'patient_caller', callerName: 'Testg' } as never);
+    expect(d.next('g5').intakeMissing, 'and is not asked a surname the ticket would not use').not.toContain('patientLastName');
+  });
+
+  it('a patient whose patient fields name them differently is filed under that surname, not asked it again (Codex P2 on #566)', () => {
+    const state = {
+      callPurpose: 'patient_caller',
+      callerIsThePatient: true,
+      callerName: 'Testi',
+      patientFirstName: 'Testington',
+      patientLastName: 'Synthetic',
+    };
+    expect(patientCallerNeedsALastName(state as never)).toBe(false);
+    expect(patientNameOnTheTicket(state as never)).toMatchObject({ firstName: 'Testi', lastName: 'Synthetic' });
   });
 });

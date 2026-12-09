@@ -839,12 +839,16 @@ export const OWN_LAST_NAME_PROMPT = 'And may I please have your last name?';
  * the half that did not come, once, in the caller's own words.
  *
  * Only on the patient path, only when the request is about a patient, only
- * for a caller who has not said they are someone else (that caller is asked
- * the patient's name already), and only once a one-word name is in hand: a
- * caller who gave the whole name is never asked again.
+ * for a caller who said they are the patient (a relative is asked the
+ * patient's name already; a caller who has said neither keeps the old path),
+ * and only once a one-word name is in hand: a caller who gave the whole name
+ * is never asked again.
  */
 export function patientCallerNeedsALastName(state: PcpConversationState): boolean {
-  if (state.callerIsThePatient === false) return false;
+  // Only a caller who said they are the patient: the answer is filed as their
+  // own surname, and `patientNameOnTheTicket` borrows it on exactly this
+  // condition, so the question and the ticket cannot disagree (Codex P1/P2).
+  if (state.callerIsThePatient !== true) return false;
   if (state.patientLastName?.trim()) return false;
   const caller = state.callerName?.trim();
   if (!caller) return false;
@@ -897,18 +901,17 @@ export function patientNameOnTheTicket(state: PcpConversationState): {
   }
   const parts = String(caller ?? '').split(/\s+/).filter(Boolean);
   /**
-   * v301: the patient's own name fields fill what the caller's name left out,
-   * so a patient asked "your last name" (`patientCallerNeedsALastName`) is
-   * filed under it, and a patient whose name was recorded only in the patient
-   * fields is not filed as `Unknown Caller` (VA-94811). Never across two
-   * people: the last name is borrowed only when no patient first name is on
-   * record or it is the caller's own.
+   * v301: for a caller who said they are the patient, the patient name fields
+   * ARE the caller's own name, so they fill what `callerName` left out: a
+   * patient asked "your last name" (`patientCallerNeedsALastName`) is filed
+   * under it, and one recorded only in the patient fields is not filed as
+   * `Unknown Caller` (VA-94811). Never for a caller who has not said so: their
+   * patient fields may be someone else's (Codex P1 on #566).
    */
-  const sameFirst = !first || !parts[0] || fold(first) === fold(parts[0]);
-  const ownLast = state.callerIsThePatient !== false && sameFirst ? last : undefined;
+  const own = state.callerIsThePatient === true;
   return {
-    firstName: parts[0] || (state.callerIsThePatient === true ? first : undefined) || 'Unknown',
-    lastName: parts.slice(1).join(' ') || ownLast || 'Caller',
+    firstName: parts[0] || (own ? first : undefined) || 'Unknown',
+    lastName: parts.slice(1).join(' ') || (own ? last : undefined) || 'Caller',
   };
 }
 
@@ -1726,7 +1729,7 @@ export class PcpDirector {
                 ? DESTINATION_PROMPTS[state.recordsDeliveryMethod]
                 : undefined)
               ?? (missing === 'patientDob' ? dobPromptFor(state) : undefined)
-              ?? (missing === 'patientLastName' && isPatient && state.callerIsThePatient !== false
+              ?? (missing === 'patientLastName' && isPatient && state.callerIsThePatient === true
                 ? OWN_LAST_NAME_PROMPT
                 : undefined)
               ?? PROMPTS[missing]
