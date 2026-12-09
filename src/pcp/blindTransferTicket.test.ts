@@ -275,15 +275,18 @@ describe('CAbf717457 — the refusal that was retried six times', () => {
     expect(r.retryable).toBeUndefined();
   });
 
-  it('tries the unassigned exit once and stops re-asking if it is also refused', async () => {
+  // v307 (VA-95838): the retry is the no-surgeon refile (HVA appointment
+  // request), never the unassigned exit into Surgery.
+  it('tries the no-surgeon refile once and stops re-asking if it is also refused', async () => {
     const r = await patientCallHitting(SURGEON_400);
     expect(ticketing.createTicket).toHaveBeenCalledTimes(2);
-    expect(ticketing.createTicket).toHaveBeenLastCalledWith(expect.objectContaining({ routingAskExhausted: true }));
+    expect(ticketing.createTicket).toHaveBeenLastCalledWith(expect.objectContaining({ departmentId: 9, requestTypeId: 32 }));
+    expect(ticketing.createTicket.mock.calls[1][0].routingAskExhausted).toBeUndefined();
     expect(r.guidance).toContain('Do not ask for an office or surgeon');
     expect(r.guidance).toContain('No ticket was created');
   });
 
-  it.each([400, 422])('does not POST again after the unassigned exit receives HTTP %s', async (statusCode) => {
+  it.each([400, 422])('does not POST again after the no-surgeon refile receives HTTP %s', async (statusCode) => {
     ticketing.createTicket.mockResolvedValueOnce(SURGEON_400 as never);
     ticketing.createTicket.mockResolvedValue({ ...SURGEON_400, statusCode } as never);
     const { agent, callId } = await freshPatientCall();
@@ -300,14 +303,14 @@ describe('CAbf717457 — the refusal that was retried six times', () => {
   });
 
   it.each([undefined, 'unknown', 'latest', 'CA00000000000000000000000000000042'])(
-    'deduplicates an unassigned filing whose response was lost (callSid: %s)',
+    'deduplicates a no-surgeon refile whose response was lost (callSid: %s)',
     async (callSid) => {
       const filed = new Map<string, string>();
       let ticketsCreated = 0;
       ticketing.createTicket.mockImplementation(async (payload) => {
         const cached = payload.idempotencyKey ? filed.get(payload.idempotencyKey) : undefined;
         if (cached) return { success: true, ticketNumber: cached };
-        if (!payload.routingAskExhausted) return SURGEON_400 as never;
+        if (payload.departmentId === 2) return SURGEON_400 as never;
         const ticketNumber = `VA-${++ticketsCreated}`;
         if (payload.idempotencyKey) filed.set(payload.idempotencyKey, ticketNumber);
         if (ticketsCreated === 1) return { success: false, error: 'Response timed out' } as never;
@@ -323,7 +326,8 @@ describe('CAbf717457 — the refusal that was retried six times', () => {
       expect(recovered.ticketNumber).toBe('VA-1');
       expect(ticketsCreated).toBe(1);
       const payloads = ticketing.createTicket.mock.calls.map(([payload]) => payload);
-      expect(payloads[1].routingAskExhausted).toBe(true);
+      expect(payloads[1]).toMatchObject({ departmentId: 9, requestTypeId: 32 });
+      expect(payloads[1].routingAskExhausted).toBeUndefined();
       const keyBase = callSid === 'CA00000000000000000000000000000042' ? callSid : callId;
       expect(payloads.map((payload) => payload.idempotencyKey)).toEqual(
         payloads.map(() => `${keyBase}-pcp-patient`),
@@ -340,7 +344,7 @@ describe('CAbf717457 — the refusal that was retried six times', () => {
         const key = payload.idempotencyKey!;
         const cached = filed.get(key);
         if (cached) return { success: true, ticketNumber: cached };
-        if (!payload.routingAskExhausted) return SURGEON_400 as never;
+        if (payload.departmentId === 2) return SURGEON_400 as never;
         const ticketNumber = `VA-${filed.size + 1}`;
         filed.set(key, ticketNumber);
         return { success: true, ticketNumber };
@@ -360,7 +364,7 @@ describe('CAbf717457 — the refusal that was retried six times', () => {
     },
   );
 
-  it('gives another patient a new key and their own unassigned retry after a refusal', async () => {
+  it('gives another patient a new key and their own no-surgeon refile after a refusal', async () => {
     ticketing.createTicket.mockResolvedValue(SURGEON_400 as never);
     const { agent, callId } = await freshPatientCall();
     await call(agent, 'record_pcp_intake', { patientFirstName: 'Test', patientLastName: 'One' });
@@ -377,7 +381,8 @@ describe('CAbf717457 — the refusal that was retried six times', () => {
       `${callId}-pcp-patient`, `${callId}-pcp-patient`,
       `${callId}-pcp-patient-p1`, `${callId}-pcp-patient-p1`,
     ]);
-    expect(payloads.map((payload) => payload.routingAskExhausted)).toEqual([undefined, true, undefined, true]);
+    expect(payloads.map((payload) => payload.departmentId)).toEqual([2, 9, 2, 9]);
+    expect(payloads.map((payload) => payload.routingAskExhausted)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   /**

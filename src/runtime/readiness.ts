@@ -2552,8 +2552,23 @@ import { callEnvironment } from "./callRecord";
  * behind INTENSIFIERS_COUNT_AS_SEVERE = false. Above v303 (main), v304 (#564) and v305 (#570), all
  * renumbered at merge. No migration.
  */
+/*
+ * v307 surgeon-tie-every-path (2026-12-09): Wayne's Rule 2 (a Surgery ticket
+ * needs a surgeon tie) on every line, not only the surgery line's own paths
+ * (VA-95755, VA-95626, VA-95724, VA-95838). At the shared filing point
+ * (surgeonTie.ts) a department-2 provider the ticketing app types OD or
+ * Optometry comes off, a no-surgeon payload with the ask spent refiles as an
+ * appointment request, and a line that cannot ask refiles the same way when
+ * the app refuses for a surgeon. The PCP patient path runs the same check and
+ * no longer retries a Surgery refusal with routingAskExhausted. A surgeon the
+ * caller names must not be an optometrist; the record ladder treats a blank
+ * Console provider type as unknown and checks the ticketing app's specialty.
+ * On the optical line a bare "procedure" no longer means an operation. Above
+ * v303 (main), v304 (#564), v305 (#570) and v306 (#571, on main); renumbered at merge.
+ * No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v306-urgent-severity-answer-20261209";
+  "voice-runtime-v307-surgeon-tie-every-path-20261209";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
