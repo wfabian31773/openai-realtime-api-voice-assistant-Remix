@@ -105,16 +105,41 @@ describe("holiday weeks rotate like any other week", () => {
     expect(a.window.reason).toBe("holiday_daytime");
   });
 
-  it("Martin Luther King Day 2027 is on call to the week's provider", () => {
+  it("Martin Luther King Day 2027 is an ordinary open weekday: nobody is on call in the daytime", () => {
+    // Wayne, 2026-12-09: the offices are open on MLK Day (all 34 clinics are
+    // scheduled that Monday). Before, this was `holiday_daytime` and the
+    // week's provider was paged for calls the office staff were there to take.
     const a = onCallAt(at("2027-01-18T18:00:00Z"), data); // Mon Jan 18, 10 AM PST
     expect(a.weekStartsOn).toBe("2027-01-12");
     expect(a.provider?.id).toBe(1);
-    expect(a.window).toEqual({ onCall: true, reason: "holiday_daytime" });
+    expect(a.window).toEqual({ onCall: false, reason: "weekday_daytime" });
   });
 
-  it("a holiday the practice keeps open is an ordinary weekday", () => {
-    // Columbus Day 2027 is Monday October 11; the offices are open.
-    expect(onCallWindow(at("2027-10-11T17:00:00Z"))).toEqual({ onCall: false, reason: "weekday_daytime" });
+  it("Martin Luther King Day is still on call after hours, like any weekday evening", () => {
+    expect(onCallWindow(at("2027-01-19T02:00:00Z"))).toEqual({ onCall: true, reason: "off_hours" }); // Mon 6 PM PST
+  });
+
+  it("Juneteenth is open: an ordinary weekday (2027's is Friday June 18, observed)", () => {
+    expect(onCallWindow(at("2027-06-18T17:00:00Z"))).toEqual({ onCall: false, reason: "weekday_daytime" });
+    expect(onCallWindow(at("2026-06-19T17:00:00Z"))).toEqual({ onCall: false, reason: "weekday_daytime" });
+  });
+
+  it("Veterans Day is open: an ordinary weekday", () => {
+    expect(onCallWindow(at("2026-11-11T19:00:00Z"))).toEqual({ onCall: false, reason: "weekday_daytime" });
+  });
+
+  it("Christmas Eve is closed and on call (Thursday 2026-12-24)", () => {
+    expect(onCallWindow(at("2026-12-24T18:00:00Z"))).toEqual({ onCall: true, reason: "holiday_daytime" });
+  });
+
+  it("New Year's Eve is closed and on call (Thursday 2026-12-31)", () => {
+    expect(onCallWindow(at("2026-12-31T18:00:00Z"))).toEqual({ onCall: true, reason: "holiday_daytime" });
+  });
+
+  it("Presidents' Day, Memorial Day, Independence Day (observed) and Labor Day stay closed and on call", () => {
+    for (const iso of ["2027-02-15T18:00:00Z", "2027-05-31T17:00:00Z", "2027-07-05T17:00:00Z", "2026-09-07T17:00:00Z"]) {
+      expect(onCallWindow(at(iso))).toEqual({ onCall: true, reason: "holiday_daytime" });
+    }
   });
 
   it("the day after Thanksgiving is closed and on call", () => {

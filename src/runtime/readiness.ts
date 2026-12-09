@@ -2577,8 +2577,25 @@ import { callEnvironment } from "./callRecord";
  * Above v303 (main), v304 (#564), v305 (#570), v306 (#571, on main) and v307 (#572,
  * on main); renumbered at merge. No migration.
  */
+/*
+ * v309 practice-holiday-calendar (2026-12-09): one calendar says which days
+ * the offices are closed (src/config/practiceCalendar.ts, Wayne's ruling):
+ * closed New Year's Day, Presidents' Day, Memorial Day, Independence Day
+ * (observed), Labor Day, Thanksgiving and the day after, Christmas Eve,
+ * Christmas Day, New Year's Eve; OPEN Martin Luther King Jr. Day, Juneteenth,
+ * Columbus Day, Veterans Day. The knowledge pack (v2) lists the closed dates
+ * through 2028 and forbids saying an appointment cannot happen for a holiday
+ * that is not on the list, so an agent no longer decides which holidays
+ * count (VA-95957, VA-95694: told callers the offices close for MLK Day while
+ * all 34 clinics are scheduled; VA-83940 and VA-83650 on Veterans Day;
+ * VA-84352 on a day that is no holiday). The outbound dialler's holiday list
+ * and the on-call rotation read the same calendar: MLK Day and Juneteenth
+ * are now ordinary weekdays for on-call, Christmas Eve and New Year's Eve are
+ * closed days. Above v308 (#573, on main); pending PRs hold v300 (#564) and v305 (#570).
+ * No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v308-duplicate-chart-lookup-20261209";
+  "voice-runtime-v309-practice-holiday-calendar-20261209";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

@@ -1,3 +1,9 @@
+import {
+  CLOSED_HOLIDAYS_SPOKEN,
+  HOLIDAY_POLICY_SENTENCE,
+  OPEN_HOLIDAYS_SPOKEN,
+} from "./practiceCalendar";
+
 export interface Location {
   name: string;
   address: string;
@@ -201,7 +207,7 @@ export const AZUL_VISION_KNOWLEDGE = {
   businessHours: {
     standard: standardHoursFromClinicRows(),
     afterHours: "After-hours calls handled by answering service with next-business-day callback",
-    holidays: "Closed on major holidays",
+    holidays: HOLIDAY_POLICY_SENTENCE,
   },
 
   payment: {
@@ -340,7 +346,7 @@ export const AZUL_VISION_PROVIDERS = {
 
 export const COMMON_QUESTIONS = {
   "hours": "Our offices are open Monday through Friday, 8am to 5pm. We're closed from 12pm to 1pm for lunch.",
-  "holiday_hours": "Our offices are closed on major holidays including New Year's Day, Thanksgiving, and Christmas.",
+  "holiday_hours": `Our offices are closed on ${CLOSED_HOLIDAYS_SPOKEN}. We are open at normal hours on ${OPEN_HOLIDAYS_SPOKEN}.`,
   "appointment": "You can request an appointment online at bit.ly/AzulAppt or call your nearest location directly.",
   "payment": "We accept credit cards and online payments. We also offer financing through CareCredit and Alphaeon Credit for procedures like LASIK and premium lens implants.",
   "insurance": "We accept a wide range of insurance plans. Please call your nearest location to verify your coverage before your appointment.",
@@ -409,7 +415,7 @@ ABOUT AZUL VISION:
 BUSINESS HOURS:
 - ${AZUL_VISION_KNOWLEDGE.businessHours.standard}
 - ${AZUL_VISION_KNOWLEDGE.businessHours.afterHours}
-- Closed on major holidays
+- ${AZUL_VISION_KNOWLEDGE.businessHours.holidays}
 
 SERVICES:
 - Cataract surgery (outpatient, various lens options)

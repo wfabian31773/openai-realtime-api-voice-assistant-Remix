@@ -6,6 +6,7 @@ import {
   isHoliday,
   mayDialNow,
   pacificParts,
+  practiceOpenHolidaysFor,
 } from "./callingWindow";
 
 // 2041-03-05 is a Tuesday. 18:00 UTC is 10:00 Pacific (PST, UTC-8).
@@ -46,6 +47,17 @@ describe("holidays", () => {
     expect(holidaysFor(2028)).not.toContain("2028-01-01");
     // An ordinary year still observes its own New Year's Day.
     expect(isHoliday("2027-01-01")).toBe(true);
+  });
+
+  it("closes Christmas Eve and New Year's Eve, which are not federal holidays", () => {
+    expect(isHoliday("2026-12-24")).toBe(true);
+    expect(isHoliday("2026-12-31")).toBe(true);
+    expect(holidaysFor(2026)).toEqual(expect.arrayContaining(["2026-12-24", "2026-12-25", "2026-12-31"]));
+  });
+
+  it("still lists MLK Day and Juneteenth as federal holidays; the open-holiday list says they are open", () => {
+    expect(isHoliday("2027-01-18")).toBe(true);
+    expect(practiceOpenHolidaysFor(2027)).toEqual(expect.arrayContaining(["2027-01-18", "2027-06-18"]));
   });
 
   it("does not close an ordinary Tuesday", () => {
