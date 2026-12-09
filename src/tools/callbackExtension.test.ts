@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // These cases pin the shared ask-once-then-file mechanism across every lane. The
-// surgery line withdrew it on 2026-12-08 (Wayne's Rule 1, see
-// config/surgeryIntakeRules.ts), so the switch is put back ON here, and the
-// surgery line's own refusal is pinned in surgeryNoSurgeonIsNotSurgery.test.ts.
-vi.mock('../config/surgeryIntakeRules', () => ({ SURGERY_FILES_WITHOUT_DOB: true }));
+// surgery, tech, optical and records lines withdrew it on 2026-12-08 (Wayne's Rule 1, see
+// config/surgeryIntakeRules.ts), so the switches are put back ON here, and each
+// line's own refusal is pinned in surgeryNoSurgeonIsNotSurgery.test.ts and fourLinesNeedADateOfBirth.test.ts.
+vi.mock('../config/surgeryIntakeRules', () => ({
+  SURGERY_FILES_WITHOUT_DOB: true,
+  TECH_FILES_WITHOUT_DOB: true,
+  OPTICAL_FILES_WITHOUT_DOB: true,
+  RECORDS_FILES_WITHOUT_DOB: true,
+  SWEEP_FILES_WITHOUT_DOB: {},
+}));
 
 
 process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:5432/unused';

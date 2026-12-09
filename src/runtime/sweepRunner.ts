@@ -79,7 +79,8 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
   return /^(1|true|on)$/i.test((env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] ?? "").trim());
 }
 import { draftedRequestFor } from "../tools/draftedRequest";
-import { dobFromCallerAnswer } from "../tools/spokenDob";
+import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
+import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
 
 const CALLER_LINE = "CALLER: ";
 /** Optical Support, which routes by office (v253: a tech eyewear request files there too). */
@@ -109,12 +110,14 @@ const OPTICAL_DEPARTMENT_ID = 1;
  * at a caller line, so a date it reads always has one.
  */
 export function callerDobToCarry(lines: readonly string[]): string | undefined {
-  const said = dobFromCallerAnswer(lines);
+  // v301: the ask-window answer, else a date the caller called their birthday
+  // or said alone after the agent named the date of birth (spokenDob.ts).
+  const said = dobAnywhereInCall(lines);
   if (!said) return undefined;
   let answeredAt = -1;
   let before: string | undefined;
   lines.forEach((line, k) => {
-    const now = dobFromCallerAnswer(lines.slice(0, k + 1));
+    const now = dobAnywhereInCall(lines.slice(0, k + 1));
     if (line.startsWith(CALLER_LINE) && now === said) {
       const own = readDobQuietly(line.slice(CALLER_LINE.length));
       if (before !== said || (own && `${own.year}-${own.month}-${own.day}` === said)) answeredAt = k;
@@ -122,9 +125,18 @@ export function callerDobToCarry(lines: readonly string[]): string | undefined {
     before = now;
   });
   if (theAnsweringTurnTakesItBack((lines[answeredAt] ?? "").slice(CALLER_LINE.length))) return undefined;
-  const takenBack = lines.slice(answeredAt + 1).some((line) => {
+  /**
+   * v301: ONLY A LATER LINE ABOUT THE BIRTHDAY CAN TAKE IT BACK. Any "no" or
+   * "not" in any later caller line used to, and that dropped 20 of the 31
+   * spoken dates this window lost: "No, they are too far." after a question
+   * about an office, "Not the patient.", "I don't know the doctor." A denial
+   * counts when it answers an agent line about the date of birth, says a date
+   * of its own, or names the birthday (`isAboutTheBirthday`). The reader's own
+   * clearing ("it is not June third", "that is not my birthday") is unchanged.
+   */
+  const takenBack = lines.slice(answeredAt + 1).some((line, k) => {
     if (!line.startsWith(CALLER_LINE)) return false;
-    return deniesOrCorrects(line.slice(CALLER_LINE.length));
+    return deniesOrCorrects(line.slice(CALLER_LINE.length)) && isAboutTheBirthday(lines, answeredAt + 1 + k);
   });
   return takenBack ? undefined : said;
 }
@@ -187,7 +199,7 @@ export const lookUpTheCallingNumber: NumberLookup = async (phone) => {
 export interface SweepOutcome {
   filed: boolean;
   /** Present when nothing was filed — why, in the decision's own words. */
-  reason?: SweepSkipReason | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
+  reason?: SweepSkipReason | "no-dob" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
   ticketNumber?: string;
 }
 
@@ -627,6 +639,22 @@ export async function runRequestSweep(
       carryCallerClinic = acceptsFacility('optical', verifiedHit.facilityKind);
     }
     if (callerClinic && carryCallerClinic) Object.assign(ticket, { locationOfLastVisit: callerClinic, locationSource: 'caller' });
+    /**
+     * v301: NO DATE OF BIRTH, NO TICKET, ON THE FOUR QUEUE LINES. Wayne,
+     * 2026-12-07 (Rule 1) and 2026-12-08 ("tighten the tech, optical and records
+     * lines the same way"). By here the chart's date (a certain identity) and
+     * the one the caller said anywhere on the call (`callerDobToCarry`) have
+     * both been tried, so a date that was spoken never counts as missing. What
+     * is left is a caller who did not give one: it files nothing, as the in-call
+     * tool refuses, and the log line is the count of them. An urgent symptom is
+     * always filed (ai-bridge #124). `SWEEP_FILES_WITHOUT_DOB` puts a lane back.
+     */
+    if (SWEEP_FILES_WITHOUT_DOB[record.slug] === false && !ticket.patientBirthYear && ticket.priority !== "urgent") {
+      console.info(
+        `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
+      );
+      return { filed: false, reason: "no-dob" };
+    }
     const res = await file(ticket);
     if (!res.success) {
       console.error(

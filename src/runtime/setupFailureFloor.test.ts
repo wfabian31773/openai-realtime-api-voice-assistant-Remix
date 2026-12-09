@@ -244,4 +244,18 @@ describe("no name, no ticket (2026-12-04)", () => {
   });
 
 
+
+  // v301 (Wayne 2026-12-08, no ticket without a date of birth on the four lines): the floor is the
+  // one filer left alone. The session never started, so nobody was asked for a date and nobody
+  // refused one; refusing here would drop a caller the agent failed. Its payload has no date fields.
+  it.each(["tech", "optical", "surgery"])(
+    "%s: files with no date of birth, because the caller never reached an ask",
+    async (slug) => {
+      const filer = vi.fn(async (_ticket: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-SETUP-2" }));
+      const out = await runSetupFailureFloor(record({ slug }), {}, filer as never, ONE_PATIENT);
+      expect(out).toMatchObject({ filed: true });
+      const sent = filer.mock.calls[0][0];
+      expect(Object.keys(sent).filter((k) => /birth/i.test(k))).toEqual([]);
+    },
+  );
 });

@@ -554,3 +554,12 @@ describe('the reader itself', () => {
     }
   });
 });
+
+// These cases are about what the sweep reads and files, not about the date of
+// birth. The four queue lines' sweep stopped filing without one on 2026-12-08
+// (Wayne's Rule 1, config/surgeryIntakeRules.ts), so the lane switch is put back
+// ON here; the refusal itself is pinned in sweepNeedsADateOfBirth.test.ts.
+vi.mock('../config/surgeryIntakeRules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config/surgeryIntakeRules')>()),
+  SWEEP_FILES_WITHOUT_DOB: {},
+}));

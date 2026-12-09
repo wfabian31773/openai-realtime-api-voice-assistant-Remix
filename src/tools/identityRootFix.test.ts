@@ -85,14 +85,16 @@ describe('Support Desk #1-4/#12 validated record carry', () => {
     expect(file.mock.calls[0][0]).toMatchObject({ patientFirstName: 'Alex', patientLastName: 'Synthetic', patientBirthYear: '1970', locationOfLastVisit: 'Testville',
       validatedPatient: { callSid: sid, status: 'validated', personId: context.patientData.personId, nextAppointment: { location: 'Testville' }, lastVisit: { location: 'Sampleville' } } });
   });
-  it('VA-75719 / 76116 / 76265 / 76697: reachable caller is asked for missing DOB before filing', async () => {
+  it('VA-75719 / 76116 / 76265 / 76697: reachable caller is asked for missing DOB before filing, and kept being asked (v301)', async () => {
     const args = { call_sid: sid, first_name: 'Alex', last_name: 'Synthetic', callback_number: '5555550100', request_description: 'Appointment question' };
     expect(await runTool('file_tech_ticket', args)).toMatchObject({ success: false, missingFields: ['date_of_birth'], carry: 'no_entry' });
     expect(file).not.toHaveBeenCalled();
-    // The identity carry must coexist with the operator's ask-once escape.
-    expect(await runTool('file_tech_ticket', args)).toMatchObject({ success: true });
-    expect(file.mock.calls[0][0]).toMatchObject({ callData: { transcript: expect.stringContaining('DATE OF BIRTH UNAVAILABLE') } });
-    expect(file.mock.calls[0][0].validatedPatient).toBeUndefined();
+    // The 2026-09-04 ask-once escape is withdrawn for the tech line (Wayne, 2026-12-08): the same refusal, again, and nothing is filed.
+    expect(await runTool('file_tech_ticket', args)).toMatchObject({ success: false, missingFields: ['date_of_birth'] });
+    expect(file).not.toHaveBeenCalled();
+    // Once the caller gives it, it files.
+    expect(await runTool('file_tech_ticket', { ...args, date_of_birth: '01/01/1970' })).toMatchObject({ success: true });
+    expect(file).toHaveBeenCalledTimes(1);
   });
   it.each(['file_tech_ticket', 'file_surgery_ticket', 'file_records_ticket'])('%s files without asking for an unavailable clinic', async (tool) => {
     const out = await runTool(tool, { call_sid: sid, first_name: 'Alex', last_name: 'Synthetic', date_of_birth: '01/01/1970',

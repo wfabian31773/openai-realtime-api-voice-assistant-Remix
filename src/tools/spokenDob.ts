@@ -896,6 +896,133 @@ export function dobFromCallerAnswer(lines: readonly string[]): string | undefine
   return read.kind === 'date' ? read.iso : undefined;
 }
 
+// ── The whole call (v301) ───────────────────────────────────────────────────
+
+/**
+ * v301: A DATE OF BIRTH THE CALLER SAID ANYWHERE ON THE CALL.
+ *
+ * Wayne, 2026-12-08: "sometimes a caller says their DOB on the call but the
+ * agent never puts it on the ticket." Nov 15 - Dec 8, on the four queue lines
+ * (surgery, tech, optical, records), 31 of the 316 calls whose ticket carried no
+ * date of birth had a date of birth in the caller's own words. Three things
+ * lost it, and this is the second of them:
+ *
+ *  1. `callerDobToCarry` (the sweep) dropped the date for ANY later "no" or
+ *     "not" the caller said about anything (20 of the 31); see `isAboutTheBirthday`.
+ *  2. The reader above opens a window only on an AGENT line that asks. A caller
+ *     who says "date of birth is June 3rd, 1944" in a message nobody asked
+ *     for it in, an agent that asks in words the cue list does not know
+ *     ("could you say just the month of your birth?"), and a reply to a line
+ *     that only mentions the subject, open none (3 of the 31).
+ *  3. The sweep carried it only under a name the caller gave (`nameSource`).
+ *
+ * This is the reader for (2). It runs ONLY when the ask-window reader read
+ * nothing, so it never replaces a date that reader found, and a call whose
+ * date the reader cleared (the caller took it back, or an attempt was refused)
+ * stays cleared. A date counts when, in one caller line:
+ *
+ *   - the caller's own words call it a birthday ("born", "birthday", "date of
+ *     birth", "fecha de nacimiento", "nací"), or
+ *   - the line is NOTHING BUT a date and the agent line before it was about the
+ *     date of birth (named it, or asked for the month of it) and names no other
+ *     date.
+ *
+ * Everything the reader above refuses stays refused: a sentence that names a
+ * surgery, an appointment, a visit or an exam is dropped before the line is
+ * read (`aboutTheBirthday`); a caller who says a date later in the call that is
+ * not about the birthday ("records from March 1st, 2025 until now", an
+ * address, a reference number) has neither cue and is never read; and a later
+ * caller line that denies the date takes it back (`rejectsTheHeldDate`). The
+ * LAST qualifying line wins, the same rule as the ask windows.
+ */
+const DATE_ONLY_FILLERS = new Set([
+  'uh', 'um', 'ah', 'oh', 'aja', 'ok', 'okay', 'yes', 'yeah', 'si', 'sure', 'so', 'well', 'it', 'its', 's',
+  'is', 'was', 'es', 'de', 'del', 'of', 'the', 'and', 'y', 'th', 'st', 'nd', 'rd', 'my', 'mi', 'on', 'el', 'dia',
+]);
+
+function isNothingButADate(about: string): boolean {
+  const words = (numberWordsToDigits(about) ?? fold(about)).split(' ').filter(Boolean);
+  return words.length > 0 && words.every((w) =>
+    /^\d+$/.test(w) || monthNumberFromWord(w) !== undefined || NUMBER_WORDS.has(w) || /^veinti/.test(w) || DATE_ONLY_FILLERS.has(w));
+}
+
+/** The agent line is about the date of birth, and about no other date. */
+function agentLineIsAboutTheBirthday(agentLine: string): boolean {
+  const folded = fold(agentLine);
+  if (namesAnotherDate(folded)) return false;
+  return mentionsDobTopic(folded) || CALLER_BIRTHDAY_WORDS.test(folded);
+}
+
+/**
+ * v301: IS A CALLER LINE ABOUT THE DATE OF BIRTH? For deciding whether a "no"
+ * or a "not" takes a held date back (`callerDobToCarry`). Only a line that
+ * answers an agent line about the birthday, says a date of its own, or names
+ * the birthday can. "No, they are too far." after a question about an office
+ * says nothing about the date; the sweep used to read it as a retraction.
+ */
+export function isAboutTheBirthday(lines: readonly string[], at: number): boolean {
+  const own = (lines[at] ?? '').slice(CALLER_PREFIX.length);
+  if (callerNamesTheBirthday(own) || carriesADate(own)) return true;
+  for (let j = at - 1; j >= 0; j -= 1) {
+    const line = lines[j] ?? '';
+    if (!line.startsWith(AGENT_PREFIX)) continue;
+    const said = line.slice(AGENT_PREFIX.length);
+    if (agentLineIsAboutTheBirthday(said)) return true;
+    // A readback of a date ("I have March third, nineteen fifty. Is that right?")
+    // is about the date it reads back, unless it names another date's subject.
+    return !namesAnotherDate(fold(said)) && said.split(/(?<=[.!?])\s+/).some((sentence) => readDobQuietly(sentence) !== null);
+  }
+  return false;
+}
+
+function readWholeCall(lines: readonly string[]): string | undefined {
+  let held: string | undefined;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (!line.startsWith(CALLER_PREFIX)) continue;
+    const uttered = line.slice(CALLER_PREFIX.length);
+    if (held && rejectsTheHeldDate(uttered, held)) {
+      held = undefined;
+      continue;
+    }
+    const { text: about } = aboutTheBirthday(uttered, held !== undefined);
+    const iso = isoFromUtterance(about);
+    if (!iso) {
+      // No date of its own: a denial that answers the birthday (a readback, the
+      // ask) takes the held date back. A "no" about anything else does not.
+      if (held && (rejectsADate(uttered) || negatesADate(uttered)) && isAboutTheBirthday(lines, i)) held = undefined;
+      continue;
+    }
+    if (callerNamesTheBirthday(about)) {
+      held = iso;
+      continue;
+    }
+    if (!isNothingButADate(about)) continue;
+    let aboutIt = false;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const before = lines[j] ?? '';
+      if (before.startsWith(AGENT_PREFIX)) {
+        aboutIt = agentLineIsAboutTheBirthday(before.slice(AGENT_PREFIX.length));
+        break;
+      }
+    }
+    if (aboutIt) held = iso;
+  }
+  return held;
+}
+
+/**
+ * The date of birth the caller said anywhere on the call, as `YYYY-MM-DD`: the
+ * ask-window reader's answer when it has one, else the whole-call reading
+ * above. A date that reader cleared is not looked for again.
+ */
+export function dobAnywhereInCall(lines: readonly string[]): string | undefined {
+  const read = readCallerAnswer(lines);
+  if (read.kind === 'date') return read.iso;
+  if (read.kind === 'cleared') return undefined;
+  return readWholeCall(lines);
+}
+
 // ── The per-call store ──────────────────────────────────────────────────────
 
 interface Entry {
@@ -905,6 +1032,8 @@ interface Entry {
 }
 
 const heard = new Map<string, Entry>();
+/** v301: the whole-call reading, kept apart so the ask-window answer is never overwritten by it. */
+const heardAnywhere = new Map<string, Entry>();
 
 /** Longer than any call, short enough that the map cannot become a leak. */
 const TTL_MS = 30 * 60_000;
@@ -913,6 +1042,16 @@ const MAX_ENTRIES = 5_000;
 function sweep(now: number): void {
   for (const [k, v] of heard) {
     if (now - v.at > TTL_MS) heard.delete(k);
+  }
+  for (const [k, v] of heardAnywhere) {
+    if (now - v.at > TTL_MS) heardAnywhere.delete(k);
+  }
+  if (heardAnywhere.size > MAX_ENTRIES) {
+    let extra = heardAnywhere.size - MAX_ENTRIES;
+    for (const k of heardAnywhere.keys()) {
+      heardAnywhere.delete(k);
+      if (--extra <= 0) break;
+    }
   }
   if (heard.size > MAX_ENTRIES) {
     // Oldest first. Map preserves insertion order and an entry is only ever
@@ -955,11 +1094,19 @@ export function noteSpokenDob(callSid: string | undefined, lines: readonly strin
   if (read.kind === 'date') {
     heard.delete(callSid); // re-insert so insertion order tracks recency
     heard.set(callSid, { iso: read.iso, at: now });
+    heardAnywhere.delete(callSid);
     return;
   }
   if (read.kind === 'cleared') {
     heard.delete(callSid);
+    heardAnywhere.delete(callSid);
+    return;
   }
+  // v301: the ask windows read nothing. The whole record is read every time, so
+  // the entry tracks it: a date a later line takes back is gone with it.
+  const anywhere = readWholeCall(lines);
+  heardAnywhere.delete(callSid);
+  if (anywhere) heardAnywhere.set(callSid, { iso: anywhere, at: now });
 }
 
 /**
@@ -986,7 +1133,24 @@ export function spokenDobFor(callSid: string | undefined): string | undefined {
   return entry.iso;
 }
 
+/**
+ * v301: what the caller said on this call, wherever they said it: the answer to
+ * an ask (`spokenDobFor`) first, else a date they called their birthday or said
+ * alone after the agent named the date of birth. The four queue lines' filing
+ * tools (surgery, tech, optical, records) read this before they treat the date
+ * of birth as missing.
+ */
+export function spokenDobAnywhereFor(callSid: string | undefined): string | undefined {
+  const asked = spokenDobFor(callSid);
+  if (asked) return asked;
+  if (!isTwilioCallSid(callSid)) return undefined;
+  const entry = heardAnywhere.get(callSid);
+  if (!entry || Date.now() - entry.at > TTL_MS) return undefined;
+  return entry.iso;
+}
+
 /** Tests only. */
 export function resetSpokenDobs(): void {
   heard.clear();
+  heardAnywhere.clear();
 }

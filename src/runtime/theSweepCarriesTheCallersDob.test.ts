@@ -180,32 +180,39 @@ describe('the corpus: still fails, and correctly refused (the reader reads no da
 });
 
 /**
- * A DATE THE CALLER VOLUNTEERED, WITH NO ASK, IS NOT CARRIED. The labelled
- * reader that read these was withdrawn on #480 (see the header): nothing
- * binds a volunteered "date of birth <date>" to the patient the ticket names,
- * so a caller's own date could reach another patient's ticket.
+ * A DATE THE CALLER VOLUNTEERED, WITH NO ASK (v237 left these uncarried; v301,
+ * Wayne 2026-12-08: "sometimes a caller says their DOB on the call but the
+ * agent never puts it on the ticket", changes it). The labelled reader built on
+ * #480 was withdrawn because nothing binds a volunteered date to the patient the
+ * ticket names. What carries now is narrow and keeps every guard the sweep has:
+ * the caller's own words call the date a birthday in the line that says it, it
+ * reads as a date on its own (a phone number or a surgery date in the same
+ * sentence defeats it), it is filed only under a name the caller gave, and the
+ * ticket's staff note says it is the caller's word and not matched to a chart.
  */
-describe('a date of birth the caller volunteered with no ask is not carried', () => {
-  const VOLUNTEERED: Array<[string, string, 'optical' | 'surgery' | 'tech', [string, string], string]> = [
+describe('a date of birth the caller volunteered with no ask (v301)', () => {
+  const VOLUNTEERED: Array<[string, string, 'optical' | 'surgery' | 'tech', [string, string], string, string | undefined]> = [
+    // a phone number in the same sentence keeps the date from reading: not carried, as before
     ['VA-84249', 'CA0ae7b0b0184c3dbdc4ca7867d91897e0', 'surgery', ['Testa', 'Arden'],
-      'Uh, yes, this is for Testa Arden. She had surgery on Tuesday and we are confused about when to start the eye drops. Please give me a call at 5 5 5 5 5 5 0 1 0 0, and this is for Testa Arden, date of birth March 21, 1945. Thank you.'],
+      'Uh, yes, this is for Testa Arden. She had surgery on Tuesday and we are confused about when to start the eye drops. Please give me a call at 5 5 5 5 5 5 0 1 0 0, and this is for Testa Arden, date of birth March 21, 1945. Thank you.', undefined],
     ['VA-84692', 'CA1f32004624cf617a49e117ab488e3cdb', 'optical', ['Nora', 'Gale'],
-      'Hi, I would like to decline the special glasses for Nora Gale, date of birth 7 4 11. She just wants her regular glasses, so please put in the order as is.'],
+      'Hi, I would like to decline the special glasses for Nora Gale, date of birth 7 4 11. She just wants her regular glasses, so please put in the order as is.', '2011-07-04'],
     ['VA-84628', 'CAee0c403d87b3404aa046f70543d4625d', 'tech', ['Vera', 'Dorn'],
-      'Prescription refill request for Vera Dorn, date of birth February 18, 1943, for latanoprost eye drops. We are requesting a 90-day supply. Please follow up. Thank you so much.'],
+      'Prescription refill request for Vera Dorn, date of birth February 18, 1943, for latanoprost eye drops. We are requesting a 90-day supply. Please follow up. Thank you so much.', undefined],
     ['VA-84757', 'CAf3c1bbe78c4f427364507b3cac0dd3d1', 'surgery', ['Hal', 'Stone'],
-      'Patient, Hal Stone, date of birth 10/25/1941, says that his drops irritate his eyes. He would like an alternative medication for dry eyes.'],
+      'Patient, Hal Stone, date of birth 10/25/1941, says that his drops irritate his eyes. He would like an alternative medication for dry eyes.', '1941-10-25'],
   ];
-  for (const [ticket, sid, slug, name, said] of VOLUNTEERED) {
-    it(`${ticket} (${sid}, ${slug}): files with no date of birth and no note`, async () => {
+  for (const [ticket, sid, slug, name, said, carried] of VOLUNTEERED) {
+    it(`${ticket} (${sid}, ${slug}): ${carried ? 'carries the date, with the staff note' : 'still reads no date, and the sweep (lever on) files with none'}`, async () => {
       const lines = [GREETING, C(said)];
-      expect(dobFromCallerAnswer(lines)).toBeUndefined();
+      expect(dobFromCallerAnswer(lines)).toBeUndefined(); // the ask-window reader still reads nothing
       stated(sid, name[0], name[1]);
       const file = filer();
       const out = await runRequestSweep(record(sid, slug, lines), file, noName);
       expect(out.filed).toBe(true);
-      expect(birth(file.calls[0])).toBeUndefined();
-      expect(String(file.calls[0].staffNote)).not.toContain(CALLER_DOB_NOTE);
+      expect(birth(file.calls[0])).toBe(carried);
+      if (carried) expect(String(file.calls[0].staffNote)).toContain(CALLER_DOB_NOTE);
+      else expect(String(file.calls[0].staffNote)).not.toContain(CALLER_DOB_NOTE);
     });
   }
 });
@@ -369,3 +376,12 @@ describe('the wiring', () => {
     expect(src).toMatch(/ticket\.patientBirthYear \? \{ patientBirthYear: ticket\.patientBirthYear/);
   });
 });
+
+// These cases are about what the sweep reads and files, not about the date of
+// birth. The four queue lines' sweep stopped filing without one on 2026-12-08
+// (Wayne's Rule 1, config/surgeryIntakeRules.ts), so the lane switch is put back
+// ON here; the refusal itself is pinned in sweepNeedsADateOfBirth.test.ts.
+vi.mock('../config/surgeryIntakeRules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config/surgeryIntakeRules')>()),
+  SWEEP_FILES_WITHOUT_DOB: {},
+}));

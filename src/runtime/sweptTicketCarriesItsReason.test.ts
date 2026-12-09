@@ -12,7 +12,7 @@
  *
  * Transcripts here are synthetic stand-ins for those shapes; no PHI.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -267,3 +267,12 @@ describe('wiring', () => {
     expect(runner).not.toMatch(/import\(["']\.\.\/tools\/draftedRequest["']\)/);
   });
 });
+
+// These cases are about what the sweep reads and files, not about the date of
+// birth. The four queue lines' sweep stopped filing without one on 2026-12-08
+// (Wayne's Rule 1, config/surgeryIntakeRules.ts), so the lane switch is put back
+// ON here; the refusal itself is pinned in sweepNeedsADateOfBirth.test.ts.
+vi.mock('../config/surgeryIntakeRules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../config/surgeryIntakeRules')>()),
+  SWEEP_FILES_WITHOUT_DOB: {},
+}));
