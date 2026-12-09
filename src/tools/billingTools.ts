@@ -261,7 +261,7 @@ registerTool({
         agentUsed: 'billing',
         ...(callSid ? { callSid } : {}),
         ...(staffNote || cb.extension
-          ? { transcript: [staffNote, cb.extension ? `Callback extension: ${cb.extension}` : null].filter(Boolean).join('\n') }
+          ? { transcript: [staffNote, cb.extension ? `Callback extension: ${redactCardNumbers(cb.extension).value}` : null].filter(Boolean).join('\n') }
           : {}),
       },
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),

@@ -271,3 +271,10 @@ describe('codex round 5', () => {
     expect(sent().description).not.toMatch(/4111/);
   });
 });
+
+describe('codex round 7', () => {
+  it('a card number in the callback extension never reaches the ticket', async () => {
+    await bill(sid(), { callback_number: '5555550100 ext 4111111111111111' });
+    expect(JSON.stringify(sent())).not.toMatch(/4111111111111111/);
+  });
+});
