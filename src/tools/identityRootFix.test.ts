@@ -85,7 +85,7 @@ describe('Support Desk #1-4/#12 validated record carry', () => {
     expect(file.mock.calls[0][0]).toMatchObject({ patientFirstName: 'Alex', patientLastName: 'Synthetic', patientBirthYear: '1970', locationOfLastVisit: 'Testville',
       validatedPatient: { callSid: sid, status: 'validated', personId: context.patientData.personId, nextAppointment: { location: 'Testville' }, lastVisit: { location: 'Sampleville' } } });
   });
-  it('VA-75719 / 76116 / 76265 / 76697: reachable caller is asked for missing DOB before filing, and kept being asked (v300)', async () => {
+  it('VA-75719 / 76116 / 76265 / 76697: reachable caller is asked for missing DOB before filing, and kept being asked (v303)', async () => {
     const args = { call_sid: sid, first_name: 'Alex', last_name: 'Synthetic', callback_number: '5555550100', request_description: 'Appointment question' };
     expect(await runTool('file_tech_ticket', args)).toMatchObject({ success: false, missingFields: ['date_of_birth'], carry: 'no_entry' });
     expect(file).not.toHaveBeenCalled();

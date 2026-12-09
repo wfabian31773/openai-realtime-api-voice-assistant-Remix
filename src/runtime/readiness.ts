@@ -2512,7 +2512,25 @@ import { callEnvironment } from "./callRecord";
  * pcp-ticket untouched. Above v298 (#563, on main). No migration. The suffix names this one.
  */
 /*
- * v300 dob-required-tech-optical-records (2026-12-08): the tech, optical and
+ * v301 pcp-patient-last-name (2026-12-09): a PCP-line patient calling about
+ * themselves who gives only a first name is asked "And may I please have your
+ * last name?" before the date of birth, and the ticket carries it; a patient
+ * recorded only in the patient fields files under that name, not "Unknown
+ * Caller". Daybook 2026-12-07/08: 5 of 13 PCP no-name tickets (VA-95025,
+ * VA-95191, VA-94903, VA-94343, VA-94811). Professionals and relatives
+ * unchanged. Above v299 (main) and v300 (#564, open). No migration.
+ */
+/*
+ * v302 optical-third-person-scheduling (2026-12-08, renumbered 2026-12-09
+ * from v295): on the optical line, a visit asked for in the third
+ * person ("Cancel upcoming appointment ...", "wants to change her upcoming
+ * appointment", "New patient requesting an eye appointment") files in the
+ * HVA Hub as type 32, unless it names eyewear, an operation or a clinical
+ * complaint (queueRouting.ts, OPTICAL_LINE_VISIT_ASK). Above v301 (#566, on main)
+ * and v300 (#564). No migration.
+ */
+/*
+ * v303 dob-required-tech-optical-records (2026-12-08): the tech, optical and
  * records lines file nothing without a date of birth, as the surgery line has
  * since #562 (Wayne, 2026-12-07 Rule 1; 2026-12-08 "tighten the tech, optical
  * and records lines the same way"). The tools refuse in the same words every
@@ -2523,10 +2541,10 @@ import { callEnvironment } from "./callRecord";
  * whole call for one the caller said (a birthday said unasked, or a bare date
  * after the agent named the date of birth), and the sweep's take-back guard only
  * reads a "no" that is about the birthday, so a spoken date is no longer dropped
- * by an unrelated "no". Above v299 (#565, on main); #564 renumbers to v301. No migration.
+ * by an unrelated "no". Above v302 (#559, on main), which it contains; #564 (open) renumbers above it. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v300-dob-required-tech-optical-records-20261208";
+  "voice-runtime-v303-dob-required-tech-optical-records-20261208";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

@@ -896,10 +896,10 @@ export function dobFromCallerAnswer(lines: readonly string[]): string | undefine
   return read.kind === 'date' ? read.iso : undefined;
 }
 
-// ── The whole call (v300) ───────────────────────────────────────────────────
+// ── The whole call (v303) ───────────────────────────────────────────────────
 
 /**
- * v300: A DATE OF BIRTH THE CALLER SAID ANYWHERE ON THE CALL.
+ * v303: A DATE OF BIRTH THE CALLER SAID ANYWHERE ON THE CALL.
  *
  * Wayne, 2026-12-08: "sometimes a caller says their DOB on the call but the
  * agent never puts it on the ticket." Nov 15 - Dec 8, on the four queue lines
@@ -954,7 +954,7 @@ function agentLineIsAboutTheBirthday(agentLine: string): boolean {
 }
 
 /**
- * v300: IS A CALLER LINE ABOUT THE DATE OF BIRTH? For deciding whether a "no"
+ * v303: IS A CALLER LINE ABOUT THE DATE OF BIRTH? For deciding whether a "no"
  * or a "not" takes a held date back (`callerDobToCarry`). Only a line that
  * answers an agent line about the birthday, says a date of its own, or names
  * the birthday can. "No, they are too far." after a question about an office
@@ -1034,7 +1034,7 @@ interface Entry {
 }
 
 const heard = new Map<string, Entry>();
-/** v300: the whole-call reading, kept apart so the ask-window answer is never overwritten by it. */
+/** v303: the whole-call reading, kept apart so the ask-window answer is never overwritten by it. */
 const heardAnywhere = new Map<string, Entry>();
 
 /** Longer than any call, short enough that the map cannot become a leak. */
@@ -1104,7 +1104,7 @@ export function noteSpokenDob(callSid: string | undefined, lines: readonly strin
     heardAnywhere.delete(callSid);
     return;
   }
-  // v300: the ask windows read nothing. The whole record is read every time, so
+  // v303: the ask windows read nothing. The whole record is read every time, so
   // the entry tracks it: a date a later line takes back is gone with it.
   const anywhere = readWholeCall(lines);
   heardAnywhere.delete(callSid);
@@ -1136,7 +1136,7 @@ export function spokenDobFor(callSid: string | undefined): string | undefined {
 }
 
 /**
- * v300: what the caller said on this call, wherever they said it: the answer to
+ * v303: what the caller said on this call, wherever they said it: the answer to
  * an ask (`spokenDobFor`) first, else a date they called their birthday or said
  * alone after the agent named the date of birth. The four queue lines' filing
  * tools (surgery, tech, optical, records) read this before they treat the date

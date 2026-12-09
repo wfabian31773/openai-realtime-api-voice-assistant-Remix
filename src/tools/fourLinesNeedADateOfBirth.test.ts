@@ -8,7 +8,7 @@
  * file", the 2026-09-04 ruling). They now refuse in the same words every time,
  * and an urgent symptom is exempt and files to After Hours.
  *
- * A date the caller said anywhere on the call counts as given (v300, Wayne
+ * A date the caller said anywhere on the call counts as given (v303, Wayne
  * 2026-12-08: "sometimes a caller says their DOB on the call but the agent never
  * puts it on the ticket"). Every case here is synthetic.
  */

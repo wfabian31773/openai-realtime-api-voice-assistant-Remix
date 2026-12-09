@@ -1,6 +1,6 @@
 /**
  * OPT-IN SCAN OF REAL CALLS (not run in CI): the strict ask-window reader that
- * shipped before v300 against the whole-call reader, per call, with the date on
+ * shipped before v303 against the whole-call reader, per call, with the date on
  * the real ticket beside them when there was one. VF10_REPLAY_DIR points at a
  * private folder with `tool-input.json` (see dobRequiredRealToolReplay.test.ts).
  * Output `reader-out.json` holds ids, lines and read/not-read/agree flags only.

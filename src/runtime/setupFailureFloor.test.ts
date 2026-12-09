@@ -245,7 +245,7 @@ describe("no name, no ticket (2026-12-04)", () => {
 
 
 
-  // v300 (Wayne 2026-12-08, no ticket without a date of birth on the four lines): the floor is the
+  // v303 (Wayne 2026-12-08, no ticket without a date of birth on the four lines): the floor is the
   // one filer left alone. The session never started, so nobody was asked for a date and nobody
   // refused one; refusing here would drop a caller the agent failed. Its payload has no date fields.
   it.each(["tech", "optical", "surgery"])(
