@@ -95,6 +95,27 @@ describe('Supabase Postgres TLS', () => {
     expect(client.database).toBe('db');
   });
 
+  it('keeps verification when the URL carries a nested connectionString', () => {
+    const nested = encodeURIComponent(`${FIXTURE}?sslmode=no-verify`);
+    const config = applySupabaseSsl({
+      connectionString: `${FIXTURE}?application_name=voice&connectionString=${nested}&target_session_attrs=read-write`,
+      max: 2,
+    });
+    expect(config.connectionString).toBeUndefined();
+    expect(config).not.toHaveProperty('connectionString');
+    expect(config).not.toHaveProperty('target_session_attrs');
+    expect(config.max).toBe(2);
+    expect(config.host).toBe('127.0.0.1');
+    expect(config.application_name).toBe('voice');
+
+    const client = new ConnectionParameters(config);
+    if (!client.ssl || typeof client.ssl !== 'object') throw new Error('expected a verifying ssl object');
+    expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+    expect(caFingerprint(client.ssl)).toBe(SUPABASE_FINGERPRINT);
+    expect(client.host).toBe('127.0.0.1');
+    expect(client.database).toBe('db');
+  });
+
   it('refuses a production connection when the CA is missing, unreadable, or malformed', () => {
     const production = { REPLIT_DEPLOYMENT: '1' };
     expect(isProductionDatabaseEnv(production)).toBe(true); // pragma: allowlist secret

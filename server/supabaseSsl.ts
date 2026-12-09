@@ -53,8 +53,30 @@ const SSL_QUERY_KEYS = new Set([
 ]);
 
 // pg-connection-string reads these files during parse. A stale path throws
-// before this helper can discard them and apply the bundled CA.
-const CERT_FILE_QUERY_KEYS = new Set(['sslrootcert', 'sslcert', 'sslkey']);
+// before this helper can discard them and apply the bundled CA. A
+// connectionString query parameter is removed too: pg parses that nested
+// URL after the caller's ssl object and replaces it.
+const STRIPPED_QUERY_KEYS = new Set([...SSL_QUERY_KEYS, 'connectionstring']);
+
+// Keys ConnectionParameters reads. Anything else, including a nested
+// connectionString, stays off the config pg receives.
+const PARSED_CONNECTION_FIELDS = new Set([
+  'host',
+  'port',
+  'user',
+  'password',
+  'database',
+  'binary',
+  'options',
+  'client_encoding',
+  'replication',
+  'application_name',
+  'fallback_application_name',
+  'statement_timeout',
+  'lock_timeout',
+  'idle_in_transaction_session_timeout',
+  'query_timeout',
+]);
 
 export function isProductionDatabaseEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.REPLIT_DEPLOYMENT === '1') return true; // pragma: allowlist secret
@@ -98,12 +120,12 @@ export function readSupabaseRootCa(caPath = bundledSupabaseCaPath()): string {
   }
 }
 
-function withoutCertFileQuery(connectionString: string): string {
+function withoutStrippedQuery(connectionString: string): string {
   const queryAt = connectionString.indexOf('?');
   if (queryAt === -1) return connectionString;
   const params = new URLSearchParams(connectionString.slice(queryAt + 1));
   for (const key of [...params.keys()]) {
-    if (CERT_FILE_QUERY_KEYS.has(key.toLowerCase())) params.delete(key);
+    if (STRIPPED_QUERY_KEYS.has(key.toLowerCase())) params.delete(key);
   }
   const rest = params.toString();
   return rest ? `${connectionString.slice(0, queryAt)}?${rest}` : connectionString.slice(0, queryAt);
@@ -112,13 +134,14 @@ function withoutCertFileQuery(connectionString: string): string {
 function fieldsFromParsed(parsed: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(parsed)) {
-    if (SSL_QUERY_KEYS.has(key.toLowerCase())) continue;
+    if (!PARSED_CONNECTION_FIELDS.has(key)) continue;
     if (value === undefined || value === null || value === '') continue;
+    if (key === 'port') {
+      const port = typeof value === 'number' ? value : Number(value);
+      if (Number.isInteger(port)) out.port = port;
+      continue;
+    }
     out[key] = value;
-  }
-  if (typeof out.port === 'string' && out.port !== '') {
-    const port = Number(out.port);
-    if (Number.isInteger(port)) out.port = port;
   }
   return out;
 }
@@ -146,11 +169,13 @@ export function applySupabaseSsl(config: PoolConfig, options?: SupabaseSslOption
 
   let parsed: Record<string, unknown>;
   try {
-    parsed = parseConnectionString(withoutCertFileQuery(connectionString));
+    parsed = parseConnectionString(withoutStrippedQuery(connectionString));
   } catch {
     throw new Error(SUPABASE_URL_REFUSED);
   }
-  return { ...fieldsFromParsed(parsed), ...source, ssl };
+  const poolConfig: PoolConfig = { ...fieldsFromParsed(parsed), ...source, ssl };
+  delete poolConfig.connectionString;
+  return poolConfig;
 }
 
 /**
