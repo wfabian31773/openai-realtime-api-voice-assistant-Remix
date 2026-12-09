@@ -184,7 +184,7 @@ describe('a per-call store the runtime writes is imported one way', () => {
   it('the four filing tools read the spoken date of birth through a static import', () => {
     for (const tool of ['opticalTools', 'surgeryTools', 'techTools', 'medicalRecordsTools']) {
       const source = withoutComments(readFileSync(join(SRC, `tools/${tool}.ts`), 'utf8'));
-      expect(source, tool).toMatch(/^import \{ spokenDobFor \} from '\.\/spokenDob';$/m);
+      expect(source, tool).toMatch(/^import \{ spokenDobAnywhereFor \} from '\.\/spokenDob';$/m);
       expect(source, tool).not.toMatch(/import\(\s*['"]\.\/spokenDob['"]\s*\)/);
     }
   });

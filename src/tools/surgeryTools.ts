@@ -37,7 +37,7 @@ import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
 import { correctSurgeryIntake, isSurgeryRequest, withoutSurgeryFields } from './requestClassification';
 import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
-import { spokenDobFor } from './spokenDob';
+import { spokenDobAnywhereFor } from './spokenDob';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
@@ -382,7 +382,7 @@ registerTool({
        * than filing none — see spokenDob.ts for the adjacency rule and what it
        * still cannot catch.
        */
-      const heard = spokenDobFor(callSid);
+      const heard = spokenDobAnywhereFor(callSid);
       parts = heard ? normalizeDobParts(heard) : null;
       if (parts) {
         // The line names neither the value nor the patient, for the same
