@@ -660,19 +660,16 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   // Every time the caller stated, in the field or in the summary, must be
   // the visit's (Codex P1 round 2 on #564).
   const stated = [
-    ...(input.callerTime ? [input.callerTime] : []),
+    ...Array.from((input.callerTime ?? '').matchAll(STATED_TIME), (m) => m[0]),
     ...Array.from((input.text ?? '').matchAll(STATED_TIME), (m) => m[0]),
     ...Array.from(heard.matchAll(STATED_TIME), (m) => m[0]),
   ];
   // Any other number left in the words (a bare "2 in the afternoon", "at 2
   // pm-ish") is a time the check can't place, so it files (Codex P1 round 10
   // on #564). Clock times read above, month-day dates and years are removed first.
-  const leftover = fold(`${input.text ?? ''} ${heard}`)
+  const leftover = fold(`${input.text ?? ''} ${input.callerTime ?? ''} ${heard}`)
     .replace(STATED_TIME, ' ')
-    .replace(MONTH_DAY, ' ')
-    // Only a plausible year; "1430" is a compact 24-hour time and stays a
-    // number the check can't place (Codex P1 round 14 on #564).
-    .replace(/\b20\d{2}\b/g, ' ');
+    .replace(MONTH_DAY, ' ');
   if (/\d/.test(leftover)) return null;
   // A time said in words ("two thirty", "half past one", "a las dos y media")
   // can't be checked against the record, so it files (Codex P1 round 9 on #564).
@@ -705,7 +702,7 @@ const NEXT_OR_LATER = /\b(next|following|upcoming|later this|in (a|one|two|\d+) 
 /** A clock time in a summary: "1:10 PM", "2:30", "9 a.m.". */
 const STATED_TIME = /\b\d{1,2}(?::\d{2})\s*(?:[ap]\.?\s?m\.?)?|\b\d{1,2}\s*[ap]\.?\s?m\.?(?![a-z])|\b(?<=(?:at|a las|around|for)\s)\d{1,2}\b(?![:/\d])|\b\d{1,2}(?=\s*o'?\s?clock)/gi;
 /** A month-day date: "December 8", "dec. 8th", "8 de diciembre". */
-const MONTH_DAY = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/g;
+const MONTH_DAY = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+20\d{2})?\b|\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)(?:\s+de\s+20\d{2})?\b/g;
 /** A clock time or number in words, English or Spanish. Fails closed: any hit files. */
 const SPELLED_TIME = /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty|fifty|half past|quarter|o'?\s?clock|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|media|cuarto|quince|treinta)\b/;
 /** A clock time said by name: noon, midday, midnight, mediodia, medianoche. */
