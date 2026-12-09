@@ -647,7 +647,8 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   if (startsAt === undefined) return null;
   // A part of the day said anywhere must be the visit's.
   // Every one of them (Codex P1 round 5 on #564).
-  for (const hit of fold(words).matchAll(PART_OF_DAY)) {
+  // Including the caller's own words (Codex P1 round 13 on #564).
+  for (const hit of fold(`${words} ${heard}`).matchAll(PART_OF_DAY)) {
     const part = hit[1];
     const morning = startsAt < 12 * 60;
     const evening = startsAt >= 17 * 60;
@@ -666,7 +667,7 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   // Any other number left in the words (a bare "2 in the afternoon", "at 2
   // pm-ish") is a time the check can't place, so it files (Codex P1 round 10
   // on #564). Clock times read above, month-day dates and years are removed first.
-  const leftover = fold(input.text ?? '')
+  const leftover = fold(`${input.text ?? ''} ${heard}`)
     .replace(STATED_TIME, ' ')
     .replace(MONTH_DAY, ' ')
     .replace(/\b\d{4}\b/g, ' ');
