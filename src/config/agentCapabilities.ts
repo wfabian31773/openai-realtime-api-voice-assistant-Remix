@@ -105,6 +105,14 @@ export const AGENT_CAPABILITIES: Record<string, AgentCapability> = {
     canTransfer: false, transferTool: null, filesTickets: true,
     note: 'Medical Records queue.',
   },
+  billing: {
+    canTransfer: false, transferTool: null, filesTickets: true,
+    note: 'Billing queue (v305). Takes a message; never takes payments.',
+  },
+  research: {
+    canTransfer: false, transferTool: null, filesTickets: true,
+    note: 'Research queue (v305). No transfer until Research staff sign in.',
+  },
   'appointment-confirmation': {
     canTransfer: false, transferTool: null, filesTickets: false,
     note: 'Outbound confirmation calls. Completes in 60-90s.',

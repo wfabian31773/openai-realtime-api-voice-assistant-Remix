@@ -61,13 +61,18 @@ import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
+import { billingReasonById, classifyBillingRequest } from "../tools/billingTaxonomy";
+import { classifyResearchRequest, researchReasonById } from "../tools/researchTaxonomy";
 
 /** The lanes this runs on. Each is a queue whose department is its routing. */
-const DEPARTMENT_BY_SLUG: Record<string, number> = {
+export const DEPARTMENT_BY_SLUG: Record<string, number> = {
   optical: 1,
   surgery: 2,
   tech: 3,
   records: 16,
+  // v305: the Billing and Research lines' sweep, with their own taxonomies.
+  billing: 4,
+  research: 11,
 };
 
 export interface SweepToolEvent {
@@ -661,6 +666,22 @@ export function sweptTechRequestForOptical(
   return redirect?.departmentId === 1 ? redirect : null;
 }
 
+/**
+ * v305: a swept Billing-line request that is a PRICE question, not a bill,
+ * files with the product's department (billingTaxonomy.ts) as the in-call tool
+ * does. Read from the drafted request or the recording only, the same sources
+ * the tech-to-optical move reads; null keeps it in Billing.
+ */
+export function sweptBillingPriceRoute(
+  slug: string,
+  request: string | undefined,
+  _callerSaid?: string,
+): { departmentId: number; requestTypeId: number; requestReasonId: number } | null {
+  if (slug !== "billing" || !request) return null;
+  const c = classifyBillingRequest(request);
+  return c.kind === "price" ? { departmentId: c.departmentId, requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId } : null;
+}
+
 export const SWEPT_TO_OPTICAL_NOTE =
   `FILED IN OPTICAL at teardown: the request is about glasses or contact lenses, which the tech line's own filing sends to Optical.`;
 
@@ -811,6 +832,14 @@ function reasonPairFor(
           ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId }
           : null;
       }
+      case 4: {
+        const hit = billingReasonById(reasonId);
+        return hit ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId } : null;
+      }
+      case 11: {
+        const hit = researchReasonById(reasonId);
+        return hit ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId } : null;
+      }
       default:
         return null;
     }
@@ -840,6 +869,10 @@ export function reasonLabelFor(departmentId: number, reasonId: number): string |
       return surgeryReasonById(reasonId)?.requestReason;
     case 1:
       return classificationByReasonId(reasonId)?.requestReason;
+    case 4:
+      return billingReasonById(reasonId)?.requestReason;
+    case 11:
+      return researchReasonById(reasonId)?.requestReason;
     default:
       return undefined;
   }
@@ -981,6 +1014,15 @@ function classifySweepText(
         ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId }
         : null;
     }
+    case 4: {
+      // A bill's reason only: a price is moved by `sweptBillingPriceRoute`.
+      const c = classifyBillingRequest(text);
+      return c.kind === "bill" ? { requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId } : null;
+    }
+    case 11: {
+      const { classification } = classifyResearchRequest(text);
+      return { requestTypeId: classification.requestTypeId, requestReasonId: classification.requestReasonId };
+    }
     default:
       return null;
   }
@@ -1085,9 +1127,14 @@ export function buildSweptTicket(
   const toOptical = urgentSymptom
     ? null
     : sweptTechRequestForOptical(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
+  // v305: on the Billing line a price question files with the product's
+  // department (Wayne, 2026-12-09), swept or not.
+  const billingPrice = urgentSymptom || toOptical
+    ? null
+    : sweptBillingPriceRoute(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
   const departmentId = urgentSymptom
     ? URGENT_NON_TRANSFER_FILING.departmentId
-    : toOptical ? toOptical.departmentId : homeDepartmentId;
+    : toOptical ? toOptical.departmentId : billingPrice ? billingPrice.departmentId : homeDepartmentId;
   const homeReason = resolveSweepReason({
     departmentId: homeDepartmentId,
     capturedReason: input.capturedReason,
@@ -1104,6 +1151,8 @@ export function buildSweptTicket(
       }
     : toOptical
     ? { requestTypeId: toOptical.requestTypeId, requestReasonId: toOptical.requestReasonId, source: homeReason.source }
+    : billingPrice
+    ? { requestTypeId: billingPrice.requestTypeId, requestReasonId: billingPrice.requestReasonId, source: homeReason.source }
     : homeReason;
   const infoOnly = looksInfoOnly(input);
   const callerDob = callerDobFields(input);

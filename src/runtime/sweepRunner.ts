@@ -68,7 +68,7 @@ const noReadingNote: SweepReadingNote = () => undefined;
  * (v276). Records is not here: the Medical Records CAP SOP requires every
  * access request logged, and a swept records request opens a case (v203).
  */
-export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech"]);
+export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech", "billing", "research"]);
 
 /**
  * The revert lever, read at teardown so it needs no deploy: set to `1`,

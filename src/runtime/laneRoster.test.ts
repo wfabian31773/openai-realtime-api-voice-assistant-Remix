@@ -137,7 +137,8 @@ describe("the boot lines", () => {
     const lines = formatLaneRoster(laneRoster(ALL, {}, { transferAvailable: false }));
     // 5 of the 8 inbound lanes, plus the NPX outreach lane (v113): this fake
     // registers every slug as an inbound lane, so it counts as served.
-    expect(lines[0]).toContain("lanes this deployment can serve (6/9)");
+    // v305 adds billing and research: 8 of 11.
+    expect(lines[0]).toContain("lanes this deployment can serve (8/11)");
     expect(lines[0]).toContain("optical");
   });
 
