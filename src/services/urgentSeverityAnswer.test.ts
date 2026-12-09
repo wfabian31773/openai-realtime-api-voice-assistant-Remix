@@ -82,7 +82,7 @@ describe('the answer to the severity question', () => {
   });
 
   it.each(['Me duele mucho.', 'It hurts so bad.', 'A lot.'])(
-    'an intensifier alone ("%s") stays routine until Wayne rules',
+    'an intensifier alone as the answer ("%s") stays routine (Wayne: keep asking)',
     (answer) => {
       expect(INTENSIFIERS_COUNT_AS_SEVERE).toBe(false);
       expect(afterAnswer([EN_PAIN], answer)).toEqual({ status: 'routine', categories: [] });
@@ -104,6 +104,23 @@ describe('the answer to the severity question', () => {
     expect(urgentSymptomOnLine({ callSid: SID, texts: [] }).status).toBe('routine');
     recordCallerSpeech(SID, 'Severe.');
     expect(urgentSymptomOnLine({ callSid: SID, texts: [] }).status).toBe('routine');
+  });
+});
+
+// Wayne, Dec 9 2026: "No, keep asking the severity question for 'mucho' /
+// 'hurts so bad'". An intensifier with eye pain asks; it does not file urgent.
+describe('an intensifier alone asks the severity question (Wayne, Dec 9)', () => {
+  it.each([
+    'Me duele mucho el ojo.',
+    'My eye hurts so bad.',
+  ])('"%s" -> the severity question, not urgent', (turn) => {
+    expect(INTENSIFIERS_COUNT_AS_SEVERE).toBe(false);
+    recordCallerSpeech(SID, turn);
+    expect(urgentSymptomOnLine({ callSid: SID, texts: [] })).toEqual({
+      status: 'clarify',
+      ask: 'severity',
+      question: SEVERITY_QUESTION,
+    });
   });
 });
 

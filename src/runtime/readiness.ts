@@ -2548,8 +2548,8 @@ import { callEnvironment } from "./callRecord";
  * the caller's turn after the severity question ("mild, moderate or severe?")
  * is read as its answer, with negation handled and Spanish variants
  * (VA-95635: "Pues, ah, severo, traigo dolor" filed routine). An intensifier
- * alone ("me duele mucho") stays routine behind INTENSIFIERS_COUNT_AS_SEVERE
- * until Wayne rules. Above v303 (main), v304 (#564) and v305 (#570), all
+ * alone ("me duele mucho") still asks the severity question (Wayne, Dec 9),
+ * behind INTENSIFIERS_COUNT_AS_SEVERE = false. Above v303 (main), v304 (#564) and v305 (#570), all
  * renumbered at merge. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =

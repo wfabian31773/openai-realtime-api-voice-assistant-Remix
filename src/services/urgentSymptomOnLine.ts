@@ -112,11 +112,11 @@ const sentences = (text: string) => text.split(/[.;!?]/).map((c) => ` ${c.trim()
  */
 
 /**
- * WAYNE'S OPEN RULING: does an intensifier with no severity word ("me duele
- * mucho", "it hurts so bad", "a lot") count as severe eye pain? Until he says
- * so it does NOT: such an answer files routine, as before. Flipping this one
- * constant makes INTENSIFIER count, in the answer and in the caller's own
- * pain sentences.
+ * WAYNE'S RULING, Dec 9 2026: an intensifier with no severity word ("me duele
+ * mucho", "it hurts so bad", "a lot") does NOT count as severe eye pain: "keep
+ * asking the severity question". Such pain asks the one question, and an
+ * intensifier as the answer files routine. Flipping this one constant would
+ * make INTENSIFIER count, in the answer and in the caller's own pain sentences.
  */
 export const INTENSIFIERS_COUNT_AS_SEVERE = false;
 const INTENSIFIER =
