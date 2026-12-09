@@ -25,7 +25,7 @@ const ConnectionParameters = nodeRequire('pg/lib/connection-parameters') as new 
 const SUPABASE_FINGERPRINT =
   '80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA';
 
-const FIXTURE = 'postgres://user:fixture@127.0.0.1:1/db';
+const FIXTURE = 'postgres://user:fixture@db.example.supabase.co:5432/db';
 
 function caFingerprint(ssl: { ca?: string | string[] }): string {
   const pem = Array.isArray(ssl.ca) ? ssl.ca[0] : ssl.ca;
@@ -70,7 +70,7 @@ describe('Supabase Postgres TLS', () => {
       expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
       expect(caFingerprint(client.ssl)).toBe(SUPABASE_FINGERPRINT);
       expect(client.ssl.ecdhCurve).toBeUndefined();
-      expect(client.host).toBe('127.0.0.1');
+      expect(client.host).toBe('db.example.supabase.co');
       expect(client.database).toBe('db');
       expect(client.user).toBe('user');
       expect(client.password).toBe('fixture');
@@ -91,7 +91,7 @@ describe('Supabase Postgres TLS', () => {
     expect(caFingerprint(client.ssl)).toBe(SUPABASE_FINGERPRINT);
     expect(client.ssl).not.toHaveProperty('cert');
     expect(client.ssl).not.toHaveProperty('key');
-    expect(client.host).toBe('127.0.0.1');
+    expect(client.host).toBe('db.example.supabase.co');
     expect(client.database).toBe('db');
   });
 
@@ -105,14 +105,14 @@ describe('Supabase Postgres TLS', () => {
     expect(config).not.toHaveProperty('connectionString');
     expect(config).not.toHaveProperty('target_session_attrs');
     expect(config.max).toBe(2);
-    expect(config.host).toBe('127.0.0.1');
+    expect(config.host).toBe('db.example.supabase.co');
     expect(config.application_name).toBe('voice');
 
     const client = new ConnectionParameters(config);
     if (!client.ssl || typeof client.ssl !== 'object') throw new Error('expected a verifying ssl object');
     expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
     expect(caFingerprint(client.ssl)).toBe(SUPABASE_FINGERPRINT);
-    expect(client.host).toBe('127.0.0.1');
+    expect(client.host).toBe('db.example.supabase.co');
     expect(client.database).toBe('db');
   });
 
@@ -168,6 +168,45 @@ describe('Supabase Postgres TLS', () => {
     const pem = supabase.ssl.ca;
     if (typeof pem !== 'string') throw new Error('expected a CA pem');
     expect(caFingerprint({ ca: pem })).toBe(SUPABASE_FINGERPRINT);
+
+    const pooler = applySupabaseSsl({
+      connectionString: 'postgres://user:fixture@aws-0-us-west-1.pooler.supabase.com:6543/db?sslmode=disable',
+    });
+    if (!pooler.ssl || typeof pooler.ssl !== 'object') throw new Error('expected a verifying ssl object');
+    const poolerPem = pooler.ssl.ca;
+    if (typeof poolerPem !== 'string') throw new Error('expected a CA pem');
+    expect(caFingerprint({ ca: poolerPem })).toBe(SUPABASE_FINGERPRINT);
+  });
+
+  it('verifies a non-Supabase host with the default trust store', () => {
+    const missingCa = '/no/such/supabase-root.crt';
+    for (const query of ['sslmode=no-verify', 'sslmode=disable']) {
+      const other = applySupabaseSsl({
+        connectionString: `postgres://user:fixture@postgres.example.internal:5432/db?${query}`,
+        max: 2,
+      }, { caPath: missingCa });
+      expect(other.connectionString).toBeUndefined();
+      expect(other.host).toBe('postgres.example.internal');
+      if (!other.ssl || typeof other.ssl !== 'object') throw new Error('expected a verifying ssl object');
+      expect(other.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+      expect(other.ssl.ca).toBeUndefined();
+      const client = new ConnectionParameters(other);
+      expect(client.ssl).not.toBe(false); // pragma: allowlist secret
+      if (!client.ssl || typeof client.ssl !== 'object') throw new Error('expected a verifying ssl object');
+      expect(client.ssl.rejectUnauthorized).toBe(true); // pragma: allowlist secret
+      expect(client.ssl.ca).toBeUndefined();
+    }
+
+    let created = 0;
+    openVerifiedPgPool(
+      { connectionString: 'postgres://user:fixture@postgres.example.internal:5432/db?sslmode=no-verify' },
+      () => {
+        created += 1;
+        return { opened: true }; // pragma: allowlist secret
+      },
+      { caPath: missingCa, env: { REPLIT_DEPLOYMENT: '1' } },
+    );
+    expect(created).toBe(1);
   });
 
   it('refuses a production connection when the CA is missing, unreadable, or malformed', () => {

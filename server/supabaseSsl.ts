@@ -163,7 +163,7 @@ export function applySupabaseSsl(config: PoolConfig, options?: SupabaseSslOption
   delete source.connectionString;
   delete source.ssl;
 
-  if (!connectionString) return { ...source, ssl: supabaseSsl(options?.caPath) };
+  if (!connectionString) return { ...source, ssl: sslForHost(source.host, options?.caPath) };
 
   let parsed: Record<string, unknown>;
   try {
@@ -172,12 +172,9 @@ export function applySupabaseSsl(config: PoolConfig, options?: SupabaseSslOption
     throw new Error(SUPABASE_URL_REFUSED);
   }
   const parsedFields = fieldsFromParsed(parsed);
-  // Neon is not signed by the Supabase root. Pinning that root here makes
-  // the fleet watcher's DATABASE_URL fallback fail. Neon keeps verification
-  // on and uses Node's default trust store.
-  const ssl = isNeonHost(parsedFields.host)
-    ? { rejectUnauthorized: true } // pragma: allowlist secret
-    : supabaseSsl(options?.caPath);
+  // Only Supabase hosts are signed by the bundled root. Every other host,
+  // including Neon, keeps verification on and uses Node's default trust store.
+  const ssl = sslForHost(parsedFields.host, options?.caPath);
   const poolConfig: PoolConfig = { ...parsedFields, ...source, ssl };
   // The caller spread would otherwise replace URL startup options. Keep the
   // URL settings (search_path and the like) and put the caller's options
@@ -195,22 +192,28 @@ function mergedStartupOptions(urlOptions: unknown, callerOptions: unknown): stri
   return url || caller || undefined;
 }
 
-function isNeonHost(host: unknown): boolean {
+function isSupabaseHost(host: unknown): boolean {
   if (typeof host !== 'string') return false; // pragma: allowlist secret
   const name = host.toLowerCase().replace(/\.+$/, '');
-  return name === 'neon.tech' || name.endsWith('.neon.tech');
+  return name === 'supabase.co' || name.endsWith('.supabase.co')
+    || name === 'supabase.com' || name.endsWith('.supabase.com');
 }
 
 function supabaseSsl(caPath?: string) {
   return { rejectUnauthorized: true, ca: readSupabaseRootCa(caPath) }; // pragma: allowlist secret
 }
 
-function sslVerifies(ssl: PoolConfig['ssl'], neon: boolean): boolean {
+function sslForHost(host: unknown, caPath?: string) {
+  if (isSupabaseHost(host)) return supabaseSsl(caPath);
+  return { rejectUnauthorized: true }; // pragma: allowlist secret
+}
+
+function sslVerifies(ssl: PoolConfig['ssl'], supabase: boolean): boolean {
   if (!ssl || typeof ssl !== 'object' || ssl.rejectUnauthorized !== true) return false; // pragma: allowlist secret
-  // Neon is verified against the default trust store, so a custom CA must not
-  // replace that store. Supabase must present the bundled root.
-  if (neon) return ssl.ca == null;
-  return Boolean(ssl.ca);
+  // A custom CA replaces Node's trust store. Supabase must present the bundled
+  // root. Every other host must keep the default store.
+  if (supabase) return Boolean(ssl.ca);
+  return ssl.ca == null;
 }
 
 /**
@@ -224,9 +227,9 @@ export function openVerifiedPgPool<T>(
 ): T {
   const verified = applySupabaseSsl(config, options);
   // Production must not construct a pool that is plaintext or unverified.
-  // applySupabaseSsl already refuses a bad CA in every environment. This
-  // check is the production gate on the object pg would use.
-  if (isProductionDatabaseEnv(options?.env) && !sslVerifies(verified.ssl, isNeonHost(verified.host))) {
+  // A Supabase host with a bad CA throws before the pool is constructed.
+  // This check is the production gate on the object pg would use.
+  if (isProductionDatabaseEnv(options?.env) && !sslVerifies(verified.ssl, isSupabaseHost(verified.host))) {
     throw new Error(SUPABASE_CA_REFUSED);
   }
   return create(verified);
