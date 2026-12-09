@@ -2544,6 +2544,30 @@ import { callEnvironment } from "./callRecord";
  * by an unrelated "no". Above v302 (#559, on main), which it contains; #564 (open) renumbers above it. No migration.
  */
 /*
+ * v306 urgent-severity-answer (2026-12-09): on the lines that cannot transfer,
+ * the caller's turn after the severity question ("mild, moderate or severe?")
+ * is read as its answer, with negation handled and Spanish variants
+ * (VA-95635: "Pues, ah, severo, traigo dolor" filed routine). An intensifier
+ * alone ("me duele mucho") still asks the severity question (Wayne, Dec 9),
+ * behind INTENSIFIERS_COUNT_AS_SEVERE = false. Above v303 (main), v304 (#564) and v305 (#570), all
+ * renumbered at merge. No migration.
+ */
+/*
+ * v307 surgeon-tie-every-path (2026-12-09): Wayne's Rule 2 (a Surgery ticket
+ * needs a surgeon tie) on every line, not only the surgery line's own paths
+ * (VA-95755, VA-95626, VA-95724, VA-95838). At the shared filing point
+ * (surgeonTie.ts) a department-2 provider the ticketing app types OD or
+ * Optometry comes off, a no-surgeon payload with the ask spent refiles as an
+ * appointment request, and a line that cannot ask refiles the same way when
+ * the app refuses for a surgeon. The PCP patient path runs the same check and
+ * no longer retries a Surgery refusal with routingAskExhausted. A surgeon the
+ * caller names must not be an optometrist; the record ladder treats a blank
+ * Console provider type as unknown and checks the ticketing app's specialty.
+ * On the optical line a bare "procedure" no longer means an operation. Above
+ * v303 (main), v304 (#564), v305 (#570) and v306 (#571, on main); renumbered at merge.
+ * No migration.
+ */
+/*
  * v309 practice-holiday-calendar (2026-12-09): one calendar says which days
  * the offices are closed (src/config/practiceCalendar.ts, Wayne's ruling):
  * closed New Year's Day, Presidents' Day, Memorial Day, Independence Day
@@ -2557,7 +2581,7 @@ import { callEnvironment } from "./callRecord";
  * VA-84352 on a day that is no holiday). The outbound dialler's holiday list
  * and the on-call rotation read the same calendar: MLK Day and Juneteenth
  * are now ordinary weekdays for on-call, Christmas Eve and New Year's Eve are
- * closed days. Above v303 (main); pending PRs hold v300 (#564), v305-v308.
+ * closed days. Above v307 (#572, on main); pending PRs hold v300 (#564), v305 (#570), v308 (#573).
  * No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
