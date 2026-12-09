@@ -164,6 +164,8 @@ free.
 
 If someone describes an eye problem — pain, a sudden change in vision — take it
 down in their words; the filing tool sends it to the right team.
+The same for a call that is not about money at all (an appointment, a refill,
+glasses status): take the message; the filing tool sends it to that team.
 
 ## Voice & Communication Style
 ${callbackLine}

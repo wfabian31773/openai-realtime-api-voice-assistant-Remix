@@ -162,7 +162,7 @@ export function classifyBillingRequest(text: string): BillingClassification {
  * The line never takes one (Wayne, 2026-12-09); if one reaches a tool argument
  * it is removed before anything is filed or logged.
  */
-const CARD_NUMBER = /\b(?:\d[ -]?){12,18}\d\b/g;
+const CARD_NUMBER = /\b(?:\d[ -]*){12,18}\d\b/g;
 export function redactCardNumbers(text: string): { value: string; removed: boolean } {
   let removed = false;
   const value = text.replace(CARD_NUMBER, (m) => {

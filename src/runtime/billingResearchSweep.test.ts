@@ -71,3 +71,13 @@ describe('codex round 2', () => {
     expect(t.departmentId).toBe(2);
   });
 });
+
+describe('codex round 3', () => {
+  it('an open ticket elsewhere never swallows a research side-effect report', () => {
+    const input = {
+      ...base('research', 'Since the study injection I have had nausea.'),
+      toolEvents: [{ name: 'check_open_tickets', succeeded: true, foundOpenTicket: true }],
+    } as SweepInput;
+    expect(decideSweep(input).file).toBe(true);
+  });
+});

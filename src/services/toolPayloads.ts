@@ -117,16 +117,15 @@ export function scrubUrl(url: string): string {
 }
 
 export function scrubString(s: string): string {
-  return s
+  // v305: a payment card number is never stored, whichever tool it reached.
+  return removeCardNumbers(s)
     .replace(URL_RE, (u) => {
       // A sentence's own punctuation after a URL is not part of it.
       const trail = u.match(/[.,;:!?)\]]+$/)?.[0] ?? '';
       return scrubUrl(u.slice(0, u.length - trail.length)) + trail;
     })
     .replace(BEARER_RE, 'Bearer [removed]')
-    .replace(JWT_RE, '[removed]')
-    // v305: a payment card number is never stored, whichever tool it reached.
-    .replace(/\b(?:\d[ -]?){12,18}\d\b/g, (m) => removeCardNumbers(m));
+    .replace(JWT_RE, '[removed]');
 }
 
 /**

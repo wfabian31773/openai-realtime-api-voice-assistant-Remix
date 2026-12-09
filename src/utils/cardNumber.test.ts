@@ -21,3 +21,10 @@ describe('card numbers are never stored (v305)', () => {
     }
   });
 });
+
+describe('codex round 3', () => {
+  it('repeated separators do not hide a card number', () => {
+    expect(scrubString('4111  1111  1111  1111')).toBe('[card number removed]');
+    expect(removeCardNumbers('4111 - 1111 - 1111 - 1111')).toBe('[card number removed]');
+  });
+});

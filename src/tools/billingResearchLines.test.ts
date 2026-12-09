@@ -252,3 +252,15 @@ describe('research: file_research_ticket', () => {
     expect(sent().description).toMatch(/^Spanish Speaker: Yes/);
   });
 });
+
+describe('codex round 3: a call that is not about money', () => {
+  it('a reschedule on the Billing line leaves Billing', async () => {
+    const res = await bill(sid(), { request_description: 'I need to reschedule my appointment next week to a later date' });
+    expect(res.success).toBe(true);
+    expect(sent().departmentId).not.toBe(4);
+  });
+  it('a vague money call stays in Billing', async () => {
+    await bill(sid(), { request_description: 'I have a question about my account' });
+    expect(sent().departmentId).toBe(4);
+  });
+});

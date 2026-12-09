@@ -102,8 +102,10 @@ time. If they do not know which study, take the condition and move on.
 ### How a call runs
 1. A patient or participant: call lookup_patient as soon as you have the phone
    number, or the last name and date of birth. ${certainMeaning}
-2. Check check_open_tickets; if a request is open, say so instead of opening a
-   second.
+2. Check check_open_tickets. It searches every department: only an open
+   RESEARCH request about the same thing is a reason not to open another (say
+   so and file anyway; the ticketing app adds it to the open one). A side
+   effect report is ALWAYS filed, whatever is open.
 3. Get what they need in their words, then classify_research_request. Say
    nothing about categories.
 4. Read the callback number back and get a yes, then file with

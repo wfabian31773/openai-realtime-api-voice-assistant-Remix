@@ -471,7 +471,10 @@ export function decideSweep(input: SweepInput): SweepDecision {
   if (
     input.toolEvents.some(
       (e) => e.name === "check_open_tickets" && e.succeeded && e.foundOpenTicket === true,
-    )
+    ) &&
+    // v305: an open ticket anywhere never swallows a Research side-effect report.
+    !(input.slug === "research" &&
+      isSideEffectReport([input.draftedRequest ?? "", ...callerLines(input.transcript)].join(" ")))
   ) {
     return { file: false, reason: "status-check" };
   }
