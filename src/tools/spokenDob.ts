@@ -983,17 +983,18 @@ export function isAboutTheBirthday(lines: readonly string[], at: number): boolea
  * OF BIRTH, NOT AS THE CALLER'S OWN BIRTHDAY. "Refill for Nora Gale, date of
  * birth 7 4 11" names the patient's date; "My birthday is March 3" on a call
  * for a spouse names the caller's, and must not reach the spouse's ticket. So
- * first-person birthday words ("my birthday", "I was born", "nací") are not a
- * cue here unless a date-of-birth label is in the same words. The ask windows
+ * first-person words ("my birthday", "my date of birth", "I was born", "nací")
+ * are not a cue here at all; a patient calling for themselves is asked. The ask windows
  * are unchanged: there the agent said whose date it wanted.
  */
 const DOB_LABEL = /(^| )(date of birth|birth date|birthdate|dob|d o b|fecha de nacimiento)( |$)/;
-const OWN_BIRTHDAY = /(^| )(my birthday|i was born|im born|i m born|mi cumpleanos|naci)( |$)/;
+const OWN_BIRTHDAY =
+  /(^| )(my birthday|my date of birth|my dob|my d o b|my birth date|my birthdate|i was born|im born|i m born|mi cumpleanos|mi fecha de nacimiento|naci)( |$)/;
 
 function volunteersTheBirthday(about: string): boolean {
   const folded = fold(about);
-  if (DOB_LABEL.test(folded)) return true;
-  return CALLER_BIRTHDAY_WORDS.test(folded) && !OWN_BIRTHDAY.test(folded);
+  if (OWN_BIRTHDAY.test(folded)) return false;
+  return DOB_LABEL.test(folded) || CALLER_BIRTHDAY_WORDS.test(folded);
 }
 
 function readWholeCall(lines: readonly string[]): string | undefined {
@@ -1055,7 +1056,9 @@ function birthdaySaidOtherwise(lines: readonly string[], iso: string): boolean {
     const { text: about, withdrew } = aboutTheBirthday(line.slice(CALLER_PREFIX.length), true);
     // "Sorry, that was my surgery date." after the agent moved on.
     if (withdrew) return true;
-    if (!volunteersTheBirthday(about)) continue;
+    // Any birthday words count against it here, first person included: a
+    // conflict only ever removes a date (Codex P1 on #567, round 4).
+    if (!callerNamesTheBirthday(about)) continue;
     const said = isoFromUtterance(about);
     if (said && said !== iso) return true;
   }

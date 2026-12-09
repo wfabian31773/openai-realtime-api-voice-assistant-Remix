@@ -34,7 +34,7 @@ describe('a date the caller called their birthday, in the same line', () => {
     ['English, long form', 'Refill for Testa Lake, date of birth February 18, 1943, for my drops.', '1943-02-18'],
     ['English, digits', 'Patient Hal Stone, date of birth 10/25/1941, says his drops irritate his eyes.', '1941-10-25'],
     ['born', 'Hi, the patient was born March 3, 1950, and needs a refill.', '1950-03-03'],
-    ['Spanish', 'Hola, mi fecha de nacimiento es el 5 de mayo de 1948 y necesito mis gotas.', '1948-05-05'],
+    ['Spanish', 'Hola, llamo por la paciente Ana Ruiz, fecha de nacimiento 5 de mayo de 1948, necesita sus gotas.', '1948-05-05'],
   ])('%s', (_label, said, iso) => {
     const lines = [GREETING, C(said)];
     expect(dobFromCallerAnswer(lines)).toBeUndefined(); // the ask-window reader reads nothing here
@@ -44,6 +44,7 @@ describe('a date the caller called their birthday, in the same line', () => {
   it('the caller\'s own birthday, said unasked, is not read: the call may be for someone else (Codex P1 on #567)', () => {
     expect(dobAnywhereInCall([GREETING, C('My birthday is March 3, 1950, and I need a refill for my husband.')])).toBeUndefined();
     expect(dobAnywhereInCall([GREETING, C('I was born March 3, 1950. Calling for my wife.')])).toBeUndefined();
+    expect(dobAnywhereInCall([GREETING, C('My date of birth is March 3, 1950, and my wife needs her drops.')])).toBeUndefined();
     expect(dobAnywhereInCall([GREETING, C('Mi esposo necesita gotas. Yo nací el 3 de marzo de 1950.')])).toBeUndefined();
   });
 
@@ -125,6 +126,11 @@ describe('a date the caller takes back is gone', () => {
     const lines = [GREETING, C('Refill for Testa Lake, date of birth March 3, 1950.'), ASK, C('March 4, 1950.'),
       A('I have March fourth, nineteen fifty. And again, your date of birth?'), C('March 4, 1950.')];
     expect(dobAnywhereInCall(lines)).toBe('1950-03-04');
+  });
+
+  it('a first-person birthday said otherwise after the answer voids it too (Codex P1 on #567, round 4)', () => {
+    const lines = [GREETING, ASK, C('March 3, 1950.'), A('Thanks. Which office?'), C('Sorry, my birthday is March 4, 1950.')];
+    expect(dobAnywhereInCall(lines)).toBeUndefined();
   });
 
   it('the same birthday said again keeps it', () => {
