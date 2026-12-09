@@ -201,7 +201,7 @@ registerTool({
     // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
     // of unclear timing is asked about once, then filed.
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
-    if (onLine.status === 'clarify') return onsetClarifyResult('file_tech_ticket');
+    if (onLine.status === 'clarify') return onsetClarifyResult('file_tech_ticket', onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
 
     const { TECH_DEPARTMENT_ID, techReasonById, classifyTechRequest, classifyTech } = await import('./techTaxonomy');

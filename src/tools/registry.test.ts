@@ -17,6 +17,13 @@ import {
   validateInput,
   type ToolDefinition,
 } from './registry';
+
+// These cases pin the shared ask-once-then-file mechanism across every lane. The
+// surgery line withdrew it on 2026-12-08 (Wayne's Rule 1, see
+// config/surgeryIntakeRules.ts), so the switch is put back ON here, and the
+// surgery line's own refusal is pinned in surgeryNoSurgeonIsNotSurgery.test.ts.
+vi.mock('../config/surgeryIntakeRules', () => ({ SURGERY_FILES_WITHOUT_DOB: true }));
+
 // Registration is an import side effect — the same way the HTTP server picks
 // them up. Without this the registry holds only the fixtures below.
 import './opticalTools';

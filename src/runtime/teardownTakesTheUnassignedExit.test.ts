@@ -111,21 +111,26 @@ beforeEach(() => {
 });
 
 describe("the one set both teardown filers read", () => {
-  it("is optical and surgery, and nothing else", () => {
-    expect([...TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS].sort()).toEqual([1, 2]);
+  it("is optical only: surgery left it on 2026-12-08 (a Surgery ticket needs a surgeon tie)", () => {
+    expect([...TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS].sort()).toEqual([1]);
   });
 });
 
 describe("the teardown sweep", () => {
-  it.each([
-    ["optical", 1],
-    ["surgery", 2],
-  ] as const)("sends the unassigned exit on %s (department %i)", async (slug, departmentId) => {
-    const out = await runRequestSweep(sweptCall(slug));
+  it("sends the unassigned exit on optical (department 1)", async () => {
+    const out = await runRequestSweep(sweptCall("optical"));
     expect(out.filed).toBe(true);
     const p = lastPayload();
-    expect(p?.departmentId).toBe(departmentId);
+    expect(p?.departmentId).toBe(1);
     expect(p?.routingAskExhausted).toBe(true);
+  });
+
+  it("sends surgery to the app as it is, with NO unassigned exit (Wayne, 2026-12-07: a Surgery ticket needs a surgeon)", async () => {
+    const out = await runRequestSweep(sweptCall("surgery"));
+    expect(out.filed).toBe(true);
+    const p = lastPayload();
+    expect(p?.departmentId).toBe(2);
+    expect(p).not.toHaveProperty("routingAskExhausted");
   });
 
   it.each(["tech", "records"])(
@@ -140,15 +145,20 @@ describe("the teardown sweep", () => {
 });
 
 describe("the setup-failure floor", () => {
-  it.each([
-    ["optical", 1],
-    ["surgery", 2],
-  ] as const)("sends the unassigned exit on %s (department %i)", async (slug, departmentId) => {
-    const out = await runSetupFailureFloor(silentSetup(slug));
+  it("sends the unassigned exit on optical (department 1)", async () => {
+    const out = await runSetupFailureFloor(silentSetup("optical"));
     expect(out.filed).toBe(true);
     const p = lastPayload();
-    expect(p?.departmentId).toBe(departmentId);
+    expect(p?.departmentId).toBe(1);
     expect(p?.routingAskExhausted).toBe(true);
+  });
+
+  it("sends surgery to the app as it is, with NO unassigned exit", async () => {
+    const out = await runSetupFailureFloor(silentSetup("surgery"));
+    expect(out.filed).toBe(true);
+    const p = lastPayload();
+    expect(p?.departmentId).toBe(2);
+    expect(p).not.toHaveProperty("routingAskExhausted");
   });
 
   it.each(["tech", "pcp", "no-ivr"])(
@@ -187,5 +197,74 @@ describe("the runtime hands the floor its context", () => {
   it("uses runSetupFailureFloor itself as the default, with no wrapper to lose ctx", () => {
     const src = readFileSync(join(__dirname, "voiceRuntime.ts"), "utf8");
     expect(src).toMatch(/options\.fileSetupFailure \?\? runSetupFailureFloor;/);
+  });
+});
+
+
+/**
+ * SURGERY AT TEARDOWN: THE APP IS ASKED FIRST, THEN THE REQUEST FILES BY ITS NEED.
+ * Wayne, 2026-12-07 (Rule 2). The unassigned exit used to be sent up front, which
+ * is how a dropped call with no surgeon landed in Surgery (VA-95141, 2026-12-08).
+ */
+describe("a swept surgery request the app refuses for want of a surgeon", () => {
+  const refusal = { success: false as const, terminal: true, missingField: "surgeon", queued: false, error: "Missing required information: surgeon" };
+
+  it("is filed once more as an HVA Hub appointment request, type 32, with no surgeon fields and no exit", async () => {
+    createTicketDurable.mockResolvedValueOnce(refusal as never);
+    const out = await runRequestSweep(sweptCall("surgery"));
+    expect(out.filed).toBe(true);
+    expect(createTicketDurable).toHaveBeenCalledTimes(2);
+    const first = createTicketDurable.mock.calls[0][0] as Record<string, unknown>;
+    const second = createTicketDurable.mock.calls[1][0] as Record<string, any>;
+    expect(first.departmentId).toBe(2);
+    expect(first).not.toHaveProperty("routingAskExhausted");
+    expect(second.departmentId).toBe(9);
+    expect(second.requestTypeId).toBe(32);
+    expect([146, 152]).toContain(second.requestReasonId);
+    expect(second).not.toHaveProperty("routingAskExhausted");
+    expect(second).not.toHaveProperty("providerId");
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(second.callData.transcript).toMatch(/NO SURGEON/);
+  });
+
+  it("a Spanish call refiles like an English one (HVA 9/32); the Spanish-to-OCS rule moves it at createTicketDurable (R-028 / R-038)", async () => {
+    const { noteCallLanguage, resetCallLanguagesForTests } = await import("../services/callLanguage");
+    resetCallLanguagesForTests();
+    noteCallLanguage(SID, "es");
+    createTicketDurable.mockResolvedValueOnce(refusal as never);
+    const out = await runRequestSweep(sweptCall("surgery"));
+    expect(out.filed).toBe(true);
+    const first = createTicketDurable.mock.calls[0][0] as Record<string, any>;
+    const second = createTicketDurable.mock.calls[1][0] as Record<string, any>;
+    expect(first.departmentId).toBe(2);
+    expect(second.departmentId).toBe(9);
+    expect(second.requestTypeId).toBe(32);
+    expect([146, 152]).toContain(second.requestReasonId);
+    expect(second).not.toHaveProperty("routingAskExhausted");
+    expect(second).not.toHaveProperty("providerId");
+    resetCallLanguagesForTests();
+  });
+
+  it("the setup-failure floor does the same", async () => {
+    createTicketDurable.mockResolvedValueOnce(refusal as never);
+    const out = await runSetupFailureFloor(silentSetup("surgery"));
+    expect(out.filed).toBe(true);
+    const second = createTicketDurable.mock.calls[1][0] as Record<string, any>;
+    expect(second.departmentId).toBe(9);
+    expect(second.requestTypeId).toBe(32);
+  });
+
+  it("a refusal for another field, or an outage, is not refiled", async () => {
+    createTicketDurable.mockResolvedValueOnce({ ...refusal, missingField: "office" } as never);
+    await runRequestSweep(sweptCall("surgery"));
+    // The sweep may try a refused filing again as it always has; none of its sends is an HVA refile.
+    expect(createTicketDurable.mock.calls.some((c) => (c[0] as Record<string, unknown>).departmentId === 9)).toBe(false);
+  });
+
+  it("optical still takes the unassigned exit and is never refiled to the HVA Hub", async () => {
+    createTicketDurable.mockResolvedValueOnce({ ...refusal, missingField: "office" } as never);
+    await runRequestSweep(sweptCall("optical"));
+    expect(createTicketDurable).toHaveBeenCalledTimes(1);
+    expect((createTicketDurable.mock.calls[0][0] as Record<string, unknown>).routingAskExhausted).toBe(true);
   });
 });

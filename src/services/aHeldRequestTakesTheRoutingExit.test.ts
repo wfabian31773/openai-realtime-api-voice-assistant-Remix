@@ -23,6 +23,7 @@
  * database row and the app's HTTP answer are faked. SIDs are real; every word
  * and name is synthetic.
  */
+import { NO_SURGEON_STAFF_NOTE } from './noSurgeonConsult';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 
@@ -105,7 +106,7 @@ import {
   heldRoutingExitNote,
 } from './ticketOutboxService';
 import { createTicketDurable } from './durableTicketFiling';
-import { TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from '../runtime/requestSweep';
+import { TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS, TEARDOWN_SURGEON_REFILE_DEPARTMENT } from '../runtime/requestSweep';
 
 // ------------------------------------------------------------------ the app --
 // An outage while `down`; then create-ticket's own routing gate: Surgery
@@ -165,7 +166,7 @@ beforeEach(() => {
 });
 
 describe('a surgery request held through a timeout and refused on its replay for the surgeon', () => {
-  it.each(HELD_THEN_REFUSED)('$sid ($day) — files unassigned on the replay, on the same key', async ({ sid }) => {
+  it.each(HELD_THEN_REFUSED)('$sid ($day) — files as an HVA appointment request on the replay, on the same key (Wayne, 2026-12-07)', async ({ sid }) => {
     const told = await runTool('file_surgery_ticket', surgeryCaller(sid));
 
     // What the caller heard: the request is logged, with no number.
@@ -178,8 +179,11 @@ describe('a surgery request held through a timeout and refused on its replay for
 
     const [, refused, filed] = app.posts;
     expect(refused.routingAskExhausted).toBeUndefined();
-    expect(filed.routingAskExhausted).toBe(true);
-    expect(filed.departmentId).toBe(2);
+    // Not Surgery-unassigned: a Surgery ticket needs a surgeon tie.
+    expect(filed.routingAskExhausted).toBeUndefined();
+    expect(filed.departmentId).toBe(9);
+    expect(filed.requestTypeId).toBe(32);
+    expect(filed.providerId).toBeUndefined();
     expect(filed.idempotencyKey).toBe(`call-${sid}`);
     expect(filed.idempotencyKey).toBe(refused.idempotencyKey);
     // Nothing the caller gave changes on the way to the exit.
@@ -187,7 +191,7 @@ describe('a surgery request held through a timeout and refused on its replay for
     expect(filed.patientFirstName).toBe(refused.patientFirstName);
     expect(filed.priority).toBe(refused.priority);
     // Staff-only, never the description (an SMS body).
-    expect(filed.callData?.transcript).toContain(heldRoutingExitNote('surgeon'));
+    expect(filed.callData?.transcript).toContain(NO_SURGEON_STAFF_NOTE);
     expect(filed.description).not.toContain('UNASSIGNED');
     // The fallback rides in the envelope, never on the wire.
     expect(filed).not.toHaveProperty('refusalFallback');
@@ -198,7 +202,7 @@ describe('a surgery request held through a timeout and refused on its replay for
     expect(outbox.statuses).not.toContain('dead_letter');
   });
 
-  it('a staff note already on the payload is kept, with the exit note after it', async () => {
+  it('a staff note already on the payload is kept, with the no-surgeon note after it', async () => {
     const res = await createTicketDurable({
       departmentId: 2, requestTypeId: 8, requestReasonId: 18,
       patientFirstName: 'Testa', patientLastName: 'Lake', patientPhone: '9095550147',
@@ -211,7 +215,7 @@ describe('a surgery request held through a timeout and refused on its replay for
     app.down = false;
     await TicketOutboxService.processRetries();
 
-    expect(app.posts[2].callData?.transcript).toBe(`Callback extension: 22\n${heldRoutingExitNote('surgeon')}`);
+    expect(app.posts[2].callData?.transcript).toBe(`Callback extension: 22\n${NO_SURGEON_STAFF_NOTE}`);
   });
 });
 
@@ -319,6 +323,10 @@ describe('what does not take the exit', () => {
 
 describe('one list of the queues that route by a field the call supplies', () => {
   it('the outbox exit covers exactly the departments the teardown filers send the flag on', () => {
-    expect([...ROUTING_FIELD_BY_DEPARTMENT.keys()].sort()).toEqual([...TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS].sort());
+    // Surgery (2) is in the outbox map but not the teardown set: its replay refiles to the
+    // HVA Hub instead of taking the unassigned exit, and the teardown filers do the same.
+    expect([...ROUTING_FIELD_BY_DEPARTMENT.keys()].sort()).toEqual(
+      [...TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS, TEARDOWN_SURGEON_REFILE_DEPARTMENT].sort(),
+    );
   });
 });

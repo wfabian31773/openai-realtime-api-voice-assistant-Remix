@@ -457,12 +457,15 @@ describe('a surgery ticket without a surgeon', () => {
    * included. Preferring the surgeon is right; preferring a NULL over the
    * optometrist who actually saw the patient is not.
    */
-  it('falls back to the last clinician when the record shows no physician', async () => {
+  it('does NOT fall back to the last clinician when the record shows no physician (Wayne, 2026-12-07)', async () => {
+    // The old third rung attached an optometrist as the surgeon (VA-95279,
+    // VA-95034), so the app accepted a Surgery ticket assigned to an OD. A
+    // Surgery ticket needs a surgeon tie: the consult surgeon or a past
+    // surgery's. The first attempt now goes to the app with no provider at all.
     const api = await client();
     const create = vi
       .spyOn(api, 'createTicket')
       .mockResolvedValueOnce({ success: true, ticketNumber: 'VA-TEST-OD' } as never);
-    // Resolve the clinic separately from the clinician rung.
     const lookup = vi
       .spyOn(api, 'lookupProviderAndLocation')
       .mockImplementation(async (input) => ({ success: true, ...(input.providerName ? { providerId: 45 } : { locationId: 31 }) }) as never);
@@ -483,10 +486,9 @@ describe('a surgery ticket without a surgeon', () => {
       request_description: 'Question about my drops',
     })) as Record<string, unknown>;
 
-    const lastCall = lookup.mock.calls[lookup.mock.calls.length - 1];
-    expect(lastCall[0].providerName).toMatch(/Todd Mishima/);
-    expect(create.mock.calls[0][0].providerId).toBe(45);
-    expect(out.surgeon_source).toBe('last_clinician');
+    expect(lookup.mock.calls.some((c) => /Mishima/.test(String(c[0].providerName)))).toBe(false);
+    expect(create.mock.calls[0][0].providerId).toBeUndefined();
+    expect(out.surgeon_source).toBe('none');
   });
 
   /**
@@ -580,8 +582,15 @@ describe('a surgery ticket without a surgeon', () => {
     const src = readFileSync(new URL('../agents/surgeryAgent.ts', import.meta.url), 'utf8');
     expect(src).toMatch(/Do NOT pass last_provider/);
     expect(src).toMatch(/assigned BY SURGEON|assigned by surgeon|by SURGEON/i);
-    // And still never with an unbounded hold.
-    expect(src).toMatch(/do NOT hold the call hostage over/i);
+    // Wayne, 2026-12-07 (Rule 2): the prompt asks for a surgeon and says what
+    // happens without one. It no longer tells the model to let the ask go.
+    expect(src).toMatch(/A surgery ticket needs a surgeon/);
+    expect(src).toMatch(/files it as an appointment\s+request/);
+    expect(src).not.toMatch(/do NOT hold the call hostage over/i);
+    // VA-95049 / VA-95253 (2026-12-08): the agent told callers a surgeon was "not needed" or
+    // "not obligatory" and then the ticket filed with none. The prompt now forbids it.
+    expect(src).toMatch(/NEVER tell the caller a surgeon is not needed/);
+    expect(src).not.toMatch(/say so and carry on/);
   });
   /**
    * A REDIRECTED TICKET CARRIES NO SURGEON — NOT THE NOTE, NOT THE FIELDS.

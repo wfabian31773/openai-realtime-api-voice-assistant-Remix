@@ -243,7 +243,15 @@ registerTool({
           success: true, found: true, identity_is_certain: true, matched_by: 'name_and_dob',
           patient_name: `${locked.firstName} ${locked.lastName}`, usual_office: held?.usualOffice ?? null,
           usual_clinic: held?.usualOffice ?? null, last_visit: locked.lastVisit?.date ?? null,
-          last_provider: locked.lastVisit?.provider ?? null, next_appointment: locked.nextAppointment ?? null,
+          last_provider: locked.lastVisit?.provider ?? null,
+          // The schedule read's own earliest (date- and time-ordered) wins over
+          // the held routing copy, which can name another same-day visit or be
+          // absent when its office is unknown (Codex P2 on #560).
+          // A full read that found nothing upcoming is an explicit null, never the
+          // held copy of a since-cancelled visit (Codex P2 on #560).
+          next_appointment: 'next_appointment' in appointments &&
+            (appointments.next_appointment || appointments.appointment_access === 'available')
+            ? appointments.next_appointment : locked.nextAppointment ?? null,
         };
       }
     }

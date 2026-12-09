@@ -40,6 +40,8 @@ import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedI
 import { spokenDobFor } from './spokenDob';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
+import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
+import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 
 /** This tool's own name, for the per-call gate counter. */
 const SURGERY_FILE_TOOL = 'file_surgery_ticket';
@@ -266,7 +268,7 @@ registerTool({
     // symptom files to After Hours (urgentSymptomOnLine.ts). A vision change
     // of unclear timing is asked about once, then filed.
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
-    if (onLine.status === 'clarify') return onsetClarifyResult(SURGERY_FILE_TOOL);
+    if (onLine.status === 'clarify') return onsetClarifyResult(SURGERY_FILE_TOOL, onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
 
     const { SURGERY_DEPARTMENT_ID, surgeryReasonById, classifySurgeryRequest, classifySurgeryLogistics, isSurgeryPostOpSymptom } =
@@ -405,6 +407,17 @@ registerTool({
          * the model "ask the caller again" when it simply omitted the argument
          * is what built the loop.
          */
+        const copy = dobRefusalCopy(dob);
+        return refuseDob(callSid, first, last, copy.message, copy.fix);
+      }
+      /**
+       * WAYNE, 2026-12-07, RULE 1: a call that does not give enough to complete
+       * the ticket files nothing. The 2026-09-04 ask-once-then-file ruling is
+       * withdrawn for the surgery line (`SURGERY_FILES_WITHOUT_DOB`); an urgent
+       * symptom keeps it, because that request must never be lost for a birthday.
+       * The teardown sweep still recovers a call that ends without a ticket.
+       */
+      if (!SURGERY_FILES_WITHOUT_DOB && !urgentSymptom) {
         const copy = dobRefusalCopy(dob);
         return refuseDob(callSid, first, last, copy.message, copy.fix);
       }
@@ -634,7 +647,7 @@ registerTool({
     const budgetLeft = () => Date.now() - resolveStartedAt < RESOLVE_BUDGET_MS;
 
     let surgeonName = cleanSurgeon;
-    let surgeonSource: 'caller' | 'patient_record' | 'last_clinician' | 'none' =
+    let surgeonSource: 'caller' | 'patient_record' | 'none' =
       cleanSurgeon ? 'caller' : 'none';
     let lookup = await resolveWith(surgeonName || undefined);
 
@@ -675,9 +688,16 @@ registerTool({
               { logIdentifiers: false },
             );
         if (ctx.patientFound && ctx.identity?.unique !== false) {
-          const rungs: Array<['patient_record' | 'last_clinician', string | undefined]> = [
+          /**
+           * ONE RUNG, THE PHYSICIAN. Until 2026-12-08 a third rung attached ANY
+           * clinician the patient saw, an optometrist included, so the app took a
+           * Surgery ticket assigned to an OD (VA-95279, VA-95034: a refraction
+           * and a testing visit, no surgeon anywhere). Wayne, 2026-12-07: a
+           * Surgery ticket needs a surgeon tie - the consult surgeon or the
+           * surgeon from a past surgery. `lastPhysicianSeen` is MD or retina only.
+           */
+          const rungs: Array<['patient_record', string | undefined]> = [
             ['patient_record', ctx.lastPhysicianSeen],
-            ['last_clinician', ctx.lastProviderSeen],
           ];
           for (const [source, candidate] of rungs) {
             if (!budgetLeft()) {
@@ -744,6 +764,34 @@ registerTool({
      * noise in someone else's queue view.
      */
     const unroutedByOutage = filedOnSurgeryQueue && surgeonUnresolved && lookupUnavailable;
+
+    /**
+     * NO SURGEON TIE, SO NOT A SURGERY TICKET - Wayne, 2026-12-07 (Rule 2).
+     *
+     * By here the caller's own surgeon and the record's physician have both been
+     * tried. If the ask was already spent on this call (the app's refusal was the
+     * ask, and it has been put to the caller once) and nobody resolved, the
+     * request is filed by the need it states: an HVA Hub appointment request,
+     * type 32, so the consult that establishes the surgeon gets booked. It is
+     * NOT sent to Surgery with `routingAskExhausted`, which is what filed 8 of
+     * 8 replayed calls into Surgery with no surgeon (2026-12-08). A surgeon the
+     * app derives on its own still files in Surgery on the first attempt, because
+     * the first attempt is still sent to the app as department 2.
+     */
+    const noSurgeonRefile = filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted;
+    if (noSurgeonRefile && !lookup.locationId && !cleanLocation) {
+      // Rule 1: the consult is booked at an office. No office anywhere, so ask.
+      return missing(['location'], 'Which of our offices would be easiest for you to come to?');
+    }
+    // A Spanish call files like an English one here; spanishSchedulingToOcs at the shared filing point moves it to OCS 15/57/299 (R-028, R-038).
+    const noSurgeonDest = NO_SURGEON_FILING;
+    const noSurgeonPair = noSurgeonRefile ? noSurgeonReason(description) : null;
+    if (noSurgeonRefile) {
+      console.warn(
+        `[surgery] NO SURGEON TIE after the ask - filing to the ${noSurgeonDest.departmentName} as an appointment request ` +
+          `(type ${noSurgeonDest.requestTypeId}), not to Surgery (Wayne 2026-12-07)`,
+      );
+    }
 
     const urgent = str(input.urgent).toLowerCase() === 'true' || cls?.urgent === true;
 
@@ -818,7 +866,7 @@ registerTool({
       );
     }
 
-    const res = await createTicketDurable({
+    const ticketParams: import('../../server/services/ticketingApiClient').CreateTicketParams = {
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
       departmentId: filedDepartmentId,
       requestTypeId: filedTypeId,
@@ -911,7 +959,12 @@ registerTool({
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never
       // a real Twilio SID, when the retry lands on someone else's key.
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),
-    });
+    };
+    const res = await createTicketDurable(
+      noSurgeonRefile
+        ? refileWithoutSurgeon(ticketParams, description, { noteInDescription: true })
+        : ticketParams,
+    );
 
     if (!res.success || !res.ticketNumber) {
       // The POST failed. createTicketDurable has already put the payload in the
@@ -944,8 +997,8 @@ registerTool({
       // department 3's catch-all, which is not on the ticket and not the
       // department's. The number the agent reads back has to be the number a
       // person will find.
-      request_reason: urgentSymptom ? URGENT_FILING_REASON : redirect ? redirect.requestReason : cls.requestReason,
-      request_reason_id: filedReasonId,
+      request_reason: urgentSymptom ? URGENT_FILING_REASON : noSurgeonRefile ? noSurgeonPair?.requestReason : redirect ? redirect.requestReason : cls.requestReason,
+      request_reason_id: noSurgeonRefile ? noSurgeonPair?.requestReasonId ?? null : filedReasonId,
       priority,
       location_id: lookup.locationId ?? null,
       /**
@@ -956,17 +1009,30 @@ registerTool({
        * had resolved anyway — so timelines and replays would show a redirected
        * ticket as assigned to a surgeon it never carried. Review, 2026-08-18.
        */
-      provider_id: filedOnSurgeryQueue ? lookup.providerId ?? null : null,
+      provider_id: filedOnSurgeryQueue && !noSurgeonRefile ? lookup.providerId ?? null : null,
       // Where the surgeon came from, so a replay can tell "the caller named
       // them" apart from "we read it off the chart" without guessing.
-      surgeon_source: filedOnSurgeryQueue ? surgeonSource : 'none',
+      surgeon_source: filedOnSurgeryQueue && !noSurgeonRefile ? surgeonSource : 'none',
       // Say the number back. Callers ask for it, and staff quote it.
-      ...(redirect
-        ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
+      ...(redirect || noSurgeonRefile
+        ? {
+            routed_to: redirect ? redirect.departmentName : noSurgeonDest.departmentName,
+            routed_department_id: redirect ? redirect.departmentId : noSurgeonDest.departmentId,
+          }
         : {}),
-      message: redirect
-        ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: redirect || noSurgeonRefile
+        ? `Filed as ${res.ticketNumber} with our ${redirect ? redirect.departmentName : noSurgeonDest.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+      ...(noSurgeonRefile
+        ? {
+            // For the model, never read aloud. VA-95049 (2026-12-08): the agent told a caller "we
+            // don't need one" about the surgeon, then the ticket filed with none.
+            fix:
+              'There is no surgeon for this caller, so this is an appointment request for a consult, not a surgery ticket. ' +
+              'Say that: "I have put in a request for an appointment so our team can set up a consult." ' +
+              'NEVER tell the caller a surgeon is not needed, and never say the surgery coordinator will follow up.',
+          }
+        : {}),
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res),
     };

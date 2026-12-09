@@ -129,7 +129,6 @@ describe('review E counterexamples', () => {
 
   it.each([
     // #5 procedure context is still required; redness alone is still not urgent.
-    'my eye hurts more today',
     'my vision is much blurrier with these glasses',
     'had surgery last week and my eye is redder today',
     // #6 burning attributed to the medication.
@@ -145,6 +144,10 @@ describe('review E counterexamples', () => {
     'My vision loss has slowly worsened over months. I called this morning to book an appointment',
   ])('none: %s', (text) => {
     expect(status(text)).toBe('none');
+  });
+
+  it('#5: worse eye pain with no procedure is not urgent; since Dec 8 the line asks how bad it is', () => {
+    expect(assessUrgentSymptom({ texts: ['my eye hurts more today'] })).toMatchObject({ status: 'clarify', ask: 'severity' });
   });
 
   it('#2: worsening since this morning, with an appointment ask, is not filed routine without asking', () => {
@@ -205,7 +208,7 @@ describe("the caller's own words", () => {
 describe('urgentSymptomOnLine: ask once per call, then file', () => {
   it('clarify once, then routine when the answer is not sudden', () => {
     recordCallerSpeech(SID, 'my vision is worse');
-    expect(urgentSymptomOnLine({ callSid: SID, texts: [] })).toEqual({ status: 'clarify' });
+    expect(urgentSymptomOnLine({ callSid: SID, texts: [] })).toEqual({ status: 'clarify', ask: 'onset', question: ONSET_QUESTION });
     recordCallerSpeech(SID, 'I am not sure');
     expect(urgentSymptomOnLine({ callSid: SID, texts: [] })).toEqual({ status: 'routine', categories: [] });
   });
