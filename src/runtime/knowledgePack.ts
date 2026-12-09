@@ -151,7 +151,8 @@ Rules for any question about a holiday:
   appointment up if you can. If the date is a Monday to Friday between 2026
   and 2028 and is not on the list, tell them the office is open. A Saturday
   or Sunday is closed, holiday or not. Say you will have someone confirm
-  only when you are not sure of the date itself.
+  when you are not sure of the date itself, or when it is before 2026 or
+  after 2028.
 - Never file a ticket that says the office is closed for a holiday unless the
   date is on the list above. A ticket may say the office is closed on a
   Saturday or Sunday.
