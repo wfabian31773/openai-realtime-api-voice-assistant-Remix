@@ -100,8 +100,6 @@ describe('PCP uses the unassigned exit after a routing-field refusal', () => {
   it.each([
     ['My glasses broke at the hinge.', 1, 'office', 400],
     ['My glasses broke at the hinge.', 1, 'location', 422],
-    ['I have a question about my cataract surgery.', 2, 'surgeon', 400],
-    ['I have a question about my cataract surgery.', 2, 'office', 422],
   ] as const)('uses the unassigned exit for %s (department %s, missing %s, status %s)', async (narrative, departmentId, field, statusCode) => {
     ticketing.createTicket.mockImplementation(async (params) => params.routingAskExhausted
       ? { success: true, ticketNumber: 'VA-TEST-122' }
@@ -123,6 +121,30 @@ describe('PCP uses the unassigned exit after a routing-field refusal', () => {
     expect(repeated.alreadyFiled).toBe(true);
     expect(ticketing.createTicket).toHaveBeenCalledTimes(2);
     expect(ticketing.createPcpTicket).not.toHaveBeenCalled();
+  });
+
+  // v307 (VA-95838): a Surgery refusal is never retried unassigned into
+  // Surgery. No surgeon tie, so it files as an appointment request.
+  it.each([
+    ['surgeon', 400],
+    ['office', 422],
+  ] as const)('a Surgery refusal for the %s (status %s) refiles as an HVA appointment request', async (field, statusCode) => {
+    ticketing.createTicket.mockImplementation(async (params) => params.departmentId === 2
+      ? { success: false, statusCode, error: `Missing required information: ${field}.` }
+      : { success: true, ticketNumber: 'VA-TEST-122' });
+    const { callId, file } = patientCall();
+    const result = await file('I have a question about my cataract surgery.');
+
+    expect(result).toMatchObject({ success: true, ticketNumber: 'VA-TEST-122' });
+    expect(ticketing.createTicket).toHaveBeenCalledTimes(2);
+    const [first, second] = ticketing.createTicket.mock.calls.map(([params]) => params);
+    expect(first).toMatchObject({ departmentId: 2 });
+    expect(second).toMatchObject({ departmentId: 9, requestTypeId: 32 });
+    expect(first.routingAskExhausted).toBeUndefined();
+    expect(second.routingAskExhausted).toBeUndefined();
+    expect(second.providerId).toBeUndefined();
+    expect(second.callData?.transcript).toMatch(/^PCP LINE, SENT TO SURGERY, NO SURGEON/);
+    expect(pcpDirector.filedForCurrentPatient(callId)?.ticketNumber).toBe('VA-TEST-122');
   });
 
   it.each([

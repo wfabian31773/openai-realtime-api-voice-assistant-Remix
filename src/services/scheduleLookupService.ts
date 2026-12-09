@@ -95,6 +95,14 @@ export interface PatientScheduleContext {
    * as identity; a bare phone match is still only a candidate.
    */
   dobConfirmedOnPhoneMatch?: boolean;
+  /**
+   * v307 (Dec 9 2026, VA-95724 / VA-95838): who could be the surgeon, soonest
+   * first. `typed` is a physician the schedule types MD or Retina; untyped is
+   * a provider the Console has NO type for (Wang and Valdez among 7, Dec 9),
+   * which the ladder checks against the ticketing app's specialty before it
+   * accepts one. A blank type is unknown, not "not a surgeon".
+   */
+  surgeonCandidates?: SurgeonCandidate[];
   lastLocationSeen?: string;
   lastVisitDate?: string;
   /**
@@ -183,6 +191,14 @@ async function phoneMatchCarriesTheStatedPerson(
   const have = normalizeDob(String(chartDob ?? '').slice(0, 10));
   return Boolean(want && have && want === have && sameFirstName(chartFirst, statedFirst));
 }
+
+export interface SurgeonCandidate {
+  name: string;
+  /** True: the schedule types this provider MD or Retina. False: no type at all. */
+  typed: boolean;
+}
+/** Enough for the ladder's budget: each candidate costs one /lookup. */
+const MAX_SURGEON_CANDIDATES = 4;
 
 function getPacificDate(): Date {
   const now = new Date();
@@ -1333,6 +1349,15 @@ export class ScheduleLookupService {
       SURGEON_DOCTOR_TYPES.has(a.doctorType ?? '') && a.provider !== 'Unknown';
     const lastPhysicianSeen =
       upcoming.find(isPhysician)?.provider ?? past.find(isPhysician)?.provider;
+    const untyped = (a: AppointmentSummary) => !a.doctorType && a.provider !== 'Unknown' && Boolean(a.provider);
+    const surgeonCandidates: SurgeonCandidate[] = [];
+    for (const a of [...upcoming, ...past]) {
+      if (surgeonCandidates.length >= MAX_SURGEON_CANDIDATES) break;
+      const typed = isPhysician(a);
+      if ((typed || untyped(a)) && !surgeonCandidates.some((c) => c.name === a.provider)) {
+        surgeonCandidates.push({ name: a.provider, typed });
+      }
+    }
 
     const lastLocationSeen = past[0]?.location !== 'Unknown' ? past[0]?.location : undefined;
 
@@ -1362,6 +1387,7 @@ export class ScheduleLookupService {
       pastAppointments: past.slice(0, 5),
       lastProviderSeen,
       lastPhysicianSeen,
+      ...(surgeonCandidates.length ? { surgeonCandidates } : {}),
       lastLocationSeen,
       lastVisitDate: past[0]?.date,
       identity,
