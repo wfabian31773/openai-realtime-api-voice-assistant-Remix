@@ -363,6 +363,11 @@ describe('v300: an existing-appointment action goes to the HVA Hub, today too', 
       expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at two thirty' })).toBeNull();
       expect(confirmAnsweredFromRecord({ ...base, callerWords: 'the one on 12/10' })).toBeNull();
     });
+    it('a compact 24-hour time (1430) files; a year does not (Codex P1 round 14 on #564)', () => {
+      const base = { ...ok, text: 'Confirms her appointment today at 1:10 PM' };
+      expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming today at 1430' })).toBeNull();
+      expect(confirmAnsweredFromRecord({ ...base, text: 'Confirms her appointment today at 1:10 PM, October 6, 2026' })).not.toBeNull();
+    });
     it('a part of day or a bare hour the caller said files (Codex P1 round 13 on #564)', () => {
       const base = { ...ok, text: 'Confirms her appointment today at 1:10 PM' };
       expect(confirmAnsweredFromRecord({ ...base, callerWords: 'confirming for this morning' })).toBeNull();

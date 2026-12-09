@@ -670,7 +670,9 @@ export function confirmAnsweredFromRecord<A extends { isoDate?: string; startTim
   const leftover = fold(`${input.text ?? ''} ${heard}`)
     .replace(STATED_TIME, ' ')
     .replace(MONTH_DAY, ' ')
-    .replace(/\b\d{4}\b/g, ' ');
+    // Only a plausible year; "1430" is a compact 24-hour time and stays a
+    // number the check can't place (Codex P1 round 14 on #564).
+    .replace(/\b20\d{2}\b/g, ' ');
   if (/\d/.test(leftover)) return null;
   // A time said in words ("two thirty", "half past one", "a las dos y media")
   // can't be checked against the record, so it files (Codex P1 round 9 on #564).
