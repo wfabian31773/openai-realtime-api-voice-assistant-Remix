@@ -39,6 +39,26 @@ export function appointmentAccess(
   if (context.scheduleReadStatus === 'unavailable' ||
       (!context.scheduleReadStatus && !context.patientFound)) return unavailableAppointmentAccess();
   /**
+   * v308 — AN EMPTY CHART IS NOT "NO APPOINTMENTS" (VA-95820). The patient was
+   * identified, the read worked, and the chart holds no visit at all, past or
+   * future. That is almost always a second chart (another surname spelling,
+   * a merge NextGen has not done), not a patient with nothing booked: the
+   * VA-95820 caller had a consult the next day on her other chart and was told
+   * she had none. So the agent says it cannot SEE one, never that there is none,
+   * and takes the request for the team to check.
+   */
+  if (context.patientFound && !context.scheduleTruncated &&
+      !(context.upcomingAppointments?.length) && !(context.pastAppointments?.length) &&
+      !context.totalAppointmentsFound) return {
+    appointment_access: 'empty_chart', read_only: true,
+    upcoming_appointments: [], next_appointment: null,
+    has_upcoming_appointments: null,
+    scheduling_action: 'request_schedule_review',
+    appointment_instruction: 'This record shows no visits at all, past or future, which usually means their appointments are kept on another chart. ' +
+      'Do NOT tell the caller they have no appointment. Say: "I can\'t see an appointment under that name on my end." ' +
+      'If they mention one, take the details and file the request so the team can check their chart and confirm it. Never say it was cancelled or does not exist.',
+  };
+  /**
    * VA-95061: date order is guaranteed HERE, not trusted from upstream, and
    * the earliest is named `next_appointment` so the model never has to pick
    * "next" itself. It picked the visit that fit the caller's request instead,

@@ -502,8 +502,16 @@ describe('what the prompt costs', () => {
    * the ruling coverage above, and this still asserts the only thing it ever
    * asserted: the prompt does not grow while nobody is looking.
    */
+  /**
+   * RAISED 2,420 -> 2,460 ON 2026-12-09 (v308), naming its cause.
+   *
+   * One sentence, ~40 tokens, landing the prompt at ~2,452: the seeded number
+   * is caller ID, and the agent may not say it "matches what we have on file"
+   * unless the lookup said so (PHONE_ON_FILE_RULE). VA-95820 made that claim
+   * with no tool call behind it, and it reads to a caller as verification.
+   */
   it('does not grow beyond where it stands today', () => {
-    expect(Math.round(pcp.length / 4)).toBeLessThan(2420);
+    expect(Math.round(pcp.length / 4)).toBeLessThan(2460);
   });
 
   it('carries no war story — those belong in code comments', () => {
