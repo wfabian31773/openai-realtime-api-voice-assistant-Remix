@@ -675,10 +675,11 @@ export function sweptTechRequestForOptical(
 export function sweptBillingPriceRoute(
   slug: string,
   request: string | undefined,
-  _callerSaid?: string,
+  callerSaid?: string,
 ): { departmentId: number; requestTypeId: number; requestReasonId: number } | null {
-  if (slug !== "billing" || !request) return null;
-  const c = classifyBillingRequest(request);
+  const text = request?.trim() || callerSaid?.trim();
+  if (slug !== "billing" || !text) return null;
+  const c = classifyBillingRequest(text);
   return c.kind === "price" ? { departmentId: c.departmentId, requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId } : null;
 }
 
@@ -1143,7 +1144,7 @@ export function buildSweptTicket(
   // v305: a Research side-effect report is urgent swept or not, as in the
   // in-call tool — which also means the sweep never drops it for want of a
   // date of birth (sweepRunner exempts urgent tickets).
-  const researchSideEffect =
+  const researchSideEffectWords =
     !urgentSymptom &&
     input.slug === "research" &&
     isSideEffectReport([input.draftedRequest, readFromRecording, callerSaid].filter(Boolean).join(" "));
@@ -1155,6 +1156,9 @@ export function buildSweptTicket(
     draftedRequest: input.draftedRequest,
     toolEvents: input.toolEvents,
   });
+  // A captured Side Effects Report reason (225) is urgent too.
+  const researchSideEffect =
+    researchSideEffectWords || (!urgentSymptom && input.slug === "research" && homeReason.requestReasonId === 225);
   const reason: SweepReason = urgentSymptom
     ? {
         requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,

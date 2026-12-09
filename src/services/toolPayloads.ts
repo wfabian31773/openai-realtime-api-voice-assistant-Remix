@@ -46,6 +46,7 @@
  * never throws into a tool and never delays one: the insert is fired and
  * forgotten. `TOOL_PAYLOADS_DISABLED=1` switches it off without a deploy.
  */
+import { removeCardNumbers } from '../utils/cardNumber';
 import { db } from '../../server/db';
 import { sql } from 'drizzle-orm';
 
@@ -123,7 +124,9 @@ export function scrubString(s: string): string {
       return scrubUrl(u.slice(0, u.length - trail.length)) + trail;
     })
     .replace(BEARER_RE, 'Bearer [removed]')
-    .replace(JWT_RE, '[removed]');
+    .replace(JWT_RE, '[removed]')
+    // v305: a payment card number is never stored, whichever tool it reached.
+    .replace(/\b(?:\d[ -]?){12,18}\d\b/g, (m) => removeCardNumbers(m));
 }
 
 /**

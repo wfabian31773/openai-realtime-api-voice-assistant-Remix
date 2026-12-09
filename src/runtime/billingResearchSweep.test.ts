@@ -64,3 +64,10 @@ describe('research sweep', () => {
     expect(SWEEP_FILES_WITHOUT_DOB.billing).toBe(false);
   });
 });
+
+describe('codex round 2', () => {
+  it('a billing price question with no drafted request routes on what the caller said', () => {
+    const t = swept(base('billing', 'How much does a multifocal lens cost?'));
+    expect(t.departmentId).toBe(2);
+  });
+});
