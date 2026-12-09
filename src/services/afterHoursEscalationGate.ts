@@ -150,8 +150,9 @@ const providerIdentified = (text: string) =>
  * THE ACUTE VOCABULARY LIVES IN src/config/urgentSymptomList.ts (Wayne,
  * 2026-12-06: one list, signed off by the practice's doctor). The old
  * HARD_ACUTE_TERMS, HARD_ACUTE_PATTERNS, CALLER_SEVERE_TERMS,
- * SEVERE_PAIN_PATTERN and the floater and retina parts of
- * URGENT_EVENT_PATTERNS moved there verbatim or wider. A listed phrase rings
+ * SEVERE_PAIN_PATTERN and the floater and retina parts of the old
+ * URGENT_EVENT_PATTERNS moved there verbatim or wider (the rest was dropped
+ * in v294). A listed phrase rings
  * whatever routine subject sits beside it, as the hard acute terms always
  * did; severe pain still needs the caller's own word for severity, and
  * afterProcedure phrases need an operation. Redness alone is on no list.
@@ -180,29 +181,26 @@ function listedAcute(text: string, gradual: boolean): { acute: UrgentMatch[]; se
 
 /**
  * v284 patient-safety pass (operator, 2026-12-01: "a new floater with a
- * possible tear, or a decrease in vision, must ring"). Caller- or model-worded
- * urgent events the replay of 2026-10-01..12-01 found refused:
- *  - decreased vision in plain words: "I cannot see well", "no veo bien",
- *    "cloudiness of the vision", "decreased vision" (VA-85382, VA-76163);
- *  - eye pain with light intolerance: "couldn't keep the light" (VA-77461);
- *  - a white spot on the eye, or a new symptom on a corneal transplant (VA-74590).
- * The floater and retinal-tear shapes (VA-91485) moved to the urgent list.
- * These stay here because they are not on Wayne's list as worded: a vision
- * decrease with no "sudden" is the UNCLEAR timing the agent must ask about,
- * and the last three await the clinical sign-off. Read on the affirmed text.
+ * possible tear, or a decrease in vision, must ring"). Decreased vision in
+ * plain words the replay of 2026-10-01..12-01 found refused: "I cannot see
+ * well", "no veo bien", "cloudiness of the vision", "decreased vision"
+ * (VA-85382, VA-76163). It stays here because a vision decrease with no
+ * "sudden" is the UNCLEAR timing the agent must ask about; told as gradual it
+ * does not ring. The floater and retinal-tear shapes (VA-91485) moved to the
+ * urgent list. Read on the affirmed text.
+ *
+ * v294 (Wayne, 2026-12-06 9:25 PM PT): the gate rings only on the list
+ * providers signed off in src/config/urgentSymptomList.ts. The three earlier
+ * per-ticket rulings that lived beside this (URGENT_EVENT_PATTERNS: eye pain
+ * with light intolerance, VA-77461; a white spot on the eye and a new symptom
+ * on a corneal transplant, VA-74590) are dropped. A call that also names a
+ * listed symptom (severe eye pain, sudden vision loss) still rings via the list.
  */
 export const VISION_DECREASE_EVENTS: RegExp[] = [
   /\b(?:can't|cannot|can not|couldn't|could not)\s+see\s+(?:well|good|clearly|right|anything|very well|out of)\b/,
   /\bno\s+(?:puedo\s+ver|veo)(?:\s+bien|\s+nada)?\b/,
   /\b(?:decreased|reduced|diminished|poor|worse|worsening|cloudy|cloudiness\s+of(?:\s+the|\s+my)?|loss\s+of(?:\s+the|\s+my)?)\s+(?:\w+\s+){0,1}?(?:vision|sight)\b/,
   /\b(?:vision|sight)\s+(?:is\s+|got\s+)?(?:not\s+good|bad|worse|much\s+worse|going|dim|dimmer)\b/,
-];
-export const URGENT_EVENT_PATTERNS: RegExp[] = [
-  // A white spot on the eye (possible corneal ulcer), or any new symptom on a
-  // corneal-transplant eye (possible graft rejection) (VA-74590).
-  /\bwhite\s+(?:spot|patch|dot|area)\b[^.]{0,40}\b(?:eye|cornea\w*|pupil)\b|\bmancha\s+blanca\b/,
-  /\b(?:cornea\w*\s+transplant|corneal\s+graft|transplanted\s+cornea|dsek|dmek|keratoplasty)\b[^.]{0,80}\b(?:spot|red\w*|pain\w*|hurt\w*|blur\w*|cloud\w*|vision|sight|discharge)\b|\b(?:spot|red\w*|pain\w*|hurt\w*|blur\w*|cloud\w*)\b[^.]{0,80}\b(?:cornea\w*\s+transplant|corneal\s+graft|keratoplasty)\b/,
-  /\b(?:pain\w*|hurt\w*|ache\w*|dolor|duele\w*)\b[^.]{0,80}\b(?:can't|cannot|couldn't|could not)\s+(?:keep|stand|tolerate|take|handle|open\s+\w+\s+in)\s+(?:\w+\s+){0,3}?(?:the\s+)?(?:light|lights|brightness)\b/,
 ];
 
 /**
@@ -252,10 +250,10 @@ const POST_PROCEDURE =
 const EYE_PRESSURE = /\b(?<!blood\s)pressure\b|\bpresi[oó]n\b/;
 
 /** Blood at the eye. "Blood pressure", "blood sugar" and the like are not. */
-const BLOOD =
+export const BLOOD =
   /\b(?:bleed|bleeding|bleeds|bloody|sangr\w*|hemorrhag\w*|haemorrhag\w*)\b|\bblood(?!\s+(?:pressure|sugar|thinner|thinners|test|work|glucose))\b/;
 
-const PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
+export const PAIN = /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|dolor|duele|duelen)\b/;
 
 /** Word-bounded, so "a discharged patient" is not discharge from an eye. */
 const DISCHARGE = /\b(?:discharge|pus|oozing|ooze)\b|secreci[oó]n/;
@@ -266,12 +264,18 @@ const FLOATERS = /floater|moscas volantes/;
  * A symptom that is not on the urgent list by itself. Narrow on purpose: the
  * broad SYMPTOM_PATTERN below also matches "see", "vision" and "light", which
  * appear in requests that describe no symptom at all.
+ * v294: a spot on the eye ("white spot", "white dot", "white patch", "mancha") is here so that, with the
+ * old white-spot ruling dropped, it gets the severity question instead of
+ * falling through to default-open, and so is an eye that looks cloudy, hazy or
+ * foggy (the dropped corneal-transplant ruling caught "looks cloudy"; cloudy
+ * VISION is still read by VISION_DECREASE_EVENTS and VISION_CHANGE first). A dark spot over the vision is on the
+ * urgent list and rings before this is read.
  */
 const MINOR_SYMPTOM =
-  /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|red|redness|pink eye|swollen|swelling|discharge|pus|crust\w*|pressure|itch\w*|burning|sting\w*|watering|watery|tearing|dry|dryness|irritat\w*|gritty|light sensitiv\w*|sensitiv\w* to light|photophobia|nausea\w*|vomit\w*|fever|headache\w*|twitch\w*|stye|bump|lump|dolor|duele|rojo|roja|hinchad\w*|comez[oó]n|picaz[oó]n|lagrim\w*|ardor|arde)\b/;
+  /\b(?:pain|painful|hurt|hurts|hurting|ache|aches|aching|sore|red|redness|pink eye|swollen|swelling|discharge|pus|crust\w*|pressure|itch\w*|burning|sting\w*|watering|watery|tearing|dry|dryness|irritat\w*|gritty|light sensitiv\w*|sensitiv\w* to light|photophobia|nausea\w*|vomit\w*|fever|headache\w*|twitch\w*|stye|bump|lump|spots?|(?:white|whitish|gr[ae]y|yellow\w*|cloudy)\s+(?:patch\w*|dots?|areas?)|cloud\w*|hazy|haze|haziness|fog(?:gy|ged|ging)?|mancha\w*|dolor|duele|rojo|roja|hinchad\w*|comez[oó]n|picaz[oó]n|lagrim\w*|ardor|arde)\b/;
 
 /** A severity word in the model's text. Counts only under the rule at `severe`. */
-const SEVERITY =
+export const SEVERITY =
   /\b(?:severe|severely|sudden|suddenly|sharp|stabbing|worst|unbearable|excruciating|intense|extreme|extremely|terrible|acute|severo|severa|fuerte|de repente|insoportable)\b/;
 
 /** What turns pain into the urgent list's "halos around lights with pain/nausea". */
@@ -396,7 +400,6 @@ export function describesAcuteEvent(raw: string): boolean {
   const gradual = visionTiming(text) === 'gradual';
   return (
     describesListedUrgentEvent(raw) ||
-    URGENT_EVENT_PATTERNS.some((re) => re.test(affirmed)) ||
     (!gradual && VISION_DECREASE_EVENTS.some((re) => re.test(affirmed)))
   );
 }
@@ -712,7 +715,6 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   // Never beside an administrative subject: "I can't see well without my
   // glasses, when will they be ready?" is the glasses question (#543 r8).
   const urgentEvent =
-    URGENT_EVENT_PATTERNS.some((re) => re.test(affirmedForAcute)) ||
     (!gradualVision && VISION_DECREASE_EVENTS.some((re) => re.test(affirmedForAcute)));
   const affirmed = withoutDeniedSymptoms(text);
   const affirmedVision = VISION_CHANGE.test(affirmed);

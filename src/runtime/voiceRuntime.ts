@@ -2028,10 +2028,14 @@ export function mountVoiceRuntime(
             // v226: ending it runs the Azul cancel a booking on the call held
             // until hang-up. Not awaited; it never throws.
             void endOutreachSession(entry.callSid);
-            // v261: the language the call was spoken in. Released after
-            // endOutreachSession has read it, which it does before it awaits
-            // anything, so a booking's text still follows the call's language.
-            releaseCallLanguage(entry.callSid);
+            // v261: the language the call was spoken in is NOT released here
+            // any more (v297). The request sweep and the teardown floors file
+            // after this, in persistCallRecord, and the Spanish->OCS rule
+            // (spanishSchedulingToOcs.ts) reads it by CallSid when they do;
+            // released here, 33 swept or floored Spanish scheduling tickets in
+            // Nov 16 - Dec 8 2026 would still have filed to the HVA Hub.
+            // persistCallRecord releases it after its last filer; a call that
+            // never reaches it is forgotten by the store's own TTL and cap.
             // The call is over, whatever ended it: any office leg still
             // ringing for this caller is abandoned NOW, not after the
             // accept window — the staffer must not keep ringing toward,
@@ -2056,6 +2060,7 @@ export function mountVoiceRuntime(
               await operatorInbound.complete(entry.callSid, record.turns ?? [], record.outcome, new Date(record.endedAtMs));
               // No patient sweep, ticket floor, identity work, or transcript grading.
               await persistCallRow({ ...record, transcript: "", turns: [], toolEvents: [] }).catch(() => false);
+              releaseCallLanguage(entry.callSid);
               return;
             }
             if (operatorCall) liveCalls.finishTranscript(entry.callSid, record.turns ?? []);
@@ -2169,6 +2174,8 @@ export function mountVoiceRuntime(
              * that already spoke or hung up during the factory is a no-op.
              */
             await fileSetupFailure(record).catch(() => undefined);
+            // v297: every teardown filer above has read the call's language.
+            releaseCallLanguage(entry.callSid);
             // Telemetry last: the per-turn record lights up the Observatory's
             // call page but must never delay a caller's request.
             void persistTurns(record, { callLogId }).catch(() => undefined);

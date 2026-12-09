@@ -1,4 +1,5 @@
 import { db } from '../../server/db';
+import { refileWithoutSurgeon } from './noSurgeonConsult';
 import { callLogs, ticketOutbox } from '../../shared/schema';
 import { eq, and, lte, or, isNull, sql, inArray } from 'drizzle-orm';
 import { ticketingApiClient } from '../../server/services/ticketingApiClient';
@@ -161,6 +162,11 @@ function routingExitCanApply(params: CreateTicketParams): boolean {
 }
 
 function withRoutingExit(params: CreateTicketParams, field: 'office' | 'surgeon'): CreateTicketParams {
+  // A held Surgery request refused for want of a surgeon is NOT sent to Surgery
+  // unassigned (Wayne, 2026-12-07: a Surgery ticket needs a surgeon tie). Nobody
+  // is on the line to ask, so it is filed as the HVA appointment request its
+  // text asks for, and staff are told why on the staff-only note.
+  if (field === 'surgeon') return refileWithoutSurgeon(params, params.description);
   const note = heldRoutingExitNote(field);
   const existing = params.callData?.transcript?.trim();
   return {

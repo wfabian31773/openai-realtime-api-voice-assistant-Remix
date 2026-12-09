@@ -2426,6 +2426,36 @@ describe("the runtime's turns and recording reach the Observatory", () => {
   });
 
   /**
+   * v297: THE CALL'S LANGUAGE OUTLIVES onOutcome UNTIL THE TEARDOWN FILERS RAN.
+   * The request sweep and the floors file after the bridge reports its
+   * outcome, and the Spanish->OCS rule reads the language by CallSid when
+   * they do. Released at onOutcome (v261), a swept Spanish appointment filed
+   * to the HVA Hub: 33 such tickets Nov 16 - Dec 8 2026.
+   */
+  it("keeps the call's spoken language for the sweep, and releases it after the last teardown filer", async () => {
+    const { noteCallLanguage, callLanguageFor, resetCallLanguagesForTests } = await import("../services/callLanguage");
+    resetCallLanguagesForTests();
+    const SID = "CA0000000000000000000000000000297e";
+    const seenBySweep: Array<string | undefined> = [];
+    const h = await harness({
+      sweepCall: async () => {
+        seenBySweep.push(callLanguageFor(SID));
+        return { filed: false, reason: "caller-said-nothing" };
+      },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: SID, From: "+1", To: "+2" });
+    const { ws } = await openStream(h, SID, tokenFrom(answered.text));
+    await waitFor(() => h.transports.length === 1, "the transport to register");
+    noteCallLanguage(SID, "es");
+    ws.close();
+    await waitFor(() => seenBySweep.length === 1, "the sweep to run");
+    await settle(8);
+    expect(seenBySweep).toEqual(["es"]);
+    expect(callLanguageFor(SID)).toBeUndefined();
+    resetCallLanguagesForTests();
+  });
+
+  /**
    * THE RECORD REACHES THE CALL ROW (v51). Measured over seven days:
    * patient_found / patient_name / patient_dob NULL on 2,471 of 2,471 runtime
    * calls, because nothing supplied persistRuntimeCall's identity argument.

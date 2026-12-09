@@ -16,6 +16,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { NO_SURGEON_STAFF_NOTE } from './noSurgeonConsult';
 
 // ---------------------------------------------------------------- fake db --
 // A chainable stand-in for drizzle's builder. Every method returns the builder;
@@ -898,8 +899,10 @@ describe('v279: a held request refused on its replay for its routing field', () 
     expect(first.routingAskExhausted).toBeUndefined();
     expect(second).toEqual({
       ...HELD_SURGERY,
-      routingAskExhausted: true,
-      callData: { ...HELD_SURGERY.callData, transcript: heldRoutingExitNote('surgeon') },
+      departmentId: 9,
+      requestTypeId: 32,
+      requestReasonId: 146,
+      callData: { ...HELD_SURGERY.callData, transcript: NO_SURGEON_STAFF_NOTE },
     });
     expect(storedPayload()).not.toHaveProperty('refusalFallback');
     // The reopen is the v205 statement: keyed on the id AND the 'sending' status.
@@ -986,8 +989,10 @@ describe('v279: a first filing written before the exit existed', () => {
     expect(createTicket).toHaveBeenCalledTimes(2);
     expect(createTicket.mock.calls[1][0]).toEqual({
       ...HELD_SURGERY,
-      routingAskExhausted: true,
-      callData: { ...HELD_SURGERY.callData, transcript: heldRoutingExitNote('surgeon') },
+      departmentId: 9,
+      requestTypeId: 32,
+      requestReasonId: 146,
+      callData: { ...HELD_SURGERY.callData, transcript: NO_SURGEON_STAFF_NOTE },
     });
   });
 

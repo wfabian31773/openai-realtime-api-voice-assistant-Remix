@@ -11,6 +11,7 @@
  * Env: OBS_5STAR_DATABASE_URL (Replit secret, set 2026-08-06).
  */
 import pg from 'pg';
+import { openVerifiedPgPool } from '../supabaseSsl';
 
 let pool: pg.Pool | null = null;
 
@@ -26,14 +27,13 @@ function getPool(): pg.Pool {
         '[observatory] OBS_5STAR_DATABASE_URL is not set — the SAGE column cannot load.',
       );
     }
-    pool = new pg.Pool({
+    pool = openVerifiedPgPool({
       connectionString: url,
       max: 3,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
-      ssl: { rejectUnauthorized: false },
       options: '-c default_transaction_read_only=on -c statement_timeout=15000',
-    });
+    }, (cfg) => new pg.Pool(cfg));
     pool.on('error', (err) => {
       console.error('[observatory] 5Star pool error:', err.message);
     });

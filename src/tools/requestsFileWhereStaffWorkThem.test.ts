@@ -103,10 +103,15 @@ describe('A1 — a routine visit asked about on the surgery line files to the HV
   it('CA50a263798659b80be80d81e1fa9a11b7 (VA-83008) — a past surgery and pain stay in Surgery (correctly refused)', () => {
     expect(filedIn('Had surgery over a week ago. Needs to see a retinal specialist; vision has been getting worse with pain.', SURGERY)).toBe(SURGERY);
   });
-  it('CA20fd95377649469add3e5cba7f00383a (VA-83249) — the optical line keeps its appointment questions (residue)', () => {
-    // Measured: an optical-line version of rule 5 would have re-routed 23 and
-    // staff moved 3 of them to the Hub; 13 stayed in Optical. Not written.
-    expect(filedIn('New patient scheduling an appointment for a child at the Example office.', OPTICAL)).toBe(OPTICAL);
+  it('CA20fd95377649469add3e5cba7f00383a (VA-83249) — an optical-line ask for a visit now goes to the Hub (v295)', () => {
+    // Measured then: an optical-line version of rule 5 would have re-routed 23
+    // and staff moved 3 of them to the Hub; 13 stayed in Optical, so it was
+    // not written. Re-measured 2026-11-16..12-07 for v295's narrower rule (an
+    // ask for a visit, no eyewear, operation or complaint): 166 optical-line
+    // tickets, staff moved 60 to the Hub, 49 to Technicians, 17 to the OCS
+    // Hub and left 35 in Optical; the standing rule sends scheduling to the
+    // Hub. See opticalThirdPersonSchedulingReachesTheHub.test.ts.
+    expect(filedIn('New patient scheduling an appointment for a child at the Example office.', OPTICAL)).toBe(HUB);
   });
 
   it('the classification tool agrees with the filing, so no surgeon or surgery date is asked', async () => {

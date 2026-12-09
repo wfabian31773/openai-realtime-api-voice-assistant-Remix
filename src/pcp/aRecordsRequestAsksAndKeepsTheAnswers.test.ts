@@ -307,15 +307,25 @@ describe('an office is not the patient: the case never opens on the patient\'s c
     });
   }
 
-  it('an office the route cannot classify goes to PCP Support for a person, never onto the patient clock', async () => {
+  /**
+   * R-008 (ticketing-app #478, v296): records go to Medical Records whoever
+   * calls. This office used to be left in PCP Support "for a person to
+   * route"; 100 real calls in 30 days sat there that way (PCP-95198). It now
+   * files to Medical Records, and the half of the old rule that mattered is
+   * kept: an office we cannot classify is never put on the patient's clock.
+   */
+  it('an office the route cannot classify goes to Medical Records, never onto the patient clock', async () => {
     const { agent } = build('CA29957eba32773563e1d4919e9f83dc6a');
     await call(agent, 'record_pcp_intake', {
       callerName: 'Testa Caller', callerOrganization: 'Example Wellness', ...PATIENT, patientDob: '1950-01-02', ...FAX,
     });
     const filed = await call(agent, RECORDS, { narrative: NARRATIVE });
     expect(filed.success, JSON.stringify(filed)).not.toBe(false);
-    expect(ticketing.createTicket).not.toHaveBeenCalled();
-    expect(ticketing.createPcpTicket).toHaveBeenCalledTimes(1);
+    const p = (ticketing.createTicket.mock.calls as unknown as unknown[][])[0]?.[0] as Record<string, unknown>;
+    expect(p?.departmentId, 'filed to Medical Records').toBe(16);
+    expect(p.requestorType, 'off the clock, never the patient').not.toMatch(/patient|personal_representative/);
+    expect(p.capClockApplies).toBe(false);
+    expect(ticketing.createPcpTicket).not.toHaveBeenCalled();
   });
 
   it('a patient asking for their own records still takes the patient route', async () => {

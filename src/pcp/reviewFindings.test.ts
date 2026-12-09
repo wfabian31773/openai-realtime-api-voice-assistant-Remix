@@ -198,7 +198,9 @@ describe('2 — a patient asking for their own records is not interrogated', () 
      * — asked of the patient, about themselves.
      */
     const d = new PcpDirector({ lunchClosure: () => false });
-    d.update('r6', { callerIsThePatient: true, callerName: 'Bernice', callbackNumber: '+16265550857' });
+    // A whole name, so this pins the professional block only; a one-word name
+    // is asked its own last name in the patient's words (v301).
+    d.update('r6', { callerIsThePatient: true, callerName: 'Bernice Example', callbackNumber: '+16265550857' });
     d.update('r6', { callPurpose: 'patient_medical_records_request' });
     const asked: string[] = [];
     for (let i = 0; i < 10; i++) {

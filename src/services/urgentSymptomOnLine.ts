@@ -30,21 +30,29 @@ import {
 } from '../config/urgentSymptomList';
 import {
   ACUTE_VISION_CHANGE,
+  BLOOD,
   MEDICATION_CONTEXT,
+  PAIN,
+  SEVERITY,
   NON_SCHEDULING_SUBJECTS,
   VISION_DECREASE_EVENTS,
   mentionsProcedure,
 } from './afterHoursEscalationGate';
 import { callerUtterances } from './symptomCorroboration';
-import { withoutDeniedSymptoms } from './symptomDenial';
+import { affirmedMatch, withoutDeniedSymptoms } from './symptomDenial';
 import { gateRefusalsSoFar, noteGateRefusal } from '../tools/gateAttempts';
 import { missing, type MissingFields } from '../tools/registry';
 
 export type UrgentSymptomStatus = 'urgent' | 'clarify' | 'none';
 
+/** Which one question a 'clarify' asks: sudden or gradual, how bad, or what came with the blood. */
+export type UrgentAsk = 'onset' | 'severity' | 'blood';
+
 export interface UrgentSymptomAssessment {
   status: UrgentSymptomStatus;
   categories: UrgentCategoryId[];
+  /** Set on 'clarify' only. */
+  ask?: UrgentAsk;
 }
 
 const norm = (s: string) => ` ${s.replace(/[’‘]/g, "'").toLowerCase().replace(/\s+/g, ' ')} `;
@@ -72,6 +80,41 @@ function sideEffectBurn(categoryId: UrgentCategoryId, text: string): boolean {
 }
 
 /**
+ * PAIN AND BLOOD THE LIST DOES NOT NAME WORD FOR WORD (Dec 8 2026 run,
+ * VA-94954 and VA-94826). The list carries "severe eye pain" and "worsening
+ * pain after surgery"; callers say "my eye hurts" and "a terrible reaction
+ * from a surgery". The after-hours gate rings pain after a procedure and
+ * asks one question for plain pain and for blood (its symptom_not_severe and
+ * blood_only funnels); the lines that cannot transfer filed both routine.
+ * Same vocabulary as the gate (PAIN, BLOOD, SEVERITY), read on the caller's
+ * own words, and only about an EYE: "my new glasses hurt my nose" is not.
+ */
+const EYE_WORD = /(?<![a-z])(?:eye|eyes|eyelid|eyelids|eyeball|ojo|ojos|p[aá]rpados?)(?![a-z])/;
+/** Severity the caller already played down: nothing to ask. */
+const MILD = /(?<![a-z])(?:mild|mildly|a little|a bit|slight|slightly|minor|moderate|not (?:that |too |very |really )?(?:bad|severe)|leve|poco)(?![a-z])/;
+/** A bare answer to "mild, moderate or severe?": the severity word and filler only. */
+const SEVERITY_ANSWER =
+  /^\s*(?:(?:yes|yeah|it'?s|it is|is|es|s[ií]|very|really|pretty|so|super|muy|extremely|um|uh|i'?d say|i would say|i guess)\s+)*(?:severe|severo|severa|terrible|unbearable|excruciating|intense|extreme|insoportable|fuerte)(?:\s+(?:pain|dolor))?\s*$/;
+/** Severity words callers use that the gate's SEVERITY does not carry. */
+const CALLER_SEVERE = /(?<![a-z])(?:horrible|horribly|awful|tremendous|tremendously)(?![a-z])/;
+/** Blood that is a lab test or a blood-derived drop, not blood at the eye. */
+const BLOOD_NOT_AT_EYE = /(?<![a-z])(?:blood tests?|blood work|serum|laborator\w*|an[aá]lisis|(?:pa'|para) la sangre)(?![a-z])/;
+const sentences = (text: string) => text.split(/[.;!?]/).map((c) => ` ${c.trim()} `);
+
+/** Pain in a sentence that names an eye, or right after one that does. */
+function eyePainSentences(affirmed: string): string[] {
+  const all = sentences(affirmed);
+  return all.filter((c, i) => PAIN.test(c) && (EYE_WORD.test(c) || (i > 0 && EYE_WORD.test(all[i - 1]))));
+}
+
+function eyeBlood(affirmed: string): boolean {
+  const all = sentences(affirmed);
+  return all.some(
+    (c, i) => BLOOD.test(c) && !BLOOD_NOT_AT_EYE.test(c) && (EYE_WORD.test(c) || (i > 0 && EYE_WORD.test(all[i - 1]))),
+  );
+}
+
+/**
  * 'urgent': a listed category, or a vision decrease told as sudden.
  * 'clarify': a vision decrease with no sudden and no gradual marker, nothing
  * else listed. 'none': everything else — redness alone, over-time worsening,
@@ -95,13 +138,40 @@ export function assessUrgentSymptom(input: {
   );
   if (listed.length > 0) return { status: 'urgent', categories: listed.map((m) => m.categoryId) };
   const affirmed = withoutDeniedSymptoms(text);
+
+  // Eye pain: after a procedure it is the list's worsening-after-surgery item
+  // (the gate rings postOp + pain); with the caller's own severity word, in
+  // the sentence or as the answer to the severity question, it is severe eye
+  // pain. Plain, it is the gate's one question.
+  const painSentences = eyePainSentences(affirmed);
+  const painPlayedDown = painSentences.some((c) => MILD.test(c)) || sentences(affirmed).some((c) => MILD.test(c) && !PAIN.test(c) && c.trim().split(/\s+/).length <= 4);
+  // Pain the caller played down ("still a little pain, nine weeks after") is
+  // not the list's worsening pain (replay spot-check, Dec 8).
+  if (painSentences.length > 0 && !painPlayedDown && mentionsProcedure(text)) {
+    return { status: 'urgent', categories: ['worsening_after_surgery_or_injection'] };
+  }
+  const severeSaid =
+    painSentences.some((c) => (affirmedMatch(SEVERITY, c) || affirmedMatch(CALLER_SEVERE, c)) && !MILD.test(c)) ||
+    sentences(affirmed).some((c) => SEVERITY_ANSWER.test(c.trim()));
+  if (painSentences.length > 0 && severeSaid) return { status: 'urgent', categories: ['severe_eye_pain'] };
+
   const decrease =
     ACUTE_VISION_CHANGE.test(affirmed) ||
     VISION_DECREASE_EVENTS.some((re) => re.test(affirmed)) ||
     VISION_WORSENING.test(affirmed);
-  if (!decrease || NON_SCHEDULING_SUBJECTS.some((s) => text.includes(s))) return { status: 'none', categories: [] };
-  if (timing === 'sudden') return { status: 'urgent', categories: ['sudden_vision_loss_or_drop'] };
-  return timing === 'unclear' ? { status: 'clarify', categories: [] } : { status: 'none', categories: [] };
+  const visionCounts = decrease && !NON_SCHEDULING_SUBJECTS.some((s) => text.includes(s));
+  if (visionCounts && timing === 'sudden') return { status: 'urgent', categories: ['sudden_vision_loss_or_drop'] };
+  if (visionCounts && timing === 'unclear') return { status: 'clarify', categories: [], ask: 'onset' };
+  if (eyeBlood(affirmed)) return { status: 'clarify', categories: [], ask: 'blood' };
+  // Pain that is the subject of a prescription ("drops for eye pain are not at
+  // the pharmacy", VA-86731: correctly medium) is the medication question, as
+  // in the gate's medication rule; only the caller's own severity word above
+  // makes it urgent.
+  const painIsAboutAMedication = painSentences.every((c) => MEDICATION_CONTEXT.test(c));
+  if (painSentences.length > 0 && !painPlayedDown && !painIsAboutAMedication) {
+    return { status: 'clarify', categories: [], ask: 'severity' };
+  }
+  return { status: 'none', categories: [] };
 }
 
 /** The triple and priority an urgent hit files with. One constant, one place to change. */
@@ -113,6 +183,14 @@ export function urgentFiling(): typeof URGENT_NON_TRANSFER_FILING {
 export const URGENT_FILING_REASON = 'Urgent symptom (After Hours)';
 
 export const ONSET_QUESTION = 'Did that come on suddenly, or gradually over time?';
+/** The gate's symptom_not_severe question, for eye pain with no severity word. */
+export const SEVERITY_QUESTION = 'Would you call the pain mild, moderate or severe?';
+/** The gate's blood_only question, for blood in or on the eye with nothing listed. */
+export const BLOOD_QUESTION =
+  'Was there an injury to the eye, or do you have severe pain or a sudden change in your vision?';
+
+const QUESTION: Record<UrgentAsk, string> = { onset: ONSET_QUESTION, severity: SEVERITY_QUESTION, blood: BLOOD_QUESTION };
+const MISSING_FIELD: Record<UrgentAsk, string> = { onset: 'symptom_onset', severity: 'symptom_severity', blood: 'symptom_details' };
 
 /** One ask per call, shared by every filing tool, so a caller is never asked twice. */
 const ONSET_TOOL = 'urgent_symptom';
@@ -127,7 +205,9 @@ export function urgentSymptomOnLine(input: {
   callSid?: string;
   callId?: string;
   texts: readonly string[];
-}): { status: 'urgent' | 'routine'; categories: UrgentCategoryId[] } | { status: 'clarify' } {
+}):
+  | { status: 'urgent' | 'routine'; categories: UrgentCategoryId[] }
+  | { status: 'clarify'; ask: UrgentAsk; question: string } {
   const a = assessUrgentSymptom(input);
   if (a.status === 'urgent') return { status: 'urgent', categories: a.categories };
   if (
@@ -135,16 +215,17 @@ export function urgentSymptomOnLine(input: {
     gateRefusalsSoFar(input.callSid, ONSET_TOOL, ONSET_FIELD) === 0 &&
     noteGateRefusal(input.callSid, ONSET_TOOL, ONSET_FIELD) === 1
   ) {
-    return { status: 'clarify' };
+    const ask = a.ask ?? 'onset';
+    return { status: 'clarify', ask, question: QUESTION[ask] };
   }
   return { status: 'routine', categories: [] };
 }
 
 /** The clarify result, in the registry's refusal shape. */
-export function onsetClarifyResult(tool: string): MissingFields {
+export function onsetClarifyResult(tool: string, ask: UrgentAsk = 'onset'): MissingFields {
   return missing(
-    ['symptom_onset'],
-    ONSET_QUESTION,
+    [MISSING_FIELD[ask]],
+    QUESTION[ask],
     `Nothing was filed yet. Ask the caller exactly this one question, then call ${tool} again with the same ` +
       'arguments, adding their answer to the request description. Ask it once only.',
   );

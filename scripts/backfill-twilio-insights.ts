@@ -29,6 +29,7 @@ if (isDev && replitDbUrl) {
 
 import Twilio from 'twilio';
 import pg from 'pg';
+import { openVerifiedPgPool } from '../server/supabaseSsl';
 const { Pool } = pg;
 
 const BATCH_SIZE = 10;
@@ -157,10 +158,9 @@ async function main() {
   console.log(`Twilio Account: ${accountSid}`);
   console.log('');
 
-  const pool = new Pool({ 
-    connectionString: databaseUrl,
-    ssl: databaseUrl.includes('supabase') ? { rejectUnauthorized: false } : undefined
-  });
+  const pool = databaseUrl.includes('supabase')
+    ? openVerifiedPgPool({ connectionString: databaseUrl }, (cfg) => new Pool(cfg))
+    : new Pool({ connectionString: databaseUrl });
   const twilioClient = Twilio(accountSid, authToken);
 
   try {

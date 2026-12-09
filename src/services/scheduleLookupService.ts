@@ -1,4 +1,5 @@
 import { db } from '../../server/db';
+import { toIsoDate } from './nextAppointment';
 import { schedule } from '../../shared/schema';
 import { eq, or, desc, gte, and, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
@@ -1142,7 +1143,10 @@ export class ScheduleLookupService {
     const past: AppointmentSummary[] = [];
 
     for (const apt of appointments) {
-      const aptDateStr = apt.appointmentDate || '';
+      // One date format before any comparison: `>= todayStr` and the sorts
+      // below are string comparisons, which are only date order for
+      // YYYY-MM-DD (VA-95061 audit; the Console and Hub both send ISO today).
+      const aptDateStr = toIsoDate(apt.appointmentDate) ?? (apt.appointmentDate || '');
       const aptDate = aptDateStr ? new Date(aptDateStr + 'T12:00:00') : new Date();
       
       const summary: AppointmentSummary = {
