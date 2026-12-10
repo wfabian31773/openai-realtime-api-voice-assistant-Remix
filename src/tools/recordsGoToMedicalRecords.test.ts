@@ -28,7 +28,7 @@ vi.mock('../../server/services/ticketingApiClient', () => ({
 vi.mock('../services/scheduleLookupService', () => ({ scheduleLookupService: {} }));
 
 import { detectCrossQueue } from './queueRouting';
-import { asksForRecords, recordsAskKind, recordsLineDestination, recordsWorkToLog, recordsRedirectFor, RECORDS_REDIRECT_NOTE } from './recordsAsk';
+import { asksForRecords, recordsAskKind, recordsAskEvidence, recordsLineDestination, recordsWorkToLog, recordsRedirectFor, RECORDS_REDIRECT_NOTE } from './recordsAsk';
 import { recordsLineRedirect } from '../../shared/records-request-intent';
 import { homeFiledMessage } from './filedTeam';
 import { runTool } from './registry';
@@ -252,6 +252,16 @@ describe('Codex P2s on #580: interpretation and a copy beside the fax number', (
     expect(recordsAskKind(both)).toBe('records_copy');
     expect(recordsWorkToLog(both)).toBe(true);
     expect(recordsWorkToLog('Needs the fax number for medical records.')).toBe(false);
+  });
+});
+
+describe('Codex P2 on #580 (c18e439): a fax number asked beside a copy is still a copy', () => {
+  it.each([
+    'Needs the fax number and a copy of her medical records.',
+    'Wants the records fax number and a copy of her chart.',
+  ])('is a records copy: %s', (t) => expect(recordsAskEvidence(t)?.kind).toBe('records_copy'));
+  it('the fax number alone is still the fax number', () => {
+    expect(recordsAskEvidence('Needs the medical records fax number.')?.kind).toBe('records_fax_number');
   });
 });
 

@@ -109,7 +109,7 @@ const CLEARANCE_TO_ANOTHER_DOCTOR =
   /\b(?:send|resend|re-send|fax|refax|re-fax|forward|email|mail|sent|faxed)\b[^.!?]{0,60}\b(?:clearance|consult(?:ation)? (?:notes?|reports?|letters?)|reports?|notes|findings)\b[^.!?]{0,60}\bto\s+(?:(?:the|her|his|my|their|patient's|joseph's|a|an|another|new|other)\s+)*(?:pcp|primary(?: care)?(?: doctor| physician)?|doctor|doctors|physician|dr\.?|surgeon|cardiologist|neurologist|specialist|provider|endocrinologist|internist)\b|\b(?:medical|surgical|pre-?op(?:erative)?|cardiac)\s+clearance\b[^.!?]{0,60}\b(?:sent|faxed|forwarded)\s+to\s+(?:(?:the|her|his|my|their|[a-z]+'s)\s+)*(?:pcp|primary(?: care)?(?: doctor| physician)?|doctor|physician|dr\.?|cardiologist|specialist|provider)\b/;
 
 const RECORDS_FAX =
-  /\bfax(?:\s*(?:number|no\.?|#|line))\b[^.!?]{0,40}\b(?:medical\s+)?records?\b|\b(?:medical\s+)?records?(?:\s+(?:department|office|dept)(?:'s)?)?\s+fax(?:\s*(?:number|no\.?|#|line))?\b/;
+  /\bfax(?:\s*(?:number|no\.?|#|line))\b(?:(?!\b(?:cop(?:y|ies)|send\w*|e-?mail\w*|mail\w*|forward\w*|release\w*)\b)[^.!?]){0,40}\b(?:medical\s+)?records?\b|\b(?:medical\s+)?records?(?:\s+(?:department|office|dept)(?:'s)?)?\s+fax(?:\s*(?:number|no\.?|#|line))?\b/;
 
 const INTERPRETATION =
   /\b(?:understand\w*|explain\w*|interpret\w*|go(?:ing)?\s+over|make\s+sense\s+of|what\s+(?:\w+\s+){0,5}means?)\b/;

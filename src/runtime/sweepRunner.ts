@@ -571,9 +571,15 @@ export async function runRequestSweep(
         // symptom the written request left out; that call always files, urgent,
         // with the reader's words beside the written request. And a records ask
         // only the reader saw (P2) always files too.
-        const readUrgent = reading.kind === "request" && !!reading.sentence &&
-          assessUrgentSymptom({ texts: [reading.sentence] }).status === "urgent" &&
-          !(record.slug === "records" && recordsWorkToLog(reading.sentence));
+        // On the records line the symptom is read apart from the records ask
+        // (a records request is never judged urgent there, but a symptom beside
+        // one still is: Codex P1 on #580, c18e439).
+        const urgentClauses = reading.kind === "request" && reading.sentence
+          ? (record.slug === "records"
+              ? reading.sentence.split(/[.;]|\band\b/).filter((c) => recordsAskKind(c) === null && !recordsWorkToLog(c))
+              : [reading.sentence])
+          : [];
+        const readUrgent = urgentClauses.length > 0 && assessUrgentSymptom({ texts: urgentClauses }).status === "urgent";
         const readRecords = reading.kind === "request" && !!reading.sentence &&
           (recordsAskKind(reading.sentence) !== null || (record.slug === "records" && recordsWorkToLog(reading.sentence)));
         // Either way the reader's words go on the ticket beside the written request.

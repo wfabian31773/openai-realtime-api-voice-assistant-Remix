@@ -129,6 +129,14 @@ describe('VA-95375 shape: a written confirmation, read out and accepted, files n
     expect(String(f.calls[0].description)).toContain('sudden loss of vision');
   });
 
+  it('on the records line a symptom beside a records ask still files urgent (Codex P1 on #580, c18e439)', async () => {
+    identify(SID_95375);
+    const { out, f } = await sweep(SID_95375, 'records', CONFIRM_CALL, CONFIRM_WRITTEN,
+      answers({ request: 'Needs a copy of her chart and reports sudden loss of vision in one eye.', answeredOnTheCall: true }));
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].priority).toBe('urgent');
+  });
+
   it('a records ask only the reader heard files it, answered or not (Codex P2 on #580, 2b8bfa8)', async () => {
     identify(SID_95375);
     const { out, f } = await sweep(SID_95375, 'optical', CONFIRM_CALL, CONFIRM_WRITTEN,
