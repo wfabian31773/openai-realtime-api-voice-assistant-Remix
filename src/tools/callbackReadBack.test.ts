@@ -238,3 +238,47 @@ describe('Codex review of #577', () => {
     expect(String(p.callData?.transcript)).toContain('Callback note: other number on the call 909-555-0100');
   });
 });
+
+describe('Codex review of #577, round 2', () => {
+  const NO_OTHER = [
+    'AGENT: Is the number ending in 0100 the best one to reach you?',
+    "CALLER: No, that's my old number.",
+  ];
+
+  it('P1: a read-back the caller rejected with no replacement is never filed as if confirmed', async () => {
+    const create = await createSpy();
+    const sid = freshSid();
+    noteSpokenCallback(sid, NO_OTHER);
+    const heard = readCallback(NO_OTHER);
+    expect(heard.rejected).toEqual(['tail:0100']);
+    const ask = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
+    expect(ask.missingFields).toEqual(['callback_number']);
+    expect(String(ask.message)).toMatch(/best number to reach you/);
+    laterTurn();
+    const r = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
+    expect(r.success, 'files after the one ask rather than lose the request').toBe(true);
+    const p = create.mock.calls[0][0] as unknown as { callData?: { transcript?: string } };
+    expect(String(p.callData?.transcript)).toMatch(/Callback note: the caller said 909-555-0100 is not the right number/);
+  });
+
+  it('P2: a correction sharing the old last four does not keep the old suffix confirmation', () => {
+    const heard = readCallback([
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: Yes.',
+      'CALLER: Actually call me at 626 555 0100 instead.',
+    ]);
+    expect(heard.stated).toBe('6265550100');
+    expect(wasConfirmed(heard, '6265550100')).toBe(false);
+  });
+
+  it('P2: an extension said with the caller-ID number is dropped when the gate files the stated number', async () => {
+    const create = await createSpy();
+    const sid = freshSid();
+    noteSpokenCallback(sid, VA95600_AFTER_READ_BACK);
+    const r = (await runTool('file_tech_ticket', intake(sid, '909-555-0100 ext 22'))) as Record<string, unknown>;
+    expect(r.success).toBe(true);
+    const p = create.mock.calls[0][0] as unknown as { patientPhone: string; callData?: { transcript?: string } };
+    expect(p.patientPhone).toBe(STATED);
+    expect(String(p.callData?.transcript ?? '')).not.toContain('Callback extension');
+  });
+});

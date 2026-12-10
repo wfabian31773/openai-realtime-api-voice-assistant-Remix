@@ -900,6 +900,8 @@ registerTool({
     const callback = decideCallback('file_surgery_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
     const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+    // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
+    const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
 
     const ticketParams: import('../../server/services/ticketingApiClient').CreateTicketParams = {
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
@@ -987,8 +989,8 @@ registerTool({
         agentUsed: 'surgery',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension || callbackAlternateLine(callback)
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
+        ...(dobStaffNote || filedExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, filedExtension ? `Callback extension: ${filedExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never

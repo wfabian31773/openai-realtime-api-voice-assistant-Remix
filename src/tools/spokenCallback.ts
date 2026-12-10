@@ -45,6 +45,11 @@ export interface HeardCallback {
   stated?: string;
   /** Numbers read back and confirmed: 10 digits, or `tail:dddd` for "ending in dddd". */
   confirmed: string[];
+  /**
+   * Numbers read back and REJECTED with no replacement ("no, that's my old
+   * number"): same encoding as `confirmed` (Codex P1 on #577).
+   */
+  rejected?: string[];
 }
 
 const WORD_DIGITS: Record<string, string> = {
@@ -103,6 +108,7 @@ export function readCallback(lines: readonly string[]): HeardCallback {
   const turns = parse(lines);
   let stated: string | undefined;
   const confirmed: string[] = [];
+  const rejected: string[] = [];
   let lastAgent: string | undefined;
   for (let i = 0; i < turns.length; i += 1) {
     const turn = turns[i];
@@ -117,11 +123,23 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       if (!READ_BACK_CUE.test(turn.text) || NOT_THE_CALLERS.test(turn.text)) continue;
       const answer = turns.slice(i + 1).find((t) => t.role === 'caller' || t.role === 'agent');
       if (!answer || answer.role !== 'caller') continue;
-      if (!YES.test(answer.text) || TAKES_IT_BACK.test(answer.text)) continue;
+      const readBack = full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : [];
       // An answer that itself gives a number is a correction, not a yes.
       if (phoneNumbersIn(answer.text).length) continue;
-      for (const n of full) confirmed.push(n);
-      if (tail && tail.length === 4 && !full.length) confirmed.push(`tail:${tail}`);
+      if (TAKES_IT_BACK.test(answer.text)) {
+        for (const n of readBack) {
+          rejected.push(n);
+          const at = confirmed.indexOf(n);
+          if (at >= 0) confirmed.splice(at, 1);
+        }
+        continue;
+      }
+      if (!YES.test(answer.text)) continue;
+      for (const n of readBack) {
+        confirmed.push(n);
+        const at = rejected.indexOf(n);
+        if (at >= 0) rejected.splice(at, 1);
+      }
       continue;
     }
     if (NOT_THE_CALLERS.test(turn.text)) continue;
@@ -135,11 +153,20 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       const keep = stated;
       for (let k = confirmed.length - 1; k >= 0; k -= 1) {
         const c = confirmed[k];
-        if (c !== keep && !(c.startsWith('tail:') && c.slice(5) === keep.slice(-4))) confirmed.splice(k, 1);
+        // A suffix confirmation is dropped too: the new number may share the
+        // old one's last four (Codex P2 on #577).
+        if (c !== keep) confirmed.splice(k, 1);
       }
     }
   }
-  return { ...(stated ? { stated } : {}), confirmed };
+  return { ...(stated ? { stated } : {}), confirmed, ...(rejected.length ? { rejected } : {}) };
+}
+
+/** Whether a number was read back and the caller said it is not theirs, giving no other. */
+export function wasRejected(heard: HeardCallback, digits: string): boolean {
+  const n = digits.replace(/\D/g, '').slice(-10);
+  if (n.length !== 10) return false;
+  return (heard.rejected ?? []).some((c) => c === n || (c.startsWith('tail:') && c.slice(5) === n.slice(-4)));
 }
 
 /** Whether a number was read back and confirmed on the call. */
@@ -189,7 +216,7 @@ export function spokenCallbackFor(callSid: string | undefined): HeardCallback | 
   if (!isTwilioCallSid(callSid)) return undefined;
   const entry = heardByCall.get(callSid);
   if (!entry || Date.now() - entry.at > TTL_MS) return undefined;
-  return { ...entry.heard, confirmed: [...entry.heard.confirmed] };
+  return { ...entry.heard, confirmed: [...entry.heard.confirmed], ...(entry.heard.rejected ? { rejected: [...entry.heard.rejected] } : {}) };
 }
 
 /** Tests only. */

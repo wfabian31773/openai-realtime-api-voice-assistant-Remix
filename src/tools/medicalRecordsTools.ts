@@ -1553,6 +1553,8 @@ registerTool({
     const callback = decideCallback('file_records_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
     const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+    // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
+    const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
 
     // ONE ENDPOINT, ALWAYS. create-ticket, with the department stated.
     // Never submit-ticket: it re-derives the DEPARTMENT server-side and
@@ -1665,11 +1667,11 @@ registerTool({
         agentUsed: 'records',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension || destinationAfterFiling || callbackAlternateLine(callback)
+        ...(dobStaffNote || filedExtension || destinationAfterFiling || callbackAlternateLine(callback)
           ? {
               transcript: [
                 dobStaffNote,
-                callbackExtension ? `Callback extension: ${callbackExtension}` : null,
+                filedExtension ? `Callback extension: ${filedExtension}` : null,
                 callbackAlternateLine(callback),
                 destinationAfterFiling ? `${DESTINATION_AFTER_FILING_PREFIX}${oneLine(deliverTo)}` : null,
               ]
@@ -1750,7 +1752,7 @@ registerTool({
             callSid,
             staffLines: [
               dobStaffNote,
-              callbackExtension ? `Callback extension: ${callbackExtension}` : undefined,
+              filedExtension ? `Callback extension: ${filedExtension}` : undefined,
             ],
             office: cleanLocation || undefined,
             provider: cleanProvider || undefined,
