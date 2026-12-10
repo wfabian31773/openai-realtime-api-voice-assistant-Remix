@@ -158,6 +158,10 @@ describe('v312 fix 1: every way a card can be written', () => {
       'CALLER: oh, oh, I see',
     ]) expect(removeCardNumbers(t)).toBe(t);
   });
+  it('a card split across turns whose last turn also holds the security code is removed (Codex, v312)', () => {
+    const out = removeCardNumbers('CALLER: 4111 1111\nCALLER: 1111 1111 1234');
+    expect(out).not.toMatch(/1111/);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);

@@ -144,12 +144,25 @@ function acrossTurns(text: string, replacement: string): string {
             pieces.push({ line: i, start, end, digits: m[0].replace(/\D/g, '') });
           }
         }
+        // A card is whole pieces s..e put together, 13-19 digits (the last
+        // piece may end with a security code).
         for (let s = 0; s < pieces.length; s++) {
-          let digits = '';
-          for (let e = s; e < pieces.length; e++) {
-            digits += pieces[e].digits;
-            if (digits.length > 19) break;
-            if (e > s && digits.length >= 13 && /^[2-6]/.test(digits) && passesLuhn(digits)) {
+          let middle = 0;
+          for (let e = s + 1; e < pieces.length; e++) {
+            if (e > s + 1) middle += pieces[e - 1].digits.length;
+            if (pieces[s].digits.length + middle > 19) break;
+            const first = pieces[s].digits;
+            const mid = pieces.slice(s + 1, e).map((p) => p.digits).join('');
+            const last = pieces[e].digits;
+            // Whole pieces only, except that the last piece may carry a 3- or
+            // 4-digit security code after the card. Few candidates per join,
+            // so unrelated numbers in nearby turns are rarely read as a card.
+            const hit = [0, 3, 4].some((code) => {
+              if (code && last.length - code < 1) return false;
+              const card = first + mid + last.slice(0, last.length - code);
+              return card.length >= 13 && card.length <= 19 && /^[2-6]/.test(card) && passesLuhn(card);
+            });
+            if (hit) {
               remove.push(...pieces.slice(s, e + 1));
               break;
             }
