@@ -154,6 +154,8 @@ describe('a destination given after filing', () => {
     expect(later.already_filed).toBe(true);
     expect(String(later.fix), 'the model must not hear "nothing in this filing to add"').not.toMatch(/found nothing in this filing to add/);
     expect(String(later.fix)).toMatch(/team will see it in the record of this call/);
+    // Codex P2 (4db78b9e): the app did not confirm the addition, so the delivery is not echoed.
+    expect(later.delivery_on_ticket).toBe('not_captured');
     const addition = create.mock.calls[1][0] as unknown as Params;
     expect(String(addition.callData?.transcript)).toContain(`${DESTINATION_AFTER_FILING_PREFIX}by email to the address on my account`);
   });

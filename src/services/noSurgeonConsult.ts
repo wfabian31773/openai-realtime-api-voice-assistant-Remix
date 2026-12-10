@@ -77,8 +77,11 @@ const CHANGES_A_VISIT = /\b(?:reschedul\w*|cancel\w*|new appointment|book\w*|con
  */
 export function noSurgeonNeedIsScheduling(text: string, reasonId?: number | null): boolean {
   const t = fold(text);
-  if (CHANGES_A_VISIT.test(t)) return true;
+  // The purpose wins over a visit word: "pay my consultation deposit" is a
+  // payment (Codex P2 on #577). Only a reschedule or cancel beats it.
+  if (/\b(?:reschedul\w*|cancel\w*)\b/.test(t)) return true;
   if (NOT_SCHEDULING_WORDS.test(t)) return false;
+  if (CHANGES_A_VISIT.test(t)) return true;
   if (reasonId != null && NOT_SCHEDULING_REASON_IDS.has(reasonId)) return false;
   return true;
 }

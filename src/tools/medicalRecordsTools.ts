@@ -1879,10 +1879,13 @@ registerTool({
      * work, where no destination applies.
      */
     const echoApplies = !redirect && !notAccess && !routedAway && !sendForm && !spokenDirections;
+    // A repeat filing echoes a delivery only when the app confirmed the
+    // addition reached the ticket (Codex P2 on #577, 4db78b9e).
+    const reachedTicket = !res.alreadyFiled || (res as { addition?: string }).addition === 'added';
     const methodOnTicket = deliveryMethod && deliveryMethod !== 'unspecified' ? deliveryMethod : undefined;
     const deliveryEcho = !echoApplies
       ? undefined
-      : methodOnTicket && deliverTo
+      : methodOnTicket && deliverTo && reachedTicket
         ? { delivery_on_ticket: 'method_and_destination',
             line: ` The ticket says: by ${methodOnTicket} to ${oneLine(deliverTo)}. You may confirm exactly that, nothing more.` }
         : { delivery_on_ticket: 'not_captured', line: RECORDS_DELIVERY_NOT_ON_TICKET_LINE };

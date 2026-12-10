@@ -62,6 +62,7 @@ describe('v313: only a scheduling need refiles', async () => {
     ['I need to reschedule my surgery', 531, true],
     ['new cataract consult', 42, true],
     ['necesito una cita', 535, true],
+    ['I need to pay my consultation deposit', 535, false],
   ] as const)('%s (reason %s) -> scheduling %s', (text, reason, expected) => {
     expect(noSurgeonNeedIsScheduling(text, reason)).toBe(expected);
   });

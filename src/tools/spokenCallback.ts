@@ -81,7 +81,7 @@ export function phoneNumbersIn(text: string): string[] {
 }
 
 /** Numbers that are not the caller's own: never read as a stated callback. */
-const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|office|oficina|doctor'?s?|clinic|clinica|hospital|insurance|seguro|member|policy|account|record number|mrn|chart|npi|confirmation|reference|order|tracking|claim|case|ticket|referencia|confirmacion|orden)\b/;
+const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|office|oficina|doctor'?s?|clinic|clinica|hospital|insurance|seguro|member|policy|account|record number|mrn|chart|npi|confirmation|reference|order|tracking|claim|case|ticket|referencia|confirmacion|orden|authorization|auth|code|codigo|id|pin|serial|prescription|rx)\b/;
 /** An agent line asking how to reach the caller. */
 // Callback-specific (Codex P2 on #577): a bare "number" ("your confirmation
 // number") is not an ask for the caller's phone.

@@ -365,3 +365,13 @@ describe('Codex review of #577, round 5 (ef94bf65)', () => {
     expect(heard.stated).toBe('7605550142');
   });
 });
+
+describe('Codex review of #577, round 6 (4db78b9e)', () => {
+  it('P2: "confirm the authorization code is …? Is that right?" + yes is not a callback confirmation', () => {
+    const heard = readCallback([
+      'AGENT: Let me confirm the authorization code is 212-555-0100. Is that right?',
+      'CALLER: Yes.',
+    ]);
+    expect(wasConfirmed(heard, '2125550100')).toBe(false);
+  });
+});
