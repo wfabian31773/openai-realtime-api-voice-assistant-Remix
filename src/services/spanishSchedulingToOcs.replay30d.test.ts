@@ -55,7 +55,7 @@ describe('30-day replay, Nov 9 - Dec 8 2026', () => {
     expect(sum(results.filter(({ b }) => b.lang === 'es'))).toBe(1782);
   });
 
-  it('moves 370 Spanish appointment/consult filings, per line, all to OCS 15/57/299', () => {
+  it('moves 413 Spanish appointment/consult/cancel/confirm filings (370 at v297, +43 R-030 at v314), all to OCS 15/57/299', () => {
     const per: Record<string, number> = {};
     for (const { b, r } of moved) {
       const k = `${b.line}:${b.dept}->15:${r.rule}`;
@@ -75,10 +75,16 @@ describe('30-day replay, Nov 9 - Dec 8 2026', () => {
       'records:9->15:R-028': 10,
       'records:9->15:R-038': 1,
       'tech:9->15:R-028': 10,
+      // v314: a Spanish cancel or confirm that files (R-030).
+      'no-ivr:9->15:R-030': 26,
+      'optical:9->15:R-030': 7,
+      'records:9->15:R-030': 8,
+      'surgery:9->15:R-030': 2,
     });
-    expect(sum(moved)).toBe(370);
+    expect(sum(moved)).toBe(413);
     // The ids behind those counts are in the fixture, line by line.
     const ids = Object.fromEntries(Object.entries(fx.movedTicketIds).map(([k, v]) => [k, v.length]));
+    // (v297's R-028/R-038 ids; the v314 R-030 buckets are counts only.)
     expect(ids).toEqual({ 'no-ivr': 49, optical: 206, records: 11, surgery: 94, tech: 10 });
   });
 
@@ -95,13 +101,13 @@ describe('30-day replay, Nov 9 - Dec 8 2026', () => {
     expect(spanishUrgent.every(({ b, r }) => r.params.departmentId === b.dept && r.rule === null)).toBe(true);
   });
 
-  it('leaves records, pre-op drops, cancel/confirm and surgery-with-surgeon where they were filed', () => {
+  it('leaves records, pre-op drops and surgery-with-surgeon where they were filed; cancel/confirm move only under R-030', () => {
     for (const { b, r } of moved) {
       expect(b.dept === 9 || b.dept === 2).toBe(true);
       expect(b.type).not.toBe(65);
-      expect([148, 149]).not.toContain(b.reason);
+      if ([148, 149].includes(b.reason ?? -1)) expect(r.rule).toBe('R-030');
       if (b.dept === 2) expect(b.askSpent && b.noProvider).toBe(true);
-      expect(r.rule === 'R-028' || r.rule === 'R-038').toBe(true);
+      expect(r.rule === 'R-028' || r.rule === 'R-030' || r.rule === 'R-038').toBe(true);
     }
   });
 });

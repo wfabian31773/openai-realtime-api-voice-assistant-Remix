@@ -2671,7 +2671,25 @@ import { callEnvironment } from "./callRecord";
  * request goes to OCS (#563) before this route is read.
  */
 /*
- * (v311, v312 and v313 above are on main.) v314 intake bundle (2026-12-10; was v313, renumbered because v310-v313 are taken), four fixes from the Dec 9 Daybook that
+ * v314 optical-files-only-optical (2026-12-10; above v313 / #564): the
+ * optical line files only optical work. A request the optical classifier did
+ * not place and `detectCrossQueue` did not move files by its need
+ * (src/tools/queueRouting.ts `opticalLineNeedFor`, src/tools/opticalLineNeed.ts):
+ * appointment talk to the HVA Hub, or the OCS Hub for a Spanish caller;
+ * results and medication to Technicians; billing; records; surgery. The
+ * teardown sweep does the same on the optical lane. A Spanish caller's
+ * cancel or confirm that files now moves to the OCS Hub too (R-030), and a
+ * filing routes by the caller's own Spanish when the agent filed before
+ * switching languages (src/services/callLanguage.ts `filingLanguageFor`).
+ * Spanish routing to OCS stays scheduling (R-028/R-038) plus cancel/confirm
+ * (R-030); a Spanish "Other" keeps its department (Wayne, 2026-12-10). The
+ * optical-line need reader and the teardown sweep skip a request that names a
+ * symptom and never move to Surgery, which needs a surgeon (Codex on #579).
+ * Corpus: Support Desk sweeps of 2026-12-10 (25 optical-line tickets, 52 HVA
+ * tickets). Above v312 (main, with v311); pending PRs hold v300 (#564) and #576. No migration.
+ */
+/*
+ * (v311-v314 above are on main.) v315 intake bundle (2026-12-10; was v313, then v314, renumbered because v310-v314 are taken), four fixes from the Dec 9 Daybook that
  * need no product ruling:
  *  - Callback (VA-95600, VA-95912): a number the caller stated beats caller ID;
  *    the tech, optical, surgery and records tools file only a number read back
@@ -2701,7 +2719,7 @@ import { callEnvironment } from "./callRecord";
  * Above v310 (#575, on main); renumbered at merge. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v314-intake-bundle-20261210";
+  "voice-runtime-v315-intake-bundle-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
