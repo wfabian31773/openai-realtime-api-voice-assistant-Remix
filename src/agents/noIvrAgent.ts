@@ -2601,7 +2601,7 @@ This does NOT affect the call - it's purely for internal tracking.`,
         day: params.appointment_date,
         time: params.appointment_time,
       });
-      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLiveIds: result.otherLiveIds } : undefined);
+      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive } : undefined);
       return liveActionReply(result);
     },
   });

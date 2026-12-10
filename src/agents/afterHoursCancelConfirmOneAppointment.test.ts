@@ -161,7 +161,7 @@ async function runCase(c: (typeof ONE_APPOINTMENT_CASES)[number]) {
   await call(agent, 'lookup_schedule', ID);
   const statuses: string[] = [];
   for (const st of c.steps) {
-    const day = st.day === 2 ? DAY2 : REPLAY_DAY;
+    const day = st.dayWords ?? (st.day === 2 ? DAY2 : REPLAY_DAY);
     const r = await call(agent, st.tool, { appointment_date: day, ...(st.time ? { appointment_time: st.time } : {}), caller_said_yes: true });
     statuses.push(String(r.status));
     expect(JSON.stringify(r)).not.toMatch(/00000000-0000-4000/); // the model never sees an id

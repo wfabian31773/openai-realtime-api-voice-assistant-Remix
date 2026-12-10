@@ -60,8 +60,8 @@ export type LiveActionRefusal =
 
 export type LiveActionResult =
   | { ok: true; action: LiveAppointmentAction; already: boolean; isoDate: string; startTimes: string[]; count: number; appointmentIds: string[];
-      /** Server-side only: which visits were handled, and the person's other live ones. */
-      handled: Array<{ isoDate: string; begin: string | null }>; otherLiveIds: string[] }
+      /** Server-side only: which visits were handled, and the person's other live ones (id, day, start). */
+      handled: Array<{ isoDate: string; begin: string | null }>; otherLive: Array<{ id: string; isoDate: string; begin: string | null }> }
   | {
       ok: false;
       action: LiveAppointmentAction;
@@ -136,6 +136,39 @@ function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
+}
+
+/** A month and day with no year is the next one on or after today. */
+function monthDayOn(todayIso: string, month: number, day: number, y?: number): string | undefined {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  const year = Number(todayIso.slice(0, 4));
+  const mk = (yy: number) => `${yy}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  if (y) return mk(y < 100 ? 2000 + y : y);
+  return mk(year) >= todayIso ? mk(year) : mk(year + 1);
+}
+
+const NAMED_DAY = new RegExp(`\\b(${MONTHS.join('|')}|${MONTHS.map((m) => m.slice(0, 3)).join('|')})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, 'g');
+
+/**
+ * EVERY different day named in the words: "today and tomorrow" names two. The
+ * live action serves one visit, so a request naming two days is refused rather
+ * than served the first (Codex P1 on #564, round 20).
+ */
+export function daysNamedIn(words: string | undefined, todayIso: string): Set<string> {
+  const t = (words ?? '').toLowerCase();
+  const out = new Set<string>();
+  for (const m of t.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) out.add(`${m[1]}-${m[2]}-${m[3]}`);
+  if (/\btoday\b|\bhoy\b/.test(t)) out.add(todayIso);
+  if (/\btomorrow\b|\bma[nñ]ana\b/.test(t)) out.add(addDays(todayIso, 1));
+  for (const m of t.matchAll(NAMED_DAY)) {
+    const d = monthDayOn(todayIso, MONTHS.findIndex((x) => x.startsWith(m[1].slice(0, 3))) + 1, Number(m[2]), m[3] ? Number(m[3]) : undefined);
+    if (d) out.add(d);
+  }
+  for (const m of t.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g)) {
+    const d = monthDayOn(todayIso, Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : undefined);
+    if (d) out.add(d);
+  }
+  return out;
 }
 
 /**
@@ -248,6 +281,7 @@ export function pickTheAppointments(
   const { isoDate: today, minutes: nowMinutes } = pacificNow(input.now);
   const live = facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today);
   if (live.length === 0) return { refusal: 'appointment_not_found' };
+  if (daysNamedIn(input.day, today).size > 1) return { refusal: 'appointment_ambiguous' };
   const named = appointmentDayOf(input.day, today);
   if (input.day?.trim() && !named) return { refusal: 'appointment_ambiguous' };
   const days = [...new Set(live.map((f) => f.isoDate))];
@@ -379,7 +413,7 @@ export async function actOnTheAppointment(
     count: targets.length,
     appointmentIds: ids,
     handled: targets.map((t) => ({ isoDate: t.isoDate, begin: t.begin })),
-    otherLiveIds: facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today && !ids.includes(f.appointmentId)).map((f) => f.appointmentId),
+    otherLive: facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today && !ids.includes(f.appointmentId)).map((f) => ({ id: f.appointmentId, isoDate: f.isoDate, begin: f.begin })),
   };
 }
 
@@ -394,7 +428,7 @@ export async function actOnTheAppointment(
 interface LiveRecord {
   /** The visits that were done (day and start time), and the other live oness the person had left after the latest. */
   handled: Array<{ isoDate: string; begin: string | null }>;
-  otherLiveIds: string[];
+  otherLive: Array<{ id: string; isoDate: string; begin: string | null }>;
   doneIds: Set<string>;
   everDone: boolean;
   failedIds: Set<string>;
@@ -408,17 +442,17 @@ export function recordLiveAction(
   action: LiveAppointmentAction,
   outcome: 'done' | 'not_done',
   appointmentIds?: readonly string[],
-  detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLiveIds?: string[] },
+  detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLive?: Array<{ id: string; isoDate: string; begin: string | null }> },
 ): void {
   if (!callKey) return;
   if (done.size >= CAP && !done.has(callKey)) done.clear();
   const m = done.get(callKey) ?? new Map<LiveAppointmentAction, LiveRecord>();
-  const r = m.get(action) ?? { handled: [], otherLiveIds: ['unknown'], doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false };
+  const r = m.get(action) ?? { handled: [], otherLive: [{ id: 'unknown', isoDate: '', begin: null }], doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false };
   const ids = appointmentIds ?? [];
   if (outcome === 'done') {
     r.everDone = true;
     if (detail?.handled) r.handled.push(...detail.handled);
-    r.otherLiveIds = detail?.otherLiveIds ?? ['unknown'];
+    r.otherLive = detail?.otherLive ?? [{ id: 'unknown', isoDate: '', begin: null }];
     for (const id of ids) {
       r.doneIds.add(id);
       r.failedIds.delete(id);
@@ -464,18 +498,27 @@ export function liveRequestIsHandled(
   const r = callKey ? done.get(callKey)?.get(action) : undefined;
   if (!r || !r.everDone) return false;
   const text = `${words.time ?? ''} ${words.summary ?? ''}`;
-  const times = timesNamedIn(text);
   const todayIso = pacificNow(now).isoDate;
-  const day = appointmentDayOf(text, todayIso);
+  // A clock word the reader cannot resolve ("9 AM and noon") names a time that
+  // was not checked: not handled.
+  if (UNRESOLVED_CLOCK_WORDS.test(text)) return false;
+  const days = daysNamedIn(text, todayIso);
+  if (days.size > 1) return false;
+  const day = [...days][0];
+  const times = timesNamedIn(text);
   // The day and the time must belong to the SAME done visit: Monday 9 AM and
   // Tuesday 10 AM done does not cover "Monday at 10 AM".
   const candidates = day ? r.handled.filter((h) => h.isoDate === day) : r.handled;
   if (day && candidates.length === 0) return false;
-  if (times.length === 0) {
-    // The mirror lags a write: the visits done on this call do not count as left.
-    return r.otherLiveIds.every((id) => r.doneIds.has(id));
-  }
-  return times.every((t) => candidates.some((h) => h.begin && (t.meridiemStated ? minutesOf(h.begin) === t.minutes : minutesOf(h.begin) % 720 === t.minutes % 720)));
+  // Visits of the person still to do (the mirror lags a write, so those done on
+  // this call do not count), in the day named or anywhere.
+  const left = r.otherLive.filter((o) => !r.doneIds.has(o.id) && (!day || o.isoDate === day));
+  if (times.length === 0) return left.length === 0;
+  const fits = (begin: string | null, t: { minutes: number; meridiemStated: boolean }) =>
+    Boolean(begin) && (t.meridiemStated ? minutesOf(begin as string) === t.minutes : minutesOf(begin as string) % 720 === t.minutes % 720);
+  // Each time named is a done visit's, and no other live visit shares it
+  // (a time with no day could be either one).
+  return times.every((t) => candidates.some((h) => fits(h.begin, t)) && !left.some((o) => fits(o.begin, t)));
 }
 
 /** The visits done on the call, as words for staff: "2026-10-06 at 9:00 AM". */

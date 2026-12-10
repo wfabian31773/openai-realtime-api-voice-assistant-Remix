@@ -16,6 +16,8 @@ export interface OneAppointmentCase {
   steps: Array<{
     tool: 'cancel_appointment' | 'confirm_appointment';
     day?: 1 | 2;
+    /** The words passed as appointment_date, instead of the day's ISO date. */
+    dayWords?: string;
     time?: string;
     /** This appointment's write is refused by the scheduling service. */
     failAppointment?: number;
@@ -87,4 +89,15 @@ export const ONE_APPOINTMENT_CASES: OneAppointmentCase[] = [
   { id: 'C20', title: 'the mirror shows a 9 AM visit that NextGen has moved to 2 PM: nothing is written, the ticket files',
     appointments: [{ time: '9:00 AM' }], movedTo: { 1: '2:00 PM' },
     steps: [{ tool: 'confirm_appointment', time: '9:00 AM' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
+  { id: 'C21', title: '"today and tomorrow" for a visit on each day, cancel: refused, never today\'s only',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }],
+    steps: [{ tool: 'cancel_appointment', dayWords: 'today and tomorrow' }], fileAfter: 'cancel_appointment', expect: { writes: [], tickets: 1 } },
+  { id: 'C22', title: 'a 9 AM cancel worked; another 9 AM visit is on another day; a ticket naming only "9 AM" files',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '9:00 AM', day: 2 }],
+    steps: [{ tool: 'cancel_appointment', day: 1, time: '9:00 AM' }], fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 9 AM appointment.',
+    expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C23', title: 'a 9 AM cancel worked; a ticket asking for "9 AM and noon" files (noon was not done)',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '12:00 PM', day: 1 }],
+    steps: [{ tool: 'cancel_appointment', day: 1, time: '9:00 AM' }], fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 9 AM and noon appointments today.',
+    expect: { writes: ['cancel:1'], tickets: 1 } },
 ];
