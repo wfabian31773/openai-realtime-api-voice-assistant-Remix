@@ -531,7 +531,8 @@ registerTool({
       pair: redirect ?? cls,
       text: cleanDescription.value,
       urgent: urgentSymptom,
-      ...(lookup.providerId ? { surgeonProviderId: lookup.providerId } : {}),
+      // No surgeon id: the lookup resolves the prescriber, who may be an OD
+      // (Codex P1 on #576). The table looks the surgeon up from the record (G6).
       ...(lookup.locationId ? { homeLocationId: lookup.locationId } : {}),
     }));
 

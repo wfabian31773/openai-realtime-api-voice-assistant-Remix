@@ -1043,3 +1043,27 @@ describe('v279: a first filing written before the exit existed', () => {
     expect(src).toMatch(/wrapCreateTicketPayload\(params\),\s*`\$\{outboxKey\}-add-\$\{fingerprint\}`/);
   });
 });
+
+describe('v311: a routing-table decline (filed:false) is final and keeps its script', () => {
+  const decline = { success: true, filed: false, reasonCode: 'DF-06', ruleId: 'R-031', script: 'Fake script.', scriptLanguage: 'en' };
+
+  it('closes the row as sent with no ticket number and stores the code and script, never retried', async () => {
+    createTicket.mockResolvedValue(decline);
+    updateResults.push(entry(wrapCreateTicketPayload(OPTICAL_OTHER)), undefined);
+    const res = await TicketOutboxService.attemptSend('ob-1');
+    expect(res).toMatchObject({ filed: false, reasonCode: 'DF-06', terminal: true });
+    const marked = setPayloads.find((p) => p.status === 'sent');
+    expect(marked?.ticketNumber).toBeNull();
+    expect((marked?.payload as { notFiled?: unknown }).notFiled).toEqual({ reasonCode: 'DF-06', ruleId: 'R-031', script: 'Fake script.', scriptLanguage: 'en' });
+    expect(setPayloads.some((p) => p.status === 'dead_letter' || p.status === 'failed')).toBe(false);
+  });
+
+  it('a repeat filing on a declined row returns the stored script, so the agent has the sentence it must say', async () => {
+    updateResults.push([]); // the claim finds the row already done
+    selectResults.push([{ status: 'sent', ticketNumber: null,
+      payload: { ...wrapCreateTicketPayload(OPTICAL_OTHER), notFiled: { reasonCode: 'DF-06', ruleId: 'R-031', script: 'Fake script.', scriptLanguage: 'en' } } }]);
+    const res = await TicketOutboxService.attemptSend('ob-1');
+    expect(res).toMatchObject({ success: true, filed: false, reasonCode: 'DF-06', script: 'Fake script.', terminal: true });
+    expect(createTicket).not.toHaveBeenCalled();
+  });
+});

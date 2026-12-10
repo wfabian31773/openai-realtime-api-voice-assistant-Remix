@@ -155,6 +155,15 @@ export function wireBodyFor(params: CreateTicketParams, env: NodeJS.ProcessEnv =
   const { tablePayload, ...legacy } = params as CreateTicketParams & { tablePayload?: TablePayload };
   if (!tablePayload || !structuredRoutingOn(tablePayload.entry_line, env)) return legacy;
   const body: Record<string, unknown> = { ...legacy, ...tablePayload };
+  // The office is read from the params as sent, after the facility filter
+  // (Codex P2 on #576): an id the filter dropped never reaches the table.
+  if (typeof legacy.locationId === 'number' && legacy.locationId > 0) {
+    body.home_location_id = legacy.locationId;
+    body.location_source ??= 'asked';
+  } else {
+    delete body.home_location_id;
+    delete body.location_source;
+  }
   for (const key of DEPARTMENT_KEYS) delete body[key];
   delete body.routingAskExhausted; // a legacy gate flag; the table has its own gates
   return body;

@@ -116,6 +116,15 @@ describe('wire body', () => {
     expect(p).not.toHaveProperty('tablePayload');
     expect(wireBodyFor(p, env)).toEqual(base());
   });
+  it('the office on the wire is the one left after the facility filter (Codex P2 on #576)', () => {
+    const p = withStructuredRouting({ ...base(), locationId: 12 } as CreateTicketParams,
+      { line: 'tech', pair: { requestReasonId: 154 }, text: 'x', urgent: false, homeLocationId: 12 });
+    expect(wireBodyFor(p, env)).toMatchObject({ home_location_id: 12 });
+    const filtered = { ...p, locationId: undefined } as CreateTicketParams;
+    const body = wireBodyFor(filtered, env);
+    expect(body).not.toHaveProperty('home_location_id');
+    expect(body).not.toHaveProperty('location_source');
+  });
   it('a Spanish call sends caller_language es', () => {
     noteCallLanguage(SID, 'Spanish');
     expect(tablePayloadFor(base(), { line: 'tech', pair: { requestReasonId: 154 }, text: 'x', urgent: false }).caller_language).toBe('es');

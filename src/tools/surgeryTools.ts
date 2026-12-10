@@ -1002,7 +1002,8 @@ registerTool({
           pair: redirect ?? cls,
           text: cleanDescription.value,
           urgent: urgentSymptom,
-          ...(lookup.providerId ? { surgeonProviderId: lookup.providerId } : {}),
+          // No surgeon id: the lookup is not specialty-checked (Codex P1 on
+          // #576); the table looks the surgeon up from the record (G6).
           ...(lookup.locationId ? { homeLocationId: lookup.locationId } : {}),
         }),
     );

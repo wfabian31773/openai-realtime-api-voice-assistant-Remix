@@ -189,7 +189,13 @@ export interface CreateTicketOutboxPayload {
    */
   priorityUnconfirmed?: boolean;
   /** v311: the routing table answered this row `filed:false` with this code. */
-  notFiled?: import('../routing/tableContract').DontFileCode;
+  notFiled?: {
+    reasonCode: import('../routing/tableContract').DontFileCode;
+    ruleId?: string;
+    /** The table's fixed sentence (no patient data), so a repeat filing can still say it. */
+    script?: string;
+    scriptLanguage?: 'en' | 'es';
+  };
 }
 
 /**
@@ -640,10 +646,10 @@ export class TicketOutboxService {
       }
       // v311: a row the routing table already declined stays declined.
       const notFiled = !existing.ticketNumber
-        ? (existing.payload as { notFiled?: CreateTicketResponse['reasonCode'] } | null)?.notFiled
+        ? (existing.payload as { notFiled?: CreateTicketOutboxPayload['notFiled'] } | null)?.notFiled
         : undefined;
-      if (existing.status === 'sent' && notFiled) {
-        return { success: true, filed: false, reasonCode: notFiled, outboxId, terminal: true };
+      if (existing.status === 'sent' && notFiled?.reasonCode) {
+        return { success: true, filed: false, ...notFiled, outboxId, terminal: true };
       }
       if (existing.status === 'sent') {
         return { success: true, ticketNumber: existing.ticketNumber || undefined, outboxId };
@@ -767,7 +773,12 @@ export class TicketOutboxService {
             status: 'sent',
             ticketNumber: null,
             ...(isCreateTicketPayload(stored)
-              ? { payload: { ...stored, notFiled: response.reasonCode ?? 'DF-01' } }
+              ? { payload: { ...stored, notFiled: {
+                  reasonCode: response.reasonCode ?? 'DF-01',
+                  ...(response.ruleId ? { ruleId: response.ruleId } : {}),
+                  ...(response.script ? { script: response.script } : {}),
+                  ...(response.scriptLanguage ? { scriptLanguage: response.scriptLanguage } : {}),
+                } } }
               : {}),
             sentAt: now,
             updatedAt: now,
