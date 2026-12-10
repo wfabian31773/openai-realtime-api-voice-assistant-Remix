@@ -351,11 +351,11 @@ export async function sweepAfterHoursUnfiledCall(
     const doneLive =
       !mentionsAnotherRequest(callerText) && !mentionsAnotherRequest(sentence) &&
       (      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
-        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText }) &&
-        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: callerText })) ||
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText, personId: identity?.personId }) &&
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: callerText, personId: identity?.personId })) ||
       (hub?.requestReasonId === 149 && liveActionFor(metadata.callSid, 'confirm') === 'done' &&
-        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText }) &&
-        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: callerText })));
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText, personId: identity?.personId }) &&
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: callerText, personId: identity?.personId })));
     if (doneLive) {
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the ${hub?.requestReasonId === 148 ? 'cancel' : 'confirm'} was done on the call`);
       return;

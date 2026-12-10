@@ -2602,7 +2602,7 @@ This does NOT affect the call - it's purely for internal tracking.`,
         day: params.appointment_date,
         time: params.appointment_time,
       });
-      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive } : undefined);
+      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive, personId: verifiedPersonId } : undefined);
       return liveActionReply(result);
     },
   });
@@ -3076,8 +3076,8 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
         if (liveActionFor(liveKey, liveKind) === 'done' &&
           !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
-          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary }) &&
-          (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId) }))) {
+          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary, personId: verifiedPersonId }) &&
+          (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId), personId: verifiedPersonId }))) {
           console.info(`[AFTER-HOURS ROUTE] ${liveKind} already done on the call — no ticket (R-030) on ${metadata.callSid}`);
           return {
             success: true,

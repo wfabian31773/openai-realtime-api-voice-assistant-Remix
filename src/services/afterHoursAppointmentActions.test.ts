@@ -109,6 +109,20 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM in the afternoon', now })).toEqual({ refusal: 'appointment_ambiguous' });
     expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM in the morning', now })).toEqual({ targets: [am] });
   });
+  it('a day in the time field must be the day chosen; an unknown start beside a readable one is refused', () => {
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: 'tomorrow at 9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    const unknown = fact({ appointmentId: 'u', begin: null });
+    expect(pickTheAppointments('cancel', [am, unknown], { day: 'today', time: '9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
+  it('a done visit belongs to one person: a ticket for another family member is not it', () => {
+    recordLiveAction('CA-fam', 'cancel', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
+    const asked = (personId?: string) => liveRequestIsHandled('CA-fam', 'cancel', { summary: 'Wants to cancel the 9:00 AM appointment.', personId }, MORNING);
+    expect(asked('p1')).toBe(true);
+    expect(asked('p2')).toBe(false);
+    expect(asked(undefined)).toBe(false);
+  });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     const now = new Date('2026-10-06T10:00:00Z');

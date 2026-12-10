@@ -387,6 +387,11 @@ export function pickTheAppointments(
   if (onDay.length === 0) return { refusal: 'appointment_not_found' };
   let targets: ActionableAppointment[];
   if (input.time?.trim()) {
+    // A visit whose start time is not known could be the one asked for: refuse rather than guess.
+    if (onDay.length > 1 && onDay.some((f) => !f.begin)) return { refusal: 'appointment_ambiguous' };
+    // A day named in the time field ("tomorrow at 9 AM") must be the day chosen.
+    const spokenDays = daysNamedIn(`${input.day ?? ''} ${input.time}`, today);
+    if (spokenDays.size > 1 || (spokenDays.size === 1 && !spokenDays.has(day)) || weekdayContradicts(input.time, day) || RELATIVE_DAY.test(input.time)) return { refusal: 'appointment_ambiguous' };
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
     // "9:00 or 9:00 AM": the same minutes read two ways is two readings, not one time.
@@ -535,6 +540,8 @@ interface LiveRecord {
   everDone: boolean;
   failedIds: Set<string>;
   unknownFailure: boolean;
+  /** Whose appointment was changed; a ticket for anyone else is never the done one. */
+  persons: Set<string>;
 }
 const done = new Map<string, Map<LiveAppointmentAction, LiveRecord>>();
 const CAP = 5000;
@@ -544,15 +551,16 @@ export function recordLiveAction(
   action: LiveAppointmentAction,
   outcome: 'done' | 'not_done',
   appointmentIds?: readonly string[],
-  detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLive?: Array<{ id: string; isoDate: string; begin: string | null }> },
+  detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLive?: Array<{ id: string; isoDate: string; begin: string | null }>; personId?: string },
 ): void {
   if (!callKey) return;
   if (done.size >= CAP && !done.has(callKey)) done.clear();
   const m = done.get(callKey) ?? new Map<LiveAppointmentAction, LiveRecord>();
-  const r = m.get(action) ?? { handled: [], otherLive: [{ id: 'unknown', isoDate: '', begin: null }], doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false };
+  const r = m.get(action) ?? { handled: [], otherLive: [{ id: 'unknown', isoDate: '', begin: null }], doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false, persons: new Set<string>() };
   const ids = appointmentIds ?? [];
   if (outcome === 'done') {
     r.everDone = true;
+    if (detail?.personId) r.persons.add(detail.personId);
     if (detail?.handled) r.handled.push(...detail.handled);
     r.otherLive = detail?.otherLive ?? [{ id: 'unknown', isoDate: '', begin: null }];
     for (const id of ids) {
@@ -598,11 +606,13 @@ const OTHER_VISIT_WORDS = /\b(?:other|another|second|both|all|also|too|as well|r
 export function liveRequestIsHandled(
   callKey: string | undefined,
   action: LiveAppointmentAction,
-  words: { time?: string; summary?: string },
+  words: { time?: string; summary?: string; personId?: string },
   now?: Date,
 ): boolean {
   const r = callKey ? done.get(callKey)?.get(action) : undefined;
   if (!r || !r.everDone) return false;
+  // The done visit is one person's: a ticket for another family member (or one whose id is not known) is not it.
+  if (r.persons.size > 0 && (!words.personId || !r.persons.has(words.personId))) return false;
   const text = `${words.time ?? ''} ${words.summary ?? ''}`;
   const todayIso = pacificNow(now).isoDate;
   // A clock word the reader cannot resolve ("9 AM and noon") names a time that
