@@ -146,6 +146,12 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('cancel', [am], { day: 'today afternoon', time: '9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
     expect(pickTheAppointments('cancel', [am], { day: 'today morning', time: '9 AM', now })).toEqual({ targets: [am] });
   });
+  it('an approximate time ("around 9 AM") is not an exact one: refused', () => {
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: 'around 9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: 'about 9:00 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     const now = new Date('2026-10-06T10:00:00Z');
