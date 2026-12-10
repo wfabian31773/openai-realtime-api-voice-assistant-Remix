@@ -152,6 +152,7 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('cancel', [am], { day: 'today', time: 'around 9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
     expect(pickTheAppointments('cancel', [am], { day: 'today', time: 'about 9:00 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
     expect(pickTheAppointments('cancel', [am], { day: 'today around 9:30 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today 10', now })).toEqual({ refusal: 'appointment_ambiguous' });
   });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
@@ -424,6 +425,7 @@ describe('only the request that was done is not filed', () => {
     // a time the clock reader does not take ("around 10") is a time named and not read
     expect(asked('Wants to confirm the 9:00 AM appointment today, or around 10.')).toBe(false);
     expect(asked('Wants to cancel around 10.')).toBe(false);
+    expect(asked('Wants to confirm around 9:00 AM today.')).toBe(false);
     expect(asked('Wants to confirm the 9:00 AM appointment yesterday.')).toBe(false);
     expect(asked('Quiere confirmar la cita de ayer a las 9:00 AM.')).toBe(false);
     expect(asked('Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.')).toBe(true);

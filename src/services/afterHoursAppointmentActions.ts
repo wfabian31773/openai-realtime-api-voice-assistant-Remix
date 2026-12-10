@@ -397,7 +397,7 @@ export function pickTheAppointments(
   // A clock time said in the day field ("today at 10 AM") is the time asked for, with or without a time field.
   const clockInDay = /\d{1,2}\s*:\s*\d{2}|\d\s*[ap]\.?\s?m|\b(?:at|a las)\s+\d|(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/i.test(input.day ?? '');
   // "today at noon" / "around 10" in the day field: a time named and not read.
-  if ((input.day && (UNRESOLVED_CLOCK_WORDS.test(input.day) || VAGUE_CLOCK.test(input.day))) || [input.day, input.time].some((f) => f && (VAGUE_CLOCK.test(f) || APPROX_WORD.test(f)))) return { refusal: 'appointment_ambiguous' };
+  if ((input.day && (UNRESOLVED_CLOCK_WORDS.test(input.day) || VAGUE_CLOCK.test(input.day))) || [input.day, input.time].some((f) => f && (VAGUE_CLOCK.test(f) || APPROX_WORD.test(f))) || (input.day && strayNumberInTime(input.day))) return { refusal: 'appointment_ambiguous' };
   const partInDay = partOfDayHalf(input.day ?? '') !== undefined;
   const timeWords = [clockInDay || partInDay ? input.day : '', input.time].filter((x): x is string => Boolean(x && x.trim())).join(' ');
   if (timeWords.trim()) {
@@ -644,6 +644,7 @@ export function liveRequestIsHandled(
   if (COMPACT_TIME.test(text)) return false;
   if (unreadClockTokens(text) > 0) return false;
   if (VAGUE_CLOCK.test(text)) return false;
+  if (/\b(?:around|about|approx(?:imately)?|roughly|como a las)\s+(?:the\s+)?\d{1,2}(?![\d]|\s*(?:st|nd|rd|th|years?|yrs?|months?|weeks?|days?|minutes?|mins?|hours?|dollars?|people|times|visits?))/i.test(text)) return false;
   if (words.time && strayNumberInTime(words.time)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;

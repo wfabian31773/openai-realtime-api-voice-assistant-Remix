@@ -2600,13 +2600,20 @@ This does NOT affect the call - it's purely for internal tracking.`,
       }
       // The person is captured once: a lookup that verifies someone else while the write is in flight must not take credit for it.
       const actingPersonId = verifiedPersonId;
-      const result = await actOnTheAppointment({
-        action,
-        personId: actingPersonId,
-        day: params.appointment_date,
-        time: params.appointment_time,
-      });
-      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive, personId: actingPersonId } : undefined);
+      // A hang-up while the write is in flight: the teardown floor waits for the result before it decides to file.
+      const finishLiveWrite = reserveAfterHoursTicketFiling(callId);
+      let result: Awaited<ReturnType<typeof actOnTheAppointment>>;
+      try {
+        result = await actOnTheAppointment({
+          action,
+          personId: actingPersonId,
+          day: params.appointment_date,
+          time: params.appointment_time,
+        });
+        if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive, personId: actingPersonId } : undefined);
+      } finally {
+        finishLiveWrite(false);
+      }
       return liveActionReply(result);
     },
   });
