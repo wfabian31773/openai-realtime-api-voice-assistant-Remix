@@ -64,7 +64,7 @@ export interface RecordsClassification {
   requestType: string;
   requestReasonId: number;
   requestReason: string;
-  /** Spoken cues that pick this pair. Matched as folded substrings. */
+  /** Spoken cues that pick this pair. Matched by `cueMatches`. */
   cues: string[];
 }
 
@@ -223,6 +223,21 @@ export const RECORDS_REASON_IDS = new Set([
 ]);
 
 /**
+ * Does a cue appear in already-folded text?
+ *
+ * A short single-word cue must stand as a WHOLE word: as a substring 'ssa' sits
+ * inside "message", 'ssi' inside "possible" and "assistance", 'ipa' inside
+ * "participate", and a patient's cancel call read as a Social Security records
+ * request. Longer and multi-word cues stay substrings so stems still match
+ * ("attorney" in "attorneys", "subpoena" in "subpoenas").
+ */
+export function cueMatches(foldedText: string, cue: string): boolean {
+  const c = fold(cue);
+  if (!/^[a-z]{1,4}$/.test(c)) return foldedText.includes(c);
+  return new RegExp(`(?<![a-z0-9])${c}(?![a-z0-9])`).test(foldedText);
+}
+
+/**
  * DOES THIS TEXT ASK FOR A RECORD AT ALL? — Codex P1, #297.
  *
  * `classifyRecords` answers "which KIND of records request is this", and it is
@@ -256,7 +271,7 @@ export function mentionsRecordsIntent(text: string): boolean {
     'progress note', 'operative report', 'consult note', 'consultation note',
     'visit note', 'office note', 'exam record', 'copy of the record',
     'expediente', 'historial', 'registros', 'informe medico', 'reporte medico',
-  ].some((cue) => t.includes(fold(cue)));
+  ].some((cue) => cueMatches(t, cue));
 }
 
 /** The pair whose cues the caller's words match, or null. */
@@ -269,7 +284,7 @@ export function classifyRecords(text: string): RecordsClassification | null {
   const t = fold(text).replace(/power of attorney/g, 'poa');
   if (!t.trim()) return null;
   for (const c of RECORDS_CLASSIFICATIONS) {
-    if (c.cues.some((cue) => t.includes(fold(cue)))) return c;
+    if (c.cues.some((cue) => cueMatches(t, cue))) return c;
   }
   return null;
 }
@@ -506,10 +521,10 @@ export function classifyRequester(text: string): RequesterType | null {
   const t = fold(text);
   if (!t.trim()) return null;
   if (bareSelfAnswer(text)) return 'patient';
-  const speaksForAnother = SPEAKING_FOR_ANOTHER.some((c) => t.includes(fold(c)));
+  const speaksForAnother = SPEAKING_FOR_ANOTHER.some((c) => cueMatches(t, c));
   for (const r of REQUESTER_CUES) {
     if (r.type === 'patient' && speaksForAnother) continue;
-    if (r.cues.some((c) => t.includes(fold(c)))) return r.type;
+    if (r.cues.some((c) => cueMatches(t, c))) return r.type;
   }
   return null;
 }
