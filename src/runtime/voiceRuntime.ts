@@ -298,7 +298,7 @@ import {
   DEFAULT_QUICK_REDROP_MS,
 } from "./reconnectingSession";
 import type { ProviderCloseDiagnostics } from "./grokSession";
-import { streamDrain as processStreamDrain, type StreamDrain } from "./streamDrain";
+import { streamDrain as processStreamDrain, TEARDOWN_HOLD_MS, type StreamDrain } from "./streamDrain";
 import { CallerAudioMeter, type CallerAudioCounts } from "./callerAudioEnergy";
 import { withGreetingAlreadyPlayed } from "./greetingAlreadyPlayed";
 import { withNewOrExistingAsk } from "./newOrExistingAsk";
@@ -1243,6 +1243,40 @@ export function mountVoiceRuntime(
     /** Ends this call's count in the SIGTERM drain; set when the stream is claimed. */
     let releaseStream: (() => void) | null = null;
     /**
+     * Resolves when the bridge's teardown has written the call (the record, the
+     * request sweep and the ticket floor are awaited inside it). The drain
+     * counts a call until then, not until its socket closes, so a publish that
+     * lands just after a hang-up cannot cut the filing (Codex P1 on #578).
+     */
+    let markTeardownWritten: () => void = () => undefined;
+    const teardownWritten = new Promise<void>((resolve) => {
+      markTeardownWritten = resolve;
+    });
+    const withTeardownWritten =
+      <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        try {
+          return await fn(...args);
+        } finally {
+          markTeardownWritten();
+        }
+      };
+    /** Socket gone: stop counting once the teardown has written, or after a bound if it never does. */
+    const releaseWhenWritten = () => {
+      if (!releaseStream) return;
+      if (!bridge) {
+        releaseStream();
+        return;
+      }
+      const release = releaseStream;
+      const timer = setTimeout(release, TEARDOWN_HOLD_MS);
+      (timer as unknown as { unref?: () => void }).unref?.();
+      void teardownWritten.then(() => {
+        clearTimeout(timer);
+        release();
+      });
+    };
+    /**
      * WHEN the caller's socket closed. `socketGone` says whether; the
      * setup-failure floor needs when, because a hangup during the
      * first-event wait is only NOTICED at the end of the wait — so the
@@ -1358,7 +1392,7 @@ export function mountVoiceRuntime(
       socketGone = true;
       socketGoneAtMs ??= Date.now();
       bridge?.handleSocketClosed();
-      releaseStream?.();
+      releaseWhenWritten();
     });
     ws.on("error", () => {
       clearClaimDeadline();
@@ -1366,7 +1400,7 @@ export function mountVoiceRuntime(
       socketGone = true;
       socketGoneAtMs ??= Date.now();
       bridge?.handleSocketClosed();
-      releaseStream?.();
+      releaseWhenWritten();
     });
 
     /** Armed once the provider socket is being opened, cleared by the
@@ -2077,7 +2111,7 @@ export function mountVoiceRuntime(
            * The bridge fires this and does not wait: teardown must not hold a
            * socket open for a ticket POST.
            */
-          persistCallRecord: async (record) => {
+          persistCallRecord: withTeardownWritten(async (record) => {
             if (entry.operatorInbound) {
               await operatorInbound.complete(entry.callSid, record.turns ?? [], record.outcome, new Date(record.endedAtMs));
               // No patient sweep, ticket floor, identity work, or transcript grading.
@@ -2349,7 +2383,7 @@ export function mountVoiceRuntime(
                 },
               );
             })().catch(() => undefined);
-          },
+          }),
         });
         if (isLiveCall) {
           const activeBridge = bridge;

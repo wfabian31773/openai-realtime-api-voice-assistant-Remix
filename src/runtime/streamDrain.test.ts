@@ -50,7 +50,7 @@ describe("a SIGTERM drain lets a call finish before the process exits", () => {
     expect(out.result).toBe("idle");
     expect(out.startedWith).toBe(1);
     expect(out.forcedEnd).toBe(0);
-    expect(out.waitedMs).toBeGreaterThanOrEqual(3_000 + 5_000); // the call's writes get their settle
+    expect(out.waitedMs).toBeGreaterThanOrEqual(3_000 + 2_000); // one more look after the last call
     expect(forced).not.toHaveBeenCalled();
     expect(d.isDraining()).toBe(true);
   });
@@ -66,6 +66,30 @@ describe("a SIGTERM drain lets a call finish before the process exits", () => {
     const out = await d.drain({ maxMs: 45_000, settleMs: 7_000 });
     expect(out.result).toBe("idle");
     expect(c.at() - started).toBeGreaterThanOrEqual(7_000);
+  });
+
+  it("a call claimed while the drain settles is waited for, not cut (Codex P1, #578)", async () => {
+    const d = new StreamDrain({ log: () => undefined });
+    let release: () => void = () => undefined;
+    const first = d.begin("CA1");
+    let claimedLate = false;
+    const c = clock((t) => {
+      if (t >= 1_000_000 + 250 && !claimedLate) {
+        first();
+        // the settle's first sleep is the 2 s one; claim a new stream during it
+      }
+      if (t >= 1_000_000 + 2_250 && !claimedLate) {
+        claimedLate = true;
+        release = d.begin("CA2");
+      }
+      if (claimedLate && t >= 1_000_000 + 9_000) release();
+    });
+    (d as unknown as { now: () => number; sleep: (ms: number) => Promise<void> }).now = c.now;
+    (d as unknown as { sleep: (ms: number) => Promise<void> }).sleep = c.sleep;
+    const out = await d.drain({ maxMs: 45_000, settleMs: 2_000 });
+    expect(out.result).toBe("idle");
+    expect(out.forcedEnd).toBe(0);
+    expect(out.waitedMs).toBeGreaterThanOrEqual(9_000);
   });
 
   it("exits at once with nothing up", async () => {

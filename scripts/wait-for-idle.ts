@@ -1,13 +1,17 @@
 /**
  * Wait until the PUBLISHED voice runtime has no call on it, then exit 0.
  *
- *   npx tsx scripts/wait-for-idle.ts [baseUrl] [--max-wait-min=10] [--polls=3] [--poll-sec=5]
+ *   npx tsx scripts/wait-for-idle.ts [baseUrl] [--max-wait-min=10] [--polls=3] [--poll-sec=5] [--allow-legacy]
  *
  * Exit 0  idle: nobody was on a call for the last N polls. Safe to publish.
  * Exit 1  busy: still calls when the wait ran out. Do NOT publish; tell Wayne.
  * Exit 2  unreadable, or a workspace host: nothing was decided. Do NOT publish.
  *
  * Run it immediately before publish_app, and publish only on exit 0.
+ *
+ * --allow-legacy: for the ONE publish that ships `activeStreams`, whose live
+ * runtime cannot report it yet. It then trusts `activeCalls`, which misses
+ * calls over 30 minutes: check call_logs for an open call by hand first.
  * (src/runtime/publishGate.ts holds the logic and its tests.)
  */
 import { waitForIdle } from "../src/runtime/publishGate";
@@ -32,6 +36,7 @@ async function main(): Promise<number> {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return (await res.json()) as Record<string, unknown>;
     },
+    allowLegacy: process.argv.includes("--allow-legacy"),
     pollMs: flag("poll-sec", 5) * 1000,
     idlePolls: flag("polls", 3),
     maxWaitMs: flag("max-wait-min", 10) * 60_000,

@@ -53,9 +53,16 @@ describe("the pre-publish gate", () => {
     expect((out as { waitedMs: number }).waitedMs).toBeLessThanOrEqual(60_000);
   });
 
-  it("falls back to activeCalls on a runtime that predates activeStreams, and says which it used", async () => {
+  it("does not trust activeCalls on a runtime that predates activeStreams unless told to (Codex P2, #578)", async () => {
     const r = rig([{ activeCalls: 0, marker: "voice-runtime-v309" }]);
     const out = await waitForIdle(r.opts);
+    expect(out.verdict).toBe("unreadable");
+    expect((out as { reason: string }).reason).toMatch(/predates activeStreams/);
+  });
+
+  it("with allowLegacy, uses activeCalls and says which it used", async () => {
+    const r = rig([{ activeCalls: 0, marker: "voice-runtime-v309" }]);
+    const out = await waitForIdle({ ...r.opts, allowLegacy: true });
     expect(out).toMatchObject({ verdict: "idle", source: "activeCalls" });
   });
 
@@ -73,7 +80,7 @@ describe("the pre-publish gate", () => {
 
   it("never says go on an answer with no count", async () => {
     const r = rig([{ marker: "voice-runtime-v309" }]);
-    const out = await waitForIdle(r.opts);
+    const out = await waitForIdle({ ...r.opts, allowLegacy: true });
     expect(out.verdict).toBe("unreadable");
   });
 

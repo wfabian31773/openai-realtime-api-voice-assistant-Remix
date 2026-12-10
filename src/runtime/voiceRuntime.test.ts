@@ -751,6 +751,37 @@ describe("one whole call, end to end, offline", () => {
     expect(streamDrain.count()).toBe(0);
   });
 
+  it("a hung-up call stays counted until its teardown has written, so a publish just after cannot cut the filing (VF-19, Codex P1 #578)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    let letWrite: () => void = () => undefined;
+    const writeGate = new Promise<void>((resolve) => (letWrite = resolve));
+    const written: string[] = [];
+    const h = await harness({
+      streamDrain,
+      persistBeforeSweepMs: 5_000,
+      persistCall: async (record) => {
+        await writeGate;
+        written.push((record as { callSid: string }).callSid);
+        return true;
+      },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain4", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain4", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length === 1, "the call to be up");
+    const grok = h.transports[0];
+    grok.emit({ type: "session.created" } as GrokServerEvent);
+    grok.emit({ type: "session.updated" } as GrokServerEvent);
+
+    ws.close(); // the caller hangs up; the teardown's write is still pending
+    await settle(12);
+    expect(written).toHaveLength(0);
+    expect(streamDrain.count()).toBe(1); // still counted: a SIGTERM now would wait for it
+
+    letWrite();
+    await waitFor(() => streamDrain.count() === 0, "the count to end once the teardown has written");
+    expect(written).toEqual(["CAdrain4"]);
+  });
+
   it("at the drain cap a call still being set up has its socket closed, not forgotten (VF-19, Codex P1 #578)", async () => {
     const streamDrain = new StreamDrain({ log: () => undefined });
     const h = await harness({ streamDrain, stallFirstEvent: true, firstEventTimeoutMs: 5_000, connectRetries: 0 });

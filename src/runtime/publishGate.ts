@@ -9,9 +9,10 @@
  * row, before saying "go".
  *
  * `activeStreams` is the count of Twilio streams being served. A runtime from
- * before VF-19 does not report it, so the gate falls back to `activeCalls`
- * (webhook entries not yet consumed by the post-stream redirect: it can read
- * high for a few minutes after a call, never low) and says so.
+ * before VF-19 does not report it. Its `activeCalls` is webhook entries, which
+ * expire after 30 minutes, so it can read zero with a long call still up: the
+ * gate refuses to rely on it unless told to (`allowLegacy`), once, for the
+ * publish that ships `activeStreams`.
  *
  * A gate is a check, not a lock: a call can arrive the second after it says
  * go. The consecutive polls shrink that window; they do not close it.
@@ -31,6 +32,14 @@ export interface GateOptions {
   now?: () => number;
   /** Seconds between polls. */
   pollMs?: number;
+  /**
+   * Trust the legacy `activeCalls` counter when the runtime does not report
+   * `activeStreams`. Off by default: `activeCalls` is webhook entries, which
+   * expire after 30 minutes, so a call longer than that reads as zero (Codex
+   * P2 on #578). Turn it on only for the one publish that ships `activeStreams`,
+   * after checking call_logs for an open call by hand.
+   */
+  allowLegacy?: boolean;
   /** Consecutive polls that must read zero. */
   idlePolls?: number;
   /** Give up waiting after this long. */
@@ -58,12 +67,20 @@ function validCount(v: unknown): v is number {
  * from before VF-19). A present but malformed `activeStreams` is unreadable,
  * never a reason to trust the older, looser counter (Codex P2 on #578).
  */
-function countOf(h: HealthReading): { n: number; source: "activeStreams" | "activeCalls" } | null {
+function countOf(
+  h: HealthReading,
+  allowLegacy: boolean,
+): { n: number; source: "activeStreams" | "activeCalls" } | { unreadable: string } {
   if (h.activeStreams !== undefined) {
-    return validCount(h.activeStreams) ? { n: h.activeStreams, source: "activeStreams" } : null;
+    return validCount(h.activeStreams)
+      ? { n: h.activeStreams, source: "activeStreams" }
+      : { unreadable: "activeStreams is not a count" };
+  }
+  if (!allowLegacy) {
+    return { unreadable: "this runtime predates activeStreams; its activeCalls misses calls over 30 minutes (pass allowLegacy only after checking call_logs for an open call)" };
   }
   if (validCount(h.activeCalls)) return { n: h.activeCalls, source: "activeCalls" };
-  return null;
+  return { unreadable: "/voice/health carried neither activeStreams nor activeCalls" };
 }
 
 export async function waitForIdle(opts: GateOptions): Promise<GateResult> {
@@ -84,8 +101,9 @@ export async function waitForIdle(opts: GateOptions): Promise<GateResult> {
     polls += 1;
     let reading: { n: number; source: "activeStreams" | "activeCalls" } | null = null;
     try {
-      reading = countOf(await opts.readHealth());
-      if (reading === null) lastReason = "/voice/health carried neither activeStreams nor activeCalls";
+      const got = countOf(await opts.readHealth(), opts.allowLegacy ?? false);
+      if ("unreadable" in got) lastReason = got.unreadable;
+      else reading = got;
     } catch (err) {
       lastReason = err instanceof Error ? err.message : String(err);
     }

@@ -20,7 +20,9 @@
  *      deadline is not documented; the cap is what we ask for, not a promise.
  *   3. At the cap, each call still up is ended through the same path a closed
  *      Twilio socket takes (teardown, request sweep, ticket floor), and the
- *      process waits a fixed grace (6 s) for those writes before it exits. The call
+ *      process waits (up to 6 s) for those writes before it exits. A call
+ *      stays counted until its teardown has written, not only until its
+ *      socket closes, so a hang-up just before SIGTERM is waited for too. The call
  *      is still cut, but its record and its filing are not lost.
  *
  * It does NOT refuse new calls while draining: refusing one means a spoken
@@ -33,12 +35,19 @@ export const DRAIN_MAX_MS_CEILING = 120_000;
 /** After the cap, how long the forced teardowns get before the process exits. */
 export const DEFAULT_FORCE_END_GRACE_MS = 6_000;
 /**
- * After the LAST call ends on its own, how long its record, request sweep and
- * ticket floor get before the process exits. A call's count ends when its
- * socket closes; its teardown writes keep running for a few seconds after
- * (Codex P1 on #578). Only paid when a call was up when the drain began.
+ * After the count reaches zero, one more look before the exit: the server still
+ * admits calls while it drains, and the last call's telemetry writes (which the
+ * count does not wait for) get this long. Only paid when a call was up when
+ * the drain began.
  */
-export const DEFAULT_SETTLE_MS = 5_000;
+export const DEFAULT_SETTLE_MS = 2_000;
+/**
+ * The longest a call whose socket has closed stays counted while its teardown
+ * writes. The count normally ends when the write does; this bounds a teardown
+ * that never reports, so a stuck write cannot hold /voice/health at a count
+ * that keeps the pre-publish gate shut for ever.
+ */
+export const TEARDOWN_HOLD_MS = 20_000;
 const POLL_MS = 250;
 
 export interface DrainResult {
@@ -104,18 +113,26 @@ export class StreamDrain {
     this.drainingSince ??= startedAt;
     const startedWith = this.count();
     const graceMs = opts.graceMs ?? DEFAULT_FORCE_END_GRACE_MS;
+    const settleMs = opts.settleMs ?? DEFAULT_SETTLE_MS;
     if (opts.maxMs <= 0) {
       return { result: "immediate", startedWith, forcedEnd: 0, waitedMs: 0 };
     }
     this.log(`[drain] SIGTERM with ${startedWith} call(s) up; waiting up to ${opts.maxMs} ms`);
-    while (this.count() > 0 && this.now() - startedAt < opts.maxMs) {
-      await this.sleep(POLL_MS);
-    }
-    if (this.count() === 0) {
-      if (startedWith > 0) await this.sleep(opts.settleMs ?? DEFAULT_SETTLE_MS);
-      const waitedMs = this.now() - startedAt;
-      this.log(`[drain] idle after ${waitedMs} ms; exiting`);
-      return { result: "idle", startedWith, forcedEnd: 0, waitedMs };
+    for (;;) {
+      while (this.count() > 0 && this.now() - startedAt < opts.maxMs) {
+        await this.sleep(POLL_MS);
+      }
+      if (this.count() > 0) break; // the cap
+      // Idle. The server still admits streams while it drains, so a short settle
+      // for the last call's tail, then look again: a call claimed meanwhile is
+      // waited for, not cut (Codex P1 on #578).
+      if (startedWith > 0 && settleMs > 0) await this.sleep(settleMs);
+      if (this.count() === 0) {
+        const waitedMs = this.now() - startedAt;
+        this.log(`[drain] idle after ${waitedMs} ms; exiting`);
+        return { result: "idle", startedWith, forcedEnd: 0, waitedMs };
+      }
+      if (this.now() - startedAt >= opts.maxMs) break;
     }
     const stragglers = [...this.streams.entries()];
     this.log(`[drain] cap reached with ${stragglers.length} call(s) still up; ending them through teardown`);
@@ -126,12 +143,14 @@ export class StreamDrain {
         /* one call's failure must not keep another's teardown from running */
       }
     }
-    // A forced teardown closes the call's socket at once, which ends its count,
-    // but its record, sweep and ticket floor keep writing for a few seconds
-    // after. The count cannot say when those are done, so the grace is fixed.
-    await this.sleep(graceMs);
+    // A call stays counted until its teardown has written (voiceRuntime), so the
+    // count says when the forced teardowns are done; the grace bounds a stuck one.
+    const graceStart = this.now();
+    while (this.count() > 0 && this.now() - graceStart < graceMs) {
+      await this.sleep(POLL_MS);
+    }
     const waitedMs = this.now() - startedAt;
-    this.log(`[drain] exiting after ${waitedMs} ms; ${stragglers.length} call(s) ended through teardown`);
+    this.log(`[drain] exiting after ${waitedMs} ms; ${stragglers.length} call(s) ended through teardown, ${this.count()} not finished`);
     return { result: "cap", startedWith, forcedEnd: stragglers.length, waitedMs };
   }
 }
