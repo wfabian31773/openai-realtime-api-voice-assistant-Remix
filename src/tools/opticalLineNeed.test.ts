@@ -192,3 +192,10 @@ describe('sweptOpticalLineNeed: the teardown sweep on the optical lane', () => {
     expect(sweptOpticalLineNeed('optical', 'Wants her results', undefined, 536, undefined)?.departmentId).toBe(3);
   });
 });
+
+describe('the live optical fallback never files to Surgery (no surgeon ask; Codex P1 on #579)', () => {
+  it('file_optical_ticket drops a need-based Surgery redirect', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'opticalTools.ts'), 'utf8') as string;
+    expect(src).toMatch(/redirect = opticalLineNeedRedirect\([^\n]*\n(?:[^\n]*\n){0,3}\s*if \(redirect\?\.departmentId === 2\) redirect = null;/);
+  });
+});

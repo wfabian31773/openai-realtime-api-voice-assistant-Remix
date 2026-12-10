@@ -272,6 +272,9 @@ registerTool({
     let redirect = crossQueue;
     if (!urgentSymptom && !crossQueue && !cls) {
       redirect = opticalLineNeedRedirect(description, callSid ? filingLanguageFor(callSid) : undefined);
+      // This tool has no surgeon ask, and Surgery refuses a ticket without one
+      // where Optical "Other" files unassigned (Codex P1 on #579): it stays home.
+      if (redirect?.departmentId === 2) redirect = null;
     }
     const filedDepartmentId = urgentSymptom
       ? URGENT_NON_TRANSFER_FILING.departmentId
