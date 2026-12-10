@@ -100,7 +100,10 @@ describe('the corpus: the done-intake reply asks for the read before it says fil
     expect(done.nextStep).toBe('connect_answer_or_file');
     expect(done.guidance).not.toMatch(/nothing more to ask/);
     expect(done.guidance).toMatch(/first call record_pcp_intake with requestIsAboutAPatient: true if it concerns one specific patient/);
-    expect(done.guidance.indexOf('requestIsAboutAPatient')).toBeLessThan(done.guidance.indexOf('Do one of these'));
+    expect(done.guidance.indexOf('requestIsAboutAPatient')).toBeLessThan(done.guidance.indexOf('do one of these'));
+    // A returned question is asked and waited on, not filed past (Codex P2 on #575, round 3).
+    expect(done.guidance).toMatch(/ask it and wait for the answer: do nothing else on this turn\./);
+    expect(done.guidance).not.toMatch(/Do one of these on this turn/);
     // A true read runs v235: the patient's name, then the date of birth.
     const read = await call(agent, 'record_pcp_intake', { requestIsAboutAPatient: true });
     expect(read.nextQuestion?.field).toBe('patientFirstName');
@@ -124,7 +127,7 @@ describe('the person-only path is never gated on the read (Codex P2 on #575)', (
     await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
     const done = await call(agent, 'record_pcp_intake', OFFICE);
     expect(done.guidance).not.toMatch(/If it returns no question/);
-    expect(done.guidance).toMatch(/go straight to the steps below\. Do one of these on this turn\./);
+    expect(done.guidance).toMatch(/go straight to the steps below\. When no question is waiting for an answer, do one of these\./);
     pcpDirector.clear(callId);
   });
 });
