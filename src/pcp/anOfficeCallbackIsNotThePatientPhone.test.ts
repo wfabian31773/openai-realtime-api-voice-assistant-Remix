@@ -204,4 +204,15 @@ describe('a later filing on the call still sees a new office callback', () => {
     expect(filingFingerprint(p('Requester callback: 9095550123 reaches the requesting office')))
       .not.toBe(filingFingerprint(p('Requester callback: 9095550177 reaches the requesting office')));
   });
+
+  it('a filing without the line keeps the fingerprint (key) it had before this change', () => {
+    // Golden value computed on main (v315) for this exact payload: a queued addition
+    // under the old `-add-<fingerprint>` key must not read as new after a deploy.
+    expect(filingFingerprint({
+      description: 'x',
+      patientPhone: '5551234567',
+      patientFirstName: 'A',
+      callData: { transcript: 'Callback extension: 22' },
+    } as never)).toBe('3edb873cb1ed');
+  });
 });
