@@ -124,12 +124,12 @@ const BEFORE_SURGERY = new RegExp(
  * "drops following surgery on Monday" is post-op (Codex P2 on #576).
  */
 const DATED_SURGERY = new RegExp(
-  String.raw`\b${SURGERY_NOUN}\s+(?:is\s+|was\s+)?(?:on|for)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b`,
+  String.raw`\b${SURGERY_NOUN}\s+(?:is\s+)?(?:on|for)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b`,
   'i',
 );
 const AFTER_SURGERY = new RegExp(
   String.raw`\bpost[- ]?op(?:erative)?\b|\bpost[- ]?surg(?:ery|ical)\b|\bafter\s+${OWNER}${SURGERY_NOUN}|\bhad\s+${OWNER}${SURGERY_NOUN}` +
-  String.raw`|\b(?:since|following|from)\s+${OWNER}${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+(?:was\s+)?(?:yesterday|last\s+week|done)|\bdespu[eé]s\s+de\s+(?:la|su|mi)\s+(?:cirug[ií]a|operaci[oó]n)`,
+  String.raw`|\b(?:since|following|from)\s+${OWNER}${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+was\s+on\b|\b${SURGERY_NOUN}\s+(?:was\s+)?(?:yesterday|last\s+week|done)|\bdespu[eé]s\s+de\s+(?:la|su|mi)\s+(?:cirug[ií]a|operaci[oó]n)`,
   'i',
 );
 

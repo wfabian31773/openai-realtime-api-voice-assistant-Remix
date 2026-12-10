@@ -44,8 +44,9 @@ describe('STRUCTURED_ROUTING_MODE', () => {
   it('a list picks exactly those lines and ignores unknown ones', () => {
     expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'surgery, pcp ,bogus' })).toEqual(['surgery']);
   });
-  it('all never includes pcp (pcp-ticket is outside the table)', () => {
-    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'all' })).not.toContain('pcp');
+  it('all is exactly the wired lines; unwired lines cannot be named (Codex P2 on #576)', () => {
+    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'all' })).toEqual(['tech', 'optical', 'surgery']);
+    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'records,after_hours_no_ivr,pcp' })).toEqual([]);
   });
 });
 
@@ -67,6 +68,7 @@ describe('intakeFor: classifier reading -> request_type', () => {
     expect(surgeryStatusFrom('I need more drops following surgery on December 1')).toBe('after');
     expect(surgeryStatusFrom('drops following surgery on Monday')).toBe('after');
     expect(surgeryStatusFrom('I had surgery on Monday')).toBe('after');
+    expect(surgeryStatusFrom('My surgery was on Monday. I need a refill of my eye drops')).toBe('after');
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'more drops following surgery on December 1', urgent: false }).request_type).toBe('medication');
   });
   it('after surgery stays medication with status after', () => {

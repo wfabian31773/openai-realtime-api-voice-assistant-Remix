@@ -21,7 +21,7 @@
  * THE FLAG, read on every filing so a rollback is an env change:
  *   STRUCTURED_ROUTING_MODE unset   -> the ready lines below
  *                           'off'   -> no line (today's legacy filing)
- *                           'all'   -> every line this agent can describe
+ *                           'all'   -> tech, optical, surgery
  *                           'tech,optical' -> exactly those lines
  *
  * LEGACY FALLBACK, logged: a line not on the table, a filing without a pair
@@ -53,7 +53,9 @@ import { intakeFor } from './requestTypeMap';
  *   pcp: never. pcp-ticket is outside the table and `.strict()` (contract §6a).
  */
 export const READY_LINES: readonly EntryLine[] = ['tech', 'optical'];
-const DESCRIBABLE_LINES: readonly EntryLine[] = ['tech', 'optical', 'surgery', 'records', 'after_hours_no_ivr'];
+// Only lines whose filing path attaches a table payload. records and no-ivr
+// are not wired yet (Codex P2 on #576), so the flag cannot name them.
+const DESCRIBABLE_LINES: readonly EntryLine[] = ['tech', 'optical', 'surgery'];
 
 export function structuredLines(env: NodeJS.ProcessEnv = process.env): readonly EntryLine[] {
   const raw = (env.STRUCTURED_ROUTING_MODE ?? '').trim().toLowerCase();
