@@ -82,6 +82,7 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
 import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
+import { missingIntake, sweepRequiresComplete } from "./sweepCompleteness";
 
 const CALLER_LINE = "CALLER: ";
 /** Optical Support, which routes by office (v253: a tech eyewear request files there too). */
@@ -200,7 +201,7 @@ export const lookUpTheCallingNumber: NumberLookup = async (phone) => {
 export interface SweepOutcome {
   filed: boolean;
   /** Present when nothing was filed — why, in the decision's own words. */
-  reason?: SweepSkipReason | "no-dob" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
+  reason?: SweepSkipReason | "no-dob" | "incomplete-intake" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
   ticketNumber?: string;
 }
 
@@ -663,6 +664,16 @@ export async function runRequestSweep(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );
       return { filed: false, reason: "no-dob" };
+    }
+    // v314: the completeness counter and lever (sweepCompleteness.ts). Report by default.
+    const lacking = missingIntake(ticket);
+    if (lacking.length) {
+      const enforce = sweepRequiresComplete();
+      console.info(
+        `[SWEEP INCOMPLETE] ${record.slug}: missing=${lacking.join("+")} mode=${enforce ? "enforce" : "report"} ` +
+          `${enforce ? "dropped" : "filed"} (${record.callSid})`,
+      );
+      if (enforce) return { filed: false, reason: "incomplete-intake" };
     }
     const res = await file(ticket);
     if (!res.success) {
