@@ -26,6 +26,7 @@
 import { missing, type ToolResult } from './registry';
 import { gateRefusalsSoFar, noteGateRefusal, gateRefusalAgeMs } from './gateAttempts';
 import { spokenCallbackFor, wasConfirmed as heardYes, wasRejected, type HeardCallback } from './spokenCallback';
+import { CALLBACK_NOTE_PREFIX, REJECTED_NUMBER_NOTE } from './rejectedNumberGuard';
 
 /** Confirmed AND not rejected: a tail yes never revives a rejected number (Wayne, 2026-12-10). */
 function wasConfirmed(heard: HeardCallback, digits: string): boolean {
@@ -40,14 +41,7 @@ function wasConfirmed(heard: HeardCallback, digits: string): boolean {
  * ticketing app's own non-dialable value (`'not provided'`: its welcome SMS is
  * skipped because it fails phone validation; route.ts, voice-agent/create-ticket).
  */
-export const PHONE_NOT_PROVIDED = 'not provided';
-/** Billing and Research run no read-back gate; they still never file a number the caller rejected (Wayne, 2026-12-10). */
-export function rejectedOnTheCall(callSid: string | undefined, digits: string): boolean {
-  const heard = spokenCallbackFor(callSid);
-  return Boolean(heard && digits && wasRejected(heard, digits));
-}
-export const REJECTED_NUMBER_NOTE =
-  'the caller rejected the number on file and gave no other; staff need to get a good callback number';
+export { PHONE_NOT_PROVIDED, REJECTED_NUMBER_NOTE, CALLBACK_NOTE_PREFIX, rejectedOnTheCall } from './rejectedNumberGuard';
 
 /** The ask is shared by every filing tool on the call: one read-back, not one per tool. */
 const CALLBACK_GATE_TOOL = 'callback_confirm';
@@ -151,7 +145,6 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
  * there is no other number. Carried through the post-call sync
  * (`callbackExtensionNote.ts`, CARRIED_NOTE_LINE).
  */
-export const CALLBACK_NOTE_PREFIX = 'Callback note: ';
 export function callbackAlternateLine(decision: CallbackDecision): string | null {
   if (decision.kind === 'file' && decision.reason === 'rejected_no_other') {
     // No digits: the rejected number is not repeated anywhere (Wayne, 2026-12-10).
