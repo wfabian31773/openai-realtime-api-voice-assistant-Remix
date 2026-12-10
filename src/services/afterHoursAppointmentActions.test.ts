@@ -549,6 +549,7 @@ describe('mentionsAnotherRequest reads added tasks, not only a keyword list (Cod
     'Cancel my appointment. Please send me directions to the clinic.',
     'Confirm the visit. Where do I park?',
     'Cancel it. Send directions to the clinic.',
+    'Can you confirm where I should park?',
     'Could you cancel my appointment and my husband\'s?',
     'Cancel my 9 AM and the 10 AM.',
     'If you cancel my appointment, will I lose my deposit?',
