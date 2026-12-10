@@ -211,7 +211,9 @@ export function readCallback(lines: readonly string[]): HeardCallback {
         // A yes to "ending in dddd" after a same-suffix replacement is a yes
         // to the replacement: the old number stays rejected (Wayne, 2026-12-10).
         for (let k = rejected.length - 1; k >= 0; k -= 1) {
-          if (n.startsWith('tail:') && rejected[k].includes('~')) continue;
+          // A last-four yes never clears a full-number rejection or a same-suffix
+          // one (Codex P1 on #577, 19b25d0b; Wayne's ruling 2026-12-10).
+          if (n.startsWith('tail:') && (rejected[k].includes('~') || !rejected[k].startsWith('tail:'))) continue;
           if (!sameNumber(rejected[k], n)) continue;
           // A full yes to a number on a rejected suffix exempts only that number:
           // the suffix rejection stays for every other number (Codex P1 on #577, 8c756b85).

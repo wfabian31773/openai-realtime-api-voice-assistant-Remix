@@ -522,3 +522,24 @@ describe('Codex review of #577 (8c756b85)', () => {
     expect(d.kind === 'file' ? d.alternate : undefined).toBeUndefined();
   });
 });
+
+describe('Codex review of #577 (19b25d0b)', () => {
+  it('P1: a last-four yes does not erase the rejection of a full number', () => {
+    const sid = freshSid();
+    const lines = [
+      'AGENT: Just to confirm, the best number to reach you is 212-555-1234?',
+      'CALLER: No.',
+      'AGENT: What is the best number to reach you?',
+      'CALLER: 646 555 1234.',
+      'AGENT: So the number ending in 1234 is the best one to reach you?',
+      'CALLER: Yes.',
+    ];
+    noteSpokenCallback(sid, lines);
+    expect(readCallback(lines).rejected).toContain('2125551234');
+    const d = decideCallback('file_tech_ticket', sid, '212-555-1234');
+    expect(d.kind === 'file' && d.digits === '2125551234').toBe(false);
+    expect(d.kind === 'file' ? d.alternate : undefined).not.toBe('2125551234');
+    expect(callbackAlternateLine(d) ?? '').not.toContain('212-555-1234');
+  });
+});
+
