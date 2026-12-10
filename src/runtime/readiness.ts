@@ -2595,7 +2595,20 @@ import { callEnvironment } from "./callRecord";
  * No migration.
  */
 /*
- * v310 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
+ * v310 office-request-read-for-a-patient (2026-12-10): on the PCP line, when
+ * an office's service_inquiry intake is done and the model has not said
+ * whether the request concerns one patient, the done-intake reply asks for
+ * that read first; a caller who asked for a person, with a transfer open,
+ * skips it and goes to the transfer (review of #575)
+ * (src/pcp/whoIsTheRequestAbout.ts) instead of "nothing more to ask". A true
+ * read runs v235's patient name and date-of-birth questions. Nothing is
+ * refused; a filing without the read files as before. Corpus: PCP-95155,
+ * PCP-95273, PCP-95770, PCP-95878, PCP-95922, PCP-95937 (Daybooks of Dec 8
+ * and 9). Above v309 (main); pending PRs hold v300 (#564) and v305 (#570).
+ * No migration.
+ */
+/*
+ * v312 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
  * v300): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
@@ -2614,12 +2627,14 @@ import { callEnvironment } from "./callRecord";
  * (a lone appointment is refused with its real time to read back first); what
  * the call did is tracked per appointment, so a second cancel that fails still
  * files, live and at the teardown floor. Urgent and listed urgent symptoms keep After Hours
- * (#556/#557). Above v309 (#574, on main) and everything before it on main,
- * all contained here. No migration. A Spanish
+ * (#556/#557). STRICT: a done cancel or confirm drops a later ticket only for exactly one
+ * patient, one done visit and no other date or time; everything else files.
+ * Above v310 (#575, on main) and everything before it on main, all contained
+ * here. No migration. A Spanish
  * request goes to OCS (#563) before this route is read.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v310-after-hours-cancel-confirm-20261210";
+  "voice-runtime-v312-after-hours-cancel-confirm-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
