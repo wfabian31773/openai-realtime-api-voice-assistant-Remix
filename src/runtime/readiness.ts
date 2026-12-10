@@ -2651,11 +2651,10 @@ import { callEnvironment } from "./callRecord";
  * cancel or confirm that files now moves to the OCS Hub too (R-030), and a
  * filing routes by the caller's own Spanish when the agent filed before
  * switching languages (src/services/callLanguage.ts `filingLanguageFor`).
- * A Spanish caller's catch-all (Optical, Surgery after the ask, Technicians or
- * HVA Other) files to the OCS Hub's own Other, 15/75/545, unless its words name
- * a symptom, results or medication, or optical work (decision 1, Wayne,
- * 2026-12-10); the optical-line need reader also skips a request that names a
- * symptom (Codex on #579).
+ * Spanish routing to OCS stays scheduling (R-028/R-038) plus cancel/confirm
+ * (R-030); a Spanish "Other" keeps its department (Wayne, 2026-12-10). The
+ * optical-line need reader and the teardown sweep skip a request that names a
+ * symptom and never move to Surgery, which needs a surgeon (Codex on #579).
  * Corpus: Support Desk sweeps of 2026-12-10 (25 optical-line tickets, 52 HVA
  * tickets). Above v312 (main, with v311); pending PRs hold v300 (#564) and #576. No migration.
  */
