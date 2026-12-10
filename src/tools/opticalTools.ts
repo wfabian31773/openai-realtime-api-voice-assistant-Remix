@@ -30,6 +30,8 @@ import { spokenDobAnywhereFor } from './spokenDob';
 import { OPTICAL_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
+import { filingLanguageFor } from '../services/callLanguage';
+import { opticalLineNeedRedirect } from './opticalLineNeed';
 
 /** This tool's own name, for the per-call gate counter. */
 const OPTICAL_FILE_TOOL = 'file_optical_ticket';
@@ -262,7 +264,18 @@ registerTool({
     const { detectCrossQueue } = await import('./queueRouting');
     // An urgent filing is never redirected (its note would go in the SMS body)
     // and, off department 1, the office gate below does not apply to it.
-    const redirect = urgentSymptom ? null : detectCrossQueue(description, OPTICAL_DEPARTMENT_ID);
+    const crossQueue = urgentSymptom ? null : detectCrossQueue(description, OPTICAL_DEPARTMENT_ID);
+    // v314: the optical line files only optical work. A request the optical
+    // classifier did not place, and the cross-queue reader did not move, goes
+    // by its need (scheduling, results, billing, records, surgery) instead of
+    // Optical "Other". A classified optical request never reaches this.
+    let redirect = crossQueue;
+    if (!urgentSymptom && !crossQueue && !cls) {
+      redirect = opticalLineNeedRedirect(description, callSid ? filingLanguageFor(callSid) : undefined);
+      // This tool has no surgeon ask, and Surgery refuses a ticket without one
+      // where Optical "Other" files unassigned (Codex P1 on #579): it stays home.
+      if (redirect?.departmentId === 2) redirect = null;
+    }
     const filedDepartmentId = urgentSymptom
       ? URGENT_NON_TRANSFER_FILING.departmentId
       : redirect?.departmentId ?? OPTICAL_DEPARTMENT_ID;

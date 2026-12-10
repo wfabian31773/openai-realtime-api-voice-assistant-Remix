@@ -2670,8 +2670,26 @@ import { callEnvironment } from "./callRecord";
  * here. No migration. A Spanish
  * request goes to OCS (#563) before this route is read.
  */
+/*
+ * v314 optical-files-only-optical (2026-12-10; above v313 / #564): the
+ * optical line files only optical work. A request the optical classifier did
+ * not place and `detectCrossQueue` did not move files by its need
+ * (src/tools/queueRouting.ts `opticalLineNeedFor`, src/tools/opticalLineNeed.ts):
+ * appointment talk to the HVA Hub, or the OCS Hub for a Spanish caller;
+ * results and medication to Technicians; billing; records; surgery. The
+ * teardown sweep does the same on the optical lane. A Spanish caller's
+ * cancel or confirm that files now moves to the OCS Hub too (R-030), and a
+ * filing routes by the caller's own Spanish when the agent filed before
+ * switching languages (src/services/callLanguage.ts `filingLanguageFor`).
+ * Spanish routing to OCS stays scheduling (R-028/R-038) plus cancel/confirm
+ * (R-030); a Spanish "Other" keeps its department (Wayne, 2026-12-10). The
+ * optical-line need reader and the teardown sweep skip a request that names a
+ * symptom and never move to Surgery, which needs a surgeon (Codex on #579).
+ * Corpus: Support Desk sweeps of 2026-12-10 (25 optical-line tickets, 52 HVA
+ * tickets). Above v312 (main, with v311); pending PRs hold v300 (#564) and #576. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v313-after-hours-cancel-confirm-20261210";
+  "voice-runtime-v314-optical-files-only-optical-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

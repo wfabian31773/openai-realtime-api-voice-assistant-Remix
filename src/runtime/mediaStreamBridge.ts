@@ -113,7 +113,7 @@ import { noteSpokenDob } from "../tools/spokenDob";
 import { notePatientStatus } from "../tools/spokenPatientStatus";
 import { noteRecordsDelivery } from "../tools/spokenRecordsDelivery";
 import { noteCallerTranscript } from "../services/symptomCorroboration";
-import { noteCallLanguage } from "../services/callLanguage";
+import { noteCallLanguage, noteCallerLine } from "../services/callLanguage";
 import { ghostCallRefusal } from "../services/ghostCallProtection";
 import { callerConclusion, completesGoodbye, type CallerConclusion } from "./goodbye";
 import { bothReadings, providerMarkupIndex, providerMarkupMayOpen, withoutAnyProviderMarkup, withoutProviderMarkup } from "./providerMarkup";
@@ -1293,6 +1293,8 @@ export class VoiceCallBridge {
         // HEARD — for the rest of the call, whatever happens next. This is the
         // latch the operator's 2026-09-26 ruling turns on; see the field.
         if (text.trim()) {
+          // v314: the caller's own Spanish, for filing routes (callLanguage.ts).
+          noteCallerLine(this.deps.context.callSid, text);
           this.callerEverHeard = true;
           // v183: the caller spoke, so the silence a filed call ends on is over.
           this.lastCallerHeardAtMs = Date.now();
