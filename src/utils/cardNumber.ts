@@ -182,10 +182,10 @@ function acrossTurns(text: string, replacement: string): string {
         // ("and the date of birth?") means the next number is a new answer,
         // unless it only asks for the number again or for its rest.
         const between = lines.slice(lastAt + 1, i);
-        const quiet = between.every((l) => {
-          const words = l.split(/\s+/).length;
-          return ASKS_FOR_MORE.test(l) ? words <= 30 : words <= 11 && !l.includes('?');
-        });
+        // A statement of any length does not end the group ("Please stop reading
+        // those numbers, we cannot take payment"); a question does, unless it
+        // only asks for the number again. Joining still needs a plausible card.
+        const quiet = between.every((l) => ASKS_FOR_MORE.test(l) || !l.includes('?'));
         if (group.length && (i - lastAt > GAP + 1 || !quiet)) flush();
         group.push(i);
         lastAt = i;

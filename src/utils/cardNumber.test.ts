@@ -186,6 +186,10 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'AGENT: How many patients?\nCALLER: one';
     expect(removeCardNumbers(t)).toBe(t);
   });
+  it('a long agent statement between the halves does not break the group (Codex, v312)', () => {
+    const t = 'CALLER: 4111 1111\nAGENT: Please stop reading those numbers because we cannot accept payment over the phone, sorry.\nCALLER: 1111 1111';
+    expect(removeCardNumbers(t)).not.toMatch(/1111/);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);
