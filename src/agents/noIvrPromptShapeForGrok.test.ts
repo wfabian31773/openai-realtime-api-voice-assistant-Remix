@@ -246,7 +246,7 @@ const RULINGS: Array<[string, RegExp]> = [
   ['the triage block is present', /Triage — ask one question, then decide/i],
   // Wayne 2026-12-06: sudden versus over time decides a vision change; unclear, ask.
   // Wayne 2026-12-08 (R-030): cancel and confirm are done on the call, never filed when they worked.
-  ['a cancel or confirm is done on the call, and files only when not_done', /CANCEL or CONFIRM an existing appointment is done ON THE CALL.*file NO ticket.*status not_done: never say it was done; file it with create_ticket/s],
+  ['a cancel or confirm is done on the call, and files only when not_done', /CANCEL or CONFIRM an existing appointment is done ON THE CALL.*file NO ticket.*Other not_done: never say done; file it with create_ticket/s],
   ['an unclear vision change gets one sudden-or-gradual question', /ask ONE question, "Did that come on suddenly, or gradually over time\?" Sudden: escalate_to_human\. Gradual and they want an appointment: a routine appointment request via create_ticket\./],
 ];
 
