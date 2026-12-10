@@ -214,6 +214,14 @@ describe('v312 fix 1: every way a card can be written', () => {
     expect(removeCardNumbers(t)).toBe(CARD_REMOVED);
     expect(removeCardNumbers('oh. oh, I see, one.')).toBe('oh. oh, I see, one.');
   });
+  it('both halves in one turn with words between them are removed (Codex, v312)', () => {
+    expect(removeCardNumbers('CALLER: 4111 1111 the rest is 1111 1111')).not.toMatch(/1111/);
+    expect(removeCardNumbers('my card is 4111 1111 and then 1111 1111')).not.toMatch(/1111/);
+  });
+  it('a phone number and a dollar amount in one turn survive', () => {
+    const t = 'CALLER: call me at 212-555-0100 about the $17.00 charge';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);

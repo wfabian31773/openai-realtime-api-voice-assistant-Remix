@@ -134,7 +134,6 @@ const ASKS_FOR_SOMETHING_ELSE =
 
 function acrossTurns(text: string, replacement: string): string {
   const lines = text.split('\n');
-  if (lines.length < 2) return text;
   const GAP = 4;
   type Piece = { line: number; start: number; end: number; digits: string };
   const remove: Piece[] = [];
@@ -142,7 +141,7 @@ function acrossTurns(text: string, replacement: string): string {
     let group: number[] = [];
     let lastAt = -100;
     const flush = () => {
-      if (group.length >= 2) {
+      if (group.length >= 1) {
         const pieces: Piece[] = [];
         for (const i of group) {
           for (const m of lines[i].matchAll(PIECE)) {
@@ -181,7 +180,8 @@ function acrossTurns(text: string, replacement: string): string {
     };
     for (let i = 0; i < lines.length; i++) {
       const m = lines[i].match(SPEAKER);
-      if (m && m[1] === who && digitIsh(lines[i].slice(m[0].length))) {
+      // A line with no speaker prefix (a tool payload string) is read as the caller's.
+      if ((m ? m[1] === who : who === 'CALLER') && digitIsh(m ? lines[i].slice(m[0].length) : lines[i])) {
         // The group goes on only through short statements between: a question
         // ("and the date of birth?") means the next number is a new answer,
         // unless it only asks for the number again or for its rest.

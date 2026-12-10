@@ -63,9 +63,9 @@
   },
   {
    "id": "c10",
-   "form": "two-chunks-one-line",
+   "form": "two-halves-one-line-words-between",
    "text": "4111 1111 and then 1111 1111",
-   "expectRedacted": false
+   "expectRedacted": true
   },
   {
    "id": "c11",
