@@ -176,6 +176,32 @@ describe('an office that asks for a person and states its need in one turn', () 
     pcpDirector.clear(callId);
   });
 
+  it('an office that then declines the queue is read before it files (Codex P2 on #575)', async () => {
+    const { agent, callId } = agentFor('CAv310decline00000000000000000000');
+    await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
+    await call(agent, 'record_pcp_intake', OFFICE);
+    const args = { narrative: 'Caller asked to speak to someone in the office about a synthetic request.', urgency: 'normal', callerStatedARequest: true };
+    expect((await call(agent, 'handoff_to_pcp', args)).error).toBe('queue_choice');
+    const declined = await call(agent, 'handoff_to_pcp', { ...args, callerAcceptedQueue: false });
+    expect(declined.error).toBe('queue_choice_declined');
+    expect(declined.guidance).toMatch(/Before you collect anything else: if they have said what they need, first call record_pcp_intake with requestIsAboutAPatient/);
+    const read = await call(agent, 'record_pcp_intake', { requestIsAboutAPatient: true });
+    expect(read.nextQuestion?.field).toBe('patientFirstName');
+    pcpDirector.clear(callId);
+  });
+
+  it('a declined queue after the read was already given carries no second read', async () => {
+    const { agent, callId } = agentFor('CAv310declread000000000000000000');
+    await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
+    await call(agent, 'record_pcp_intake', { ...OFFICE, requestIsAboutAPatient: false });
+    const args = { narrative: 'Caller asked to speak to someone in the office about a synthetic request.', urgency: 'normal', callerStatedARequest: true };
+    await call(agent, 'handoff_to_pcp', args);
+    const declined = await call(agent, 'handoff_to_pcp', { ...args, callerAcceptedQueue: false });
+    expect(declined.error).toBe('queue_choice_declined');
+    expect(declined.guidance).not.toMatch(/requestIsAboutAPatient/);
+    pcpDirector.clear(callId);
+  });
+
   it('with no transfer open (lunch), nothing is dialled, so a stated need is still read', async () => {
     vi.setSystemTime(new Date('2026-12-09T20:30:00Z')); // 12:30 Pacific
     try {

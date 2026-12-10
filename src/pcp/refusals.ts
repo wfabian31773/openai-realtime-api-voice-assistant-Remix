@@ -81,6 +81,15 @@ export const ABOUT_A_PATIENT_STEP_NO_TRANSFER =
   + 'If they have only asked for a person, do not send it until they say what they need; go straight to the steps below.';
 
 /**
+ * The read on the queue-declined path (Codex P2 on #575, review of ba0a7c2).
+ * A caller who asked for a person skips the read while a transfer is open; if
+ * they then decline the queue, `queue_choice_declined` sends the model back
+ * to filing, so the read is restored there before `create_pcp_task`.
+ */
+export const ABOUT_A_PATIENT_STEP_AFTER_DECLINE =
+  `Before you collect anything else: if they have said what they need, ${READ_THE_REQUEST}`;
+
+/**
  * The line for a caller who asked only for a person and cannot be put
  * through: it says so and asks what they need, and claims nothing was taken
  * down, because nothing has been (v204). One copy, read by the refusals
