@@ -51,6 +51,8 @@ const { buildOpticalPrompt } = await import('../agents/opticalAgent');
 const { buildSurgeryPrompt } = await import('../agents/surgeryAgent');
 const { buildTechPrompt } = await import('../agents/techAgent');
 const { buildRecordsPrompt } = await import('../agents/recordsAgent');
+const { buildBillingPrompt } = await import('../agents/billingAgent');
+const { buildResearchPrompt } = await import('../agents/researchAgent');
 
 const agentSource = (module: string) =>
   readFileSync(join(__dirname, '..', 'agents', `${module}.ts`), 'utf8');
@@ -99,6 +101,9 @@ describe('the block is composed from ONE copy, and every lane imports it', () =>
       'surgery:surgeryAgent',
       'tech:techAgent',
       'records:recordsAgent',
+      // v305: the Billing and Research lines are queue agents on the same runtime.
+      'billing:billingAgent',
+      'research:researchAgent',
     ]);
   });
 
@@ -476,6 +481,8 @@ describe('How a call runs agrees with the block — leftover on #310', () => {
     ['surgery', buildSurgeryPrompt],
     ['tech', buildTechPrompt],
     ['records', buildRecordsPrompt],
+    ['billing', buildBillingPrompt as never],
+    ['research', buildResearchPrompt as never],
   ];
 
   for (const [lane, build] of promptBuilders) {

@@ -1076,6 +1076,42 @@ export function isAfterTheFactBillingQuestion(text: string, homeDepartmentId: nu
   return true;
 }
 
+/**
+ * v305 — THE BILLING LINE'S TWO READINGS, from the same patterns as above, so
+ * the dedicated Billing line (billingTools.ts) and the v281 cross-queue route
+ * read a bill the same way. Wayne, 2026-12-09: "There can only be two types of
+ * calls, the ones that are questioning a bill or someone questioning a price
+ * for a product. All bills go to billing and all prices go to the correct
+ * department."
+ *
+ * `namesABill`: an unnegated bill, charge, balance, statement, claim or refund
+ * word. On the Billing line that alone is enough — a bill for glasses or for a
+ * surgery is still a bill there — which is why it skips the exclusions
+ * `isAfterTheFactBillingQuestion` applies on the other lines.
+ */
+export function namesABill(text: string): boolean {
+  const t = fold(text).replace(/[‘’]/g, "'").replace(WILL_BE_BILLED, ' ');
+  if (!t.trim()) return false;
+  return unnegatedHit(t, BILL_SHAPED) || unnegatedHit(t, [REFUND]);
+}
+
+/**
+ * `isPriceQuestion`: a question about what something WILL cost (a price, an
+ * estimate, a copay, coverage, a deposit or financing), with no bill that
+ * already arrived. "I was charged more than the estimate" is a bill, not this.
+ */
+export function isPriceQuestion(text: string): boolean {
+  const t = fold(text).replace(/[‘’]/g, "'").replace(WILL_BE_BILLED, ' price ');
+  if (!t.trim()) return false;
+  if (BILL_ARRIVED.test(t)) return false;
+  // Narrower than BEFORE_THE_FACT on purpose: "upcoming", "will be" and
+  // "authorization" are not price words, and "how much longer" is about time
+  // (2026-12-09 replay: 30 days of real calls).
+  return PRICE_ASK.test(t);
+}
+const PRICE_ASK =
+  /\b(?:co-?pays?|co-?insurance|deductibles?|costs?|costing|how\s+much(?!\s+(?:longer|time|more\s+time|later|sooner))|prices?|pricing|priced|estimates?|out[- ]of[- ]pocket|self[- ]pay|cash\s+pay|quotes?|quoted|afford\w*|expensive|deposits?|financ\w*|care\s?credit|covered|cover\s+(?:it|the|my|her|his)|pay\s+(?:[\w-]+\s+){0,3}(?:before|ahead|up\s*front)|(?:insurance|plan)\s+(?:was\s+|is\s+)?accepted|accept\s+(?:my|her|his|their)?\s*insurance|cuanto|cuesta|precio|costo)\b/;
+
 /** Billing's own request type and reason for the question. */
 export function billingPairFor(text: string): { requestTypeId: number; requestReasonId: number; requestReason: string } {
   const t = fold(text);
@@ -1090,6 +1126,16 @@ export function billingPairFor(text: string): { requestTypeId: number; requestRe
   }
   if (/\bclaims?\b[^.?!]{0,30}\b(?:denied|rejected)\b|\b(?:denied|rejected)\s+claims?\b/.test(t)) {
     return { requestTypeId: 16, requestReasonId: 70, requestReason: 'Claim Denied' };
+  }
+  // v305: two of department 4's own reasons the Billing line needs. A bill
+  // that never came (65) is read before a statement request (82), which the
+  // word "statement" would otherwise take; a payment plan (66) never reaches
+  // here from the other lines (PAYING_UP_FRONT keeps it off Billing there).
+  if (/\b(?:never|not|didn'?t|did\s+not|haven'?t|have\s+not|hasn'?t|no)\s+(?:\w+\s+){0,2}?(?:got|gotten|get|received?|receiving|seen|come|came|arrived?)\b[^.?!]{0,30}\b(?:bills?|statements?|invoices?)\b|\b(?:bills?|statements?|invoices?)\b[^.?!]{0,20}\b(?:never|didn'?t|did\s+not|hasn'?t|has\s+not)\s+(?:come|came|arrive[ds]?|shown\s+up)\b|\bno\s+(?:me\s+)?(?:ha\s+)?(?:llego|llegado|recibi)\b/.test(t)) {
+    return { requestTypeId: 15, requestReasonId: 65, requestReason: 'Bill Not Received' };
+  }
+  if (/\b(?:payment\s+plans?|installments?|pay\s+(?:it\s+)?(?:over\s+time|in\s+parts|monthly|a\s+little\s+at\s+a\s+time)|plan\s+de\s+pagos?|pagos?\s+mensuales)\b/.test(t)) {
+    return { requestTypeId: 15, requestReasonId: 66, requestReason: 'Payment Plan Setup' };
   }
   if (/\b(?:copy|copies)\s+of\b[^.?!]{0,20}\b(?:bills?|statements?|invoices?|receipts?)\b|\bitemized\b|\bstatements?\b|\bestado\s+de\s+cuenta\b/.test(t)) {
     return { requestTypeId: 18, requestReasonId: 82, requestReason: 'Statement Request' };

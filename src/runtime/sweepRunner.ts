@@ -68,7 +68,7 @@ const noReadingNote: SweepReadingNote = () => undefined;
  * (v276). Records is not here: the Medical Records CAP SOP requires every
  * access request logged, and a swept records request opens a case (v203).
  */
-export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech"]);
+export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech", "billing", "research"]);
 /** v313: lanes where a written request the call already answered files nothing (see the sweep below). */
 export const WRITTEN_ANSWER_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "records"]);
 
@@ -89,6 +89,9 @@ import {
 } from "../tools/heldAppointmentAsk";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
+import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
+import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX, isSideEffectReport } from "../tools/researchTaxonomy";
+import { callValue } from "../tools/gateAttempts";
 
 const CALLER_LINE = "CALLER: ";
 /** Optical Support, which routes by office (v253: a tech eyewear request files there too). */
@@ -485,6 +488,25 @@ export async function runRequestSweep(
         }
       }
     }
+    /**
+     * v312: AN ANONYMOUS RESEARCH CALLER WHO REPORTED A SIDE EFFECT IS NEVER
+     * DROPPED FOR WANT OF A NAME. When the transcript's own words miss the
+     * keyword rules, the request reader (the model reading the recording) may
+     * still call it a side effect; if so the sweep files it (Codex, v312).
+     */
+    let sideEffectReading: RequestReading | undefined;
+    if (!decision.file && decision.reason === "no-name" && record.slug === "research") {
+      const heldNames = [
+        identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName, spoken?.firstName, spoken?.lastName,
+        unconfirmedCandidateFor(record.callSid)?.firstName, unconfirmedCandidateFor(record.callSid)?.lastName,
+      ].filter((n): n is string => typeof n === "string" && n.trim().length > 0);
+      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, heldNames, record.callSid);
+      if (reading.kind === "request" && reading.sentence && isSideEffectReport(reading.sentence)) {
+        input = { ...input, requestFromRecording: reading.sentence };
+        sideEffectReading = reading;
+        decision = decideSweep(input);
+      }
+    }
     if (!decision.file) {
       /**
        * A SKIP IS LOGGED TOO, and only "no-name" loudly.
@@ -570,7 +592,7 @@ export async function runRequestSweep(
         stated?.firstName, stated?.lastName,
         candidate?.firstName, candidate?.lastName,
       ].filter((n): n is string => typeof n === "string" && n.trim().length > 0);
-      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, held, record.callSid);
+      const reading: RequestReading = sideEffectReading ?? (await readTheRequest(record.transcript, askRequest, held, record.callSid));
       const asked = reading.kind === "request" ? reading.sentence : undefined;
       /**
        * v288 (operator approved 2026-12-02): the reader said the caller asked nothing.
@@ -611,7 +633,9 @@ export async function runRequestSweep(
             (!reasonCapturedOnTheCall(input) || handedOff) && (!fileToolCalled || handedOff)
           : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION) &&
         // An urgent symptom in the caller's words is always filed (ai-bridge #124).
-        buildSweptTicket(input, decision).priority !== "urgent";
+        // The reader's own sentence counts here too: a side effect only the
+        // reader recognised is urgent, answered on the call or not (v312).
+        buildSweptTicket(asked ? { ...input, requestFromRecording: asked } : input, decision).priority !== "urgent";
       /**
        * v313 (VA-96102, CAca8eb9d6a1edb543d2a27cf0f077eb77): THE RECORDS LINE
        * TOO, FOR A QUESTION THAT IS NOT RECORDS WORK. The caller asked when
@@ -633,7 +657,7 @@ export async function runRequestSweep(
         !recordsWorkToLog(asked) &&
         (!reasonCapturedOnTheCall(input) || handedOff) &&
         (!fileToolCalled || handedOff) &&
-        buildSweptTicket(input, decision).priority !== "urgent";
+        buildSweptTicket(asked ? { ...input, requestFromRecording: asked } : input, decision).priority !== "urgent";
       if (recordsAnswered) {
         noteReading(record, { verdict: "answered", filed: false });
         console.info(`[REQUEST SWEEP] records: not filed — an answered question that is not records work (${record.callSid})`);
@@ -745,11 +769,38 @@ export async function runRequestSweep(
      * tool refuses, and the log line is the count of them. An urgent symptom is
      * always filed (ai-bridge #124). `SWEEP_FILES_WITHOUT_DOB` puts a lane back.
      */
-    if (SWEEP_FILES_WITHOUT_DOB[record.slug] === false && !ticket.patientBirthYear && ticket.priority !== "urgent") {
+    // v305: Research files without a date of birth at teardown (a sponsor or
+    // monitor has none to give) unless the caller said they are a patient or
+    // participant on the call, in which case the in-call rule holds.
+    const researchPatient =
+      record.slug === "research" && /^(?:patient|participant)$/.test(callValue(record.callSid, RESEARCH_ROLE_VALUE) ?? "");
+    if ((SWEEP_FILES_WITHOUT_DOB[record.slug] === false || researchPatient) && !ticket.patientBirthYear && ticket.priority !== "urgent") {
       console.info(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );
       return { filed: false, reason: "no-dob" };
+    }
+    // v312: a recovered Research side-effect report also alerts After Hours
+    // (the staffed urgent path), as the in-call tool does; the Research queue
+    // has no staff yet. Filed first, on its own key, best-effort.
+    if (record.slug === "research" && ticket.departmentId === 11 && ticket.requestReasonId === 225 && ticket.priority === "urgent") {
+      try {
+        const alert = await file({
+          ...ticket,
+          departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
+          requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
+          requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
+          priority: URGENT_NON_TRANSFER_FILING.priority,
+          staffNote: `${RESEARCH_ALERT_LINE}\n${ticket.staffNote}`,
+          idempotencyKey: `${ticket.idempotencyKey}${RESEARCH_ALERT_KEY_SUFFIX}`,
+          routingAskExhausted: undefined,
+        } as typeof ticket);
+        console.info(
+          `[REQUEST SWEEP] research: side-effect alert ${alert.success ? "filed in After Hours" : "FAILED"} (${record.callSid})`,
+        );
+      } catch (err) {
+        console.error(`[REQUEST SWEEP] research: side-effect alert threw (${record.callSid}):`, err instanceof Error ? err.message : String(err));
+      }
     }
     const res = await file(ticket);
     if (!res.success) {
