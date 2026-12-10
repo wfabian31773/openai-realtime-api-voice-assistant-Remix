@@ -116,6 +116,10 @@ describe('v312 fix 1: every way a card can be written', () => {
     const out = removeCardNumbers('CALLER: 41111111111111\nAGENT: Okay.\nCALLER: 11');
     expect(out).not.toMatch(/4111/);
   });
+  it('a Spanish repeat prompt between the halves does not break the group (Codex, v312)', () => {
+    const out = removeCardNumbers('CALLER: 4111 1111\nAGENT: ¿Puede repetir eso?\nCALLER: 1111 1111');
+    expect(out).not.toMatch(/1111/);
+  });
   it('payloads: the stored tool payload loses a fullwidth card', () => {
     expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
   });

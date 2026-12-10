@@ -159,9 +159,13 @@ registerTool({
       return missing(['callback_number'], 'What is the best number to reach you?');
     }
     let cb = checkCallback(str(input.callback_number));
+    let numberFromCallerId = false;
     if (!cb.ok && earlySideEffect) {
       const fromCaller = checkCallback(str(input.caller_phone));
-      if (fromCaller.ok) cb = fromCaller;
+      if (fromCaller.ok) {
+        cb = fromCaller;
+        numberFromCallerId = true;
+      }
     }
     // A side-effect report with no usable number at all (none given, caller ID
     // withheld) still files, with the number marked unavailable (v312).
@@ -169,7 +173,7 @@ registerTool({
     if (!cb.ok && !callbackUnavailable) return cb.result;
     const phoneOnTicket = cb.ok ? normalizePhone(cb.base) : 'n/a';
     const extension = cb.ok ? cb.extension : undefined;
-    const callbackConfirmed = !callbackUnavailable && input.callback_confirmed === true;
+    const callbackConfirmed = !callbackUnavailable && !numberFromCallerId && input.callback_confirmed === true;
     if (!callbackConfirmed && !earlySideEffect) {
       return missing(
         ['callback_confirmed'],

@@ -341,6 +341,15 @@ describe('v312 fix 3: a side effect is never left only in the unstaffed Research
     expect(filed()[1].description).toMatch(/CALLBACK UNCONFIRMED/);
     expect(res.callback_confirmed).toBe(false);
   });
+  it('a bad callback number that falls back to caller ID is never reported as confirmed (Codex, v312)', async () => {
+    const res = await research(sid(), {
+      request_description: SIDE, callback_number: '555', callback_confirmed: true, caller_phone: '5555550100',
+    });
+    expect(res.success).toBe(true);
+    expect(res.callback_confirmed).toBe(false);
+    expect(filed()[1].description).toMatch(/CALLBACK UNCONFIRMED/);
+    expect(filed()[1].description).not.toMatch(/confirmed with the caller/);
+  });
   it('no number given and caller ID withheld: still files both tickets, number marked unavailable', async () => {
     const res = await research(sid(), {
       request_description: SIDE, caller_role: undefined, callback_confirmed: undefined,

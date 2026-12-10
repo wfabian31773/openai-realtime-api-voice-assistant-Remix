@@ -99,7 +99,7 @@ function digitIsh(body: string): boolean {
  */
 /** A question that only asks for the same number again or for its rest ("could you repeat that?"). */
 const ASKS_FOR_MORE =
-  /\b(repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon)\b/i;
+  /\b(?:repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon)\b|repet|repit|otra vez|de nuevo|escuch|entend|perd[oó]n|disculp|contin[uú]|adelante|el resto|siguiente|despacio/i;
 
 function acrossTurns(text: string, replacement: string): string {
   const lines = text.split('\n');
