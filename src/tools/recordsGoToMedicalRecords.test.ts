@@ -291,6 +291,12 @@ describe("Wayne's decisions on #580 (2026-12-10): prescription copies, results a
     expect(recordsLineDestination(t)).toBeNull();
     expect(recordsWorkToLog(t)).toBe(true);
   });
+  it.each([
+    'Needs the records fax number and a copy of her glasses prescription.',
+    'Wants the records fax number and his test results.',
+  ])('a prescription copy or results beside the fax number is still work (Codex P2 on #580, 53c4a7a): %s', (t) => {
+    expect(recordsWorkToLog(t)).toBe(true);
+  });
   it.each(['I need my prescription refilled at Costco.', 'Please transfer my prescription to Rite Aid.'])(
     'a prescription to fill is not a copy and keeps its own route: %s', (t) => {
       expect(recordsLineDestination(t)).toMatchObject({ departmentId: 3 });

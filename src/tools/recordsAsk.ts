@@ -281,11 +281,12 @@ export function recordsWorkToLog(sentence: string | undefined | null): boolean {
   const text = String(sentence ?? '').trim();
   if (!text) return true; // nothing to read: never drop it on a guess
   const kind = recordsAskKind(text);
+  // A prescription copy or test results are Medical Records work too: never
+  // dropped as answered on the call, even beside the fax number (Codex P2 on
+  // #580, 53c4a7a; Wayne, 2026-12-10).
+  if (wantsAPrescriptionOrResults(text)) return true;
   if (kind === 'records_fax_number') return false;
   if (kind) return true;
-  // A prescription copy or test results are Medical Records work too:
-  // never dropped as answered on the call.
-  if (wantsAPrescriptionOrResults(text)) return true;
   const purpose = recordsLinePurpose(callerRequestText(text));
   return purpose === 'records' || purpose === 'amendment' || purpose === 'cancellation';
 }
