@@ -389,6 +389,9 @@ export function pickTheAppointments(
   if (input.time?.trim()) {
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
+    // "9:00 or 9:00 AM": the same minutes read two ways is two readings, not one time.
+    const readings = new Set(timesNamedIn(input.time).map((t) => `${t.minutes}:${t.meridiemStated}`));
+    if (readings.size > 1) return { refusal: 'appointment_ambiguous' };
     if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time) || unreadClockTokens(input.time) > 0 || strayNumberInTime(input.time)))) return { refusal: 'appointment_ambiguous' };
     // "9 AM in the afternoon": the words contradict themselves, so nothing is written.
     const half = partOfDayHalf(input.time);
