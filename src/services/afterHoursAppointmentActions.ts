@@ -482,6 +482,10 @@ export function liveActionFor(callKey: string | undefined, action: LiveAppointme
   return r.everDone ? 'done' : 'not_done';
 }
 
+const UNRESOLVED_DAY_WORDS =
+  /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday)|this\s+(?:week|month)|week\s+after|following|later|lunes|martes|mi[eé]rcoles|jueves|viernes|pr[oó]xima|semana)\b/i;
+const OTHER_VISIT_WORDS = /\b(?:other|another|second|both|all|also|too|as well|rest|remaining|otra|otro|tambi[eé]n|ambas|ambos)\b/i;
+
 /**
  * Is a request to file (the words of a ticket or of the caller's request) the
  * one that was already done on the call? Only then is it not filed. Times it
@@ -502,9 +506,15 @@ export function liveRequestIsHandled(
   // A clock word the reader cannot resolve ("9 AM and noon") names a time that
   // was not checked: not handled.
   if (UNRESOLVED_CLOCK_WORDS.test(text)) return false;
+  // An explicit time that does not parse ("1430", "after lunch") was not checked.
+  if (words.time?.trim() && timesNamedIn(words.time).length === 0) return false;
   const days = daysNamedIn(text, todayIso);
   if (days.size > 1) return false;
   const day = [...days][0];
+  // A day or a visit named in words the reader cannot resolve ("Friday", "next
+  // week", "the other one") is not the done one unless a date says so.
+  if (!day && UNRESOLVED_DAY_WORDS.test(text)) return false;
+  if (OTHER_VISIT_WORDS.test(text)) return false;
   const times = timesNamedIn(text);
   // The day and the time must belong to the SAME done visit: Monday 9 AM and
   // Tuesday 10 AM done does not cover "Monday at 10 AM".
@@ -518,7 +528,7 @@ export function liveRequestIsHandled(
     Boolean(begin) && (t.meridiemStated ? minutesOf(begin as string) === t.minutes : minutesOf(begin as string) % 720 === t.minutes % 720);
   // Each time named is a done visit's, and no other live visit shares it
   // (a time with no day could be either one).
-  return times.every((t) => candidates.some((h) => fits(h.begin, t)) && !left.some((o) => fits(o.begin, t)));
+  return times.every((t) => candidates.some((h) => fits(h.begin, t)) && !left.some((o) => !o.begin || fits(o.begin, t)));
 }
 
 /** The visits done on the call, as words for staff: "2026-10-06 at 9:00 AM". */

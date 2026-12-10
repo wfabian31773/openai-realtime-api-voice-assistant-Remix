@@ -205,11 +205,11 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
   afterEach(() => vi.useRealTimers());
 
   it.each([
-    ['cancel', 'I need to cancel my appointment next week.', 'Wants to cancel an appointment next week.'],
-    ['confirm', 'I am calling to confirm my appointment for Thursday.', 'Wants to confirm an appointment on Thursday.'],
+    ['cancel', 'I need to cancel my appointment today.', 'Wants to cancel an appointment today.'],
+    ['confirm', 'I am calling to confirm my appointment today.', 'Wants to confirm an appointment today.'],
   ] as const)('%s done live -> nothing filed', async (action, line, sentence) => {
     at(EVENING);
-    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done', detail: { handled: [], otherLive: [] } } });
+    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done', detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } } });
     expect(payload).toBeUndefined();
   });
 
@@ -235,9 +235,9 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
 
   it('a repeat failure about the appointment that already worked changes nothing: still nothing filed', async () => {
     at(EVENING);
-    const { payload } = await sweep(say('I need to cancel my appointment next week.'), {
-      identity: ID, request: { request: 'Wants to cancel an appointment next week.' },
-      live: [{ action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [], otherLive: [] } }, { action: 'cancel', outcome: 'not_done', ids: ['appt-1'] }],
+    const { payload } = await sweep(say('I need to cancel my appointment today.'), {
+      identity: ID, request: { request: 'Wants to cancel an appointment today.' },
+      live: [{ action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } }, { action: 'cancel', outcome: 'not_done', ids: ['appt-1'] }],
     });
     expect(payload).toBeUndefined();
   });

@@ -117,7 +117,7 @@ const DAY2 = '2026-10-07';
 function onFileMany(appts: Array<{ time: string; day?: 1 | 2 }>, personId: string | undefined = PERSON) {
   const startTimes = appts.map((a) => a.time);
   const dateOf = (a: { day?: 1 | 2 }) => (a.day === 2 ? DAY2 : REPLAY_DAY);
-  h.facts = appts.map((a, k) => ({ appointment_id: apptId(k + 1), person_id: PERSON, appointment_date: dateOf(a), begin_time: hhmm(a.time), is_cancelled: false, is_rescheduled: false, is_kept: false }));
+  h.facts = appts.map((a, k) => ({ appointment_id: apptId(k + 1), person_id: PERSON, appointment_date: dateOf(a), begin_time: a.time ? hhmm(a.time) : null, is_cancelled: false, is_rescheduled: false, is_kept: false }));
   h.byNameAndDob.mockResolvedValue({
     ...NOT_FOUND, patientFound: true, matchedBy: 'name_and_dob',
     identity: { unique: true, candidateCount: 1, candidates: [] },
@@ -168,7 +168,7 @@ async function runCase(c: (typeof ONE_APPOINTMENT_CASES)[number]) {
   }
   let filed: any = null;
   if (c.fileAfter) {
-    const args = { ...TICKET, request_category: c.fileAfter, request_summary: c.fileSummary ?? 'Wants to do the appointment change by phone.' };
+    const args = { ...TICKET, request_category: c.fileAfter, request_summary: c.fileSummary ?? 'Wants to do the appointment change by phone.', ...(c.fileTime ? { appointment_time: c.fileTime } : {}) };
     filed = await call(agent, 'create_ticket', args);
     // The safety net sends a first create_ticket back to the tool when none was tried; none of these cases skip the tool.
     if (filed.status === 'use_on_call_tool') filed = await call(agent, 'create_ticket', args);

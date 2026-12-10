@@ -26,6 +26,8 @@ export interface OneAppointmentCase {
   fileAfter?: 'cancel_appointment' | 'confirm_appointment';
   /** The words the model files it with (default: no time named). */
   fileSummary?: string;
+  /** The appointment_time the model files it with. */
+  fileTime?: string;
   /** NextGen has moved this appointment (its number) to another time today; the Console mirror still shows the old one. */
   movedTo?: Record<number, string>;
   expect: {
@@ -100,4 +102,13 @@ export const ONE_APPOINTMENT_CASES: OneAppointmentCase[] = [
     appointments: [{ time: '9:00 AM', day: 1 }, { time: '12:00 PM', day: 1 }],
     steps: [{ tool: 'cancel_appointment', day: 1, time: '9:00 AM' }], fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 9 AM and noon appointments today.',
     expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C24', title: 'a cancel worked; a ticket for "my Friday appointment" (a day the reader cannot resolve) files',
+    appointments: [{ time: '9:00 AM', day: 1 }], steps: [{ tool: 'cancel_appointment', day: 1 }],
+    fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel my Friday appointment.', expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C25', title: 'a 9 AM cancel worked; a ticket whose appointment_time is "1430" (2:30 PM) files',
+    appointments: [{ time: '9:00 AM', day: 1 }], steps: [{ tool: 'cancel_appointment', day: 1 }],
+    fileAfter: 'cancel_appointment', fileTime: '1430', fileSummary: 'Wants to cancel the appointment.', expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C26', title: 'a 9 AM cancel worked; the only visit left has no start time in the mirror; a ticket for "9 AM" files',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '', day: 2 }], steps: [{ tool: 'cancel_appointment', day: 1, time: '9:00 AM' }],
+    fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 9 AM appointment.', expect: { writes: ['cancel:1'], tickets: 1 } },
 ];
