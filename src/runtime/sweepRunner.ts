@@ -638,6 +638,11 @@ export async function runRequestSweep(
       // reader's literal true still decides, and a change or a document
       // always files.
       // Records line only (Wayne, 2026-12-10): not tech, optical or surgery.
+      // Codex P1 on #580 (9a7e8b6): an urgent symptom only the reader heard
+      // always files, urgent (Wayne, 2026-12-10: urgent wins, from any source).
+      const readerUrgent = !!asked &&
+        assessUrgentSymptom({ texts: [record.slug === "records" ? withoutRecordsSubjects(asked) : asked] }).status === "urgent";
+      if (readerUrgent) input = { ...input, urgentFromRecording: true };
       const handedOff = record.slug === "records" && fileToolCalled && !asksForAChange(asked) && callerWillCallTheOffice(record.transcript);
       // A reason a tool captured on the call still files; a keyword label the
       // sweep derives from the caller's words afterwards ("surgery", "office")
@@ -654,6 +659,7 @@ export async function runRequestSweep(
         // An urgent symptom in the caller's words is always filed (ai-bridge #124).
         // The reader's own sentence counts here too: a side effect only the
         // reader recognised is urgent, answered on the call or not (v312).
+        !readerUrgent &&
         buildSweptTicket(asked ? { ...input, requestFromRecording: asked } : input, decision).priority !== "urgent";
       /**
        * v313 (VA-96102, CAca8eb9d6a1edb543d2a27cf0f077eb77): THE RECORDS LINE
@@ -676,6 +682,7 @@ export async function runRequestSweep(
         !recordsWorkToLog(asked) &&
         (!reasonCapturedOnTheCall(input) || handedOff) &&
         (!fileToolCalled || handedOff) &&
+        !readerUrgent &&
         buildSweptTicket(asked ? { ...input, requestFromRecording: asked } : input, decision).priority !== "urgent";
       if (recordsAnswered) {
         noteReading(record, { verdict: "answered", filed: false });

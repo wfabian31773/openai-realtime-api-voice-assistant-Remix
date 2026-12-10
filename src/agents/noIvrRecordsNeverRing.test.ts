@@ -468,6 +468,32 @@ describe('v313 (VA-95120): a records ask in the summary files to Medical Records
     expect(sent.departmentId).not.toBe(16);
   });
 
+  it.each([
+    ['the records category', { request_category: 'medical_records_request', records_requester: 'patient' }],
+    ['the caller\'s own words only', { request_category: 'general_question' }],
+  ] as const)('an urgent symptom beside a records ask wins, by %s (Codex P1 on #580, 9a7e8b6)', async (_how, extra) => {
+    const c = await call(['I need a copy of my records because I suddenly have a curtain over my vision.']);
+    await invoke(c.agent, 'create_ticket', {
+      ...PAT, ...extra,
+      request_summary: 'Patient wants a copy of her medical records because she suddenly has a curtain over her vision.',
+    });
+    const sent = h.submitSimplifiedTicket.mock.calls[0]?.[0] as Record<string, unknown> | undefined;
+    expect(sent, 'the urgent request still files').toBeDefined();
+    expect(sent?.departmentId).not.toBe(16);
+    expect(sent?.priority).toBe('urgent');
+  });
+
+  it('a condition the records only name keeps the records category in Medical Records', async () => {
+    const c = await call(['I need my records for my retinal detachment repair sent to my new doctor.']);
+    await invoke(c.agent, 'create_ticket', {
+      ...PAT, request_category: 'medical_records_request', records_requester: 'patient',
+      request_summary: 'Patient needs records for a past retinal detachment repair sent to a new doctor.',
+    });
+    const sent = h.submitSimplifiedTicket.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.departmentId).toBe(16);
+    expect(sent.priority).not.toBe('urgent');
+  });
+
   it('an urgent request that also asks for records keeps the urgent path, not Medical Records', async () => {
     const c = await call(['I have a curtain over my vision.']);
     await invoke(c.agent, 'create_ticket', {

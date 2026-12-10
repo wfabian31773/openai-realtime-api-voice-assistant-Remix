@@ -366,6 +366,14 @@ describe("Wayne's decisions on #580 (2026-12-10)", () => {
     expect(f.calls[0].priority).toBe('urgent');
   });
 
+  it.each(['optical', 'surgery', 'tech', 'records'] as const)('%s, nothing written: an urgent symptom only the reader heard files urgent (Codex P1 on #580, 9a7e8b6)', async (lane) => {
+    identify(SID_95375);
+    const { out, f } = await sweep(SID_95375, lane, CONFIRM_CALL, undefined,
+      answers({ request: 'Asking about her appointment; she suddenly lost vision in one eye.', answeredOnTheCall: true }), []);
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].priority).toBe('urgent');
+  });
+
   describe('a surgery question with no date accepts only a surgery-typed visit (Codex P2 on #580, 32d791b)', () => {
     const row = (isoDate: string, appointmentType: string) => ({ date: isoDate, isoDate, dayOfWeek: 'x', timeOfDay: '3:00 PM',
       startTime: '15:00', location: 'Sampleton', provider: 'Dr Sample', status: 'Scheduled', appointmentType });
