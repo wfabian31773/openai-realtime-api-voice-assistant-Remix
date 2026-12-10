@@ -257,7 +257,11 @@ export function callerWillCallTheOffice(transcript: string | undefined): boolean
  *   - a request about a surgery has a surgery on that schedule
  *     (`heldVisitFitsTheAsk`).
  * A second filing call on the same call files: the agent was told to file
- * again if anything is left, and a request is never lost to this check.
+ * again if anything is left, and a request is never lost to this check. If
+ * the call ends before the agent reads the visit out, the declined call is a
+ * failed filing attempt with the request written down, so the teardown sweep
+ * recovers it: it skips only when the agent said the date out loud AND the
+ * reader says the caller was answered (sweepRunner, v313; Codex P2 on #580).
  * Returns undefined to file.
  */
 export function heldAppointmentAnswered(
@@ -294,7 +298,7 @@ export function heldAppointmentAnswered(
  * "call back" to finish still files).
  */
 const ASKS_FOR_A_CHANGE =
-  /\b(?:reschedul\w*|re-schedul\w*|cancel\w*|mov(?:e|ed|ing)|chang\w*|postpon\w*|book\w*|new\s+(?:appointment|patient)|refill\w*|prescri\w*|medicat\w*|records?|send\w*|fax\w*|forms?|referr?\w*|authoriz\w*|bill\w*|pay\w*)\b/;
+  /\b(?:reschedul\w*|re-schedul\w*|cancel\w*|mov(?:e|ed|ing)|chang\w*|postpon\w*|book\w*|new\s+(?:appointment|patient)|refill\w*|prescri\w*|medicat\w*|records?|reports?|notes?|results?|letters?|documents?|paperwork|cop(?:y|ies)|send\w*|fax\w*|forms?|referr?\w*|authoriz\w*|bill\w*|pay\w*)\b/;
 export function asksForAChange(text: string | undefined): boolean {
   return ASKS_FOR_A_CHANGE.test(fold(text ?? ''));
 }

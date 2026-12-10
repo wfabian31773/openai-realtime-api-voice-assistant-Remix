@@ -535,7 +535,11 @@ export async function runRequestSweep(
       const held = heldAppointmentsFor(record.callSid);
       const appointmentRead = asksOnlyAboutHeldAppointment(written) && namedDatesAreHeld(written, held) &&
         heldVisitFitsTheAsk(written, held) && agentReadAHeldAppointment(record.transcript, held);
-      const handedToTheOffice = !appointmentRead && !asksForAChange(written) && callerWillCallTheOffice(record.transcript);
+      // Only after a filing tool tried and failed: a classify tool alone also
+      // writes a request down (Codex P2 on #580).
+      const filingFailed = (input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name) && !e.succeeded);
+      const handedToTheOffice = !appointmentRead && filingFailed && !asksForAChange(written) &&
+        callerWillCallTheOffice(record.transcript);
       if (appointmentRead || handedToTheOffice) {
         const names = [decision.firstName, decision.lastName, identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName]
           .filter((n): n is string => typeof n === "string" && n.trim().length > 0);

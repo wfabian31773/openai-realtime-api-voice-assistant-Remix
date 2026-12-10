@@ -146,6 +146,14 @@ describe('VA-95375 shape: a written confirmation, read out and accepted, files n
     expect(out.filed).toBe(true);
   });
 
+  it('the tool declined but the call ended before the agent read the visit: the sweep files it (Codex P2 on #580)', async () => {
+    identify(SID_95375);
+    const lines = ['CALLER: Hi, I need to confirm my appointment on December 8th.', 'AGENT: One moment while I check.'];
+    const { out } = await sweep(SID_95375, 'optical', lines, CONFIRM_WRITTEN,
+      answers({ request: 'Wants to confirm an appointment.', answeredOnTheCall: false }));
+    expect(out.filed).toBe(true);
+  });
+
   it('files when the agent never said the date out loud', async () => {
     identify(SID_95375);
     const lines = ['CALLER: Hi, I need to confirm my appointment.', 'AGENT: Let me get this logged for you.', 'CALLER: Thanks.'];
@@ -249,6 +257,21 @@ describe('VA-79561 shape: the tool could not file, the caller will call the offi
     const lines = OFFICE_CALL.map((l, i) => (i === 2 ? `${l} [interrupted]` : l));
     const { out } = await sweep(SID_79561, 'records', lines, WRITTEN,
       answers({ request: 'Asking whether a follow-up visit is booked.', answeredOnTheCall: true }), failed);
+    expect(out.filed).toBe(true);
+  });
+
+  it('a request written only by a classify tool (no filing attempt) still files', async () => {
+    identify(SID_79561);
+    const { out } = await sweep(SID_79561, 'optical', OFFICE_CALL, WRITTEN,
+      answers({ request: 'Asking whether a follow-up visit is set.', answeredOnTheCall: true }),
+      [{ name: 'classify_optical_request', ok: true, succeeded: true, atMs: 30_000 }]);
+    expect(out.filed).toBe(true);
+  });
+
+  it('a report the caller still needs files, whoever will call whom', async () => {
+    identify(SID_79561);
+    const { out } = await sweep(SID_79561, 'surgery', OFFICE_CALL, 'Patient needs the surgery report from the last visit.',
+      answers({ request: 'Needs a surgery report.', answeredOnTheCall: true }), failed);
     expect(out.filed).toBe(true);
   });
 
