@@ -78,6 +78,11 @@ export interface DurableCreateResult extends CreateTicketResponse {
    * already exists, whose department this filing did not choose.
    */
   filedDepartmentId?: number;
+  /**
+   * The ticket came from a payload the outbox already held for this key, not
+   * the one this call built, so `filedDepartmentId` is not reported for it.
+   */
+  sentStoredPayload?: boolean;
 }
 
 function sentPriority(p: CreateTicketParams | undefined): TicketPriority | undefined {
@@ -418,7 +423,7 @@ async function fileOnce(
 ): Promise<DurableCreateResult> {
   const params = routeSpanishSchedulingToOcs(requested).params;
   const res = await fileRouted(params, options);
-  return res.success && res.ticketNumber && !res.alreadyFiled
+  return res.success && res.ticketNumber && !res.alreadyFiled && !res.sentStoredPayload
     ? { ...res, filedDepartmentId: params.departmentId }
     : res;
 }
@@ -460,7 +465,13 @@ async function fileRouted(
       }
       const sent = await TicketOutboxService.attemptSend(write.outboxId, { liveCaller: true });
       if (sent.success && sent.ticketNumber) {
-        return { ...sent, filedPriority: bareReplay(sent) ? undefined : await heldPriority(write) };
+        // A row that already existed sends its STORED payload, which may predate
+        // this request's department (Codex P2 on #584): name no department then.
+        return {
+          ...sent,
+          filedPriority: bareReplay(sent) ? undefined : await heldPriority(write),
+          ...(write.alreadyExists ? { sentStoredPayload: true } : {}),
+        };
       }
       if (sent.terminal) return { ...sent, queued: false, missingField: missingFieldFromError(sent.error) };
       console.error(
@@ -540,7 +551,7 @@ async function fileRouted(
       console.info(
         `[TICKET OUTBOX] ✓ ${agent} request ${write.outboxId} was already sent as ${write.ticketNumber}`,
       );
-      return { success: true, ticketNumber: write.ticketNumber };
+      return { success: true, ticketNumber: write.ticketNumber, sentStoredPayload: true };
     }
 
     console.info(

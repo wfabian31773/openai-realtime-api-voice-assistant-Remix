@@ -93,6 +93,14 @@ describe('createTicketDurable (optical, surgery, tech, records)', () => {
     expect(await createTicketDurable(HVA_RESCHEDULE)).toMatchObject({ filedDepartmentId: 9 });
   });
 
+  it('a stored row sent again reports no department: its payload may predate this request (Codex P2 on #584)', async () => {
+    noteCallLanguage(SID, 'es');
+    h.writeToOutbox.mockResolvedValue({ outboxId: 'o1', alreadyExists: true, status: 'pending' });
+    const r = await createTicketDurable({ ...HVA_RESCHEDULE, idempotencyKey: `call-${SID}` });
+    expect(r.success).toBe(true);
+    expect(r.filedDepartmentId).toBeUndefined();
+  });
+
   it('a repeat answered with the existing ticket reports no department', async () => {
     noteCallLanguage(SID, 'es');
     h.writeToOutbox.mockResolvedValue({ outboxId: 'o1', alreadyExists: true, status: 'sent', ticketNumber: 'VA-9' });
