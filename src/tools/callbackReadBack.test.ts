@@ -401,3 +401,17 @@ describe('Codex review of #577, round 8 (76b707cd)', () => {
     expect(heard.rejected).toEqual(['9095550100']);
   });
 });
+
+describe('Codex review of #577, round 9 (fa36bef8)', () => {
+  it('P2: "No, call me at …" with the same last four keeps the replacement usable', () => {
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: No, call me at 646 555 0100.',
+      'AGENT: Just to confirm, the best number to reach you is 646-555-0100?',
+      'CALLER: Yes.',
+    ]);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d).toMatchObject({ kind: 'file', digits: '6465550100' });
+  });
+});

@@ -140,9 +140,14 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       // A "no" rejects the read-back number even when the reply gives another,
       // and even when that other is not one we would file ("no, call my
       // office at …"; Codex P1 on #577).
+      // A suffix the caller's own replacement shares is not rejected with the
+      // read-back ("No, call me at …1234"; Codex P2 on #577, fa36bef8).
+      const replacing = phoneNumbersIn(answer.text);
+      const sharedSuffix = (n: string) => n.startsWith('tail:') && replacing.some((r) => r.endsWith(n.slice(5)));
       if (TAKES_IT_BACK.test(answer.text)) {
         // Every confirmation of that number goes, full or suffix (Codex P1 on #577).
         for (const n of readBack) {
+          if (sharedSuffix(n)) continue;
           rejected.push(n);
           dropMatching(confirmed, n);
         }
@@ -153,7 +158,7 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       if (phoneNumbersIn(answer.text).length) {
         const given = phoneNumbersIn(answer.text);
         for (const n of readBack) {
-          if (given.includes(n)) continue;
+          if (given.includes(n) || sharedSuffix(n)) continue;
           rejected.push(n);
           dropMatching(confirmed, n);
         }
