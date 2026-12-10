@@ -121,6 +121,14 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('cancel', [today, tomorrow], { day: 'today, October 6', now: MORNING })).toEqual({ targets: [today] });
     expect([...daysNamedIn('Tuesday, October 6, 2026 at 9:00 AM', '2026-10-06')]).toEqual(['2026-10-06']);
   });
+  it('"today and next Friday" on a Friday: a relative word names another day', () => {
+    const fri = fact({ appointmentId: 'fri', isoDate: '2026-10-09', begin: '0900' });
+    const now = new Date('2026-10-09T14:15:00Z'); // Friday morning, Pacific
+    for (const day of ['today and next Friday', 'today, the other one', 'today and the following week', 'hoy y la próxima semana']) {
+      expect(pickTheAppointments('cancel', [fri], { day, now }), day).toEqual({ refusal: 'appointment_ambiguous' });
+    }
+    expect(pickTheAppointments('cancel', [fri], { day: 'today', now })).toEqual({ targets: [fri] });
+  });
   it('"today and Friday": a weekday that is not the resolved day names a second visit', () => {
     const thu = fact({ appointmentId: 'thu', isoDate: '2026-10-08', begin: '0900' });
     const now = new Date('2026-10-08T14:15:00Z'); // Thursday morning, Pacific
@@ -321,6 +329,14 @@ describe('only the request that was done is not filed', () => {
     expect(asked({ time: '9:00 AM', summary: 'Wants to cancel the appointment.' })).toBe(true);
     recordLiveAction('CA-h6', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: null }] });
     expect(liveRequestIsHandled('CA-h6', 'cancel', { summary: 'Wants to cancel the 9 AM appointment.' }, MORNING)).toBe(false);
+  });
+  it('a part of day beside a time with no a.m./p.m. is not handled; a date of birth said in the words is not a day asked about', () => {
+    recordLiveAction('CA-h7', 'cancel', 'done', ['pm'], { handled: [{ isoDate: '2026-10-06', begin: '1500' }], otherLive: [] });
+    const asked = (summary: string) => liveRequestIsHandled('CA-h7', 'cancel', { summary }, MORNING);
+    expect(asked('Wants to cancel today at 3 in the morning.')).toBe(false);
+    expect(asked('Wants to cancel today at 3:00 PM.')).toBe(true);
+    expect(asked('My date of birth is 01/15/1980 and I want to cancel the 3:00 PM appointment.')).toBe(true);
+    expect(asked('My date of birth is January 15, 1980 and I want to cancel the 3:00 PM appointment.')).toBe(true);
   });
   it('a time with no day is not handled while another live visit shares it; unresolved clock words are never handled', () => {
     recordLiveAction('CA-h4', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: '0900' }] });

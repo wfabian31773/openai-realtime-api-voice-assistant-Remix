@@ -345,12 +345,16 @@ export async function sweepAfterHoursUnfiledCall(
     const sentence = reading?.kind === 'request' ? reading.sentence?.trim() : undefined;
     const hub = records ? null : floorHubPair(sentence || callerText, callerText, requestType.urgent);
     // v300: a cancel or confirm the agent already did on the call (R-030) is
-    // not a request left over. Only that one: anything else still files.
+    // not a request left over. Only that one: anything else still files. Both the
+    // request reader's sentence and the caller's own words must be the done visit
+    // (a sentence can repeat the done one and leave out a second).
     const doneLive =
       (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
-        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText })) ||
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText }) &&
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: callerText })) ||
       (hub?.requestReasonId === 149 && liveActionFor(metadata.callSid, 'confirm') === 'done' &&
-        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText }));
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText }) &&
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: callerText }));
     if (doneLive) {
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the ${hub?.requestReasonId === 148 ? 'cancel' : 'confirm'} was done on the call`);
       return;

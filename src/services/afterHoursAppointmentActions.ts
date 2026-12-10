@@ -198,6 +198,8 @@ function weekdayContradicts(words: string | undefined, day: string | undefined):
 }
 
 /** Parts of the day, which name a half the clock reading does not carry. */
+/** Words that name another day relative to the one resolved: "today and next Friday". An ISO date never has one. */
+const RELATIVE_DAY = /\b(?:next|following|coming|upcoming|later|week|month|other|another|both|semana|mes|pr[oó]xim[ao]|siguiente|otro|otra)\b/i;
 const PART_OF_DAY = /\b(?:morning|afternoon|evening|tonight|night|ma[nñ]ana por la|por la (?:ma[nñ]ana|tarde|noche))\b/i;
 
 /**
@@ -314,7 +316,7 @@ export function pickTheAppointments(
   const named = appointmentDayOf(input.day, today);
   if (input.day?.trim() && !named) return { refusal: 'appointment_ambiguous' };
   // "today and Friday": a weekday that is not the day resolved names a second visit.
-  if (input.day?.trim() && weekdayContradicts(input.day, named)) return { refusal: 'appointment_ambiguous' };
+  if (input.day?.trim() && (weekdayContradicts(input.day, named) || RELATIVE_DAY.test(input.day))) return { refusal: 'appointment_ambiguous' };
   const days = [...new Set(live.map((f) => f.isoDate))];
   const day = named ?? (days.length === 1 ? days[0] : undefined);
   if (!day) return { refusal: 'appointment_ambiguous' };
@@ -539,7 +541,8 @@ export function liveRequestIsHandled(
   if (UNRESOLVED_CLOCK_WORDS.test(text)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && timesNamedIn(words.time).length === 0) return false;
-  const days = daysNamedIn(text, todayIso);
+  // A date before today (a date of birth said in the same words) is not a day asked about.
+  const days = new Set([...daysNamedIn(text, todayIso)].filter((d) => d >= todayIso));
   if (days.size > 1) return false;
   const day = [...days][0];
   // A day or a visit named in words the reader cannot resolve ("Friday", "next
@@ -548,7 +551,7 @@ export function liveRequestIsHandled(
   if (weekdayContradicts(text, day)) return false;
   if (OTHER_VISIT_WORDS.test(text)) return false;
   // "this afternoon" names a half of the day no clock reading carries: only a time can match it.
-  if (PART_OF_DAY.test(text) && timesNamedIn(text).length === 0) return false;
+  if (PART_OF_DAY.test(text) && (timesNamedIn(text).length === 0 || timesNamedIn(text).some((t) => !t.meridiemStated))) return false;
   const times = timesNamedIn(text);
   // The day and the time must belong to the SAME done visit: Monday 9 AM and
   // Tuesday 10 AM done does not cover "Monday at 10 AM".
