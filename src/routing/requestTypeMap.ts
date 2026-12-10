@@ -168,6 +168,11 @@ export function intakeFor(input: {
 }): Intake {
   if (input.urgent) return { request_type: 'urgent_symptom' };
   let requestType = requestTypeFromPair(input.pair, input.line);
+  // The optical catch-all pair (66/536) is also what the tech contact-lens
+  // fallback files (Codex P2 on #576): the words keep the lens intent.
+  if (requestType === 'glasses_order' && input.line === 'tech' && /contact\s+lens|contactos|lentes\s+de\s+contacto/i.test(input.text)) {
+    requestType = 'contact_lens';
+  }
   const status = surgeryStatusFrom(input.text);
   // Tech reason 156 is "Post-Surgery Medication Refill": after, unless the
   // caller said before.

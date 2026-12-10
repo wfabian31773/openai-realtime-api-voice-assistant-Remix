@@ -79,8 +79,9 @@ function sentPriority(p: CreateTicketParams | undefined): TicketPriority | undef
  * - `added`: the ticketing app put this filing's details on the ticket.
  * - `nothing_new`: the same request as before, or an addition already sent.
  * - `not_confirmed`: sent or queued, and the app did not say it landed.
+ * - `declined`: v311, the routing table answered `filed:false` for this addition.
  */
-export type RepeatAddition = 'added' | 'nothing_new' | 'not_confirmed';
+export type RepeatAddition = 'added' | 'nothing_new' | 'not_confirmed' | 'declined';
 
 /**
  * A REFUSAL IS NOT AN OUTAGE, and putting one in the outbox would be the worse
@@ -215,7 +216,7 @@ async function forwardRepeatFiling(
   params: CreateTicketParams,
   outboxKey: string,
   firstOutboxId: string,
-): Promise<{ addition: RepeatAddition; filedPriority?: TicketPriority }> {
+): Promise<{ addition: RepeatAddition; filedPriority?: TicketPriority; declined?: Pick<CreateTicketResponse, 'reasonCode' | 'ruleId' | 'script' | 'scriptLanguage'> }> {
   // The first filing's payload landed, so its priority is a floor, unless the
   // app answered that send with a bare replay, which the row records
   // (`storedFiling`; github-actions P1 on #504, head `5065f2d4`). An addition
@@ -245,6 +246,12 @@ async function forwardRepeatFiling(
     }
 
     const sent = await TicketOutboxService.attemptSend(write.outboxId, { liveCaller: true });
+    if (sent.filed === false) {
+      // v311 (Codex P2 on #576): the table declined this later need. The tool
+      // must speak its script, not report the earlier ticket.
+      return { addition: 'declined', filedPriority: firstPriority,
+        declined: { reasonCode: sent.reasonCode, ruleId: sent.ruleId, script: sent.script, scriptLanguage: sent.scriptLanguage } };
+    }
     if (sent.success && sent.detailsAdded === true) {
       // The row is keyed on this payload's fingerprint, which carries its
       // priority, so what it sent asked for `params.priority`.
@@ -418,7 +425,8 @@ async function fileOnce(
       const write = await TicketOutboxService.writeToOutbox(wrapCreateTicketPayload(params, fallback), key.slice(5));
       outboxId = write.outboxId;
       if (write.alreadyExists && write.status === 'sent' && write.ticketNumber) {
-        const { addition, filedPriority } = await forwardRepeatFiling(params, key.slice(5), write.outboxId);
+        const { addition, filedPriority, declined } = await forwardRepeatFiling(params, key.slice(5), write.outboxId);
+        if (declined) return { success: true, filed: false, ...declined, queued: false, terminal: true };
         return { success: true, ticketNumber: write.ticketNumber, alreadyFiled: true, addition, filedPriority };
       }
       const sent = await TicketOutboxService.attemptSend(write.outboxId, { liveCaller: true });

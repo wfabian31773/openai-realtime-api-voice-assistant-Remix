@@ -148,6 +148,10 @@ describe('wire body', () => {
     expect(tablePayloadFor(base(), f)).not.toHaveProperty('caller_type');
     expect(tablePayloadFor(base(), { ...f, callerType: 'family_caregiver' }).caller_type).toBe('family_caregiver');
   });
+  it('a tech contact-lens question that fell to the optical catch-all stays contact_lens (Codex P2 on #576)', () => {
+    expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('contact_lens');
+    expect(intakeFor({ line: 'optical', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('glasses_order');
+  });
   it('tech 218 (referral coordination) stays medication, documented', () => {
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 218 }, text: 'x', urgent: false }).request_type).toBe('medication');
   });

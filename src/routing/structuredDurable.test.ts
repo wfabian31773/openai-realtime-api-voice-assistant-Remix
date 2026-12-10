@@ -50,3 +50,16 @@ it('an English structured filing keeps its triple as the tool built it', async (
   await createTicketDurable(params);
   expect(JSON.stringify(writeToOutbox.mock.calls[0][0])).toContain('"departmentId":9');
 });
+
+it('a table decline on a later need of a call that already has a ticket reaches the tool with its script (Codex P2 on #576)', async () => {
+  writeToOutbox.mockResolvedValueOnce({ outboxId: 'ob-1', alreadyExists: true, status: 'sent', ticketNumber: 'VA-1' });
+  writeToOutbox.mockResolvedValueOnce({ outboxId: 'ob-2', alreadyExists: false });
+  const { TicketOutboxService } = await import('../services/ticketOutboxService');
+  (TicketOutboxService as unknown as { storedFiling: ReturnType<typeof vi.fn> }).storedFiling
+    .mockResolvedValue({ params: undefined, priority: 'medium' });
+  attemptSend.mockResolvedValue({ success: true, filed: false, reasonCode: 'DF-06', ruleId: 'R-031', script: 'Fake script.', scriptLanguage: 'en' });
+  const params = withStructuredRouting(hva() as never, { line: 'optical', pair: { requestReasonId: 146 }, text: 'exam', urgent: false });
+  const res = await createTicketDurable(params);
+  expect(res).toMatchObject({ success: true, filed: false, reasonCode: 'DF-06', script: 'Fake script.', terminal: true });
+  expect(res.ticketNumber).toBeUndefined();
+});
