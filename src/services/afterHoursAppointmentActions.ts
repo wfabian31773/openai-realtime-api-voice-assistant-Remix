@@ -419,6 +419,8 @@ export function pickTheAppointments(
       const only = onDay[0];
       return only.begin ? { refusal: 'time_unclear', readBackTime: spoken(only.begin) } : { refusal: 'appointment_ambiguous' };
     }
+    // readClockTime has already applied a stated part of day ("9:00 in the morning" is 9 AM, "... in the evening" 9 PM, a part
+    // of day that contradicts an a.m./p.m. was refused above), so a time with no meridiem left here names either half.
     targets = onDay.filter((f) => f.begin && (
       said.meridiemStated ? minutesOf(f.begin) === said.minutes : minutesOf(f.begin) % 720 === said.minutes % 720
     ));

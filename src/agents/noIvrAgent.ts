@@ -3098,7 +3098,7 @@ The ticket will include schedule context (last appointment info) automatically.`
               'Do not say it was logged, noted or submitted. Ask whether they need anything else.',
           };
         }
-        if (liveActionFor(liveKey, liveKind) === undefined && verifiedPersonId && liveAppointmentActionsAvailable() &&
+        if (liveActionFor(liveKey, liveKind) === undefined && verifiedPersonId && ticketPersonId === verifiedPersonId && liveAppointmentActionsAvailable() &&
           !LIVE_ACTION_NUDGED.has(liveKey ?? '')) {
           if (LIVE_ACTION_NUDGED.size >= LIVE_ACTION_NUDGED_CAP) LIVE_ACTION_NUDGED.clear();
           if (liveKey) LIVE_ACTION_NUDGED.add(liveKey);
