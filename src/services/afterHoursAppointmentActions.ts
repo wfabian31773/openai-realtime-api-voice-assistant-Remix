@@ -326,6 +326,13 @@ const UNRESOLVED_CLOCK_WORDS =
  * A compact clock time ("1430", "930") the reader does not resolve. Beside a time
  * it CAN read ("9:00 AM and 1430") it names a second one (Codex P1 on #564, round 25).
  */
+/**
+ * A number after a time preposition that the clock reader does not take ("around 10",
+ * "before 3", "from 9 to 5"): a time that was named and not read, in any of the words.
+ */
+const VAGUE_CLOCK =
+  /\b(?:around|about|by|near|after|before|until|till|like|approx(?:imately)?|roughly|say|from|between|to|and)\s+(?:the\s+)?\d{1,2}(?![\d/:\-]|[.,]\d|\s*(?:st|nd|rd|th|years?|yrs?|months?|weeks?|days?|minutes?|mins?|hours?|dollars?|people|times|visits?))\b/i;
+
 const COMPACT_TIME_RE = /(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/;
 const COMPACT_TIME = {
   test(text: string): boolean {
@@ -416,6 +423,8 @@ export function pickTheAppointments(
     if (onDay.length > 1) return { refusal: 'several_on_that_day' };
     targets = onDay;
   }
+  // A visit whose start time the mirror cannot read is never written: the past and start-time checks need it.
+  if (targets.some((f) => !f.begin)) return { refusal: 'appointment_ambiguous' };
   // Today's appointment whose time has already gone is not one we can act on.
   if (day === today && targets.every((f) => f.begin && minutesOf(f.begin) < nowMinutes)) {
     return { refusal: 'appointment_passed' };
@@ -625,6 +634,7 @@ export function liveRequestIsHandled(
   // A compact time anywhere in the words ("9 AM and 1430") is a time that was not checked.
   if (COMPACT_TIME.test(text)) return false;
   if (unreadClockTokens(text) > 0) return false;
+  if (VAGUE_CLOCK.test(text)) return false;
   if (words.time && strayNumberInTime(words.time)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;

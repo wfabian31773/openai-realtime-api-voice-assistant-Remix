@@ -116,6 +116,10 @@ describe('pickTheAppointments', () => {
     const unknown = fact({ appointmentId: 'u', begin: null });
     expect(pickTheAppointments('cancel', [am, unknown], { day: 'today', time: '9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
   });
+  it('a sole visit with no readable start time is never written', () => {
+    const unknown = fact({ appointmentId: 'u', begin: null });
+    expect(pickTheAppointments('cancel', [unknown], { day: 'today', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     const now = new Date('2026-10-06T10:00:00Z');
@@ -384,6 +388,10 @@ describe('only the request that was done is not filed', () => {
     expect(asked('Wants to confirm the appointment on October 5 at 9:00 AM.')).toBe(false); // yesterday
     expect(asked('Wants to confirm the appointment on 10/5/2026 at 9:00 AM.')).toBe(false);
     expect(asked('Born March 19, 2004. Wants to confirm the 9:00 AM appointment today.')).toBe(true);
+    // a time the clock reader does not take ("around 10") is a time named and not read
+    expect(asked('Wants to confirm the 9:00 AM appointment today, or around 10.')).toBe(false);
+    expect(asked('Wants to cancel around 10.')).toBe(false);
+    expect(asked('Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.')).toBe(true);
   });
   it('a call with a patient the agent never named (no person id) is never suppressed', () => {
     recordLiveAction('CA-noperson', 'cancel', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] });
