@@ -61,7 +61,10 @@ describe('the audit examples, old code vs fixed code', () => {
     expect(detectCrossQueue(byTicket.get('VA-95039')!.routingText!, 1)).toMatchObject({ departmentId: 9, requestReasonId: 147 });
     expect(detectCrossQueue(byTicket.get('VA-95268')!.routingText!, 1)).toMatchObject({ departmentId: 9, requestReasonId: 146 });
     expect(detectCrossQueue(byTicket.get('VA-95347')!.routingText!, 2)).toMatchObject({ departmentId: 9, requestReasonId: 147 });
-    expect(detectCrossQueue(byTicket.get('VA-95177')!.routingText!, 1)).toBeNull();
+    // VA-95177 is a third-person visit ask on the optical line: v302 (#559)
+    // routes it to the HVA Hub, and the Spanish rule still moves it on to the
+    // OCS Hub (the replay cases above).
+    expect(detectCrossQueue(byTicket.get('VA-95177')!.routingText!, 1)).toMatchObject({ departmentId: 9 });
   });
 });
 

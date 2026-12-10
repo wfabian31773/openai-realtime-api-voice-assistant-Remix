@@ -56,7 +56,7 @@ export interface PatientScheduleContext {
    * reward for guessing wrong is somebody else's visit history, office and
    * provider read down the line.
    *
-   * Rule Zero, `.agents/memory/the-record-and-the-funnel.md`: MATCH, then
+   * Rule Zero (CLAUDE.md, "The record"): MATCH, then
    * VALIDATE. A phone match is a candidate to CONFIRM, never an identity.
    * This flag is what carries "not yet validated" out of the service, so the
    * tool can keep the record and still refuse to call it certain.
@@ -89,6 +89,20 @@ export interface PatientScheduleContext {
    * equipment cases had an obvious surgeon one row further down.
    */
   lastPhysicianSeen?: string;
+  /**
+   * v308: a PHONE match whose date of birth and first name the caller stated
+   * and the chart carries (`requireDobOnPhone`). The PCP patient path reads it
+   * as identity; a bare phone match is still only a candidate.
+   */
+  dobConfirmedOnPhoneMatch?: boolean;
+  /**
+   * v307 (Dec 9 2026, VA-95724 / VA-95838): who could be the surgeon, soonest
+   * first. `typed` is a physician the schedule types MD or Retina; untyped is
+   * a provider the Console has NO type for (Wang and Valdez among 7, Dec 9),
+   * which the ladder checks against the ticketing app's specialty before it
+   * accepts one. A blank type is unknown, not "not a surgeon".
+   */
+  surgeonCandidates?: SurgeonCandidate[];
   lastLocationSeen?: string;
   lastVisitDate?: string;
   /**
@@ -162,6 +176,29 @@ export interface AppointmentSummary {
  * this queue assigns by. Equipment is not a person.
  */
 const SURGEON_DOCTOR_TYPES = new Set(['MD', 'Retina']);
+
+/** v308: the chart a phone found carries the date of birth and first name the caller stated. */
+async function phoneMatchCarriesTheStatedPerson(
+  chartDob: string | null | undefined,
+  chartFirst: string | null | undefined,
+  statedDob: string | undefined,
+  statedFirst: string | undefined,
+): Promise<boolean> {
+  const verification = await import('./patientVerification').catch(() => null);
+  if (!verification) return false;
+  const { normalizeDob, sameFirstName } = verification;
+  const want = normalizeDob(statedDob);
+  const have = normalizeDob(String(chartDob ?? '').slice(0, 10));
+  return Boolean(want && have && want === have && sameFirstName(chartFirst, statedFirst));
+}
+
+export interface SurgeonCandidate {
+  name: string;
+  /** True: the schedule types this provider MD or Retina. False: no type at all. */
+  typed: boolean;
+}
+/** Enough for the ladder's budget: each candidate costs one /lookup. */
+const MAX_SURGEON_CANDIDATES = 4;
 
 function getPacificDate(): Date {
   const now = new Date();
@@ -876,8 +913,14 @@ export class ScheduleLookupService {
      * quieter line.
      */
     logIdentifiers?: boolean;
+    /**
+     * v308 (PCP, caller is the patient): a phone match counts only when the
+     * chart's date of birth equals the stated one and the first name agrees.
+     * Without it a phone match is the caller-ID owner, as before.
+     */
+    requireDobOnPhone?: boolean;
   }): Promise<PatientScheduleContext> {
-    const { phone, firstName, lastName, dateOfBirth, deadlineAt, logIdentifiers } = params;
+    const { phone, firstName, lastName, dateOfBirth, deadlineAt, logIdentifiers, requireDobOnPhone } = params;
     const logging = { logIdentifiers };
 
     /**
@@ -896,7 +939,7 @@ export class ScheduleLookupService {
     const { isConsoleScheduleConfigured } = await import('./consoleScheduleFacts');
     const personBaseFirst = isConsoleScheduleConfigured();
     if (personBaseFirst) {
-      const first = await this.lookupInPersonBase({ phone, firstName, lastName, dateOfBirth, deadlineAt });
+      const first = await this.lookupInPersonBase({ phone, firstName, lastName, dateOfBirth, deadlineAt, requireDobOnPhone });
       if (first.patientFound || first.identity) return first;
       console.info('[ScheduleLookup] the PERSON BASE found nobody for this lookup; trying the appointment book');
     }
@@ -908,7 +951,10 @@ export class ScheduleLookupService {
 
     if (phone) {
       const result = await this.lookupByPhone(phone);
-      if (result.patientFound) return result;
+      if (result.patientFound && !requireDobOnPhone) return result;
+      if (result.patientFound && (await phoneMatchCarriesTheStatedPerson(result.patientData?.dateOfBirth, result.patientData?.firstName, dateOfBirth, firstName))) {
+        return { ...result, dobConfirmedOnPhoneMatch: true };
+      }
     }
 
     if (firstName && lastName) {
@@ -955,7 +1001,7 @@ export class ScheduleLookupService {
     // Already asked first when the Console is configured; asking again would spend
     // a second lookup on an answer that cannot have changed.
     if (personBaseFirst) return this.emptyContext();
-    const fromMirror = await this.lookupInPersonBase({ phone, firstName, lastName, dateOfBirth, deadlineAt });
+    const fromMirror = await this.lookupInPersonBase({ phone, firstName, lastName, dateOfBirth, deadlineAt, requireDobOnPhone });
     // `identity` alone is a real answer: it is the AMBIGUOUS case, where the
     // person base holds several people for this lookup. Returning only on
     // `patientFound` discarded it and reported a plain "not found", which is
@@ -980,13 +1026,15 @@ export class ScheduleLookupService {
     lastName?: string;
     dateOfBirth?: string;
     deadlineAt?: number;
+    requireDobOnPhone?: boolean;
   }): Promise<PatientScheduleContext> {
-    const { phone, firstName, lastName, dateOfBirth, deadlineAt } = params;
+    const { phone, firstName, lastName, dateOfBirth, deadlineAt, requireDobOnPhone } = params;
     const { verifyPatient, findByPhone } = await import('./patientVerification');
 
     // Name + date of birth first: it is the stronger claim, and it is the one
     // the caller actually made out loud.
     let matchedBy: 'phone' | 'name_and_dob' = 'name_and_dob';
+    let dobConfirmedOnPhoneMatch = false;
     let result =
       firstName && lastName && dateOfBirth
         ? await verifyPatient({ firstName, lastName, dob: dateOfBirth, callerPhone: phone })
@@ -997,7 +1045,17 @@ export class ScheduleLookupService {
         // The affirmed first name narrows a shared number inside the person base
         // (RULE ZERO step 2); without one, several people stay several people.
         const byPhone = await findByPhone(phone, firstName);
-        if (byPhone.verified || byPhone.reason === 'ambiguous') {
+        if (requireDobOnPhone) {
+          // v308: the stated date of birth and first name must be the chart's too.
+          // Several people on the number stay a non-answer here: nobody is read.
+          if (byPhone.verified && (await phoneMatchCarriesTheStatedPerson(byPhone.patient?.dob, byPhone.patient?.firstName, dateOfBirth, firstName))) {
+            result = byPhone;
+            matchedBy = 'phone';
+            dobConfirmedOnPhoneMatch = true;
+          } else if (byPhone.verified) {
+            console.info('[ScheduleLookup] phone match did not carry the stated date of birth and first name — not used');
+          }
+        } else if (byPhone.verified || byPhone.reason === 'ambiguous') {
           result = byPhone;
           matchedBy = 'phone';
         }
@@ -1055,7 +1113,41 @@ export class ScheduleLookupService {
      * of verifying against the person base at all: the mirror answers WHO on
      * its own key, and `Schedule.PersonID` is that same key.
      */
-    const joined = await this.lookupByPersonId(p.personId, matchedBy, deadlineAt);
+    let joined = await this.lookupByPersonId(p.personId, matchedBy, deadlineAt);
+    let chartsHeld = charts;
+    let chartName = `${p.firstName} ${p.lastName}`.trim();
+    let chartPerson = p;
+
+    /**
+     * v308 — AN EMPTY CHART IS NOT "NO APPOINTMENTS" (VA-95820). The verified
+     * chart has no schedule row at all, past or future. Look for the same
+     * person charted under another surname (same first name, date of birth and
+     * a shared phone: `siblingCharts`); when exactly one such chart has a
+     * schedule, it is the record. Only an EMPTY verified chart triggers this,
+     * so no match that reads a schedule today can change.
+     */
+    if (!joined.patientFound && joined.scheduleReadStatus !== 'unavailable') {
+      // Read lazily and fail closed: an unreadable sibling lookup changes nothing.
+      const siblings = await import('./patientVerification')
+        .then((m) => m.siblingCharts(p.personId, p.firstName, p.dob, phone))
+        .catch(() => []);
+      const withSchedule: Array<{ s: typeof siblings[number]; ctx: PatientScheduleContext }> = [];
+      for (const s of siblings.slice(0, 3)) {
+        const ctx = await this.lookupByPersonId(s.personId, matchedBy, deadlineAt);
+        if (ctx.patientFound) withSchedule.push({ s, ctx });
+      }
+      if (withSchedule.length === 1) {
+        const [{ s, ctx }] = withSchedule;
+        console.info('[ScheduleLookup] the verified chart was empty; one other chart for this patient (another surname) holds the schedule — using it');
+        const aka = [...new Set([p.lastName, ...(result.alsoKnownAs ?? [])].filter((l) => l && l !== s.lastName))];
+        joined = ctx;
+        chartPerson = s;
+        chartName = `${s.firstName} ${s.lastName}`.trim();
+        chartsHeld = { chartsOnFile: (result.chartsOnFile ?? 1) + 1, ...(aka.length ? { alsoKnownAs: aka } : {}) };
+      } else if (withSchedule.length > 1) {
+        console.info(`[ScheduleLookup] the verified chart was empty and ${withSchedule.length} other charts hold schedules — not choosing`);
+      }
+    }
 
     if (joined.patientFound) {
       console.info(
@@ -1065,8 +1157,9 @@ export class ScheduleLookupService {
       );
       return {
         ...joined,
-        ...charts,
-        identityUnconfirmed: matchedBy === 'phone',
+        ...chartsHeld,
+        identityUnconfirmed: matchedBy === 'phone' && !dobConfirmedOnPhoneMatch,
+        ...(dobConfirmedOnPhoneMatch ? { dobConfirmedOnPhoneMatch: true } : {}),
         /**
          * The mirror wins on WHO, the schedule supplies everything else.
          *
@@ -1078,13 +1171,13 @@ export class ScheduleLookupService {
          * the one to carry. Office, provider, history and contact details have
          * no counterpart in the mirror and come from the rows untouched.
          */
-        patientName: `${p.firstName} ${p.lastName}`.trim() || joined.patientName,
+        patientName: chartName || joined.patientName,
         patientData: {
           ...joined.patientData,
-          firstName: p.firstName || joined.patientData?.firstName,
-          lastName: p.lastName || joined.patientData?.lastName,
-          dateOfBirth: p.dob || joined.patientData?.dateOfBirth,
-          personId: p.personId,
+          firstName: chartPerson.firstName || joined.patientData?.firstName,
+          lastName: chartPerson.lastName || joined.patientData?.lastName,
+          dateOfBirth: chartPerson.dob || joined.patientData?.dateOfBirth,
+          personId: chartPerson.personId,
         },
       };
     }
@@ -1110,6 +1203,7 @@ export class ScheduleLookupService {
       identity: { unique: true, candidateCount: 1, candidates: [] },
       patientData: { firstName: p.firstName, lastName: p.lastName, dateOfBirth: p.dob, personId: p.personId },
       ...charts,
+      ...(dobConfirmedOnPhoneMatch ? { dobConfirmedOnPhoneMatch: true, identityUnconfirmed: false } : {}),
     };
   }
 
@@ -1255,6 +1349,15 @@ export class ScheduleLookupService {
       SURGEON_DOCTOR_TYPES.has(a.doctorType ?? '') && a.provider !== 'Unknown';
     const lastPhysicianSeen =
       upcoming.find(isPhysician)?.provider ?? past.find(isPhysician)?.provider;
+    const untyped = (a: AppointmentSummary) => !a.doctorType && a.provider !== 'Unknown' && Boolean(a.provider);
+    const surgeonCandidates: SurgeonCandidate[] = [];
+    for (const a of [...upcoming, ...past]) {
+      if (surgeonCandidates.length >= MAX_SURGEON_CANDIDATES) break;
+      const typed = isPhysician(a);
+      if ((typed || untyped(a)) && !surgeonCandidates.some((c) => c.name === a.provider)) {
+        surgeonCandidates.push({ name: a.provider, typed });
+      }
+    }
 
     const lastLocationSeen = past[0]?.location !== 'Unknown' ? past[0]?.location : undefined;
 
@@ -1284,6 +1387,7 @@ export class ScheduleLookupService {
       pastAppointments: past.slice(0, 5),
       lastProviderSeen,
       lastPhysicianSeen,
+      ...(surgeonCandidates.length ? { surgeonCandidates } : {}),
       lastLocationSeen,
       lastVisitDate: past[0]?.date,
       identity,

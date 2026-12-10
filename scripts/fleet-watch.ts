@@ -28,6 +28,7 @@
  * what attributes a call to a lane.
  */
 import pg from 'pg';
+import { openVerifiedPgPool } from '../server/supabaseSsl';
 import {
   assessFleet,
   fleetFilingStopRun,
@@ -57,13 +58,12 @@ const SUBSTANTIVE_SECONDS = 30;
 const BASELINE_DAYS = 7;
 
 function readOnlyPool(url: string): pg.Pool {
-  return new pg.Pool({
-    connectionString: url.replace(/[?&]sslmode=[^&]*/g, '').replace(/\?$/, ''),
+  return openVerifiedPgPool({
+    connectionString: url,
     max: 2,
     connectionTimeoutMillis: 15_000,
-    ssl: { rejectUnauthorized: false },
     options: '-c default_transaction_read_only=on -c statement_timeout=60000',
-  });
+  }, (cfg) => new pg.Pool(cfg));
 }
 
 async function loadCalls(hub: pg.Pool): Promise<CallRow[]> {

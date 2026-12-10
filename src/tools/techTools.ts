@@ -36,7 +36,8 @@ import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '
 import { higherPriority, type TicketPriority } from '../services/ticketPriority';
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { verifiedDobFor } from './verifiedIdentity';
-import { spokenDobFor } from './spokenDob';
+import { spokenDobAnywhereFor } from './spokenDob';
+import { TECH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { callValue, noteCallValue } from './gateAttempts';
@@ -307,7 +308,7 @@ registerTool({
        * than filing none — see spokenDob.ts for the adjacency rule and what it
        * still cannot catch.
        */
-      const heard = spokenDobFor(callSid);
+      const heard = spokenDobAnywhereFor(callSid);
       parts = heard ? normalizeDobParts(heard) : null;
       if (parts) {
         // The line names neither the value nor the patient, for the same
@@ -332,6 +333,16 @@ registerTool({
          * the model "ask the caller again" when it simply omitted the argument
          * is what built the loop.
          */
+        const copy = dobRefusalCopy(dob);
+        return refuseDob(callSid, first, last, copy.message, copy.fix);
+      }
+      /**
+       * WAYNE, 2026-12-08: "tighten the tech, optical and records lines the same
+       * way" as surgery (#562, Rule 1). No ticket without a date of birth: keep
+       * asking, in the same words. An urgent symptom keeps filing to After
+       * Hours without one (`TECH_FILES_WITHOUT_DOB`).
+       */
+      if (!TECH_FILES_WITHOUT_DOB && !urgentSymptom) {
         const copy = dobRefusalCopy(dob);
         return refuseDob(callSid, first, last, copy.message, copy.fix);
       }

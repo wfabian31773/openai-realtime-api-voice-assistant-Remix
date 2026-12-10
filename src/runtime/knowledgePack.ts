@@ -48,6 +48,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { describeClosedHolidays, HOLIDAY_POLICY_SENTENCE } from "../config/practiceCalendar";
 import {
   AZUL_VISION_KNOWLEDGE,
   AZUL_VISION_LOCATIONS,
@@ -62,7 +63,7 @@ import {
  * cache-rate change can be attributed to a prefix change rather than
  * guessed at.
  */
-export const KNOWLEDGE_PACK_VERSION = "v1";
+export const KNOWLEDGE_PACK_VERSION = "v2";
 
 /** Who the agent works for. Identical for every lane: an agent taking an
  * optical overflow call and an agent taking a surgery call work for the
@@ -110,6 +111,53 @@ ${AZUL_VISION_KNOWLEDGE.payment.note}
 
 Partner practices: ${AZUL_VISION_KNOWLEDGE.partnerPractices.join(", ")}`;
 
+/**
+ * Which days the offices are closed. A STATIC list of dated closures, so the
+ * pack stays byte-identical on every call (no "today" in here): the dates are
+ * written out per calendar year from src/config/practiceCalendar.ts, and the
+ * agent compares the caller's date against them.
+ *
+ * Why it exists: on 2026-12-09 an agent told a caller the offices were
+ * closed for Martin Luther King Day and that her January 18 appointment
+ * "would not be able to happen". The pack then said only "closed on major
+ * holidays", so the model chose which holidays counted. All 34 clinics are
+ * scheduled that Monday. Wayne's ruling is in the calendar file.
+ *
+ * Extend PACK_HOLIDAY_YEARS (and the sentence that names the years) before
+ * the last year listed gets close.
+ */
+const PACK_HOLIDAY_YEARS = [2026, 2027, 2028] as const;
+const PACK_HOLIDAYS_FROM = "2026-01-01";
+
+const OFFICE_HOLIDAYS = `OFFICE HOLIDAYS
+
+${HOLIDAY_POLICY_SENTENCE}
+
+The offices are closed on exactly these weekdays in 2026 through 2028 and no
+others, apart from Saturdays and Sundays:
+${describeClosedHolidays(PACK_HOLIDAY_YEARS, PACK_HOLIDAYS_FROM)}
+
+Rules for any question about a holiday:
+- Between 2026 and 2028, a weekday holiday that is NOT on the list above is
+  a normal business day. We are open on Martin Luther King Jr. Day,
+  Juneteenth, Columbus Day and Veterans Day.
+- To answer, find the caller's date in the list above, line by line. A date
+  that is on it is closed. A Monday to Friday between 2026 and 2028 that is
+  not on it is open. Saturdays and Sundays are closed.
+- Never tell a caller an appointment cannot happen, is cancelled or must be
+  rescheduled because of a holiday unless that exact date is on the list
+  above. Do not guess which holidays we observe.
+- If a caller says their appointment falls on a holiday, look the
+  appointment up if you can. If the date is a Monday to Friday between 2026
+  and 2028 and is not on the list, tell them the office is open. A Saturday
+  or Sunday is closed, holiday or not. Say you will have someone confirm
+  when you are not sure of the date itself, or when it is before 2026 or
+  after 2028.
+- Never file a ticket that says the office is closed for a holiday unless the
+  date is on the list above. A ticket may say the office is closed on a
+  Saturday or Sunday.
+- For a date before 2026 or after 2028, say someone will confirm it.`;
+
 /** The one instruction the pack carries — see THE RISK, NAMED above. */
 const ACCURACY_FLOOR = `USING THIS KNOWLEDGE
 
@@ -136,6 +184,7 @@ export function buildKnowledgePack(): string {
     buildProvidersReference().trim(),
     buildServicesReference().trim(),
     PRACTICE_FACTS,
+    OFFICE_HOLIDAYS,
     ACCURACY_FLOOR,
   ].join("\n\n");
 }

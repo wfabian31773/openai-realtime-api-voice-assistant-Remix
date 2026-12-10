@@ -820,6 +820,42 @@ export function dobPromptFor(state: PcpConversationState): string {
 }
 
 /**
+ * The last-name question, asked of a patient about themselves (v301). "The
+ * patient's last name" is the wrong sentence to a patient on the phone, the
+ * same way `OWN_DOB_PROMPT` is for the date of birth.
+ */
+export const OWN_LAST_NAME_PROMPT = 'And may I please have your last name?';
+
+/**
+ * A PATIENT WHO GAVE ONLY A FIRST NAME IS ASKED THE LAST NAME BEFORE FILING.
+ * v301, the Daybook of 2026-12-07 and 2026-12-08.
+ *
+ * The patient path asks "who am I speaking with", and a patient answers it
+ * with a first name ("Eddie", "Kenneth", "Megan"). The path then asked only
+ * the date of birth and filed, and `patientNameOnTheTicket` wrote the caller's
+ * one word as the first name and the placeholder `Caller` as the last: a
+ * ticket the team cannot find a chart for (VA-95025, VA-95191, VA-94903,
+ * VA-94343). RULE ZERO's funnel already asks for the whole name; this asks
+ * the half that did not come, once, in the caller's own words.
+ *
+ * Only on the patient path, only when the request is about a patient, only
+ * for a caller who said they are the patient (a relative is asked the
+ * patient's name already; a caller who has said neither keeps the old path),
+ * and only once a one-word name is in hand: a caller who gave the whole name
+ * is never asked again.
+ */
+export function patientCallerNeedsALastName(state: PcpConversationState): boolean {
+  // Only a caller who said they are the patient: the answer is filed as their
+  // own surname, and `patientNameOnTheTicket` borrows it on exactly this
+  // condition, so the question and the ticket cannot disagree (Codex P1/P2).
+  if (state.callerIsThePatient !== true) return false;
+  if (state.patientLastName?.trim()) return false;
+  const caller = state.callerName?.trim();
+  if (!caller) return false;
+  return caller.split(/\s+/).filter(Boolean).length < 2;
+}
+
+/**
  * WHOSE NAME A PATIENT-PATH TICKET CARRIES (review of #496, round 2). The
  * patient path named every ticket from `callerName`, so a relative's request
  * reached the team under the relative's name, beside the patient's date of
@@ -864,7 +900,19 @@ export function patientNameOnTheTicket(state: PcpConversationState): {
     return { firstName: first, lastName: last, ...calledBy(`${first} ${last}`) };
   }
   const parts = String(caller ?? '').split(/\s+/).filter(Boolean);
-  return { firstName: parts[0] || 'Unknown', lastName: parts.slice(1).join(' ') || 'Caller' };
+  /**
+   * v301: for a caller who said they are the patient, the patient name fields
+   * ARE the caller's own name, so they fill what `callerName` left out: a
+   * patient asked "your last name" (`patientCallerNeedsALastName`) is filed
+   * under it, and one recorded only in the patient fields is not filed as
+   * `Unknown Caller` (VA-94811). Never for a caller who has not said so: their
+   * patient fields may be someone else's (Codex P1 on #566).
+   */
+  const own = state.callerIsThePatient === true;
+  return {
+    firstName: parts[0] || (own ? first : undefined) || 'Unknown',
+    lastName: parts.slice(1).join(' ') || (own ? last : undefined) || 'Caller',
+  };
 }
 
 /** A method that names no destination — the recorded form of "they didn't say". */
@@ -1388,7 +1436,9 @@ export class PcpDirector {
       ? PATIENT_INTAKE_ORDER.flatMap((field): Array<keyof PcpConversationState> => {
           if (field !== 'patientDob') return [field];
           if (!aboutAPatient) return [];
-          return state.callerIsThePatient === false ? [...PATIENT_FIELDS, 'patientDob'] : ['patientDob'];
+          if (state.callerIsThePatient === false) return [...PATIENT_FIELDS, 'patientDob'];
+          // v301: a one-word name gets its last name asked before the date of birth.
+          return patientCallerNeedsALastName(state) ? ['patientLastName', 'patientDob'] : ['patientDob'];
         })
       : [...PROFESSIONAL_FIELDS];
 
@@ -1679,6 +1729,9 @@ export class PcpDirector {
                 ? DESTINATION_PROMPTS[state.recordsDeliveryMethod]
                 : undefined)
               ?? (missing === 'patientDob' ? dobPromptFor(state) : undefined)
+              ?? (missing === 'patientLastName' && isPatient && state.callerIsThePatient === true
+                ? OWN_LAST_NAME_PROMPT
+                : undefined)
               ?? PROMPTS[missing]
               ?? `Please provide ${String(missing)}.`,
           }

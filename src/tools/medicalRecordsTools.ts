@@ -51,8 +51,9 @@ import { SWEPT_TICKET_DESCRIPTION } from '../runtime/requestSweep';
 import { otherReasonFor } from './otherReason';
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
-import { spokenDobFor } from './spokenDob';
+import { spokenDobAnywhereFor } from './spokenDob';
 import { recordsDeliveryHeard } from './spokenRecordsDelivery';
+import { RECORDS_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { RECORDS_REQUEST } from '../services/afterHoursEscalationGate';
@@ -1346,7 +1347,7 @@ registerTool({
        * than filing none — see spokenDob.ts for the adjacency rule and what it
        * still cannot catch.
        */
-      const heard = spokenDobFor(callSid);
+      const heard = spokenDobAnywhereFor(callSid);
       parts = heard ? normalizeDobParts(heard) : null;
       if (parts) {
         // The line names neither the value nor the patient, for the same
@@ -1371,6 +1372,11 @@ registerTool({
          * the model "ask the caller again" when it simply omitted the argument
          * is what built the loop.
          */
+        const copy = dobRefusalCopy(dob);
+        return refuseDob(callSid, first, last, copy.message, copy.fix);
+      }
+      /** Wayne, 2026-12-08, the surgery line's Rule 1 (#562); an urgent symptom is exempt. */
+      if (!RECORDS_FILES_WITHOUT_DOB && !urgentRoute) {
         const copy = dobRefusalCopy(dob);
         return refuseDob(callSid, first, last, copy.message, copy.fix);
       }

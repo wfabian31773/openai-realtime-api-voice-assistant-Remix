@@ -37,11 +37,17 @@ import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
 import { correctSurgeryIntake, isSurgeryRequest, withoutSurgeryFields } from './requestClassification';
 import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
-import { spokenDobFor } from './spokenDob';
+import { spokenDobAnywhereFor } from './spokenDob';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
 import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
+import { isOptometrySpecialty, isSurgeonSpecialty } from '../services/surgeonTie';
+import type { SurgeonCandidate } from '../services/scheduleLookupService';
+
+/** The ticketing app's specialty for the provider a /lookup matched, when it says. */
+const specialtyOf = (l: unknown): string | undefined =>
+  (l as { provider?: { specialty?: string } | null }).provider?.specialty ?? undefined;
 
 /** This tool's own name, for the per-call gate counter. */
 const SURGERY_FILE_TOOL = 'file_surgery_ticket';
@@ -382,7 +388,7 @@ registerTool({
        * than filing none — see spokenDob.ts for the adjacency rule and what it
        * still cannot catch.
        */
-      const heard = spokenDobFor(callSid);
+      const heard = spokenDobAnywhereFor(callSid);
       parts = heard ? normalizeDobParts(heard) : null;
       if (parts) {
         // The line names neither the value nor the patient, for the same
@@ -650,6 +656,18 @@ registerTool({
     let surgeonSource: 'caller' | 'patient_record' | 'none' =
       cleanSurgeon ? 'caller' : 'none';
     let lookup = await resolveWith(surgeonName || undefined);
+    /**
+     * v307: THE SURGEON THE CALLER NAMED MUST BE A SURGEON (VA-95724: the caller
+     * named an optometrist and the ticket filed to Surgery on the OD). The
+     * ticketing app's own specialty decides; the record's physician is tried
+     * next, as for a name that matched nobody.
+     */
+    if (surgeonName && lookup.providerId && isOptometrySpecialty(specialtyOf(lookup))) {
+      console.warn('[surgery] the named provider is an optometrist, not a surgeon - trying the record');
+      lookup = { ...lookup, providerId: undefined, provider: null } as typeof lookup;
+      surgeonName = '';
+      surgeonSource = 'none';
+    }
 
     // Walk the patient's own record only while the ticket is still unrouted,
     // and never on a request being redirected to a queue that does not route
@@ -680,7 +698,7 @@ registerTool({
          */
         const locked = validatedPatientFor(callSid, first, last, dob) ? verifiedIdentityFor(callSid) : undefined;
         const ctx = locked
-          ? { patientFound: true, identity: { unique: true }, lastPhysicianSeen: locked.lastPhysicianSeen, lastProviderSeen: locked.lastProviderSeen }
+          ? { patientFound: true, identity: { unique: true }, lastPhysicianSeen: locked.lastPhysicianSeen, surgeonCandidates: locked.surgeonCandidates, lastProviderSeen: locked.lastProviderSeen }
           : await scheduleLookupService.lookupByNameAndDOB(
               first,
               last,
@@ -696,18 +714,28 @@ registerTool({
            * Surgery ticket needs a surgeon tie - the consult surgeon or the
            * surgeon from a past surgery. `lastPhysicianSeen` is MD or retina only.
            */
-          const rungs: Array<['patient_record', string | undefined]> = [
-            ['patient_record', ctx.lastPhysicianSeen],
-          ];
+          /**
+           * v307: every candidate the record holds, soonest first
+           * (`surgeonCandidates`): a physician the schedule types MD or Retina
+           * is taken unless the ticketing app says optometrist; a provider the
+           * Console has no type for (Wang, Valdez among 7 on Dec 9) only when the
+           * app says surgeon. A blank type was "not a surgeon" until now.
+           */
+          const candidates: SurgeonCandidate[] = ctx.surgeonCandidates?.length
+            ? ctx.surgeonCandidates
+            : ctx.lastPhysicianSeen ? [{ name: ctx.lastPhysicianSeen, typed: true }] : [];
+          const rungs: Array<['patient_record', SurgeonCandidate]> = candidates.map((c) => ['patient_record', c]);
           for (const [source, candidate] of rungs) {
             if (!budgetLeft()) {
               console.warn('[surgery] provider ladder stopped — resolve budget spent');
               break;
             }
-            const name = sanitizeProviderName(candidate ?? '').value;
+            const name = sanitizeProviderName(candidate.name ?? '').value;
             if (!name || name === surgeonName) continue;
             const attempt = await resolveWith(name);
-            if (attempt.providerId) {
+            const specialty = specialtyOf(attempt);
+            const isSurgeon = candidate.typed ? !isOptometrySpecialty(specialty) : isSurgeonSpecialty(specialty);
+            if (attempt.providerId && isSurgeon) {
               lookup = attempt;
               surgeonName = name;
               surgeonSource = source;

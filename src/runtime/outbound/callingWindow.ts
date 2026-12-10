@@ -18,6 +18,12 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import {
+  federalHolidaysFor,
+  practiceClosedHolidaysFor,
+  practiceOpenHolidaysFor,
+} from "../../config/practiceCalendar";
+
 export const PACIFIC_TIME_ZONE = "America/Los_Angeles";
 
 export interface CallingWindow {
@@ -114,73 +120,37 @@ export function tomorrowAtOpening(now: Date, startHour: number): Date {
 }
 
 // ── Holidays ────────────────────────────────────────────────────────────────
-
-function iso(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-/** Fixed-date federal holidays move to Friday on a Saturday, Monday on a Sunday. */
-function observed(year: number, month: number, day: number): string {
-  const d = new Date(Date.UTC(year, month - 1, day));
-  const wd = d.getUTCDay();
-  if (wd === 6) d.setUTCDate(d.getUTCDate() - 1);
-  if (wd === 0) d.setUTCDate(d.getUTCDate() + 1);
-  return iso(d);
-}
-
-function nthWeekday(year: number, month: number, weekday: number, n: number): string {
-  const first = new Date(Date.UTC(year, month - 1, 1));
-  const offset = (weekday - first.getUTCDay() + 7) % 7;
-  return iso(new Date(Date.UTC(year, month - 1, 1 + offset + (n - 1) * 7)));
-}
-
-function lastWeekday(year: number, month: number, weekday: number): string {
-  const last = new Date(Date.UTC(year, month, 0));
-  last.setUTCDate(last.getUTCDate() - ((last.getUTCDay() - weekday + 7) % 7));
-  return iso(last);
-}
+// Which days the practice is open or closed is decided in ONE place,
+// src/config/practiceCalendar.ts (Wayne's ruling, 2026-12-09). This module
+// only turns that calendar into the dialler's skip list.
 
 /**
- * The eleven federal holidays (observed) plus the day after Thanksgiving,
- * which the practice closes. Add a one-off closure to PRACTICE_CLOSURES.
+ * Every day the dialler treats as a holiday: the eleven federal holidays
+ * (observed), plus the practice's own closures (the day after Thanksgiving,
+ * Christmas Eve, New Year's Eve) and anything in PRACTICE_CLOSURES. Four of
+ * the federal holidays are days the practice is OPEN (see
+ * `practiceOpenHolidaysFor`); a campaign that asks for it still calls then.
  */
 export function holidaysFor(year: number): string[] {
-  const thanksgiving = nthWeekday(year, 11, 4, 4);
-  const dayAfter = new Date(`${thanksgiving}T00:00:00Z`);
-  dayAfter.setUTCDate(dayAfter.getUTCDate() + 1);
   return [
-    observed(year, 1, 1),
-    // When January 1 falls on a Saturday the holiday is observed on the
-    // Friday before, December 31 of THIS year (Codex P2 on #357). The filter
-    // below drops this year's own New Year when it lands in the year before.
-    observed(year + 1, 1, 1),
-    nthWeekday(year, 1, 1, 3),
-    nthWeekday(year, 2, 1, 3),
-    lastWeekday(year, 5, 1),
-    observed(year, 6, 19),
-    observed(year, 7, 4),
-    nthWeekday(year, 9, 1, 1),
-    nthWeekday(year, 10, 1, 2),
-    observed(year, 11, 11),
-    thanksgiving,
-    iso(dayAfter),
-    observed(year, 12, 25),
+    ...federalHolidaysFor(year),
+    ...practiceClosedHolidaysFor(year),
     ...PRACTICE_CLOSURES,
-  ].filter((d) => d.startsWith(`${year}-`));
+  ]
+    .filter((d) => d.startsWith(`${year}-`))
+    .filter((d, i, all) => all.indexOf(d) === i)
+    .sort();
 }
 
 /**
- * The federal holidays the practice keeps its offices open, read from the
- * queue lanes' own calls against the same weekday a week before: Columbus
- * Day 2026-10-12 took 136 queue calls against 126, Veterans Day 2026-11-11
- * took 772 against 685, and Labor Day 2026-09-07 took 0 against 104. The
- * other holidays predate the queue lanes, so nothing says the practice is
- * open on them and they stay closed. A day the practice closes after all
- * goes in PRACTICE_CLOSURES, which still wins.
+ * The federal holidays the practice keeps its offices open: Martin Luther
+ * King Day, Juneteenth, Columbus Day and Veterans Day (Wayne, 2026-12-09;
+ * Columbus 2026-10-12 took 136 queue calls against 126 the week before,
+ * Veterans Day 772 against 685, MLK Day 2026 had 1,206 kept visits against
+ * 1,379 the Monday before). A day the practice closes after all goes in
+ * PRACTICE_CLOSURES, which still wins.
  */
-export function practiceOpenHolidaysFor(year: number): string[] {
-  return [nthWeekday(year, 10, 1, 2), observed(year, 11, 11)];
-}
+export { practiceOpenHolidaysFor };
 
 /** One-off practice closures, YYYY-MM-DD. Human-edited on purpose. */
 export const PRACTICE_CLOSURES: readonly string[] = [];

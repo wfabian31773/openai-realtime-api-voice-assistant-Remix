@@ -85,14 +85,18 @@ interface RefileParams {
 export function refileWithoutSurgeon<T extends RefileParams>(
   params: T,
   text: string,
-  options: { noteInDescription?: boolean } = {},
+  options: { noteInDescription?: boolean; takenOn?: string } = {},
 ): T {
   const { providerId: _p, lastProviderSeen: _l, routingAskExhausted: _r, ...rest } = params;
   const existing = params.callData?.transcript?.trim();
+  // Another line's request (Dec 9 2026: optical, PCP) says which line took it.
+  const note = options.takenOn && options.takenOn !== 'surgery'
+    ? NO_SURGEON_STAFF_NOTE.replace(/^SURGERY LINE/, `${options.takenOn.toUpperCase()} LINE, SENT TO SURGERY`)
+    : NO_SURGEON_STAFF_NOTE;
   const base = {
     ...rest,
     description: options.noteInDescription ? `${NO_SURGEON_DESCRIPTION_NOTE}\n\n${params.description}` : params.description,
-    callData: { ...params.callData, transcript: existing ? `${existing}\n${NO_SURGEON_STAFF_NOTE}` : NO_SURGEON_STAFF_NOTE },
+    callData: { ...params.callData, transcript: existing ? `${existing}\n${note}` : note },
   };
   const reason = noSurgeonReason(text);
   return {

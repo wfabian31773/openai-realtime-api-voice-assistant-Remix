@@ -18,6 +18,8 @@ import { isTwilioCallSid } from '../tools/callSid';
 import { onsetClarifyResult, urgentSymptomOnLine } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
+import { guardSurgeonTie, refileAfterSurgeonRefusal } from '../services/surgeonTie';
+import { routeSpanishSchedulingToOcs } from '../services/spanishSchedulingToOcs';
 import { scheduleLookupService } from '../services/scheduleLookupService';
 import {
   PCP_FACILITY_TYPES,
@@ -290,12 +292,25 @@ skip it. Asking for what you were just told is the fastest way to lose a
 professional's confidence.`;
 }
 
+/**
+ * v308 — "THAT MATCHES THE NUMBER I HAVE ON FILE" (VA-95820, Dec 9 2026).
+ *
+ * The agent told a caller her number matched the one on file. No tool had
+ * read her chart's phone: the only number it held was the caller ID this
+ * prompt seeds as the callback. It sounds like verification and it is not, so
+ * the agent may say a number is on the patient's record ONLY when
+ * lookup_patient_appointments returned matched_on 'caller_number_and_dob'.
+ */
+export const PHONE_ON_FILE_RULE =
+  'It is caller ID, not a chart number: never say it "matches what we have on file" unless lookup_patient_appointments returned matched_on "caller_number_and_dob".';
+
 export function buildPcpPrompt(metadata: PcpAgentMetadata = {} as PcpAgentMetadata): string {
   const time = getPacificTimeContext();
   const phone = metadata.callerPhone || '';
 
   const callbackLine = phone
-    ? `You already have their number: ${formatPhoneForSpeech(phone)} (ending ${formatPhoneLast4(phone)}). It is seeded as the callback number, so do NOT ask for one unless they offer a different line. If they do, use theirs.`
+    ? `You already have their number: ${formatPhoneForSpeech(phone)} (ending ${formatPhoneLast4(phone)}). It is seeded as the callback number, so do NOT ask for one unless they offer a different line. If they do, use theirs. ` +
+      PHONE_ON_FILE_RULE
     : `Their number was withheld, so you will have to ask for a callback number.`;
 
   return `## Role & Persona
@@ -973,15 +988,22 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
          * a match there is joined to `Schedule` on `PersonID` — identity from
          * the mirror, history from the book, one key.
          *
-         * WHY NO `phone`. `lookupPatient` accepts one, and passing the
-         * caller's would be wrong here in a way that is easy to miss: on this
-         * line the caller is a PROFESSIONAL and the lookup is about SOMEBODY
-         * ELSE. A medical assistant who is also an Azul patient would match
-         * herself and we would answer a question about the wrong person. The
-         * patient's identity is the only thing that may key this lookup, so
-         * only the three patient fields are passed. Do not add the phone.
+         * WHY NO `phone` — UNLESS THE CALLER IS THE PATIENT. Passing the
+         * caller's number is wrong when the caller is a PROFESSIONAL asking
+         * about SOMEBODY ELSE: a medical assistant who is also an Azul patient
+         * would match herself and we would answer about the wrong person.
+         *
+         * v308 (VA-95838 and 10 more since Nov 16): when the person on the
+         * phone said they ARE the patient (`callerIsThePatient`), their number
+         * is theirs. It is passed, with `requireDobOnPhone`: a chart found on
+         * that number is used only when it carries the date of birth AND the
+         * first name the caller said, and only when the number resolves to one
+         * such person. A bare caller-ID hit still identifies nobody here.
          */
+        const callerIsPatient = state.callerIsThePatient === true;
+        const callerPhone = callerIsPatient ? metadata.callerPhone : undefined;
         const context = await scheduleLookupService.lookupPatient({
+          ...(callerPhone ? { phone: callerPhone, requireDobOnPhone: true } : {}),
           firstName: patient.patientFirstName,
           lastName: patient.patientLastName,
           dateOfBirth: patient.patientDob,
@@ -1019,9 +1041,11 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
          * date of birth in the caller's own words. It never claims the patient
          * has no appointments, because that is not what happened.
          */
+        const onCallerNumber =
+          callerIsPatient && context.matchedBy === 'phone' && context.dobConfirmedOnPhoneMatch === true;
         const confirmed =
           context.patientFound &&
-          context.matchedBy === 'name_and_dob' &&
+          (context.matchedBy === 'name_and_dob' || onCallerNumber) &&
           context.identity?.unique !== false;
         if (context.patientFound && !confirmed) {
           console.warn(
@@ -1048,6 +1072,9 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           ...appointmentAccess(context, confirmed),
           upcomingAppointments: context.upcomingAppointments,
           pastAppointments: context.pastAppointments,
+          // v308: the only case in which the agent may say the number is on their record.
+          ...(onCallerNumber ? { matched_on: 'caller_number_and_dob' } : {}),
+          ...(context.chartsOnFile && context.chartsOnFile > 1 ? { charts_on_file: context.chartsOnFile } : {}),
         };
       } catch {
         pcpDirector.recordToolFailure(callId, 'scheduling');
@@ -1306,21 +1333,41 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         if (priorRoutingRefusal !== undefined) {
           return refusePcp(priorRoutingRefusal, { guidance: exhaustedRoutingGuidance });
         }
-        let patientResult = await ticketingApiClient.createTicket(patientPayload);
+        // v307: a Surgery ticket needs a surgeon on this path too (surgeonTie.ts,
+        // VA-95838). This path posts directly, so it runs the shared check here:
+        // an optometrist provider comes off, and a no-surgeon refile is an
+        // appointment request (Spanish to OCS, as at the shared filing point).
+        const tied = await guardSurgeonTie(patientPayload, { requestText: narrative });
+        const asAppointment = (p: CreateTicketParams) => routeSpanishSchedulingToOcs(p).params;
+        const sendPayload = tied.outcome === 'no_surgeon_refiled' ? asAppointment(tied.params) : tied.params;
+        let patientResult = await ticketingApiClient.createTicket(sendPayload);
         const missingRoutingField = missingFieldFromError(patientResult.error);
-        // PCP intake has no office/surgeon field to submit after a re-ask.
-        // A proven routing refusal uses the same unassigned exit as the queue
-        // tools. Persist an exhausted refusal for this payload.
-        // Outages and other fields keep their existing failure path; a
-        // rejected POST cannot have filed.
-        const unassignedExit = (!patientResult.success || !patientResult.ticketNumber)
-          && isTerminalRefusal(patientResult.statusCode)
-          && (patientPayload.departmentId === 1 || patientPayload.departmentId === 2)
-          && (missingRoutingField === 'office' || missingRoutingField === 'location'
-            || missingRoutingField === 'surgeon');
+        const refusedForRouting = (!patientResult.success || !patientResult.ticketNumber)
+          && isTerminalRefusal(patientResult.statusCode);
+        // PCP intake has no office field to submit after a re-ask, so an Optical
+        // refusal for the office takes the unassigned exit. Persist an exhausted
+        // refusal for this payload. Outages and other fields keep their existing
+        // failure path; a rejected POST cannot have filed.
+        const unassignedExit = refusedForRouting
+          && sendPayload.departmentId === 1
+          && (missingRoutingField === 'office' || missingRoutingField === 'location');
+        // A Surgery refusal for the surgeon is NOT sent back unassigned with
+        // `routingAskExhausted` (the exit #562 removed, which filed VA-95838 into
+        // Surgery with no surgeon): it refiles as an appointment request.
+        const surgeonRefile = refusedForRouting
+          ? refileAfterSurgeonRefusal(sendPayload, missingRoutingField, narrative, ['office', 'location'])
+          : null;
+        let filedPayload = sendPayload;
         if (unassignedExit) {
-          patientResult = await ticketingApiClient.createTicket({ ...patientPayload, routingAskExhausted: true });
+          patientResult = await ticketingApiClient.createTicket({ ...sendPayload, routingAskExhausted: true });
+        } else if (surgeonRefile) {
+          filedPayload = asAppointment(surgeonRefile);
+          patientResult = await ticketingApiClient.createTicket(filedPayload);
         }
+        // Where it actually went, when the surgeon check moved it off Surgery.
+        const refiledTo = filedPayload.departmentId !== patientPayload.departmentId
+          ? ({ 9: 'HVA Hub', 15: 'OCS Hub' } as Record<number, string>)[filedPayload.departmentId]
+          : undefined;
 
         if (!patientResult.success || !patientResult.ticketNumber) {
           // CAbf717457 reached six identical surgeon refusals. The unassigned
@@ -1330,7 +1377,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           const refused = isTerminalRefusal(status);
           // Only payload refusals are permanent; timeouts, rate limits and
           // credential failures can recover before a later tool invocation.
-          if (unassignedExit && isTerminalRefusal(status)) {
+          if ((unassignedExit || surgeonRefile) && isTerminalRefusal(status)) {
             const rejectedField = missingFieldFromError(patientResult.error);
             const cacheKey = rejectedField === missingRoutingField ? routingRefusalKey : refusalKey;
             pcpDirector.update(callId, {
@@ -1344,7 +1391,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
             ...(refused ? {} : { retryable: true }),
             ...(refused
               ? {
-                  guidance: unassignedExit
+                  guidance: unassignedExit || surgeonRefile
                     ? exhaustedRoutingGuidance
                     : 'The ticketing system refused this payload and will refuse it again unchanged — ' +
                       'do NOT call this tool again with the same details. Its own words were: ' +
@@ -1359,15 +1406,15 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         pcpDirector.recordDisposition(callId, 'CREATE_TASK');
         pcpDirector.markTicketFiled(callId, 'create_ticket', patientResult.ticketNumber);
         console.info(
-          `[PCP] patient caller filed to ${redirect ? redirect.departmentName : urgentSymptom ? 'After Hours (urgent symptom)' : 'PCP Support'} ` +
-            `(dept ${patientPayload.departmentId}) as ${patientResult.ticketNumber}`,
+          `[PCP] patient caller filed to ${refiledTo ?? (redirect ? redirect.departmentName : urgentSymptom ? 'After Hours (urgent symptom)' : 'PCP Support')} ` +
+            `(dept ${filedPayload.departmentId}) as ${patientResult.ticketNumber}`,
         );
         return {
           success: true,
           ticketNumber: patientResult.ticketNumber,
-          ...(redirect ? { routed_to: redirect.departmentName } : {}),
+          ...(redirect ? { routed_to: refiledTo ?? redirect.departmentName } : {}),
           message: redirect
-            ? `Filed as ${patientResult.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+            ? `Filed as ${patientResult.ticketNumber} with our ${refiledTo ?? redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
             : `Filed as ${patientResult.ticketNumber}. Read the ticket number back to the caller.`,
         };
       }

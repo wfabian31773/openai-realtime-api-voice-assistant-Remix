@@ -20,7 +20,7 @@ const isoDOB = (v?: string) => { const d = v ? readDobQuietly(v) : null; return 
  * the aliases reach the store on every lane that locks a lookup (Codex P2 on
  * #430: the after-hours lane's two writes left them out).
  */
-export function joinedAppointments(context: PatientScheduleContext): Pick<VerifiedIdentity, 'nextAppointment' | 'lastVisit' | 'usualOffice' | 'lastPhysicianSeen' | 'lastProviderSeen' | 'alsoKnownAs'> {
+export function joinedAppointments(context: PatientScheduleContext): Pick<VerifiedIdentity, 'nextAppointment' | 'lastVisit' | 'usualOffice' | 'lastPhysicianSeen' | 'surgeonCandidates' | 'lastProviderSeen' | 'alsoKnownAs'> {
   const convert = (a?: AppointmentSummary): IdentityAppointment | undefined => a?.isoDate && a.location && a.location !== 'Unknown'
     ? { date: a.isoDate.slice(0, 10), location: a.location, ...(a.provider && a.provider !== 'Unknown' ? { provider: a.provider } : {}) } : undefined;
   const nextAppointment = convert(context.upcomingAppointments?.[0]);
@@ -28,6 +28,7 @@ export function joinedAppointments(context: PatientScheduleContext): Pick<Verifi
   return { ...(nextAppointment ? { nextAppointment } : {}), ...(lastVisit ? { lastVisit } : {}),
     ...(context.alsoKnownAs?.length ? { alsoKnownAs: context.alsoKnownAs } : {}),
     ...(context.lastPhysicianSeen ? { lastPhysicianSeen: context.lastPhysicianSeen } : {}),
+    ...(context.surgeonCandidates?.length ? { surgeonCandidates: context.surgeonCandidates } : {}),
     ...(context.lastProviderSeen ? { lastProviderSeen: context.lastProviderSeen } : {}),
     ...((nextAppointment?.location || lastVisit?.location || context.lastLocationSeen) ? { usualOffice: nextAppointment?.location || lastVisit?.location || context.lastLocationSeen } : {}) };
 }

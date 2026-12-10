@@ -38,6 +38,7 @@ import { createHash } from 'node:crypto';
 import { bareReplay, higherPriority, type TicketPriority } from './ticketPriority';
 import type { CreateTicketParams, CreateTicketResponse } from '../../server/services/ticketingApiClient';
 import { routeSpanishSchedulingToOcs } from './spanishSchedulingToOcs';
+import { guardSurgeonTie, refileAfterSurgeonRefusal, type ProviderSpecialtyLookup } from './surgeonTie';
 
 export interface DurableCreateResult extends CreateTicketResponse {
   /** The POST failed and the payload is now persisted; the worker owns it. */
@@ -346,11 +347,32 @@ export interface DurableFilingOptions {
    * so a payload refused on its replay after an outage still files (v205).
    */
   refusalFallbackDescription?: string;
+  /** Tests only: the ticketing app's provider-specialty answer (surgeonTie.ts). */
+  specialtyLookup?: ProviderSpecialtyLookup;
 }
 
+/**
+ * v307: A SURGERY TICKET NEEDS A SURGEON ON EVERY LINE (surgeonTie.ts). Before
+ * anything is written or sent, a department-2 payload loses an optometrist
+ * provider and, with the ask spent and no surgeon, refiles as an appointment
+ * request. After the app refuses one for its surgeon on a line that cannot
+ * ask (all but the surgery line), it refiles the same way, once. The Spanish
+ * rule below then reads the refiled department, as it does for #562's.
+ */
 export async function createTicketDurable(
   requested: CreateTicketParams,
   options: DurableFilingOptions = {},
+): Promise<DurableCreateResult> {
+  const tied = await guardSurgeonTie(requested, { lookup: options.specialtyLookup });
+  const res = await fileOnce(tied.params, options);
+  if (res.success || !res.terminal) return res;
+  const refiled = refileAfterSurgeonRefusal(tied.params, res.missingField);
+  return refiled ? fileOnce(refiled, options) : res;
+}
+
+async function fileOnce(
+  requested: CreateTicketParams,
+  options: DurableFilingOptions,
 ): Promise<DurableCreateResult> {
   /**
    * v297: a Spanish-speaking caller's appointment or consult files to the OCS

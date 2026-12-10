@@ -2512,7 +2512,91 @@ import { callEnvironment } from "./callRecord";
  * pcp-ticket untouched. Above v298 (#563, on main). No migration. The suffix names this one.
  */
 /*
- * v300 (2026-12-08): on the after-hours line a cancel, confirm or reschedule
+ * v301 pcp-patient-last-name (2026-12-09): a PCP-line patient calling about
+ * themselves who gives only a first name is asked "And may I please have your
+ * last name?" before the date of birth, and the ticket carries it; a patient
+ * recorded only in the patient fields files under that name, not "Unknown
+ * Caller". Daybook 2026-12-07/08: 5 of 13 PCP no-name tickets (VA-95025,
+ * VA-95191, VA-94903, VA-94343, VA-94811). Professionals and relatives
+ * unchanged. Above v299 (main) and v300 (#564, open). No migration.
+ */
+/*
+ * v302 optical-third-person-scheduling (2026-12-08, renumbered 2026-12-09
+ * from v295): on the optical line, a visit asked for in the third
+ * person ("Cancel upcoming appointment ...", "wants to change her upcoming
+ * appointment", "New patient requesting an eye appointment") files in the
+ * HVA Hub as type 32, unless it names eyewear, an operation or a clinical
+ * complaint (queueRouting.ts, OPTICAL_LINE_VISIT_ASK). Above v301 (#566, on main)
+ * and v300 (#564). No migration.
+ */
+/*
+ * v303 dob-required-tech-optical-records (2026-12-08): the tech, optical and
+ * records lines file nothing without a date of birth, as the surgery line has
+ * since #562 (Wayne, 2026-12-07 Rule 1; 2026-12-08 "tighten the tech, optical
+ * and records lines the same way"). The tools refuse in the same words every
+ * time (the shared ask-once step still runs first), and so does the teardown
+ * sweep, on all four lines (SWEEP_FILES_WITHOUT_DOB). An urgent symptom still
+ * files to After Hours without one. The setup-failure floor and the outbox
+ * replay are left alone. Before any line counts the date as missing it reads the
+ * whole call for one the caller said (a birthday said unasked, or a bare date
+ * after the agent named the date of birth), and the sweep's take-back guard only
+ * reads a "no" that is about the birthday, so a spoken date is no longer dropped
+ * by an unrelated "no". Above v302 (#559, on main), which it contains; #564 (open) renumbers above it. No migration.
+ */
+/*
+ * v306 urgent-severity-answer (2026-12-09): on the lines that cannot transfer,
+ * the caller's turn after the severity question ("mild, moderate or severe?")
+ * is read as its answer, with negation handled and Spanish variants
+ * (VA-95635: "Pues, ah, severo, traigo dolor" filed routine). An intensifier
+ * alone ("me duele mucho") still asks the severity question (Wayne, Dec 9),
+ * behind INTENSIFIERS_COUNT_AS_SEVERE = false. Above v303 (main), v304 (#564) and v305 (#570), all
+ * renumbered at merge. No migration.
+ */
+/*
+ * v307 surgeon-tie-every-path (2026-12-09): Wayne's Rule 2 (a Surgery ticket
+ * needs a surgeon tie) on every line, not only the surgery line's own paths
+ * (VA-95755, VA-95626, VA-95724, VA-95838). At the shared filing point
+ * (surgeonTie.ts) a department-2 provider the ticketing app types OD or
+ * Optometry comes off, a no-surgeon payload with the ask spent refiles as an
+ * appointment request, and a line that cannot ask refiles the same way when
+ * the app refuses for a surgeon. The PCP patient path runs the same check and
+ * no longer retries a Surgery refusal with routingAskExhausted. A surgeon the
+ * caller names must not be an optometrist; the record ladder treats a blank
+ * Console provider type as unknown and checks the ticketing app's specialty.
+ * On the optical line a bare "procedure" no longer means an operation. Above
+ * v303 (main), v304 (#564), v305 (#570) and v306 (#571, on main); renumbered at merge.
+ * No migration.
+ */
+/*
+ * v308 duplicate-chart-lookup (2026-12-09): an identified patient whose chart
+ * is empty is looked up under another surname (same first name, date of birth
+ * and phone; VA-95820); the PCP passes the caller's own number when the caller
+ * is the patient, used only when the chart carries the stated date of birth and
+ * first name (VA-95838); an empty chart is never read as "no appointments"; the
+ * PCP prompt forbids "matches the number on file" without a tool saying so.
+ * Above v303 (main), v304 (#564), v305 (#570), v306 (#571, on main) and v307 (#572,
+ * on main); renumbered at merge. No migration.
+ */
+/*
+ * v309 practice-holiday-calendar (2026-12-09): one calendar says which days
+ * the offices are closed (src/config/practiceCalendar.ts, Wayne's ruling):
+ * closed New Year's Day, Presidents' Day, Memorial Day, Independence Day
+ * (observed), Labor Day, Thanksgiving and the day after, Christmas Eve,
+ * Christmas Day, New Year's Eve; OPEN Martin Luther King Jr. Day, Juneteenth,
+ * Columbus Day, Veterans Day. The knowledge pack (v2) lists the closed dates
+ * through 2028 and forbids saying an appointment cannot happen for a holiday
+ * that is not on the list, so an agent no longer decides which holidays
+ * count (VA-95957, VA-95694: told callers the offices close for MLK Day while
+ * all 34 clinics are scheduled; VA-83940 and VA-83650 on Veterans Day;
+ * VA-84352 on a day that is no holiday). The outbound dialler's holiday list
+ * and the on-call rotation read the same calendar: MLK Day and Juneteenth
+ * are now ordinary weekdays for on-call, Christmas Eve and New Year's Eve are
+ * closed days. Above v308 (#573, on main); pending PRs hold v300 (#564) and v305 (#570).
+ * No migration.
+ */
+/*
+ * v310 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
+ * v300): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
  * (routing table R-005 / R-030 / R-037; Support Desk audit, VA-94996,
@@ -2525,12 +2609,12 @@ import { callEnvironment } from "./callRecord";
  * reschedule has no on-call tool here and files 32 / 147. The end-of-call teardown floor, which pinned dept 8 for every
  * request (VA-95009), files a scheduling request to the Hub with its type-32
  * pair the same way. Urgent and listed urgent symptoms keep After Hours
- * (#556/#557). Above v299 (#565), v298 (#563), v297 (#562), v296 (#560) and v295 (#561), all on
- * main and contained here and v299 (#565). No migration. A Spanish
+ * (#556/#557). Above v309 (#574, on main) and everything before it on main,
+ * all contained here. No migration. A Spanish
  * request goes to OCS (#563) before this route is read.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v300-afterhours-appointments-to-hva-20261208";
+  "voice-runtime-v310-after-hours-cancel-confirm-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
