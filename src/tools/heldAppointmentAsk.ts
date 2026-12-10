@@ -191,10 +191,16 @@ export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment
  * so the date the agent read out answers it only if it is that surgery's; with
  * none, the call files. Any other question can mean any held visit.
  */
+const UNREAD_DAY =
+  /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\bnext\s+week\b|\bthis\s+week\b/;
 export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment[], now: Date = new Date()): HeldAppointment[] {
   // A request that names a day means the visits on that day only (Codex P1 on
   // #580, 6dbf5d3): reading another held visit's date does not answer it.
   const named = askedAbout(text, held, now);
+  // A day named another way (a weekday, a numeric or ISO date) is not read
+  // here, so nothing on the schedule can be said to answer it (Codex P1 on
+  // #580, b8aa3bd): the call files.
+  if (!monthDaysNamed(text).length && UNREAD_DAY.test(fold(text))) return [];
   const onTheDay = monthDaysNamed(text).length || /\b(?:today|tomorrow)\b/.test(fold(text)) ? named : [...held];
   if (!NAMES_AN_OPERATION.test(fold(text))) return onTheDay;
   const isOperation = (a: HeldAppointment) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' '));
@@ -307,7 +313,7 @@ export function heldAppointmentAnswered(
   if (urgent || !asksOnlyAboutHeldAppointment(description)) return undefined;
   const held = heldAppointmentsFor(callSid);
   if (!held.length || !namesAHeldDate(description, held, now) || !namedDatesAreHeld(description, held) ||
-      !heldVisitFitsTheAsk(description, held, now)) return undefined;
+      !heldVisitFitsTheAsk(description, held, now) || !visitsTheAskCanMean(description, held, now).length) return undefined;
   if (callFactNoted(callSid, APPOINTMENT_ANSWERED_FACT)) return undefined;
   noteCallFact(callSid, APPOINTMENT_ANSWERED_FACT);
   console.info('[HELD APPOINTMENT] not filed: the caller asked about a visit on the schedule; the agent reads it instead');

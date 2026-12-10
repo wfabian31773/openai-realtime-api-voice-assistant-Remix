@@ -409,6 +409,12 @@ describe("Wayne's decisions on #580 (2026-12-10)", () => {
       expect(out.filed).toBe(true);
     });
 
+    it.each(['on Friday', 'on 2026-12-15', 'on 12/15'])('a day named %s is not read, so the call files (Codex P1 on #580, b8aa3bd)', async (day) => {
+      rows([row('2026-12-08', 'Exam'), row('2026-12-15', 'Exam')]);
+      const { out } = await sweep(SID_95375, 'optical', CONFIRM_CALL, `Patient wants to confirm her appointment ${day}.`, said);
+      expect(out.filed).toBe(true);
+    });
+
     it('the day named and read out: not filed', async () => {
       rows([row('2026-12-08', 'Exam'), row('2026-12-15', 'Exam')]);
       const { out } = await sweep(SID_95375, 'optical', CONFIRM_CALL, 'Patient wants to confirm her appointment on December 8th.', said);
