@@ -102,13 +102,14 @@ function digitIsh(body: string): boolean {
  */
 /** A question that only asks for the same number again or for its rest ("could you repeat that?"). */
 const ASKS_FOR_MORE =
-  /\b(?:repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon)\b|repet|repit|otra vez|de nuevo|escuch|entend|perd[oó]n|disculp|contin[uú]|adelante|el resto|siguiente|despacio/i;
+  /\b(?:repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon|card)\b|tarjeta|repet|repit|otra vez|de nuevo|escuch|entend|perd[oó]n|disculp|contin[uú]|adelante|el resto|siguiente|despacio/i;
 
 /** A digit piece that is money or a date: never part of a card read across turns. */
 function moneyOrDate(line: string, start: number, end: number, piece: string): boolean {
   const before = line.slice(Math.max(0, start - 2), start);
   const after = line.slice(end, end + 12);
   if (/[$€£]\s?$/.test(before)) return true;
+  if (/\b(?:ext|extension|extensi[oó]n|x)\.?\s*$/i.test(line.slice(Math.max(0, start - 12), start))) return true;
   if (/^\s*(?:dollars?|cents?|bucks|d[oó]lares|pesos|centavos)\b/i.test(after)) return true;
   if (/^\d{1,3}(?:,\d{3})*\.\d{2}$/.test(piece)) return true;
   if (/^\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}$/.test(piece)) return true;

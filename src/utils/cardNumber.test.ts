@@ -162,6 +162,14 @@ describe('v312 fix 1: every way a card can be written', () => {
     const out = removeCardNumbers('CALLER: 4111 1111\nCALLER: 1111 1111 1234');
     expect(out).not.toMatch(/1111/);
   });
+  it('"Is that your card number?" between the halves does not break the group (Codex, v312)', () => {
+    expect(removeCardNumbers('CALLER: 4111 1111\nAGENT: Is that your card number?\nCALLER: 1111 1111')).not.toMatch(/1111/);
+    expect(removeCardNumbers('CALLER: 4111 1111\nAGENT: ¿Es el número de su tarjeta?\nCALLER: 1111 1111')).not.toMatch(/1111/);
+  });
+  it('a callback number and its extension survive (Codex, v312)', () => {
+    const t = 'CALLER: 4155550123\nAGENT: Okay.\nCALLER: extension 101';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);
