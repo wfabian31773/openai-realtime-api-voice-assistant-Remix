@@ -11,6 +11,7 @@ import {
   distinctTimesNamed,
   daysNamedIn,
   timesNamedIn,
+  mentionsAnotherRequest,
   weekdaysNamedIn,
   readClockTime,
   recordLiveAction,
@@ -101,6 +102,16 @@ describe('pickTheAppointments', () => {
     const am = fact({ appointmentId: 'am', begin: '0900' });
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     expect(pickTheAppointments('confirm', [am, pm], { day: '2026-10-06', time: '9:00', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
+  it('a compact time beside a readable one is a second time: refuse', () => {
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9:00 AM and 1430', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9:00 AM', now })).toEqual({ targets: [am] });
+  });
+  it('another request in the words (a refill, a bill) is never the done cancel', () => {
+    expect(mentionsAnotherRequest('Cancelled my appointment and I need a medication refill.')).toBe(true);
+    expect(mentionsAnotherRequest('Wants to cancel the 9:00 AM appointment.')).toBe(false);
   });
   it('a part of the day is the a.m. / p.m.: "9:00 in the morning" is never the 9 PM visit', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
@@ -336,6 +347,11 @@ describe('only the request that was done is not filed', () => {
     }
     expect(asked({ summary: 'Tuesday, October 6: cancel the appointment.' })).toBe(true); // a date resolves the weekday
     expect(asked({ time: '1430', summary: 'Wants to cancel the appointment.' })).toBe(false);
+    expect(asked({ time: '9:00 AM and 1430', summary: 'Wants to cancel the appointment.' })).toBe(false);
+    // a part of day beside a stated a.m./p.m. must agree with it
+    expect(asked({ summary: 'Wants to cancel the afternoon appointment, 9 AM.' })).toBe(false);
+    expect(asked({ summary: 'Wants to cancel the morning appointment, 9 AM.' })).toBe(true);
+    expect(asked({ summary: 'Wants to cancel the morning and afternoon appointments, 9 AM.' })).toBe(false);
     expect(asked({ time: '9:00 AM', summary: 'Wants to cancel the appointment.' })).toBe(true);
     recordLiveAction('CA-h6', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: null }] });
     expect(liveRequestIsHandled('CA-h6', 'cancel', { summary: 'Wants to cancel the 9 AM appointment.' }, MORNING)).toBe(false);

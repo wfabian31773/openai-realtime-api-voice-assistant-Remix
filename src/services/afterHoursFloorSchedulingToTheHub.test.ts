@@ -260,6 +260,15 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     expect(payload).toBeDefined(); // filed (a same-day request keeps its After Hours route); not swallowed by the done 9 AM cancel
   });
 
+  it('a cancel done live, then a refill asked for: the floor files it', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment today at 9:00 AM. Also I need a medication refill.'), {
+      identity: ID, request: { request: 'Wants to cancel the 9:00 AM appointment today.' },
+      live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
+    });
+    expect(payload).toBeDefined();
+  });
+
   it('a cancel done live, and the request names that visit\'s own time: nothing filed', async () => {
     at(EVENING);
     const { payload } = await sweep(say('I need to cancel my appointment at 9:00 AM.'), {

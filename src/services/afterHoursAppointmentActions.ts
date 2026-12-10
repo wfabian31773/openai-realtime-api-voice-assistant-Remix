@@ -303,6 +303,38 @@ const UNRESOLVED_CLOCK_WORDS =
   /\b(?:noon|midday|midnight|o['’]?\s?clock|half past|quarter (?:past|to|after|till)|mediod[ií]a|medianoche|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:a\.?\s?m|p\.?\s?m|o['’]?\s?clock|thirty|fifteen|forty[- ]?five|oh\s+\w+|ten|twenty))\b/i;
 
 /**
+ * A compact clock time ("1430", "930") the reader does not resolve. Beside a time
+ * it CAN read ("9:00 AM and 1430") it names a second one (Codex P1 on #564, round 25).
+ */
+const COMPACT_TIME_RE = /(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/;
+const COMPACT_TIME = {
+  test(text: string): boolean {
+    // Dates are not times: take "October 6, 2026", "2026-10-06" and "10/6/2026" out first.
+    const bare = text
+      .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*(?:\d{4})?/gi, ' ')
+      .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+      .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ');
+    return COMPACT_TIME_RE.test(bare);
+  },
+};
+
+/** "am" / "pm" / "both" for the part of the day the words name, or undefined. */
+function partOfDayHalf(text: string): 'am' | 'pm' | 'both' | undefined {
+  const morning = /\b(?:morning|por la ma[nñ]ana)\b/i.test(text);
+  const later = /\b(?:afternoon|evening|tonight|night|por la tarde|por la noche)\b/i.test(text);
+  return morning && later ? 'both' : morning ? 'am' : later ? 'pm' : undefined;
+}
+
+/**
+ * True when the words carry a request that is not about an appointment (a refill,
+ * a bill, records, glasses, a symptom...). A cancel or confirm done on the call
+ * never covers those, so a ticket for them is never suppressed (Codex P1 on #564, round 25).
+ */
+export function mentionsAnotherRequest(text: string | undefined): boolean {
+  return /\b(?:refill|prescription|medication|medicine|eye ?drops?|drops|bill|billing|balance|payment|insurance|copay|records?|results?|glasses|contacts?|frames?|lenses|optical|referral|pain|hurts?|red eye|flashes|floaters|blurr?y|vision|surgery|operation|forms?|letter|callback|call me back|call back)\b/i.test(text ?? '');
+}
+
+/**
  * WHICH APPOINTMENT. Pure. Live ones only (not cancelled, moved or kept).
  * A named day picks that day; no day picks the only day there is. The write
  * is for ONE appointment, never the whole day:
@@ -337,7 +369,7 @@ export function pickTheAppointments(
   if (input.time?.trim()) {
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
-    if (timesNamed.size > 1 || (timesNamed.size === 1 && UNRESOLVED_CLOCK_WORDS.test(input.time))) return { refusal: 'appointment_ambiguous' };
+    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time)))) return { refusal: 'appointment_ambiguous' };
     const said = readClockTime(input.time);
     if (!said) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
@@ -551,7 +583,7 @@ export function liveRequestIsHandled(
   // was not checked: not handled.
   if (UNRESOLVED_CLOCK_WORDS.test(text)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
-  if (words.time?.trim() && timesNamedIn(words.time).length === 0) return false;
+  if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;
   // A date before today (a date of birth said in the same words) is not a day asked about.
   const days = new Set([...daysNamedIn(text, todayIso)].filter((d) => d >= todayIso));
   if (days.size > 1) return false;
@@ -564,6 +596,10 @@ export function liveRequestIsHandled(
   if (OTHER_VISIT_WORDS.test(text)) return false;
   // "this afternoon" names a half of the day no clock reading carries: only a time can match it.
   if (PART_OF_DAY.test(text) && (timesNamedIn(text).length === 0 || timesNamedIn(text).some((t) => !t.meridiemStated))) return false;
+  // ... and a part of day beside a stated a.m./p.m. must agree with it ("the afternoon one, 9 AM").
+  const half = partOfDayHalf(text);
+  if (half === 'both') return false;
+  if (half && timesNamedIn(text).some((t) => (half === 'am') !== (t.minutes < 720))) return false;
   const times = timesNamedIn(text);
   // The day and the time must belong to the SAME done visit: Monday 9 AM and
   // Tuesday 10 AM done does not cover "Monday at 10 AM".

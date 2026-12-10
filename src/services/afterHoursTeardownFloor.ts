@@ -12,7 +12,7 @@ import { confirmedClinicFor, verifiedIdentityFor } from '../tools/verifiedIdenti
 import { dobTheCallerGave, floorRequestType, officeTheCallerGave } from './afterHoursCallFacts';
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { answeredWithoutTicket } from './answeredCallDisposition';
-import { liveActionFor, liveRequestIsHandled } from './afterHoursAppointmentActions';
+import { liveActionFor, liveRequestIsHandled, mentionsAnotherRequest } from './afterHoursAppointmentActions';
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from './standInName';
 import { getAzulTimeline } from './toolTimeline';
 import { scheduleLookupService } from './scheduleLookupService';
@@ -349,12 +349,13 @@ export async function sweepAfterHoursUnfiledCall(
     // request reader's sentence and the caller's own words must be the done visit
     // (a sentence can repeat the done one and leave out a second).
     const doneLive =
-      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
+      !mentionsAnotherRequest(callerText) && !mentionsAnotherRequest(sentence) &&
+      (      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
         liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText }) &&
         liveRequestIsHandled(metadata.callSid, 'cancel', { summary: callerText })) ||
       (hub?.requestReasonId === 149 && liveActionFor(metadata.callSid, 'confirm') === 'done' &&
         liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText }) &&
-        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: callerText }));
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: callerText })));
     if (doneLive) {
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the ${hub?.requestReasonId === 148 ? 'cancel' : 'confirm'} was done on the call`);
       return;
