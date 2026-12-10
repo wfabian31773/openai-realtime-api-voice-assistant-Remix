@@ -68,3 +68,16 @@ describe("the production launcher passes SIGTERM on and waits for the drain (VF-
     expect(out).toContain("ts drained");
   }, 30_000);
 });
+
+describe("the launcher refuses to fall back to npx (VF-19)", () => {
+  it("exits non-zero with a message when the local tsx binary is missing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "launcher-empty-"));
+    const script = join(process.cwd(), "scripts/run-production.sh");
+    const child = spawn("bash", [script], { cwd: dir, env: { ...process.env, LAUNCH_API_CMD: "", LAUNCH_VOICE_CMD: "" } });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once("exit", (c) => resolve(c)));
+    expect(code).toBe(1);
+    expect(err).toContain("npm ci");
+  }, 15_000);
+});

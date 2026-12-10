@@ -19,7 +19,14 @@
 # without passing it to the server underneath (measured: the server never ran
 # its handler), while tsx itself relays the signal to the server it runs.
 TSX=./node_modules/.bin/tsx
-[ -x "$TSX" ] || TSX="npx tsx"
+if [ -z "$LAUNCH_API_CMD" ] || [ -z "$LAUNCH_VOICE_CMD" ]; then
+  if [ ! -x "$TSX" ]; then
+    # Refuse rather than fall back to npx: that would start fine and silently
+    # lose the drain, which is worse than a loud failed start.
+    echo "run-production: $TSX is missing; run npm ci first (npx tsx does not relay SIGTERM)" >&2
+    exit 1
+  fi
+fi
 API_CMD=${LAUNCH_API_CMD:-"$TSX server/index.ts"}
 VOICE_CMD=${LAUNCH_VOICE_CMD:-"$TSX src/server.ts"}
 
