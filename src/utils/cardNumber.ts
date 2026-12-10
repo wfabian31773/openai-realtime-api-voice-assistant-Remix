@@ -86,9 +86,9 @@ const SPEAKER = /^(CALLER|AGENT):\s?/;
 const digitCount = (s: string) => (s.match(/\d/g) ?? []).length;
 /** A line that is mostly a number being read out. */
 function digitIsh(body: string): boolean {
-  const n = digitCount(body);
-  const rest = body.replace(/[\s\d\-.,\u2010-\u2015]/g, '').length;
-  return n >= 3 && rest <= Math.max(6, n);
+  // Any prose may introduce the digits ("my card number is 4111 1111"); only
+  // the digits are removed, and the group needs a Luhn-valid whole to count.
+  return digitCount(body) >= 3;
 }
 
 /**

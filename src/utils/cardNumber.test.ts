@@ -107,6 +107,11 @@ describe('v312 fix 1: every way a card can be written', () => {
     expect(out).not.toMatch(/1111/);
     expect(out).toContain('AGENT: Could you repeat that?');
   });
+  it('a card introduced in ordinary speech and finished in the next turn is removed from both (Codex, v312)', () => {
+    const out = removeCardNumbers('CALLER: my card number is 4111 1111\nCALLER: 1111 1111');
+    expect(out).not.toMatch(/1111/);
+    expect(out).toContain('my card number is');
+  });
   it('payloads: the stored tool payload loses a fullwidth card', () => {
     expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
   });

@@ -487,10 +487,12 @@ export async function runRequestSweep(
      * keyword rules, the request reader (the model reading the recording) may
      * still call it a side effect; if so the sweep files it (Codex, v312).
      */
+    let sideEffectReading: RequestReading | undefined;
     if (!decision.file && decision.reason === "no-name" && record.slug === "research" && !input.draftedRequest?.trim()) {
       const reading: RequestReading = await readTheRequest(record.transcript, askRequest, [], record.callSid);
       if (reading.kind === "request" && reading.sentence && isSideEffectReport(reading.sentence)) {
         input = { ...input, requestFromRecording: reading.sentence };
+        sideEffectReading = reading;
         decision = decideSweep(input);
       }
     }
@@ -533,7 +535,7 @@ export async function runRequestSweep(
         stated?.firstName, stated?.lastName,
         candidate?.firstName, candidate?.lastName,
       ].filter((n): n is string => typeof n === "string" && n.trim().length > 0);
-      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, held, record.callSid);
+      const reading: RequestReading = sideEffectReading ?? (await readTheRequest(record.transcript, askRequest, held, record.callSid));
       const asked = reading.kind === "request" ? reading.sentence : undefined;
       /**
        * v288 (operator approved 2026-12-02): the reader said the caller asked nothing.
