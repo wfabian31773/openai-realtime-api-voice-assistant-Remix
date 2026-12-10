@@ -49,6 +49,9 @@ describe('short records cues still match as words', () => {
     expect(classifyRecords('Request from the attorneys for the patient')?.requestReason).toBe(LEGAL);
     expect(classifyRecords('We received two subpoenas for records')?.requestReason).toBe(LEGAL);
     expect(classifyRequester('Calling from a firm of attorneys')).toBe('legal');
+    // `court` is five letters: a substring cue, so "courts" still reads as legal (Codex on #582).
+    expect(classifyRequester('The courts need the patient records')).toBe('legal');
+    expect(cueMatches('the courts need records', 'court')).toBe(true);
   });
 
   it('cueMatches: whole word for short cues, substring for long and multi-word cues', () => {
