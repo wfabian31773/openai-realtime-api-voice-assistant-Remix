@@ -64,7 +64,9 @@ describe('intakeFor: classifier reading -> request_type', () => {
     expect(surgeryStatusFrom('drops for surgery on December 15')).toBe('before');
   });
   it('"following surgery on <date>" is not read as before (Codex P2 on #576)', () => {
-    expect(surgeryStatusFrom('I need more drops following surgery on December 1')).not.toBe('before');
+    expect(surgeryStatusFrom('I need more drops following surgery on December 1')).toBe('after');
+    expect(surgeryStatusFrom('drops following surgery on Monday')).toBe('after');
+    expect(surgeryStatusFrom('I had surgery on Monday')).toBe('after');
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'more drops following surgery on December 1', urgent: false }).request_type).toBe('medication');
   });
   it('after surgery stays medication with status after', () => {
@@ -81,6 +83,9 @@ describe('intakeFor: classifier reading -> request_type', () => {
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 536 }, text: 'x', urgent: false }).request_type).toBe('glasses_order');
     expect(intakeFor({ line: 'optical', pair: { requestReasonId: 542 }, text: 'x', urgent: false }).request_type).toBe('medication');
     expect(intakeFor({ line: 'surgery', pair: { requestReasonId: 539 }, text: 'x', urgent: false }).request_type).toBe('appointment_new');
+  });
+  it('tech reason 157 (contact lens Rx renewal) is contact_lens (Codex P2 on #576)', () => {
+    expect(intakeFor({ line: 'tech', pair: { requestReasonId: 157 }, text: 'x', urgent: false }).request_type).toBe('contact_lens');
   });
   it('an urgent symptom is urgent_symptom whatever the line', () => {
     expect(intakeFor({ line: 'optical', pair: { requestReasonId: 1 }, text: 'x', urgent: true }).request_type).toBe('urgent_symptom');
@@ -128,6 +133,12 @@ describe('wire body', () => {
     const body = wireBodyFor(filtered, env);
     expect(body).not.toHaveProperty('home_location_id');
     expect(body).not.toHaveProperty('location_source');
+  });
+  it('identity is read from the params as sent, after createTicket resolves the patient (Codex P2 on #576)', () => {
+    const p = withStructuredRouting(base(), { line: 'tech', pair: { requestReasonId: 154 }, text: 'x', urgent: false });
+    expect(wireBodyFor(p, env)).toMatchObject({ patient_match_status: 'not_found', patient_first_name: 'Test' });
+    const resolved = { ...p, patientFirstName: 'Testa', validatedPatient: { status: 'validated', callSid: SID } } as unknown as CreateTicketParams;
+    expect(wireBodyFor(resolved, env)).toMatchObject({ patient_match_status: 'matched', dob_source: 'record', patient_first_name: 'Testa' });
   });
   it('a Spanish call sends caller_language es', () => {
     noteCallLanguage(SID, 'Spanish');

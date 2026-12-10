@@ -45,7 +45,7 @@ const BY_REASON: Readonly<Record<number, RequestType>> = {
   193: 'billing', 194: 'billing', 195: 'billing', 196: 'billing',
   293: 'interpreter_spanish_outreach', 294: 'interpreter_spanish_outreach',
   // Technicians (dept 3).
-  153: 'medication', 154: 'medication', 155: 'medication', 156: 'medication', 157: 'medication',
+  153: 'medication', 154: 'medication', 155: 'medication', 156: 'medication', 157: 'contact_lens', // 157 Contact Lens Prescription Renewal (R-002)
   158: 'medication', 207: 'medication', 208: 'medication', 209: 'medication', 210: 'medication',
   211: 'medication', 212: 'medication', 213: 'medication', 214: 'medication',
   216: 'records',
@@ -113,12 +113,18 @@ const SURGERY_NOUN = String.raw`(?:(?:cataract|eye|lasik|prk|retina|retinal|glau
 const OWNER = String.raw`(?:(?:my|the|her|his|their|your|our|patient'?s|upcoming|scheduled|next|planned|recent|first|second)\s+){0,3}`;
 const BEFORE_SURGERY = new RegExp(
   String.raw`\bpre[- ]?op(?:erative)?\b|\bpre[- ]?surg(?:ery|ical)\b|\bbefore\s+${OWNER}${SURGERY_NOUN}|\bprior\s+to\s+${OWNER}${SURGERY_NOUN}` +
-  String.raw`|\b(?:upcoming|scheduled|planned|future)\s+${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+(?:is\s+|was\s+)?(?:scheduled|coming\s+up|next|tomorrow|this\s+week|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day)` +
-  // "surgery on December 15": a dated surgery with no past-tense cue reads as
-  // ahead (30-day replay: 5 staff moves to Surgery, 0 kept in Technicians).
-  // "had surgery on ..." also reads AFTER, so both fire and no status is sent.
-  String.raw`|\b${SURGERY_NOUN}\s+(?:is\s+)?(?:on|for)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b` +
+  String.raw`|\b(?:upcoming|scheduled|planned|future)\s+${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+(?:is\s+)?(?:scheduled|coming\s+up|next|tomorrow|this\s+week)` +
   String.raw`|\bantes\s+de\s+(?:la|su|mi)\s+(?:cirug[ií]a|operaci[oó]n)`,
+  'i',
+);
+/**
+ * A dated surgery ("surgery on December 15", "surgery on Monday") with no
+ * past-tense cue reads as ahead (30-day replay: 5 staff moves to Surgery, 0
+ * kept in Technicians). It is the weaker cue: any AFTER cue beats it, so
+ * "drops following surgery on Monday" is post-op (Codex P2 on #576).
+ */
+const DATED_SURGERY = new RegExp(
+  String.raw`\b${SURGERY_NOUN}\s+(?:is\s+|was\s+)?(?:on|for)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b`,
   'i',
 );
 const AFTER_SURGERY = new RegExp(
@@ -132,6 +138,7 @@ export function surgeryStatusFrom(text: string): SurgeryStatus | undefined {
   const after = AFTER_SURGERY.test(text);
   if (before && !after) return 'before';
   if (after && !before) return 'after';
+  if (!before && !after && DATED_SURGERY.test(text)) return 'before';
   return undefined;
 }
 

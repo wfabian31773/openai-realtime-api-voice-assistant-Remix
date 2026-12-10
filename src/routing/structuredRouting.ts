@@ -97,12 +97,32 @@ function language(sid: string | undefined): TablePayload['caller_language'] {
   return sid && isSpanishLanguage(callLanguageFor(sid)) ? 'es' : 'en';
 }
 
+const IDENTITY_KEYS = ['patient_first_name', 'patient_last_name', 'patient_dob', 'patient_match_status', 'dob_source', 'callback_number'] as const;
+
+/**
+ * Who the caller is, from the params. Run again on the params as sent:
+ * createTicket resolves the validated patient and the record's own names
+ * after the tool built the filing (Codex P2 on #576).
+ */
+function identityFields(params: CreateTicketParams): Partial<TablePayload> {
+  const sid = params.callData?.callSid;
+  const validated = params.validatedPatient;
+  const dob = isoDob(params);
+  return {
+    ...(params.patientFirstName ? { patient_first_name: params.patientFirstName.slice(0, 100) } : {}),
+    ...(params.patientLastName ? { patient_last_name: params.patientLastName.slice(0, 100) } : {}),
+    ...(dob ? { patient_dob: dob } : {}),
+    ...(validated && isTwilioSid(sid) && validated.callSid === sid
+      ? { patient_match_status: 'matched' as const, dob_source: 'record' as const }
+      : { patient_match_status: 'not_found' as const, ...(dob ? { dob_source: 'spoken' as const } : {}) }),
+    ...(params.patientPhone ? { callback_number: params.patientPhone.slice(0, 32) } : {}),
+  };
+}
+
 /** P01-P52 for one filing. Pure apart from the call's spoken language. */
 export function tablePayloadFor(params: CreateTicketParams, filing: StructuredFiling): TablePayload {
   const sid = params.callData?.callSid;
   const intake = intakeFor({ line: filing.line, pair: filing.pair, text: filing.text, urgent: filing.urgent });
-  const validated = params.validatedPatient;
-  const dob = isoDob(params);
   const payload: TablePayload = {
     entry_line: filing.line,
     caller_language: language(sid),
@@ -112,13 +132,7 @@ export function tablePayloadFor(params: CreateTicketParams, filing: StructuredFi
     request_text: (filing.text || params.description || '').trim().slice(0, 2000),
     caller_type: 'patient',
     ...(isTwilioSid(sid) ? { call_sid: sid } : {}),
-    ...(params.patientFirstName ? { patient_first_name: params.patientFirstName.slice(0, 100) } : {}),
-    ...(params.patientLastName ? { patient_last_name: params.patientLastName.slice(0, 100) } : {}),
-    ...(dob ? { patient_dob: dob } : {}),
-    ...(validated && isTwilioSid(sid) && validated.callSid === sid
-      ? { patient_match_status: 'matched' as const, dob_source: 'record' as const }
-      : { patient_match_status: 'not_found' as const, ...(dob ? { dob_source: 'spoken' as const } : {}) }),
-    ...(params.patientPhone ? { callback_number: params.patientPhone.slice(0, 32) } : {}),
+    ...identityFields(params),
     ...(filing.urgent ? { urgent_symptom: true } : {}),
   };
   if (filing.homeLocationId) {
@@ -155,6 +169,8 @@ export function wireBodyFor(params: CreateTicketParams, env: NodeJS.ProcessEnv =
   const { tablePayload, ...legacy } = params as CreateTicketParams & { tablePayload?: TablePayload };
   if (!tablePayload || !structuredRoutingOn(tablePayload.entry_line, env)) return legacy;
   const body: Record<string, unknown> = { ...legacy, ...tablePayload };
+  for (const key of IDENTITY_KEYS) delete body[key];
+  Object.assign(body, identityFields(legacy as CreateTicketParams));
   // The office is read from the params as sent, after the facility filter
   // (Codex P2 on #576): an id the filter dropped never reaches the table.
   if (typeof legacy.locationId === 'number' && legacy.locationId > 0) {
