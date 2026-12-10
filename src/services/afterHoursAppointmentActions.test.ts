@@ -109,6 +109,12 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM in the afternoon', now })).toEqual({ refusal: 'appointment_ambiguous' });
     expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM in the morning', now })).toEqual({ targets: [am] });
   });
+  it('a stray number beside a readable time ("9 AM and 10") is refused', () => {
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM and 10', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: 'Tuesday, October 6, 2026 at 9:00 AM', now })).toEqual({ targets: [am] });
+  });
   it('a clock the reader cannot resolve beside a readable one ("00:30") is refused', () => {
     const am = fact({ appointmentId: 'am', begin: '0900' });
     const now = new Date('2026-10-06T10:00:00Z');

@@ -297,6 +297,19 @@ export function unreadClockTokens(text: string | undefined): number {
   return [...src.matchAll(re)].filter((m) => !readClockTime(m[0])).length;
 }
 
+/** A number left in a time field once the times, dates and ordinals are taken out ("9 AM and 10"): a time named and not read. */
+export function strayNumberInTime(text: string | undefined): boolean {
+  const bare = (text ?? '')
+    .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+(?:19|20)\d{2}(?![\d:]))?/gi, ' ')
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+    .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}\s*(?:a\.?\s?m\.?|p\.?\s?m\.?)?/gi, ' ')
+    .replace(/\b\d{1,2}\s*(?:a\.?\s?m\.?|p\.?\s?m\.?)/gi, ' ')
+    .replace(/\b(?:at|a las)\s+\d{1,2}(?![\d/:])/gi, ' ')
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)\b/gi, ' ');
+  return /\d/.test(bare);
+}
+
 export function distinctTimesNamed(text: string | undefined): Set<number> {
   return new Set(timesNamedIn(text).map((t) => (t.meridiemStated ? t.minutes : t.minutes % 720)));
 }
@@ -376,7 +389,7 @@ export function pickTheAppointments(
   if (input.time?.trim()) {
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
-    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time) || unreadClockTokens(input.time) > 0))) return { refusal: 'appointment_ambiguous' };
+    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time) || unreadClockTokens(input.time) > 0 || strayNumberInTime(input.time)))) return { refusal: 'appointment_ambiguous' };
     // "9 AM in the afternoon": the words contradict themselves, so nothing is written.
     const half = partOfDayHalf(input.time);
     if (half === 'both' || (half && timesNamedIn(input.time).some((t) => t.meridiemStated && (half === 'am') !== (t.minutes < 720)))) return { refusal: 'appointment_ambiguous' };
@@ -595,6 +608,7 @@ export function liveRequestIsHandled(
   // A compact time anywhere in the words ("9 AM and 1430") is a time that was not checked.
   if (COMPACT_TIME.test(text)) return false;
   if (unreadClockTokens(text) > 0) return false;
+  if (words.time && strayNumberInTime(words.time)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;
   // A date before today (a date of birth said in the same words) is not a day asked about.

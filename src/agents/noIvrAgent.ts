@@ -2894,7 +2894,8 @@ The ticket will include schedule context (last appointment info) automatically.`
           dateOfBirth: enrichedContext.patientData?.dateOfBirth || params.date_of_birth,
         } };
         scheduleContext = enrichedContext;
-        verifiedPersonId = enrichedContext.patientData?.personId || verifiedPersonId;
+        // A different family member without a person id must not keep the last one's id.
+        verifiedPersonId = enrichedContext.patientData?.personId || undefined;
         // The cache was just replaced; the yes still confirms this record.
         if (confirmedByGreetingHere) greetingConfirmed = enrichedContext;
         rememberVerifiedIdentity(metadata.callSid,
