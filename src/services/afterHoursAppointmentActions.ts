@@ -330,6 +330,7 @@ const UNRESOLVED_CLOCK_WORDS =
  * A number after a time preposition that the clock reader does not take ("around 10",
  * "before 3", "from 9 to 5"): a time that was named and not read, in any of the words.
  */
+const APPROX_WORD = /\b(?:around|about|approx(?:imately)?|roughly|or so|ish|como a las)\b/i;
 const VAGUE_CLOCK =
   /\b(?:around|about|by|near|after|before|until|till|like|approx(?:imately)?|roughly|say|from|between|to|and)\s+(?:the\s+)?\d{1,2}(?![\d/:\-]|[.,]\d|\s*(?:st|nd|rd|th|years?|yrs?|months?|weeks?|days?|minutes?|mins?|hours?|dollars?|people|times|visits?))\b/i;
 
@@ -396,7 +397,7 @@ export function pickTheAppointments(
   // A clock time said in the day field ("today at 10 AM") is the time asked for, with or without a time field.
   const clockInDay = /\d{1,2}\s*:\s*\d{2}|\d\s*[ap]\.?\s?m|\b(?:at|a las)\s+\d|(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/i.test(input.day ?? '');
   // "today at noon" / "around 10" in the day field: a time named and not read.
-  if ((input.day && (UNRESOLVED_CLOCK_WORDS.test(input.day) || VAGUE_CLOCK.test(input.day))) || (input.time && (VAGUE_CLOCK.test(input.time) || /\b(?:around|about|approx(?:imately)?|roughly|or so|ish|como a las)\b/i.test(input.time)))) return { refusal: 'appointment_ambiguous' };
+  if ((input.day && (UNRESOLVED_CLOCK_WORDS.test(input.day) || VAGUE_CLOCK.test(input.day))) || [input.day, input.time].some((f) => f && (VAGUE_CLOCK.test(f) || APPROX_WORD.test(f)))) return { refusal: 'appointment_ambiguous' };
   const partInDay = partOfDayHalf(input.day ?? '') !== undefined;
   const timeWords = [clockInDay || partInDay ? input.day : '', input.time].filter((x): x is string => Boolean(x && x.trim())).join(' ');
   if (timeWords.trim()) {
