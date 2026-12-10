@@ -22,7 +22,7 @@ import './opticalTools';
 import './surgeryTools';
 import { resetGateAttempts } from './gateAttempts';
 import { readCallback, phoneNumbersIn, noteSpokenCallback, resetSpokenCallbacks, wasConfirmed } from './spokenCallback';
-import { decideCallback, callbackAlternateLine } from './callbackConfirm';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 import {
   CALLER_ID, STATED, VA95600_UP_TO_FILING, VA95600_AFTER_READ_BACK, VA95912_UP_TO_FILING,
 } from './fixtures/callbackDrops20261209';
@@ -264,8 +264,11 @@ describe('Codex review of #577, round 2', () => {
     laterTurn();
     const r = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
     expect(r.success, 'files after the one ask rather than lose the request').toBe(true);
-    const p = create.mock.calls[0][0] as unknown as { callData?: { transcript?: string } };
-    expect(String(p.callData?.transcript)).toMatch(/Callback note: the caller said 909-555-0100 is not the right number/);
+    // Wayne, 2026-12-10: the rejected number is not filed, and the note carries no digits.
+    const p = create.mock.calls[0][0] as unknown as { patientPhone: string; callData?: { transcript?: string } };
+    expect(p.patientPhone).toBe(PHONE_NOT_PROVIDED);
+    expect(String(p.callData?.transcript)).toMatch(/Callback note: the caller rejected the number on file and gave no other; staff need to get a good callback number/);
+    expect(String(p.callData?.transcript)).not.toMatch(/\d{3}-\d{3}-\d{4}/);
   });
 
   it('P2: a correction sharing the old last four does not keep the old suffix confirmation', () => {
@@ -317,7 +320,10 @@ describe('Codex review of #577, round 3', () => {
     expect(r.success).toBe(true);
     const p = create.mock.calls[0][0] as unknown as { patientPhone: string; callData?: { transcript?: string } };
     expect(p.patientPhone).not.toBe(STATED);
-    expect(String(p.callData?.transcript)).toMatch(/909-555-0188 is not the right number/);
+    // Caller ID was never rejected, so it files; the rejected number is not on the note.
+    expect(p.patientPhone).toBe(CALLER_ID.replace(/\D/g, ''));
+    expect(String(p.callData?.transcript)).toMatch(/the caller rejected another number they gave/);
+    expect(String(p.callData?.transcript)).not.toContain('0188');
   });
 });
 
@@ -451,5 +457,48 @@ describe('Codex review of #577, round 11 (75ae1963)', () => {
       ]);
       expect(heard.confirmed, reply).toEqual([]);
     }
+  });
+});
+
+describe("Wayne's rulings on #577's Codex P1/P2 (2026-12-10)", () => {
+  it('P1: the caller rejects the caller ID and gives no replacement: files, with no patientPhone and the staff note', async () => {
+    const create = await createSpy();
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is the number you are calling from, ending in 0100, the best one to reach you?',
+      'CALLER: No.',
+    ]);
+    const ask = (await runTool('file_optical_ticket', intake(sid))) as Record<string, unknown>;
+    expect(ask.missingFields).toEqual(['callback_number']);
+    laterTurn();
+    const r = (await runTool('file_optical_ticket', intake(sid))) as Record<string, unknown>;
+    expect(r.success, 'never dropped').toBe(true);
+    const p = create.mock.calls[0][0] as unknown as { patientPhone: string; callData?: { transcript?: string } };
+    expect(p.patientPhone).not.toContain('0100');
+    expect(p.patientPhone).toBe(PHONE_NOT_PROVIDED);
+    expect(String(p.callData?.transcript)).toContain('staff need to get a good callback number');
+  });
+
+  it('P2: a same-suffix replacement rejects the old number, and it is never an alternate, even after the replacement is confirmed', () => {
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: No, call me at 646 555 0100.',
+      'AGENT: Just to confirm, the number ending in 0100 is the best one?',
+      'CALLER: Yes.',
+    ]);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d.kind === 'file' && d.digits === '9095550100').toBe(false);
+    expect(d.kind === 'file' ? d.alternate : undefined).toBeUndefined();
+    expect(callbackAlternateLine(d) ?? '').not.toContain('909-555-0100');
+  });
+
+  it('P2: the same, when the correction gives the number with no "no"', () => {
+    const heard = readCallback([
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: It is 646 555 0100.',
+    ]);
+    expect(heard.stated).toBe('6465550100');
+    expect(heard.rejected).toEqual(['tail:0100~6465550100']);
   });
 });

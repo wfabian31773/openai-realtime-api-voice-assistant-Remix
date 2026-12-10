@@ -44,7 +44,7 @@ import { NO_SURGEON_FILING, noSurgeonNeedIsScheduling, noSurgeonReason, refileWi
 import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { isOptometrySpecialty, isSurgeonSpecialty } from '../services/surgeonTie';
 import type { SurgeonCandidate } from '../services/scheduleLookupService';
-import { decideCallback, callbackAlternateLine } from './callbackConfirm';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 
 /** The ticketing app's specialty for the provider a /lookup matched, when it says. */
 const specialtyOf = (l: unknown): string | undefined =>
@@ -902,7 +902,7 @@ registerTool({
     // number the caller stated beats the caller ID (callbackConfirm.ts).
     const callback = decideCallback('file_surgery_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
-    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
     // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
     const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
 

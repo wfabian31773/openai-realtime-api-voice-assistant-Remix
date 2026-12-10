@@ -30,7 +30,7 @@ import { spokenDobAnywhereFor } from './spokenDob';
 import { OPTICAL_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
-import { decideCallback, callbackAlternateLine } from './callbackConfirm';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 
 /** This tool's own name, for the per-call gate counter. */
 const OPTICAL_FILE_TOOL = 'file_optical_ticket';
@@ -757,7 +757,7 @@ registerTool({
     // number the caller stated beats the caller ID (callbackConfirm.ts).
     const callback = decideCallback('file_optical_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
-    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
     // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
     const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
 

@@ -75,6 +75,16 @@ describe("the sweep: report by default, drop only on the lever", () => {
       info.mock.calls.map((c: unknown[]) => String(c[0])).some((l: string) => /\[SWEEP INCOMPLETE\] records: missing=dob mode=report dropped/.test(l))).toBe(true);
   });
 
+  it("Wayne 2026-12-10: the sweep never files a number the caller rejected", async () => {
+    const f = filer();
+    const out = await runRequestSweep(record({ callerPhone: "+19095550100",
+      transcript: "AGENT: Is the number ending in 0100 the best one to reach you?\nCALLER: No, that's not right, and I was calling about the paperwork thing from last month." }), f);
+    expect(out.filed).toBe(true);
+    const t = f.calls[0] as { patientPhone: string; staffNote?: string };
+    expect(t.patientPhone).toBe("not provided");
+    expect(String(t.staffNote)).toContain("staff need to get a good callback number");
+  });
+
   it("lever on: the same call is dropped as incomplete-intake", async () => {
     process.env.SWEEP_REQUIRE_COMPLETE = "on";
     const f = filer();

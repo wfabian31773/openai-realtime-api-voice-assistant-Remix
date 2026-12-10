@@ -83,6 +83,8 @@ import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
 import { missingIntake, sweepRequiresComplete } from "./sweepCompleteness";
+import { readCallback, wasRejected } from "../tools/spokenCallback";
+import { CALLBACK_NOTE_PREFIX, PHONE_NOT_PROVIDED, REJECTED_NUMBER_NOTE } from "../tools/callbackConfirm";
 
 const CALLER_LINE = "CALLER: ";
 /** Optical Support, which routes by office (v253: a tech eyewear request files there too). */
@@ -649,6 +651,12 @@ export async function runRequestSweep(
       carryCallerClinic = acceptsFacility('optical', verifiedHit.facilityKind);
     }
     if (callerClinic && carryCallerClinic) Object.assign(ticket, { locationOfLastVisit: callerClinic, locationSource: 'caller' });
+    // Wayne, 2026-12-10 (Codex P1 on #577): a number the caller rejected on a
+    // read-back is never filed as patientPhone, by the sweep either. It still files.
+    if (ticket.patientPhone && wasRejected(readCallback(record.transcript.split("\n")), ticket.patientPhone)) {
+      ticket.patientPhone = PHONE_NOT_PROVIDED;
+      ticket.staffNote = `${ticket.staffNote ? `${ticket.staffNote}\n` : ""}${CALLBACK_NOTE_PREFIX}${REJECTED_NUMBER_NOTE}`;
+    }
     // v314: the completeness counter and lever (sweepCompleteness.ts). It runs BEFORE
     // the v303 no-DOB drop so a call missing both is counted too (Codex P2 on #577).
     // Report by default; the no-DOB drop below is v303's, already live.

@@ -25,7 +25,24 @@
  */
 import { missing, type ToolResult } from './registry';
 import { gateRefusalsSoFar, noteGateRefusal, gateRefusalAgeMs } from './gateAttempts';
-import { spokenCallbackFor, wasConfirmed, wasRejected } from './spokenCallback';
+import { spokenCallbackFor, wasConfirmed as heardYes, wasRejected, type HeardCallback } from './spokenCallback';
+
+/** Confirmed AND not rejected: a tail yes never revives a rejected number (Wayne, 2026-12-10). */
+function wasConfirmed(heard: HeardCallback, digits: string): boolean {
+  return heardYes(heard, digits) && !wasRejected(heard, digits);
+}
+
+/**
+ * WAYNE, 2026-12-10, on the Codex P1 of #577: a number the caller rejected is
+ * NEVER filed as patientPhone. Once the replacement ask is spent the request
+ * still files (never dropped), with no number and a staff note. The legacy
+ * create-ticket schema requires a non-empty patientPhone, so "no number" is the
+ * ticketing app's own non-dialable value (`'not provided'`: its welcome SMS is
+ * skipped because it fails phone validation; route.ts, voice-agent/create-ticket).
+ */
+export const PHONE_NOT_PROVIDED = 'not provided';
+export const REJECTED_NUMBER_NOTE =
+  'the caller rejected the number on file and gave no other; staff need to get a good callback number';
 
 /** The ask is shared by every filing tool on the call: one read-back, not one per tool. */
 const CALLBACK_GATE_TOOL = 'callback_confirm';
@@ -91,7 +108,8 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
         ),
       };
     }
-    return { kind: 'file', digits, alternate: rejectedNumber === digits ? undefined : rejectedNumber, reason: 'rejected_no_other' };
+    // Never the rejected number, never as an alternate either (Wayne, 2026-12-10).
+    return { kind: 'file', digits: wasRejected(heard, digits) ? '' : digits, reason: 'rejected_no_other' };
   }
 
   const asked = gateRefusalsSoFar(callSid, CALLBACK_GATE_TOOL, CALLBACK_ASK);
@@ -131,7 +149,10 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
 export const CALLBACK_NOTE_PREFIX = 'Callback note: ';
 export function callbackAlternateLine(decision: CallbackDecision): string | null {
   if (decision.kind === 'file' && decision.reason === 'rejected_no_other') {
-    return `${CALLBACK_NOTE_PREFIX}the caller said ${spoken(decision.alternate ?? decision.digits)} is not the right number and gave no other; confirm the number before using it`;
+    // No digits: the rejected number is not repeated anywhere (Wayne, 2026-12-10).
+    return decision.digits
+      ? `${CALLBACK_NOTE_PREFIX}the caller rejected another number they gave; confirm this callback number before using it`
+      : `${CALLBACK_NOTE_PREFIX}${REJECTED_NUMBER_NOTE}`;
   }
   if (decision.kind !== 'file' || !decision.alternate) return null;
   return decision.reason === 'stated_unconfirmed'

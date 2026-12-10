@@ -70,7 +70,7 @@ import {
   noteCallValue, callValue, forgetCallValue,
   PATIENT_NAME_ASKED_FACT,
 } from './gateAttempts';
-import { decideCallback, callbackAlternateLine } from './callbackConfirm';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 
 /**
  * The per-patient suffix PCP passes for a call's second and later patients.
@@ -1557,7 +1557,7 @@ registerTool({
     // number the caller stated beats the caller ID (callbackConfirm.ts).
     const callback = decideCallback('file_records_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
-    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
     // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
     const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
 

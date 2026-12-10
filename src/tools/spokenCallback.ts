@@ -105,15 +105,37 @@ function parse(lines: readonly string[]): Line[] {
   return out;
 }
 
-/** Whether two entries (10 digits or `tail:dddd`) can be the same number. */
+/**
+ * Whether two entries can be the same number. An entry is 10 digits, `tail:dddd`
+ * ("ending in dddd"), or, in `rejected` only, `tail:dddd~keep1,keep2`: every
+ * number ending in dddd EXCEPT the replacement(s) the caller gave in the same
+ * breath (Wayne, 2026-12-10: a rejected number is never kept, even when the
+ * replacement shares the last four).
+ */
+function parseEntry(x: string): { full?: string; tail?: string; keep: string[] } {
+  if (!x.startsWith('tail:')) return { full: x, keep: [] };
+  const [tail, keep] = x.slice(5).split('~');
+  return { tail, keep: keep ? keep.split(',') : [] };
+}
 function sameNumber(a: string, b: string): boolean {
   if (a === b) return true;
-  const last = (x: string) => (x.startsWith('tail:') ? x.slice(5) : x.slice(-4));
-  return (a.startsWith('tail:') || b.startsWith('tail:')) && last(a) === last(b);
+  const pa = parseEntry(a);
+  const pb = parseEntry(b);
+  if (pa.full && pb.full) return false;
+  if (pa.tail && pb.tail) return pa.tail === pb.tail;
+  const full = (pa.full ?? pb.full)!;
+  const t = pa.tail ? pa : pb;
+  return full.slice(-4) === t.tail && !t.keep.includes(full);
 }
 
 function dropMatching(list: string[], n: string): void {
   for (let k = list.length - 1; k >= 0; k -= 1) if (sameNumber(list[k], n)) list.splice(k, 1);
+}
+
+/** `tail:dddd~keep…`: the suffix rejected, except the replacement(s) that share it. */
+function rejectAllBut(tailEntry: string, replacing: readonly string[]): string {
+  const keep = replacing.filter((r) => r.endsWith(tailEntry.slice(5)));
+  return `${tailEntry}~${keep.join(',')}`;
 }
 
 /** What the record says. Pure; exported for tests and the replay. */
@@ -148,9 +170,11 @@ export function readCallback(lines: readonly string[]): HeardCallback {
         // Every confirmation of that number goes, full or suffix (Codex P1 on #577).
         for (const n of readBack) {
           if (sharedSuffix(n)) {
-            // Not rejected (the replacement shares it), but an earlier full
-            // confirmation of the OLD number still goes (Codex P1 on #577, 94814369).
+            // The replacement shares the suffix: every OTHER number ending in
+            // it is rejected, and an earlier confirmation of the old one goes
+            // (Wayne's ruling 2026-12-10 on the Codex P1/P2, #577).
             dropMatching(confirmed, n);
+            rejected.push(rejectAllBut(n, replacing));
             continue;
           }
           rejected.push(n);
@@ -163,7 +187,12 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       if (phoneNumbersIn(answer.text).length) {
         const given = phoneNumbersIn(answer.text);
         for (const n of readBack) {
-          if (given.includes(n) || sharedSuffix(n)) continue;
+          if (given.includes(n)) continue;
+          if (sharedSuffix(n)) {
+            // Same ruling: the read-back's other numbers on that suffix are rejected.
+            rejected.push(rejectAllBut(n, given));
+            continue;
+          }
           rejected.push(n);
           dropMatching(confirmed, n);
         }
@@ -179,7 +208,12 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       if (!YES.test(answer.text)) continue;
       for (const n of readBack) {
         confirmed.push(n);
-        dropMatching(rejected, n);
+        // A yes to "ending in dddd" after a same-suffix replacement is a yes
+        // to the replacement: the old number stays rejected (Wayne, 2026-12-10).
+        for (let k = rejected.length - 1; k >= 0; k -= 1) {
+          if (n.startsWith('tail:') && rejected[k].includes('~')) continue;
+          if (sameNumber(rejected[k], n)) rejected.splice(k, 1);
+        }
       }
       continue;
     }
@@ -207,7 +241,7 @@ export function readCallback(lines: readonly string[]): HeardCallback {
 export function wasRejected(heard: HeardCallback, digits: string): boolean {
   const n = digits.replace(/\D/g, '').slice(-10);
   if (n.length !== 10) return false;
-  return (heard.rejected ?? []).some((c) => c === n || (c.startsWith('tail:') && c.slice(5) === n.slice(-4)));
+  return (heard.rejected ?? []).some((c) => sameNumber(c, n));
 }
 
 /** Whether a number was read back and confirmed on the call. */
