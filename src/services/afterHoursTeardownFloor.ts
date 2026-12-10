@@ -221,13 +221,18 @@ export function reserveAfterHoursTicketFiling(callId: string): (filed: boolean) 
   const call = calls.get(callId);
   if (!call) return () => {};
   let release!: () => void;
-  call.pendingFiling = new Promise<void>((resolve) => { release = resolve; });
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  // Every outstanding reservation is waited for (two live writes can overlap).
+  const earlier = call.pendingFiling;
+  const all: Promise<void> = earlier ? Promise.all([earlier, mine]).then(() => undefined) : mine;
+  call.pendingFiling = all;
   return (filed) => {
     // Teardown may already have claimed/deleted the map entry, so update the
     // captured call rather than looking it up again by id.
     if (filed) call.ticketFiled = true;
-    call.pendingFiling = undefined;
     release();
+    if (call.pendingFiling === all) call.pendingFiling = undefined;
+    else void all.then(() => { if (call.pendingFiling === all) call.pendingFiling = undefined; });
   };
 }
 

@@ -426,6 +426,9 @@ describe('only the request that was done is not filed', () => {
     expect(asked('Wants to confirm the 9:00 AM appointment today, or around 10.')).toBe(false);
     expect(asked('Wants to cancel around 10.')).toBe(false);
     expect(asked('Wants to confirm around 9:00 AM today.')).toBe(false);
+    expect(asked('Wants to confirm 9 AM or so today.')).toBe(false);
+    expect(asked('Wants to confirm roughly at 9 AM today.')).toBe(false);
+    expect(asked('Called about confirming the 9:00 AM appointment today.')).toBe(true);
     expect(asked('Wants to confirm the 9:00 AM appointment yesterday.')).toBe(false);
     expect(asked('Quiere confirmar la cita de ayer a las 9:00 AM.')).toBe(false);
     expect(asked('Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.')).toBe(true);
