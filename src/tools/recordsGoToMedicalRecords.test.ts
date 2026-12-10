@@ -323,3 +323,21 @@ describe("Wayne's decisions on #580 (2026-12-10): prescription copies, results a
     expect(assessUrgentSymptom({ texts: [withoutRecordsSubjects(t)] }).status === 'urgent').toBe(urgent);
   });
 });
+
+describe('Codex P1 on #580 (246c2ac): a symptom joined on after a records subject is never erased', () => {
+  it.each([
+    'I need medical records for my appointment and suddenly lost vision',
+    'I need my records from last year and I suddenly see a curtain over my vision',
+    'records for my cataract surgery, also I have sudden vision loss in my right eye',
+    'chart notes for my visit with sudden flashes and a curtain in my vision',
+  ])('stays urgent: %s', (text) => {
+    expect(assessUrgentSymptom({ texts: [text] }).status === 'urgent').toBe(true);
+    expect(assessUrgentSymptom({ texts: [withoutRecordsSubjects(text)] }).status === 'urgent').toBe(true);
+  });
+  it.each([
+    'records for her retinal detachment repair',
+    'a records request for a flashes visit in 2023',
+  ])('a past condition named as the subject is still not urgent: %s', (text) => {
+    expect(assessUrgentSymptom({ texts: [withoutRecordsSubjects(text)] }).status === 'urgent').toBe(false);
+  });
+});

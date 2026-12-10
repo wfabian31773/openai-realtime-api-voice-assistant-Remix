@@ -299,9 +299,12 @@ export function recordsWorkToLog(sentence: string | undefined | null): boolean {
  * in 2023"), so that phrase is taken out before urgency is read; everything
  * else the caller said ("because she suddenly has a curtain over her vision",
  * "; she has severe eye pain since this morning") is read as it stands.
+ * The subject stops at the first "and", "with", or onset word ("suddenly",
+ * "lost", "can't"), so a symptom joined on after the subject is never erased
+ * (Codex P1 on #580, 246c2ac).
  */
 const RECORDS_SUBJECT =
-  /\b(?:records?|charts?|notes|reports?|files?|history)\s+(?:requests?\s+)?(?:for|from|of|about|regarding|on|after)\s+(?:(?!\b(?:because|but|since|now|currently|today|tonight|right\s+now|and\s+(?:she|he|i|they|we|now|also|reports?|says?|said|has|have|had|is|was|it|her|his|my))\b)[^.;,!?])*/gi;
+  /\b(?:records?|charts?|notes|reports?|files?|history)\s+(?:requests?\s+)?(?:for|from|of|about|regarding|on|after)\s+(?:(?!\b(?:because|but|since|now|currently|today|tonight|right\s+now|and|plus|also|while|with|suddenly|sudden|just|started|starting|lost|losing|can'?t|cannot|having|has|have|is|was)\b)[^.;,!?])*/gi;
 /** A legal matter's name ("a personal injury case") is not an injury to the eye now. */
 const LEGAL_MATTER = /\b(?:personal\s+injury|(?:injury|accident|auto|car|workers'?\s+comp\w*)\s+(?:case|claim|lawsuit|attorney|lawyer|law\s+firm|matter))\b/gi;
 export function withoutRecordsSubjects(text: string): string {
