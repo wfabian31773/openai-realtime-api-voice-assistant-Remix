@@ -390,3 +390,14 @@ describe('Codex review of #577, round 7 (ee14174f)', () => {
     expect(callbackAlternateLine(d)).toBeNull();
   });
 });
+
+describe('Codex review of #577, round 8 (76b707cd)', () => {
+  it('P2: a bare replacement number in answer to "Your number is …, correct?" is the stated number', () => {
+    const heard = readCallback([
+      'AGENT: Your number is 909-555-0100, correct?',
+      'CALLER: 909 555 0188.',
+    ]);
+    expect(heard.stated).toBe('9095550188');
+    expect(heard.rejected).toEqual(['9095550100']);
+  });
+});

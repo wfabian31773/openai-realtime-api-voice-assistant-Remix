@@ -151,10 +151,18 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       // An answer that itself gives a number is a correction, not a yes: the
       // read-back number is corrected away, like a "no" (Codex P2 on #577, ee14174f).
       if (phoneNumbersIn(answer.text).length) {
+        const given = phoneNumbersIn(answer.text);
         for (const n of readBack) {
-          if (phoneNumbersIn(answer.text).includes(n)) continue;
+          if (given.includes(n)) continue;
           rejected.push(n);
           dropMatching(confirmed, n);
+        }
+        // The number given in answer to a read-back of the callback is the
+        // caller's replacement (Codex P2 on #577, 76b707cd), unless it is
+        // plainly someone else's.
+        if (!NOT_THE_CALLERS.test(answer.text)) {
+          stated = given[given.length - 1];
+          for (let k = confirmed.length - 1; k >= 0; k -= 1) if (confirmed[k] !== stated) confirmed.splice(k, 1);
         }
         continue;
       }
