@@ -550,6 +550,8 @@ describe('mentionsAnotherRequest reads added tasks, not only a keyword list (Cod
     'Confirm the visit. Where do I park?',
     'Cancel it. Send directions to the clinic.',
     'Can you confirm where I should park?',
+    'Can you confirm my ride is booked?',
+    'Could you confirm my appointment, please?', // a question files too: a duplicate is safer than a dropped request
     'Could you cancel my appointment and my husband\'s?',
     'Cancel my 9 AM and the 10 AM.',
     'If you cancel my appointment, will I lose my deposit?',
@@ -558,8 +560,6 @@ describe('mentionsAnotherRequest reads added tasks, not only a keyword list (Cod
   it.each([
     'Patient confirms her appointment today at 1:10 PM with an optometrist at the Example office. She is frustrated about receiving repeated confirmation texts.',
     'Patient needs to cancel her follow-up appointment today at 8:25 AM with an optometrist at the Example office. She cannot attend. No eye symptoms reported.',
-    'Could you confirm my appointment, please?',
-    'Can you cancel my 9 AM visit?',
     'Please cancel my appointment today.',
   ])('the real plain cancel or confirm stays plain: %s', (t) => expect(mentionsAnotherRequest(t)).toBe(false));
 });

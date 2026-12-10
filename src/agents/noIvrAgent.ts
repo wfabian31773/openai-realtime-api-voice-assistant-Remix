@@ -2568,7 +2568,7 @@ This does NOT affect the call - it's purely for internal tracking.`,
    */
   const liveAppointmentTool = (action: LiveAppointmentAction) => recordedTool({
     name: action === 'cancel' ? 'cancel_appointment' : 'confirm_appointment',
-    description: `${action === 'cancel' ? 'CANCEL' : 'CONFIRM (caller is coming to)'} the verified caller's appointment, on the call. WRITE. Only after lookup_schedule, read-back and their yes. ${action === 'cancel' ? 'cancelled' : 'confirmed'}: done, file NO ticket. not_done: nothing changed; file it with create_ticket.`,
+    description: `${action === 'cancel' ? 'CANCEL' : 'CONFIRM (caller is coming to)'} the verified caller's appointment, on the call. WRITE. Only after lookup_schedule, read-back and their yes. ${action === 'cancel' ? 'cancelled' : 'confirmed'}: done, file NO ticket. not_done: change not confirmed; file it with create_ticket.`,
     parameters: z.object({
       appointment_date: z.string().optional().describe("REQUIRED: read-back date (isoDate, or 'today')."),
       appointment_time: z.string().optional().describe('REQUIRED: read-back start time, e.g. "1:10 PM".'),

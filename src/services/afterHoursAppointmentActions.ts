@@ -367,10 +367,9 @@ function partOfDayHalf(text: string): 'am' | 'pm' | 'both' | undefined {
  * never covers those, so a ticket for them is never suppressed (Codex P1 on #564, round 25).
  */
 export function mentionsAnotherRequest(text: string | undefined): boolean {
-  // "Could you confirm my appointment, please?" is the cancel/confirm itself, politely asked: those lead-ins and the
-  // closing "please"/"?" of that sentence are not a second request.
+  // "Please cancel my appointment" is the cancel itself: a leading "please" is not a second request. Any "?" still is
+  // (a duplicate ticket for a polite cancel is safer than a dropped question).
   const t = (text ?? '')
-    .replace(/\b(?:can|could|would|will) you\s+(?:please\s+)?((?:cancel|confirm)\w*\s+(?:my|the|our|his|her|their|this|that|it|an?|today|tomorrow|\d)\b[^.?!,]*?)(?:,?\s*please)?\s*\?/gi, '$1')
     .replace(/\b(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?=(?:cancel|confirm)\w*\s+(?:my|the|our|his|her|their|this|that|it|an?|today|tomorrow|\d)\b)/gi, '');
   if (/\b(?:refill|prescription|medication|medicine|eye ?drops?|drops|bill|billing|balance|payment|insurance|copay|records?|results?|glasses|contacts?|frames?|lenses|optical|referral|pain|hurts?|red eye|flashes|floaters|blurr?y|vision|surgery|operation|forms?|letter|callback|call me back|call back)\b/i.test(t)) return true;
   // Another request in other words ("and update my mailing address", "also ...", "one more thing"): the keyword list can
