@@ -2595,6 +2595,19 @@ import { callEnvironment } from "./callRecord";
  * No migration.
  */
 /*
+ * v310 office-request-read-for-a-patient (2026-12-10): on the PCP line, when
+ * an office's service_inquiry intake is done and the model has not said
+ * whether the request concerns one patient, the done-intake reply asks for
+ * that read first; a caller who asked for a person, with a transfer open,
+ * skips it and goes to the transfer (review of #575)
+ * (src/pcp/whoIsTheRequestAbout.ts) instead of "nothing more to ask". A true
+ * read runs v235's patient name and date-of-birth questions. Nothing is
+ * refused; a filing without the read files as before. Corpus: PCP-95155,
+ * PCP-95273, PCP-95770, PCP-95878, PCP-95922, PCP-95937 (Daybooks of Dec 8
+ * and 9). Above v309 (main); pending PRs hold v300 (#564) and v305 (#570).
+ * No migration.
+ */
+/*
  * v314 publish-drain (2026-12-10, VF-19): a publish no longer cuts a call that
  * is still talking, as far as the platform allows. The public server counts
  * the Twilio media streams it serves (streamDrain.ts); on SIGTERM it serves
