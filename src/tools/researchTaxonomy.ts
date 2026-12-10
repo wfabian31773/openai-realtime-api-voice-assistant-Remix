@@ -122,3 +122,7 @@ export const RESEARCH_ROLE_VALUE = 'research_caller_role';
 export const RESEARCH_ALERT_KEY_SUFFIX = '-research-alert';
 export const RESEARCH_ALERT_LINE =
   'RESEARCH SIDE-EFFECT REPORT — urgent. Filed here because the Research queue is not staffed; the Research ticket holds the same report.';
+
+/** A side-effect report filed with no number at all: none given, caller ID withheld (v312). */
+export const CALLBACK_UNAVAILABLE_LINE =
+  'CALLBACK NUMBER UNAVAILABLE — none was given and caller ID was withheld. Find the caller from the call record.';

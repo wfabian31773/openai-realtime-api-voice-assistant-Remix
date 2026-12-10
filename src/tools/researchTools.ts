@@ -32,7 +32,7 @@ import { RESEARCH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { ticketIdentityFields } from './ticketIdentity';
 import { dobStatusNote } from './dobEscape';
 import { callValue, noteCallValue } from './gateAttempts';
-import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX } from './researchTaxonomy';
+import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX, CALLBACK_UNAVAILABLE_LINE } from './researchTaxonomy';
 import { sanitizeForSms } from '../services/gsm7';
 import { checkCallback, resolveDob, spokeSpanish, SPANISH_SPEAKER_LINE } from './queueLineGuards';
 import {
@@ -163,8 +163,13 @@ registerTool({
       const fromCaller = checkCallback(str(input.caller_phone));
       if (fromCaller.ok) cb = fromCaller;
     }
-    if (!cb.ok) return cb.result;
-    const callbackConfirmed = input.callback_confirmed === true;
+    // A side-effect report with no usable number at all (none given, caller ID
+    // withheld) still files, with the number marked unavailable (v312).
+    const callbackUnavailable = !cb.ok && earlySideEffect;
+    if (!cb.ok && !callbackUnavailable) return cb.result;
+    const phoneOnTicket = cb.ok ? normalizePhone(cb.base) : 'n/a';
+    const extension = cb.ok ? cb.extension : undefined;
+    const callbackConfirmed = !callbackUnavailable && input.callback_confirmed === true;
     if (!callbackConfirmed && !earlySideEffect) {
       return missing(
         ['callback_confirmed'],
@@ -219,7 +224,9 @@ registerTool({
       `Caller role: ${RESEARCH_ROLE_TEXT[role]}${org ? ` (${org})` : ''}`,
       study ? `Study / condition: ${study}` : '',
       bestTime ? `Best time to call: ${bestTime}` : '',
-      callbackConfirmed ? 'Callback number confirmed with the caller.' : 'CALLBACK UNCONFIRMED — verify the number before calling.',
+      callbackUnavailable
+        ? CALLBACK_UNAVAILABLE_LINE
+        : callbackConfirmed ? 'Callback number confirmed with the caller.' : 'CALLBACK UNCONFIRMED — verify the number before calling.',
     ].filter(Boolean);
     const filedDescription = sanitizeForSms(lines.join('\n')).value;
 
@@ -238,7 +245,7 @@ registerTool({
         requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
         patientFirstName: first,
         patientLastName: last,
-        patientPhone: normalizePhone(cb.base),
+        patientPhone: phoneOnTicket,
         preferredContactMethod: 'phone',
         ...(parts ? { patientBirthMonth: parts.month, patientBirthDay: parts.day, patientBirthYear: parts.year } : {}),
         description: sanitizeForSms([RESEARCH_ALERT_LINE, spanish ? SPANISH_SPEAKER_LINE : '', description].filter(Boolean).join('\n')).value,
@@ -246,7 +253,7 @@ registerTool({
         callData: {
           agentUsed: 'research',
           ...(callSid ? { callSid } : {}),
-          transcript: [RESEARCH_ALERT_LINE, callbackConfirmed ? '' : 'CALLBACK UNCONFIRMED — verify the number before calling.'].filter(Boolean).join('\n'),
+          transcript: [RESEARCH_ALERT_LINE, callbackUnavailable ? CALLBACK_UNAVAILABLE_LINE : callbackConfirmed ? '' : 'CALLBACK UNCONFIRMED — verify the number before calling.'].filter(Boolean).join('\n'),
         },
         ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}${RESEARCH_ALERT_KEY_SUFFIX}` } : {}),
       });
@@ -260,7 +267,7 @@ registerTool({
       requestReasonId: urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : reason.requestReasonId,
       patientFirstName: first,
       patientLastName: last,
-      patientPhone: normalizePhone(cb.base),
+      patientPhone: phoneOnTicket,
       preferredContactMethod: 'phone',
       ...(parts ? { patientBirthMonth: parts.month, patientBirthDay: parts.day, patientBirthYear: parts.year } : {}),
       description: filedDescription,
@@ -268,8 +275,8 @@ registerTool({
       callData: {
         agentUsed: 'research',
         ...(callSid ? { callSid } : {}),
-        ...(dobStatus || cb.extension
-          ? { transcript: [dobStatus, cb.extension ? `Callback extension: ${cb.extension}` : null].filter(Boolean).join('\n') }
+        ...(dobStatus || extension
+          ? { transcript: [dobStatus, extension ? `Callback extension: ${extension}` : null].filter(Boolean).join('\n') }
           : {}),
       },
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),
@@ -284,6 +291,7 @@ registerTool({
       request_reason_id: urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : reason.requestReasonId,
       marked_urgent: urgentSymptom || sideEffect,
       callback_confirmed: callbackConfirmed,
+      ...(callbackUnavailable ? { callback_unavailable: true } : {}),
       ...(sideEffect && !urgentSymptom ? { alerted_after_hours: true, ...(alertNumber ? { after_hours_ticket: alertNumber } : {}) } : {}),
       spanish_marked: spanish,
       ...(urgentSymptom ? { routed_to: 'After Hours', routed_department_id: departmentId } : {}),

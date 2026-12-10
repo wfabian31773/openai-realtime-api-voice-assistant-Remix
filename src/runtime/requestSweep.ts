@@ -427,6 +427,27 @@ export function alreadyFiledByTool(events: readonly SweepToolEvent[]): boolean {
   return events.some((e) => /^file_.*_ticket$/.test(e.name) && e.succeeded);
 }
 
+/**
+ * A Research side-effect report as the sweep can see it: the caller's words, the
+ * request the model drafted or the recording gave, or a captured reason 225
+ * (a model that classified it before the caller hung up).
+ */
+function researchSideEffectOnTheCall(input: SweepInput, departmentId: number): boolean {
+  const said = callerLines(input.transcript).join(" ");
+  const words = [said, input.draftedRequest, input.requestFromRecording].filter(Boolean).join(" ");
+  if (isSideEffectReport(words)) return true;
+  return (
+    resolveSweepReason({
+      departmentId,
+      capturedReason: input.capturedReason,
+      summary: input.summary,
+      callerSaid: said,
+      draftedRequest: input.draftedRequest,
+      toolEvents: input.toolEvents,
+    }).requestReasonId === 225
+  );
+}
+
 export function decideSweep(input: SweepInput): SweepDecision {
   const departmentId = DEPARTMENT_BY_SLUG[input.slug];
   if (departmentId === undefined) return { file: false, reason: "not-a-queue-lane" };
@@ -513,7 +534,7 @@ export function decideSweep(input: SweepInput): SweepDecision {
     // 2026-12-04 (records was the one). A half name is not a name.
     // v312: a Research side-effect report is never dropped for want of a name
     // (Wayne, 2026-12-10): the caller may have hung up the moment they said it.
-    if (FILES_WITHOUT_A_NAME.has(input.slug) || (input.slug === "research" && isSideEffectReport(callerLines(input.transcript).join(" ")))) {
+    if (FILES_WITHOUT_A_NAME.has(input.slug) || (input.slug === "research" && researchSideEffectOnTheCall(input, departmentId))) {
       return { file: true, callerSaid: callerLines(input.transcript).join(" ") };
     }
     return { file: false, reason: "no-name" };

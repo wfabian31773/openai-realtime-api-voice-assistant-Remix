@@ -101,6 +101,12 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'CALLER: 555 555 0100\nAGENT: And the date of birth?\nCALLER: 03 17 1973';
     expect(removeCardNumbers(t)).toBe(t);
   });
+  it('a "could you repeat that?" between the two halves does not break the group (Codex, v312)', () => {
+    const t = ['CALLER: 4111 1111', 'AGENT: Could you repeat that?', 'CALLER: 1111 1111', 'AGENT: Thank you.'].join('\n');
+    const out = removeCardNumbers(t);
+    expect(out).not.toMatch(/1111/);
+    expect(out).toContain('AGENT: Could you repeat that?');
+  });
   it('payloads: the stored tool payload loses a fullwidth card', () => {
     expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
   });

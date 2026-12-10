@@ -97,6 +97,10 @@ function digitIsh(body: string): boolean {
  * hold a card when their digits together do; every digit run in those lines is
  * then removed. Over-removal of a neighbouring number is the safe side.
  */
+/** A question that only asks for the same number again or for its rest ("could you repeat that?"). */
+const ASKS_FOR_MORE =
+  /\b(repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon)\b/i;
+
 function acrossTurns(text: string, replacement: string): string {
   const lines = text.split('\n');
   if (lines.length < 2) return text;
@@ -121,7 +125,7 @@ function acrossTurns(text: string, replacement: string): string {
         // The group goes on only through short statements between: a question
         // ("and the date of birth?") means the next number is a new answer.
         const between = lines.slice(lastAt + 1, i);
-        const quiet = between.every((l) => !l.includes('?') && l.split(/\s+/).length <= 11);
+        const quiet = between.every((l) => l.split(/\s+/).length <= 11 && (!l.includes('?') || ASKS_FOR_MORE.test(l)));
         if (group.length && (i - lastAt > GAP + 1 || !quiet)) flush();
         group.push(i);
         lastAt = i;
