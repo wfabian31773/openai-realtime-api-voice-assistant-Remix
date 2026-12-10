@@ -3168,6 +3168,18 @@ async function fileToMedicalRecords(
     // a records request files to Medical Records, not wherever the records
     // line's own keyword reading would send it.
     ...(classifiedAsRecords ? { pcp_classified_records: true } : {}),
+    // Not a schema field: an outside office's callback reaches the office, not
+    // the patient, so the records tool must not file it as `patientPhone` (the
+    // app texts the patient there). It rides on the staff note instead.
+    ...(budget.route === 'professional'
+      ? {
+          callback_reaches_office: true,
+          callback_source:
+            state.callbackFromCallerIdOnly === true || !String(state.callbackNumber ?? '').trim()
+              ? 'caller_id'
+              : 'given',
+        }
+      : {}),
     // Not a schema field: the records tool keys its POST on the call, and a
     // second patient on this call needs their own key. Codex P1, #351.
     ...(pcpDirector.patientKeySuffix(callId) ? { patient_scope: pcpDirector.patientKeySuffix(callId) } : {}),

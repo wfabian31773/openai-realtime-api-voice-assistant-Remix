@@ -180,6 +180,7 @@ export function missingFieldFromError(error?: string): string | undefined {
  * Never throws: the caller is told about the ticket that exists either way.
  */
 export function filingFingerprint(p: CreateTicketParams): string {
+  const requesterCallback = /^Requester callback: (\d+)/m.exec(p.callData?.transcript ?? '')?.[1];
   const canonical = JSON.stringify([
     (p.description ?? '').trim().replace(/\s+/g, ' '),
     (p.patientPhone ?? '').replace(/\D/g, '').slice(-10),
@@ -207,6 +208,10 @@ export function filingFingerprint(p: CreateTicketParams): string {
     // (Codex P2 on #404). Only that line: the rest of the note is not a detail
     // the caller added.
     /^Callback extension: (.+)$/m.exec(p.callData?.transcript ?? '')?.[1]?.trim() ?? '',
+    // An outside office's callback rides there too, with `patientPhone` "not
+    // provided", so a later direct line from the office is still read as new.
+    // Appended only when present, so every other filing keeps its key (Codex P2 on #581).
+    ...(requesterCallback ? [requesterCallback] : []),
   ]);
   return createHash('sha256').update(canonical).digest('hex').slice(0, 12);
 }
