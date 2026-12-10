@@ -142,7 +142,8 @@ it('v311: on a structured line the same redirect sends the table fields and no d
     request_description: 'When will my glasses be ready for pickup?' })).toMatchObject({ success: true });
   const body = send.mock.lastCall?.[2] as Record<string, unknown>;
   expect(body).toMatchObject({ entry_line: 'tech', caller_language: 'en', request_type: 'glasses_order',
-    caller_type: 'patient', call_sid: sid, home_location_id: 31 });
+    call_sid: sid, home_location_id: 31 });
+  expect(body).not.toHaveProperty('caller_type');
   for (const k of ['departmentId', 'requestTypeId', 'requestReasonId', 'queue']) expect(body).not.toHaveProperty(k);
 });
 

@@ -68,6 +68,7 @@ describe('intakeFor: classifier reading -> request_type', () => {
     expect(surgeryStatusFrom('I need more drops following surgery on December 1')).toBe('after');
     expect(surgeryStatusFrom('drops following surgery on Monday')).toBe('after');
     expect(surgeryStatusFrom('I had surgery on Monday')).toBe('after');
+    expect(surgeryStatusFrom('I need more drops. Cataract surgery on Monday last week')).toBeUndefined();
     expect(surgeryStatusFrom('My surgery was on Monday. I need a refill of my eye drops')).toBe('after');
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'more drops following surgery on December 1', urgent: false }).request_type).toBe('medication');
   });
@@ -141,6 +142,14 @@ describe('wire body', () => {
     expect(wireBodyFor(p, env)).toMatchObject({ patient_match_status: 'not_found', patient_first_name: 'Test' });
     const resolved = { ...p, patientFirstName: 'Testa', validatedPatient: { status: 'validated', callSid: SID } } as unknown as CreateTicketParams;
     expect(wireBodyFor(resolved, env)).toMatchObject({ patient_match_status: 'matched', dob_source: 'record', patient_first_name: 'Testa' });
+  });
+  it('caller_type is sent only when the tool knows it (Codex P2 on #576)', () => {
+    const f = { line: 'optical' as const, pair: {}, text: 'x', urgent: false };
+    expect(tablePayloadFor(base(), f)).not.toHaveProperty('caller_type');
+    expect(tablePayloadFor(base(), { ...f, callerType: 'family_caregiver' }).caller_type).toBe('family_caregiver');
+  });
+  it('tech 218 (referral coordination) stays medication, documented', () => {
+    expect(intakeFor({ line: 'tech', pair: { requestReasonId: 218 }, text: 'x', urgent: false }).request_type).toBe('medication');
   });
   it('a Spanish call sends caller_language es', () => {
     noteCallLanguage(SID, 'Spanish');

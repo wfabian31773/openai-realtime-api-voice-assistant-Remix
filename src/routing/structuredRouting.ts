@@ -81,6 +81,8 @@ export interface StructuredFiling {
   /** Ticketing-app ids resolved by /api/voice-agent/lookup on this call. */
   surgeonProviderId?: number;
   homeLocationId?: number;
+  /** P07. Leave unset when the tool does not know who is calling. */
+  callerType?: TablePayload['caller_type'];
 }
 
 const isTwilioSid = (sid: unknown): sid is string => typeof sid === 'string' && /^CA[0-9a-f]{32}$/i.test(sid);
@@ -132,7 +134,8 @@ export function tablePayloadFor(params: CreateTicketParams, filing: StructuredFi
     ...(intake.secondary_request_type ? { secondary_request_type: intake.secondary_request_type } : {}),
     ...(intake.surgery_status ? { surgery_status: intake.surgery_status } : {}),
     request_text: (filing.text || params.description || '').trim().slice(0, 2000),
-    caller_type: 'patient',
+    // Role only when the tool knows it; unknown is omitted, never assumed a patient (Codex P2 on #576).
+    ...(filing.callerType ? { caller_type: filing.callerType } : {}),
     ...(isTwilioSid(sid) ? { call_sid: sid } : {}),
     ...identityFields(params),
     ...(filing.urgent ? { urgent_symptom: true } : {}),

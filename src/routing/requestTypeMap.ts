@@ -49,6 +49,9 @@ const BY_REASON: Readonly<Record<number, RequestType>> = {
   158: 'medication', 207: 'medication', 208: 'medication', 209: 'medication', 210: 'medication',
   211: 'medication', 212: 'medication', 213: 'medication', 214: 'medication',
   216: 'records',
+  // 218 (referral coordination) stays 'medication' on purpose: the table has no
+  // referral_patient rule, so that type would fall to R-039 After Hours, while
+  // staff kept 6 of 7 of these in Technicians. Codez ask: a rule for it.
   // OCS Hub (dept 15).
   295: 'interpreter_spanish_outreach', 296: 'interpreter_spanish_outreach', 297: 'medication',
   298: 'surgery', 299: 'appointment_new', 300: 'insurance_coverage', 552: 'appointment_new',
@@ -127,6 +130,8 @@ const DATED_SURGERY = new RegExp(
   String.raw`\b${SURGERY_NOUN}\s+(?:is\s+)?(?:on|for)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b`,
   'i',
 );
+/** A past qualifier anywhere in the words ("surgery on Monday last week") keeps the dated fallback from reading ahead (Codex P2 on #576). */
+const PAST_QUALIFIER = /\b(?:last\s+(?:week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:days?|weeks?|months?)\s+ago|ago|yesterday|earlier|already|recently)\b/i;
 const AFTER_SURGERY = new RegExp(
   String.raw`\bpost[- ]?op(?:erative)?\b|\bpost[- ]?surg(?:ery|ical)\b|\bafter\s+${OWNER}${SURGERY_NOUN}|\bhad\s+${OWNER}${SURGERY_NOUN}` +
   String.raw`|\b(?:since|following|from)\s+${OWNER}${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+was\s+on\b|\b${SURGERY_NOUN}\s+(?:was\s+)?(?:yesterday|last\s+week|done)|\bdespu[eé]s\s+de\s+(?:la|su|mi)\s+(?:cirug[ií]a|operaci[oó]n)`,
@@ -138,7 +143,7 @@ export function surgeryStatusFrom(text: string): SurgeryStatus | undefined {
   const after = AFTER_SURGERY.test(text);
   if (before && !after) return 'before';
   if (after && !before) return 'after';
-  if (!before && !after && DATED_SURGERY.test(text)) return 'before';
+  if (!before && !after && DATED_SURGERY.test(text) && !PAST_QUALIFIER.test(text)) return 'before';
   return undefined;
 }
 
