@@ -647,6 +647,10 @@ export function liveRequestIsHandled(
   if (/(?:\d\s*(?:[ap]\.?\s?m\.?)?\s*(?:or so|ish)\b)|(?:\b(?:around|about|approx(?:imately)?|roughly|como a las)\s+(?:at\s+)?\d)/i.test(text) && !/\b(?:about|around)\s+(?:the\s+)?\d{1,2}\s*(?:st|nd|rd|th|years?|yrs?|months?|weeks?|days?|minutes?|mins?|hours?|dollars?|people|times|visits?)\b/i.test(text)) return false;
   if (/\b(?:around|about|approx(?:imately)?|roughly|como a las)\s+(?:the\s+)?\d{1,2}(?![\d]|\s*(?:st|nd|rd|th|years?|yrs?|months?|weeks?|days?|minutes?|mins?|hours?|dollars?|people|times|visits?))/i.test(text)) return false;
   if (words.time && strayNumberInTime(words.time)) return false;
+  // "9 AM or 10", "10 or 9 AM": a second time beside a read one, in any of the words.
+  const UNIT = String.raw`(?![\d:/]|\s*(?:st|nd|rd|th|years?|yrs?|months?|weeks?|days?|minutes?|mins?|hours?|dollars?|people|times|visits?))`;
+  if (new RegExp(String.raw`(?:[ap]\.?\s?m\.?|:\d{2})\s*(?:or|and|/|,|to|-|–)\s*(?:at\s+)?\d{1,2}` + UNIT, 'i').test(text)) return false;
+  if (new RegExp(String.raw`\b\d{1,2}\s*(?:or|and|/)\s*(?:\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?\s?m)`, 'i').test(text)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;
   // Only a date long past (a date of birth) is not a day asked about; yesterday's visit is (Codex P1, round 31).

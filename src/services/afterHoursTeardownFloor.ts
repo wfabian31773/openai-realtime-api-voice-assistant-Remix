@@ -13,7 +13,7 @@ import { dobTheCallerGave, floorRequestType, officeTheCallerGave } from './after
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { answeredWithoutTicket } from './answeredCallDisposition';
 import { callerAskedToBeContacted } from './callbackRequested';
-import { liveActionFor, liveRequestIsHandled, mentionsAnotherRequest } from './afterHoursAppointmentActions';
+import { liveActionDoneAny, liveActionHandledWords, liveActionFor, liveRequestIsHandled, mentionsAnotherRequest } from './afterHoursAppointmentActions';
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from './standInName';
 import { getAzulTimeline } from './toolTimeline';
 import { scheduleLookupService } from './scheduleLookupService';
@@ -403,6 +403,12 @@ export async function sweepAfterHoursUnfiledCall(
         records ? FLOOR_RECORDS_NOTE : undefined,
         reading?.kind === 'unavailable' ? FLOOR_REQUEST_NOT_CONFIRMED_NOTE : undefined,
         'AFTER-HOURS TEARDOWN: the call ended with a stated request and no recorded ticket. Please review the conversation and complete the request.',
+        liveActionDoneAny(metadata.callSid, 'cancel')
+          ? `DONE ON THE CALL: the agent already cancelled ${liveActionHandledWords(metadata.callSid, 'cancel') || 'an appointment'}. This ticket is for what is still open, not for that visit.`
+          : undefined,
+        liveActionDoneAny(metadata.callSid, 'confirm')
+          ? `DONE ON THE CALL: the agent already confirmed ${liveActionHandledWords(metadata.callSid, 'confirm') || 'an appointment'}. This ticket is for what is still open, not for that visit.`
+          : undefined,
         clinic ? undefined : FLOOR_MISSING_LOCATION_NOTE,
         fromHistory ? FLOOR_HISTORY_LOCATION_NOTE : undefined,
         fromDialed ? FLOOR_DIALED_LOCATION_NOTE : undefined,

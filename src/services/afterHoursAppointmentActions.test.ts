@@ -419,21 +419,23 @@ describe('only the request that was done is not filed', () => {
   it('a past date: yesterday\'s visit named is a day asked about; only a long-past date (a date of birth) is ignored', () => {
     recordLiveAction('CA-past', 'confirm', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
     const asked = (summary: string) => liveRequestIsHandled('CA-past', 'confirm', { summary, personId: 'p1' }, MORNING);
-    expect(asked('Wants to confirm the 9:00 AM appointment today.')).toBe(true);
-    expect(asked('Wants to confirm the appointment on October 5 at 9:00 AM.')).toBe(false); // yesterday
-    expect(asked('Wants to confirm the appointment on 10/5/2026 at 9:00 AM.')).toBe(false);
-    expect(asked('Born March 19, 2004. Wants to confirm the 9:00 AM appointment today.')).toBe(true);
+    expect(asked('Wants to confirm the 9:00 AM appointment today.'), 'Wants to confirm the 9:00 AM appointment today.').toBe(true);
+    expect(asked('Wants to confirm the appointment on October 5 at 9:00 AM.'), 'Wants to confirm the appointment on October 5 at 9:00 AM.').toBe(false); // yesterday
+    expect(asked('Wants to confirm the appointment on 10/5/2026 at 9:00 AM.'), 'Wants to confirm the appointment on 10/5/2026 at 9:00 AM.').toBe(false);
+    expect(asked('Born March 19, 2004. Wants to confirm the 9:00 AM appointment today.'), 'Born March 19, 2004. Wants to confirm the 9:00 AM appointment today.').toBe(true);
     // a time the clock reader does not take ("around 10") is a time named and not read
-    expect(asked('Wants to confirm the 9:00 AM appointment today, or around 10.')).toBe(false);
-    expect(asked('Wants to cancel around 10.')).toBe(false);
-    expect(asked('Wants to confirm around 9:00 AM today.')).toBe(false);
-    expect(asked('Wants to confirm 9 AM or so today.')).toBe(false);
-    expect(asked('Wants to cancel today\'s appointment at five.')).toBe(false);
-    expect(asked('Wants to confirm roughly at 9 AM today.')).toBe(false);
-    expect(asked('Called about confirming the 9:00 AM appointment today.')).toBe(true);
-    expect(asked('Wants to confirm the 9:00 AM appointment yesterday.')).toBe(false);
-    expect(asked('Quiere confirmar la cita de ayer a las 9:00 AM.')).toBe(false);
-    expect(asked('Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.')).toBe(true);
+    expect(asked('Wants to confirm the 9:00 AM appointment today, or around 10.'), 'Wants to confirm the 9:00 AM appointment today, or around 10.').toBe(false);
+    expect(asked('Wants to cancel around 10.'), 'Wants to cancel around 10.').toBe(false);
+    expect(asked('Wants to confirm around 9:00 AM today.'), 'Wants to confirm around 9:00 AM today.').toBe(false);
+    expect(asked('Wants to confirm 9 AM or so today.'), 'Wants to confirm 9 AM or so today.').toBe(false);
+    expect(asked('Wants to cancel the 9 AM or 10 appointment today.'), 'Wants to cancel the 9 AM or 10 appointment today.').toBe(false);
+    expect(asked('Wants to cancel the 10 or 9 AM appointment today.'), 'Wants to cancel the 10 or 9 AM appointment today.').toBe(false);
+    expect(asked('Wants to cancel today\'s appointment at five.'), 'Wants to cancel today\'s appointment at five.').toBe(false);
+    expect(asked('Wants to confirm roughly at 9 AM today.'), 'Wants to confirm roughly at 9 AM today.').toBe(false);
+    expect(asked('Called about confirming the 9:00 AM appointment today.'), 'Called about confirming the 9:00 AM appointment today.').toBe(true);
+    expect(asked('Wants to confirm the 9:00 AM appointment yesterday.'), 'Wants to confirm the 9:00 AM appointment yesterday.').toBe(false);
+    expect(asked('Quiere confirmar la cita de ayer a las 9:00 AM.'), 'Quiere confirmar la cita de ayer a las 9:00 AM.').toBe(false);
+    expect(asked('Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.'), 'Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.').toBe(true);
   });
   it('a call with a patient the agent never named (no person id) is never suppressed', () => {
     recordLiveAction('CA-noperson', 'cancel', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] });
