@@ -12,11 +12,18 @@ import { confirmedClinicFor, verifiedIdentityFor } from '../tools/verifiedIdenti
 import { dobTheCallerGave, floorRequestType, officeTheCallerGave } from './afterHoursCallFacts';
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { answeredWithoutTicket } from './answeredCallDisposition';
+import { callerAskedToBeContacted } from './callbackRequested';
+import { liveActionDoneAny, liveActionHandledWords, liveActionFor, liveRequestIsHandled, mentionsAnotherRequest } from './afterHoursAppointmentActions';
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from './standInName';
 import { getAzulTimeline } from './toolTimeline';
 import { scheduleLookupService } from './scheduleLookupService';
 import { AZUL_VISION_LOCATIONS, currentClinicName } from '../config/azulVisionKnowledge';
 import type { TicketLocationSource } from '../tools/ticketIdentity';
+import { existingAppointmentAction, routeAfterHoursTicket, schedulingHintFor } from './afterHoursRouting';
+import { mentionsProcedure } from './afterHoursEscalationGate';
+import { matchUrgentCategories, visionTiming } from '../config/urgentSymptomList';
+import { HUB_DEPARTMENT_ID } from '../tools/hubTaxonomy';
+import { namesAProcedure } from '../tools/queueRouting';
 import { afterHoursRecordsRequestFor, forgetAfterHoursRecordsRequest, MEDICAL_RECORDS_DEPARTMENT_ID, recordsRequesterPayload } from './afterHoursRecordsRequest';
 
 /** Bound on the caller-ID history read at teardown; the caller is already gone. */
@@ -52,6 +59,64 @@ export const FLOOR_DIALED_LOCATION_NOTE =
  */
 export const FLOOR_REQUEST_NOT_CONFIRMED_NOTE =
   'REQUEST NOT CONFIRMED — the request reader could not run at teardown, so this was filed as before so nothing is lost. Please review the conversation.';
+
+/**
+ * v300 — A SCHEDULING REQUEST THE FLOOR FILES GOES TO THE HVA HUB.
+ *
+ * VA-95009 (2026-12-08): a new-appointment request, hung up before
+ * create_ticket, filed by this floor to After Hours with no type; staff moved
+ * it by hand. The floor pinned department 8 for every request that was not
+ * records. Master routing table (ticketing-app #478): R-005 new/reschedule and
+ * R-030 cancel/confirm not done live file to the HVA Hub, type 32 / 146-149;
+ * R-037 after hours changes nothing; only urgent goes to After Hours.
+ *
+ * The request is read the way create_ticket reads it (`routeAfterHoursTicket`):
+ * the reader's own sentence when it gave one (the floor's counterpart of the
+ * model's summary), else what the caller said; a cancel, confirm or
+ * reschedule (any day), or a booking not for today, takes the Hub and its
+ * type-32 pair. A same-day booking, anything urgent or on the urgent list
+ * (read over everything the caller said too), and a named operation keep the
+ * old After Hours filing. Null: file as before.
+ */
+export function floorHubPair(
+  requestText: string,
+  callerText: string,
+  urgent: boolean | undefined,
+  now: Date = new Date(),
+): { requestTypeId: number; requestReasonId: number; requestReason: string } | null {
+  // The reader's sentence first; its words ("cancel an appointment") can miss
+  // the shared cues the caller's own ("cancel my appointment") carry.
+  const text = schedulingHintFor('appointment_request', requestText) ? requestText : callerText;
+  const hint = schedulingHintFor('appointment_request', text);
+  if (!hint) return null;
+  // A same-day request (151) keeps the 2026-10-02 same-day ruling: After Hours,
+  // in the reader's sentence or the caller's own words (Codex P2 round 11 on #564).
+  if (hint.requestReasonId === 151) return null;
+  if (schedulingHintFor('appointment_request', callerText)?.requestReasonId === 151) return null;
+  const listed = (text: string) => {
+    const gradual = visionTiming(text) === 'gradual';
+    return matchUrgentCategories(text, { procedureContext: mentionsProcedure(text) }).some(
+      (m) => !(gradual && m.categoryId === 'sudden_vision_loss_or_drop'),
+    );
+  };
+  // A listed urgent symptom anywhere keeps After Hours, a new booking
+  // included (Codex P1 round 8 on #564): on main the floor files it there.
+  const urgentListed = listed(requestText) || listed(callerText);
+  if (urgentListed) return null;
+  const route = routeAfterHoursTicket({
+    // The caller's words too, so "today" they said still reads as same-day.
+    text: text === callerText ? text : `${text}\n${callerText}`,
+    appointmentIntent: true,
+    existingAppointmentAction: existingAppointmentAction('appointment_request', text),
+    urgent,
+    urgentListed,
+    now,
+  });
+  // A named operation anywhere the caller spoke keeps the surgery exception.
+  if (namesAProcedure(callerText)) return null;
+  if (route.kind !== 'existing_appointment' && route.kind !== 'scheduling') return null;
+  return hint;
+}
 
 const last10 = (v?: string) => (v ?? '').replace(/\D/g, '').slice(-10);
 
@@ -151,18 +216,28 @@ export function markAfterHoursTicketFiled(callId: string): void {
   if (call) call.ticketFiled = true;
 }
 
+/** True while any reservation (a ticket filing or a live write) is still running. */
+export function afterHoursFilingIsPending(callId: string): boolean {
+  return calls.get(callId)?.pendingFiling !== undefined;
+}
+
 /** Reserve before handoff can trigger teardown; settle even when filing fails. */
 export function reserveAfterHoursTicketFiling(callId: string): (filed: boolean) => void {
   const call = calls.get(callId);
   if (!call) return () => {};
   let release!: () => void;
-  call.pendingFiling = new Promise<void>((resolve) => { release = resolve; });
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  // Every outstanding reservation is waited for (two live writes can overlap).
+  const earlier = call.pendingFiling;
+  const all: Promise<void> = earlier ? Promise.all([earlier, mine]).then(() => undefined) : mine;
+  call.pendingFiling = all;
   return (filed) => {
     // Teardown may already have claimed/deleted the map entry, so update the
     // captured call rather than looking it up again by id.
     if (filed) call.ticketFiled = true;
-    call.pendingFiling = undefined;
     release();
+    // Cleared only when EVERY reservation up to this one has settled, never while an earlier one is running.
+    void all.then(() => { if (call.pendingFiling === all) call.pendingFiling = undefined; });
   };
 }
 
@@ -194,7 +269,11 @@ export async function sweepAfterHoursUnfiledCall(
     if (!saidMoreThanTheirOwnIdentity(transcript, identity)) return;
 
     const events = getAzulTimeline(callId) ?? [];
-    if (answeredWithoutTicket({ events })) return;
+    // A cancel or confirm done on the call suppresses its OWN ticket with a "no ticket needed" reply; that reply must not
+    // stand for the whole call: a later request (a refill) hung up on before another tool ran is read from the transcript.
+    const doneOnTheCall = liveActionDoneAny(metadata.callSid, 'cancel') || liveActionDoneAny(metadata.callSid, 'confirm');
+    // (a duplicate ticket for a question answered after a done cancel is safer than a refill dropped at hang-up.)
+    if (!doneOnTheCall && answeredWithoutTicket({ events })) return;
     if (events.some(({ tool, outcome }) =>
       outcome.ticket_number || outcome.ticketNumber || outcome.filed_pending === true ||
       (tool === 'create_ticket' && outcome.success === true && outcome.ticketCreated !== false),
@@ -278,6 +357,25 @@ export async function sweepAfterHoursUnfiledCall(
     const clinic = named ?? fromHistory ?? fromDialed;
     const locationSource: TicketLocationSource | undefined = named ? 'caller' : clinic ? 'history' : undefined;
     const requestType = floorRequestType(callerText);
+    const sentence = reading?.kind === 'request' ? reading.sentence?.trim() : undefined;
+    const hub = records ? null : floorHubPair(sentence || callerText, callerText, requestType.urgent);
+    // v300: a cancel or confirm the agent already did on the call (R-030) is
+    // not a request left over. Only that one: anything else still files. Both the
+    // request reader's sentence and the caller's own words must be the done visit
+    // (a sentence can repeat the done one and leave out a second).
+    const doneLive =
+      !mentionsAnotherRequest(callerText) && !mentionsAnotherRequest(sentence) &&
+      !callerAskedToBeContacted(callerText) &&
+      (      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText, personId: identity?.personId }) &&
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: callerText, personId: identity?.personId })) ||
+      (hub?.requestReasonId === 149 && liveActionFor(metadata.callSid, 'confirm') === 'done' &&
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText, personId: identity?.personId }) &&
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: callerText, personId: identity?.personId })));
+    if (doneLive) {
+      console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the ${hub?.requestReasonId === 148 ? 'cancel' : 'confirm'} was done on the call`);
+      return;
+    }
     const recordsRequester = records ? recordsRequesterPayload(records.requester, records.requesterName) : undefined;
     const { SyncAgentService } = await import('./syncAgentService');
     const result = await SyncAgentService.submitSimplifiedTicket({
@@ -286,12 +384,18 @@ export async function sweepAfterHoursUnfiledCall(
       reasonForCalling: callerText,
       preferredContactMethod: 'phone',
       patientPhone: metadata.callerPhone,
-      departmentId: records ? MEDICAL_RECORDS_DEPARTMENT_ID : AFTER_HOURS_DEPARTMENT_ID,
+      departmentId: records ? MEDICAL_RECORDS_DEPARTMENT_ID : hub ? HUB_DEPARTMENT_ID : AFTER_HOURS_DEPARTMENT_ID,
       ...(clinic && locationSource ? { locationOfLastVisit: clinic, locationSource } : {}),
       // The department-8 pair, so the hint and the pinned department agree —
       // and none on a records request, which is not department 8's.
       ...(records
         ? recordsRequester ? { recordsRequester } : {}
+        : hub
+        ? {
+            suggestedRequestTypeId: hub.requestTypeId,
+            suggestedRequestReasonId: hub.requestReasonId,
+            suggestedRequestReason: hub.requestReason,
+          }
         : {
             suggestedRequestTypeId: requestType.requestTypeId,
             suggestedRequestReasonId: requestType.requestReasonId,
@@ -303,6 +407,12 @@ export async function sweepAfterHoursUnfiledCall(
         records ? FLOOR_RECORDS_NOTE : undefined,
         reading?.kind === 'unavailable' ? FLOOR_REQUEST_NOT_CONFIRMED_NOTE : undefined,
         'AFTER-HOURS TEARDOWN: the call ended with a stated request and no recorded ticket. Please review the conversation and complete the request.',
+        liveActionDoneAny(metadata.callSid, 'cancel', { personId: identity?.personId })
+          ? `DONE ON THE CALL: the agent already cancelled ${liveActionHandledWords(metadata.callSid, 'cancel', { personId: identity?.personId }) || 'an appointment'}. This ticket is for what is still open, not for that visit.`
+          : undefined,
+        liveActionDoneAny(metadata.callSid, 'confirm', { personId: identity?.personId })
+          ? `DONE ON THE CALL: the agent already confirmed ${liveActionHandledWords(metadata.callSid, 'confirm', { personId: identity?.personId }) || 'an appointment'}. This ticket is for what is still open, not for that visit.`
+          : undefined,
         clinic ? undefined : FLOOR_MISSING_LOCATION_NOTE,
         fromHistory ? FLOOR_HISTORY_LOCATION_NOTE : undefined,
         fromDialed ? FLOOR_DIALED_LOCATION_NOTE : undefined,

@@ -2641,7 +2641,38 @@ import { callEnvironment } from "./callRecord";
  */
 
 /*
- * v313 records-to-medical-records (2026-12-10): a records ask files to Medical
+ * v313 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
+ * v300): on the after-hours line a cancel, confirm or reschedule
+ * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
+ * even when it is about today, instead of the same-day After Hours route
+ * (routing table R-005 / R-030 / R-037; Support Desk audit, VA-94996,
+ * VA-94999, VA-95010). A cancel or confirm is DONE ON THE CALL (Wayne,
+ * 2026-12-08; R-030 / DF-04 / DF-05): new cancel_appointment and
+ * confirm_appointment tools on /voice/no-ivr write through the Eye Care
+ * scheduling service for the person the call verified, and file no ticket
+ * when they worked; only one that could not be done files to the Hub, 32 /
+ * 148 or 149. Off switch AFTER_HOURS_LIVE_APPOINTMENT_ACTIONS=off. A
+ * reschedule has no on-call tool here and files 32 / 147. The end-of-call teardown floor, which pinned dept 8 for every
+ * request (VA-95009), files a scheduling request to the Hub with its type-32
+ * pair the same way. A cancel or confirm acts on ONE appointment, the one at
+ * the time the caller stated: several at that time, several that day with no
+ * time, or a time that cannot be read ("noon") refuse and file the Hub ticket
+ * (a lone appointment is refused with its real time to read back first); what
+ * the call did is tracked per appointment, so a second cancel that fails still
+ * files, live and at the teardown floor. Urgent and listed urgent symptoms keep After Hours
+ * (#556/#557). STRICT: a done cancel or confirm drops a later ticket only for exactly one
+ * patient, one done visit and no other date or time; everything else files.
+ * A cancel or confirm needs a read-back date AND start time, else the tool
+ * refuses and the model reads it back; a schedule longer than 40 rows is treated
+ * as not unique and files. The ticket note about a done visit names only that
+ * ticket's patient. Above v312 (#578), v311 (#570) and v310 (#575), on main, all contained
+ * here. No migration. A Spanish
+ * request goes to OCS (#563) before this route is read.
+ */
+
+/*
+ * v314 records-to-medical-records (2026-12-10; provisional v313, renumbered
+ * above main's v313, #564): a records ask files to Medical
  * Records from every line (VA-95120: a provider office's records request filed
  * to Optical, moved by hand twice). The optical, surgery and tech filing tools
  * and the answering-service path redirect a records ask (src/tools/recordsAsk.ts:
@@ -2650,7 +2681,7 @@ import { callEnvironment } from "./callRecord";
  * department 16; the no-IVR after-hours route treats one as a records request;
  * the records line keeps one in Medical Records whatever the shared reader
  * says. Urgent symptoms keep their urgent path; PCP keeps its own R-008 path;
- * prescription copies and test results are not decided here. A ticket that
+ * prescription copies and test results stay in Medical Records. A ticket that
  * stays on its line names no team; prompts no longer hardcode the line's team.
  * VA-96102: the records-line teardown sweep files nothing for a question the
  * agent answered on the call that is not records work (an appointment time, an
@@ -2667,10 +2698,10 @@ import { callEnvironment } from "./callRecord";
  * visit; prescription copies and test results stay in Medical Records and
  * always file; a PCP seen-or-scheduled check goes to PCP Support; the office
  * hand-off skip is the records line's only.
- * Above v312 (main, #578) and v311 (#570). No migration.
+ * Above v313 (main, #564), v312 (#578) and v311 (#570). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v313-records-to-medical-records-20261210";
+  "voice-runtime-v314-records-to-medical-records-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

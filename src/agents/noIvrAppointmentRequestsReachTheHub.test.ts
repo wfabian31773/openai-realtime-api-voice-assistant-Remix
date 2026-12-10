@@ -142,7 +142,8 @@ describe('the corpus: routine appointment requests file to the HVA Hub with no d
       // with department 9), where the category or a cue names one.
       expect([undefined, 32]).toContain(sent.suggestedRequestTypeId);
       expect(sent.suggestedUrgent).not.toBe(true);
-      expect(String(sent.additionalDetails)).toMatch(/SCHEDULING: an appointment request that is not about today/);
+      // v300: a cancel carries the existing-appointment note; both are SCHEDULING.
+      expect(String(sent.additionalDetails)).toMatch(/SCHEDULING: (an appointment request that is not about today|a cancel, confirm or reschedule)/);
     });
   }
 });
@@ -152,11 +153,22 @@ describe('controls', () => {
     const { agent } = await agentFor();
     await call(agent, 'create_ticket', {
       ...TICKET,
+      request_category: 'appointment_request',
+      request_summary: 'Running late for the appointment this morning',
+      appointment_today: true,
+    });
+    expect(lastSubmit().departmentId).toBe(8);
+  });
+  it('v300: a same-day confirm in the morning files to the HVA Hub, type 32 / 149 (routing table R-030 / R-037)', async () => {
+    const { agent } = await agentFor();
+    await call(agent, 'create_ticket', {
+      ...TICKET,
       request_category: 'confirm_appointment',
       request_summary: 'Wants to confirm the appointment this morning',
       appointment_today: true,
     });
-    expect(lastSubmit().departmentId).toBe(8);
+    expect(lastSubmit().departmentId).toBe(9);
+    expect(lastSubmit().suggestedRequestReasonId).toBe(149);
   });
   it('a surgery date is left to the app, never sent to the Hub', async () => {
     const { agent } = await agentFor();

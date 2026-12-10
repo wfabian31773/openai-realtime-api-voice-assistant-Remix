@@ -171,7 +171,9 @@ const STAND_IN_NO_REQUEST: Array<{ ticket: string; sid: string; shape: string; t
 ];
 
 /** Named callers with a real request: these file, as before. */
-const NAMED_REQUEST: Array<{ ticket: string; sid: string; shape: string; request: string; transcript: string; heard: { firstName: string; lastName: string } }> = [
+// v300: a cancel, confirm or reschedule the floor files goes to the HVA Hub
+// with its type-32 pair (routing table R-005/R-030; afterHoursFloorSchedulingToTheHub.test.ts).
+const NAMED_REQUEST: Array<{ ticket: string; sid: string; shape: string; request: string; transcript: string; heard: { firstName: string; lastName: string }; hubReason?: number }> = [
   {
     ticket: '(call)', sid: 'CA347d701fbbdb8f60cb557849efd89b0e',
     shape: 'running late for an appointment today',
@@ -182,6 +184,7 @@ const NAMED_REQUEST: Array<{ ticket: string; sid: string; shape: string; request
   {
     ticket: 'VA-89703', sid: 'CA36eb627568d5ade6e39733625f4f4205',
     shape: 'move an appointment to a later time',
+    hubReason: 147,
     request: 'Wants to move an appointment to a later time.',
     heard: { firstName: 'Owen', lastName: 'Lark' },
     transcript: [GREETING, 'CALLER: My name is Owen Lark and I need to move my appointment to later in the day.', 'AGENT: I can take that request for the team.'].join('\n'),
@@ -189,6 +192,7 @@ const NAMED_REQUEST: Array<{ ticket: string; sid: string; shape: string; request
   {
     ticket: 'VA-89729', sid: 'CA4936b1d4961184dce8ea1c79dad5f981',
     shape: 'Spanish, confirm an appointment tomorrow',
+    hubReason: 149,
     request: 'Wants to confirm an appointment tomorrow.',
     heard: { firstName: 'Lucia', lastName: 'Pardo' },
     transcript: [GREETING, 'CALLER: Habla Lucia Pardo, quiero confirmar mi cita de mañana.', 'AGENT: Con gusto, le paso el mensaje al equipo.'].join('\n'),
@@ -196,6 +200,7 @@ const NAMED_REQUEST: Array<{ ticket: string; sid: string; shape: string; request
   {
     ticket: 'VA-89718', sid: 'CA96acbc1d0e46dba4ec2bb3fded45059d',
     shape: 'reschedule an appointment today',
+    hubReason: 147,
     request: 'Wants to reschedule an appointment today.',
     heard: { firstName: 'Iris', lastName: 'Noble' },
     transcript: [GREETING, "CALLER: This is Iris Noble, I can't make it to my appointment today and need to reschedule.", 'AGENT: Understood, I will pass that on.'].join('\n'),
@@ -273,7 +278,11 @@ describe('v276: a request read from the recording files only under a name', () =
       const { payload } = await sweep(c.transcript, { request: { request: c.request }, heard: c.heard });
       expect(payload).toBeDefined();
       expect(payload.patientFullName).toBe(`${c.heard.firstName} ${c.heard.lastName}`);
-      expect(payload.departmentId).toBe(AFTER_HOURS_DEPARTMENT_ID);
+      if (c.hubReason) {
+        expect(payload).toMatchObject({ departmentId: 9, suggestedRequestTypeId: 32, suggestedRequestReasonId: c.hubReason });
+      } else {
+        expect(payload.departmentId).toBe(AFTER_HOURS_DEPARTMENT_ID);
+      }
       expect(payload.additionalDetails).not.toContain(floor.FLOOR_REQUEST_NOT_CONFIRMED_NOTE);
     });
   }
