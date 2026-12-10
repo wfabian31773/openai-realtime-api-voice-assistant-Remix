@@ -112,6 +112,10 @@ describe('v312 fix 1: every way a card can be written', () => {
     expect(out).not.toMatch(/1111/);
     expect(out).toContain('my card number is');
   });
+  it('a 14-digit prefix and a 2-digit tail across turns is removed (Codex, v312)', () => {
+    const out = removeCardNumbers('CALLER: 41111111111111\nAGENT: Okay.\nCALLER: 11');
+    expect(out).not.toMatch(/4111/);
+  });
   it('payloads: the stored tool payload loses a fullwidth card', () => {
     expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
   });
@@ -142,6 +146,11 @@ describe('v312 fix 1: the billing call record', () => {
     expect(JSON.stringify(out.turns)).not.toMatch(/1111/);
     expect(out.transcript).not.toMatch(/1111/);
     expect(out.turns[1].text).toBe('Go on.');
+  });
+  it('a card whose second half is on a continuation line of the transcript is scrubbed', async () => {
+    const { cardFreeTranscript } = await import('../runtime/mediaStreamBridge');
+    const out = cardFreeTranscript('billing', 'CALLER: the card is 4111 1111\nthe rest is\n1111 1111', [] as never[]);
+    expect(out.transcript).not.toMatch(/1111/);
   });
   it('every other line is returned as recorded', async () => {
     const { cardFreeTranscript } = await import('../runtime/mediaStreamBridge');

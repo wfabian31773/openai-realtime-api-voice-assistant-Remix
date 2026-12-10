@@ -488,7 +488,7 @@ export async function runRequestSweep(
      * still call it a side effect; if so the sweep files it (Codex, v312).
      */
     let sideEffectReading: RequestReading | undefined;
-    if (!decision.file && decision.reason === "no-name" && record.slug === "research" && !input.draftedRequest?.trim()) {
+    if (!decision.file && decision.reason === "no-name" && record.slug === "research") {
       const reading: RequestReading = await readTheRequest(record.transcript, askRequest, [], record.callSid);
       if (reading.kind === "request" && reading.sentence && isSideEffectReport(reading.sentence)) {
         input = { ...input, requestFromRecording: reading.sentence };

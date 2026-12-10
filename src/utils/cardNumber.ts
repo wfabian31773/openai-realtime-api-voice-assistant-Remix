@@ -88,7 +88,7 @@ const digitCount = (s: string) => (s.match(/\d/g) ?? []).length;
 function digitIsh(body: string): boolean {
   // Any prose may introduce the digits ("my card number is 4111 1111"); only
   // the digits are removed, and the group needs a Luhn-valid whole to count.
-  return digitCount(body) >= 3;
+  return digitCount(body) >= 1;
 }
 
 /**

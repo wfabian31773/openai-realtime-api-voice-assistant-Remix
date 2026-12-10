@@ -152,4 +152,22 @@ describe('v312 fix 3 at teardown: a side effect and an early hang-up', () => {
     expect(out.filed).toBe(true);
     expect(calls.map((t) => [t.departmentId, t.requestReasonId, t.priority])).toEqual([[8, 159, 'urgent'], [11, 225, 'urgent']]);
   });
+  it('an earlier draft does not stop the recording reader from finding a side effect on an anonymous call (Codex, v312)', async () => {
+    const { runRequestSweep } = await import('./sweepRunner');
+    const calls: any[] = [];
+    const file = async (t: any) => { calls.push(t); return { success: true, ticketNumber: `VA-SYN-${calls.length}` }; };
+    const reader = async () => ({ request: 'Since the study injection my eye is swollen and itchy.', answeredOnTheCall: false });
+    const out = await runRequestSweep(
+      {
+        callSid: SID, slug: 'research', callerPhone: '5555550142', dialedNumber: '+15555550199', outcome: 'caller_hangup',
+        transcript: base('research', 'My eye has felt strange since my last visit for the study.').transcript,
+        toolEvents: [{ name: 'classify_research_request', succeeded: false, draftedRequest: 'asks about an earlier visit' }],
+        agentTurns: 2, interruptions: 0, startedAtMs: 0, endedAtMs: 60_000,
+        toolPayloads: [],
+      } as any,
+      file as any, undefined, undefined, reader as any,
+    );
+    expect(out.filed).toBe(true);
+    expect(calls.map((t) => [t.departmentId, t.requestReasonId, t.priority])).toEqual([[8, 159, 'urgent'], [11, 225, 'urgent']]);
+  });
 });

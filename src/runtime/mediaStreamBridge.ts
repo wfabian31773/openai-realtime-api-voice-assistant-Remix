@@ -3881,11 +3881,33 @@ export function cardFreeTranscript(
   turns: TranscriptTurn[],
 ): { transcript: string; turns: TranscriptTurn[] } {
   if (slug !== "billing") return { transcript, turns };
-  const clean = removeCardNumbers(transcript);
+  // A continuation line (a newline inside a turn) has no speaker prefix. Give it
+  // its turn's speaker for the cross-turn pass, then take the prefix off again.
+  const MARK = "\u0001";
+  let speaker = "CALLER: ";
+  const marked = transcript
+    .split("\n")
+    .map((l) => {
+      const m = l.match(/^(CALLER|AGENT): ?/);
+      if (m) {
+        speaker = `${m[1]}: `;
+        return l;
+      }
+      return `${speaker}${MARK}${l}`;
+    })
+    .join("\n");
+  const scrubbedMarked = removeCardNumbers(marked);
+  const clean = scrubbedMarked === marked ? transcript : scrubbedMarked.replace(new RegExp(`^(?:CALLER|AGENT): ${MARK}`, "gm"), "");
+  if (clean === transcript) return { transcript, turns: scrubTurns(turns) };
   // The timed turns are scrubbed as their own conversation, one line per turn
   // (a newline inside a turn is folded to a space first), so a card split across
   // two turns is found even when neither half is a card alone.
-  const prefix = (t: TranscriptTurn) => (t.role === "caller" ? "CALLER: " : "AGENT: ");
+  return { transcript: clean, turns: scrubTurns(turns) };
+}
+
+const turnPrefix = (t: TranscriptTurn) => (t.role === "caller" ? "CALLER: " : "AGENT: ");
+function scrubTurns(turns: TranscriptTurn[]): TranscriptTurn[] {
+  const prefix = turnPrefix;
   const asLines = turns.map((t) => `${prefix(t)}${t.text.replace(/\s*\n\s*/g, " ")}`);
   const scrubbed = removeCardNumbers(asLines.join("\n")).split("\n");
   const rebuilt =
@@ -3895,5 +3917,5 @@ export function cardFreeTranscript(
           return now === asLines[i].slice(prefix(t).length) ? t : { ...t, text: now };
         })
       : turns.map((t) => ({ ...t, text: removeCardNumbers(t.text) }));
-  return { transcript: clean, turns: rebuilt };
+  return rebuilt;
 }

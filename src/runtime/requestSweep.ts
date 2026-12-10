@@ -1178,7 +1178,7 @@ export function buildSweptTicket(
   const researchSideEffectWords =
     !urgentSymptom &&
     input.slug === "research" &&
-    isSideEffectReport([input.draftedRequest, readFromRecording, callerSaid].filter(Boolean).join(" "));
+    isSideEffectReport([input.draftedRequest, input.requestFromRecording, readFromRecording, callerSaid].filter(Boolean).join(" "));
   const homeReason = resolveSweepReason({
     departmentId: homeDepartmentId,
     capturedReason: input.capturedReason,
