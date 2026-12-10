@@ -153,7 +153,7 @@ export function spanishSchedulingRule(filing: SchedulingFiling, language: string
     // Surgery asks for the surgeon once (R-020): the first attempt is the ask,
     // so only an Other whose ask is spent moves, as for R-038 below.
     (filing.departmentId !== SURGERY_DEPARTMENT_ID || filing.routingAskExhausted === true) &&
-    !(typeof filing.description === 'string' && (describesASymptom(filing.description) || namesAClinicalNeed(filing.description) || namesOpticalWork(filing.description)))
+    !(typeof filing.description === 'string' && (describesASymptom(filing.description) || namesAClinicalNeed(filing.description) || namesOpticalWork(filing.description, filing.departmentId !== 1)))
   ) {
     return 'OTHER';
   }

@@ -1514,7 +1514,7 @@ export const OPTICAL_NEED_EYEWEAR =
  * records, results, medication, billing or surgery ask ("pick up a copy of
  * her medical records").
  */
-const OPTICAL_NEED_EYEWEAR_STRONG =
+export const OPTICAL_NEED_EYEWEAR_STRONG =
   /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|armazon|lentillas)\b/;
 /** Store hours are not a visit ask ("the schedule for opening today"). */
 const OPTICAL_NEED_HOURS = /\b(?:opening|open|hours|closing|horario)\b/;
@@ -1556,8 +1556,10 @@ export function opticalLineNeedFor(text: string): QueueRedirect | null {
     return { departmentId: MEDICAL_RECORDS, departmentName: 'Medical Records', requestTypeId: 58, requestReasonId: 504, requestReason: 'Other Records Request', note };
   }
   if (OPTICAL_NEED_APPOINTMENT.test(t) && !(OPTICAL_NEED_HOURS.test(t) && !/\b(?:appointments?|appts?|citas?)\b/.test(t))) {
-    const pair = /\b(?:cancel\w*|cancelar)\b/.test(t) ? [148, 'Cancel Appointment']
-      : /\b(?:reschedul\w*|chang\w*|mov(?:e|ed|ing)|postpon\w*|cambiar|mover|reprogramar)\b/.test(t) ? [147, 'Reschedule Existing Appointment']
+    // The office cancelling her visit is a rebook, not a caller cancellation.
+    const officeCancelled = /\b(?:clinic|office|practice|doctor|dr|staff|they|you|we|ustedes|clinica|consultorio)\s+(?:has\s+|have\s+|had\s+)?(?:cancel\w*|cancelaron)\b/.test(t);
+    const pair = /\b(?:cancel\w*|cancelar)\b/.test(t) && !officeCancelled ? [148, 'Cancel Appointment']
+      : /\b(?:reschedul\w*|re-?book\w*|chang\w*|mov(?:e|ed|ing)|postpon\w*|cambiar|mover|reprogramar)\b/.test(t) ? [147, 'Reschedule Existing Appointment']
       : /\b(?:confirm\w*|verify\w*|verif\w*|details|running\s+late|late\s+for|check(?:ing)?\s+(?:on|if)|confirmar)\b/.test(t) ? [149, 'Appointment Confirmation Call']
       : [146, 'New Appointment Request'];
     return { departmentId: HVA_HUB, departmentName: 'HVA Hub', requestTypeId: 32, requestReasonId: pair[0] as number, requestReason: pair[1] as string,

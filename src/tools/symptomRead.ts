@@ -1,6 +1,6 @@
 import { hasClinicalComplaint } from './requestClassification';
 import { CALLER_SYMPTOM } from '../services/symptomCorroboration';
-import { OPTICAL_NEED_EYEWEAR } from './queueRouting';
+import { OPTICAL_NEED_EYEWEAR, OPTICAL_NEED_EYEWEAR_STRONG } from './queueRouting';
 
 /**
  * The symptom test the optical-line need reader, the teardown sweep and the
@@ -40,7 +40,7 @@ export function namesAClinicalNeed(text: string): boolean {
  * 30 days: 82 of 143 Spanish optical-line catch-all tickets named such a word,
  * and staff kept 70 of them in Optical.
  */
-export function namesOpticalWork(text: string): boolean {
+export function namesOpticalWork(text: string, eyewearOnly = false): boolean {
   const t = String(text ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  return OPTICAL_NEED_EYEWEAR.test(t);
+  return (eyewearOnly ? OPTICAL_NEED_EYEWEAR_STRONG : OPTICAL_NEED_EYEWEAR).test(t);
 }

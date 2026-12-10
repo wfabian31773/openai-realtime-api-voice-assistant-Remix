@@ -170,6 +170,13 @@ describe('spanishSubmitRoute: the /submit-ticket shape (after-hours line)', () =
     resetCallLanguagesForTests();
   });
 
+  it('generic order / pick-up words guard only the Optical queue (Codex P2 on #579)', () => {
+    const f = { requestTypeId: 69, requestReasonId: 539, description: 'wants to pick up a form' };
+    expect(routeSpanishSchedulingToOcs({ departmentId: 9, ...f }, 'Spanish').rule).toBe('OTHER');
+    expect(routeSpanishSchedulingToOcs({ departmentId: 1, requestTypeId: 66, requestReasonId: 536, description: 'wants to pick up an order' }, 'Spanish').rule).toBeNull();
+    expect(routeSpanishSchedulingToOcs({ departmentId: 9, ...f, description: 'her glasses are ready' }, 'Spanish').rule).toBeNull();
+  });
+
   it('a Surgery Other whose text fails the guard stays in Surgery even with the surgeon ask spent', () => {
     expect(
       routeSpanishSchedulingToOcs({ departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true, description: 'asks about his post-op drops' }, 'Spanish').rule,

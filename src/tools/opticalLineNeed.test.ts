@@ -112,6 +112,13 @@ describe('generic order / pick-up words do not hide a records, results or medica
   });
 });
 
+describe('an office cancellation is a rebook, not a caller cancel (Codex P2 on #579)', () => {
+  it('"the clinic canceled her appointment and she wants to rebook" -> 147; "wants to cancel" -> 148', () => {
+    expect(opticalLineNeedFor('The clinic canceled her appointment and she wants to rebook')?.requestReasonId).toBe(147);
+    expect(opticalLineNeedFor('Wants to cancel her appointment')?.requestReasonId).toBe(148);
+  });
+});
+
 describe('a denied surgery is not a surgery ask (Codex P2 on #579)', () => {
   it('"not about surgery" + a visit confirm -> HVA; "surgery" alone -> Surgery', () => {
     expect(opticalLineNeedFor('This is not about surgery. She wants to confirm her appointment')?.departmentId).toBe(9);
