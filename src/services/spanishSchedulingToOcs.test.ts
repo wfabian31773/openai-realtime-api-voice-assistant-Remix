@@ -21,6 +21,7 @@ import {
   routeSpanishSchedulingToOcs,
   spanishSchedulingRule,
   spanishSubmitRoute,
+  type SchedulingFiling,
 } from './spanishSchedulingToOcs';
 import { noteCallLanguage, resetCallLanguagesForTests } from './callLanguage';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
@@ -73,10 +74,10 @@ describe('spanishSchedulingRule: which filings move (R-028, R-038)', () => {
     expect(spanishSchedulingRule({ ...hva(148), priority: 'urgent' }, 'es')).toBeNull();
   });
 
-  it('other HVA work (interpreter, eligibility, catch-all) stays', () => {
+  it('other HVA work (interpreter, eligibility) stays; the catch-all moves under decision 1 (v315)', () => {
     expect(spanishSchedulingRule({ departmentId: 9, requestTypeId: 54, requestReasonId: 293 }, 'es')).toBeNull();
     expect(spanishSchedulingRule({ departmentId: 9, requestTypeId: 37, requestReasonId: 178 }, 'es')).toBeNull();
-    expect(spanishSchedulingRule({ departmentId: 9, requestTypeId: 69, requestReasonId: 539 }, 'es')).toBeNull();
+    expect(spanishSchedulingRule({ departmentId: 9, requestTypeId: 69, requestReasonId: 539 }, 'es')).toBe('OTHER');
   });
 
   it('a surgery request with no surgeon after the one ask is a consult (G6 -> R-038) and moves', () => {
@@ -198,3 +199,49 @@ describe('one OCS triple, whoever chose the Hub', () => {
   });
 });
 
+describe('v315 decision 1 (Wayne, 2026-12-10): a Spanish caller\'s unclassified Other goes to OCS 15/75/545', () => {
+  const OTHERS: Array<[string, SchedulingFiling]> = [
+    ['Optical Other', { departmentId: 1, requestTypeId: 66, requestReasonId: 536 }],
+    ['Tech Other', { departmentId: 3, requestTypeId: 72, requestReasonId: 542 }],
+    ['HVA Other', { departmentId: 9, requestTypeId: 69, requestReasonId: 539 }],
+    ['Surgery Other, ask spent, no surgeon', { departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true }],
+  ];
+  it.each(OTHERS)('%s -> OCS Other 15/75/545', (_n, filing) => {
+    expect(spanishSchedulingRule(filing, 'es')).toBe('OTHER');
+    const out = routeSpanishSchedulingToOcs({ ...filing, description: 'Callback request' }, 'es');
+    expect([out.params.departmentId, out.params.requestTypeId, out.params.requestReasonId]).toEqual([15, 75, 545]);
+    expect(out.rule).toBe('OTHER');
+  });
+  it('English, urgent and a surgeon-coordination Other stay', () => {
+    expect(spanishSchedulingRule(OTHERS[0]![1], 'en')).toBeNull();
+    expect(spanishSchedulingRule({ ...OTHERS[0]![1], priority: 'urgent' }, 'es')).toBeNull();
+    expect(spanishSchedulingRule({ departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true, providerId: 7 }, 'es')).toBeNull();
+  });
+  it('the first surgery attempt is the surgeon ask (R-020), so it does not move', () => {
+    expect(spanishSchedulingRule({ departmentId: 2, requestTypeId: 65, requestReasonId: 535 }, 'es')).toBeNull();
+  });
+  it('CLASSIFIED work stays: refills, pre-op reasons, eligibility, billing, records Other', () => {
+    for (const f of [
+      { departmentId: 3, requestTypeId: 33, requestReasonId: 154 },
+      { departmentId: 2, requestTypeId: 65, requestReasonId: 530, routingAskExhausted: true },
+      { departmentId: 9, requestTypeId: 37, requestReasonId: 178 },
+      { departmentId: 4, requestTypeId: 78, requestReasonId: 548 },
+      { departmentId: 16, requestTypeId: 58, requestReasonId: 504 },
+      { departmentId: 1, requestTypeId: 5, requestReasonId: 20 },
+    ]) expect(spanishSchedulingRule(f, 'es')).toBeNull();
+  });
+  it.each([
+    ['results (Technicians has no results reason)', 3, 72, 542, 'Quiere ver los resultados de su examen'],
+    ['medication', 3, 72, 542, 'Necesita sus gotas, la farmacia no las tiene'],
+    ['a symptom', 1, 66, 536, 'Her eye has pain since yesterday and wants a call'],
+    ['optical work', 1, 66, 536, 'Quiere saber si sus lentes ya estan listos para recoger'],
+    ['optical work, English', 1, 66, 536, 'Asking about her glasses order'],
+  ])('a catch-all whose words name %s stays', (_n, d, t, r, description) => {
+    expect(spanishSchedulingRule({ departmentId: d, requestTypeId: t, requestReasonId: r, description }, 'es')).toBeNull();
+  });
+  it('the submit route files the same pair under the suggested names', () => {
+    const out = spanishSubmitRoute({ callSid: SID, departmentId: 9, suggestedRequestTypeId: 69, suggestedRequestReasonId: 539 }, 'es');
+    expect(out.rule).toBe('OTHER');
+    expect(out.params).toMatchObject({ departmentId: 15, suggestedRequestTypeId: 75, suggestedRequestReasonId: 545, suggestedRequestReason: 'Other - See Description' });
+  });
+});

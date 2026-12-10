@@ -40,7 +40,7 @@ describe('the audit examples, old code vs fixed code', () => {
     'VA-95141': [2, 15], // surgery line, no surgeon after the ask: G6 consult -> R-038
     // NOT moved by this change, and why (see the PR):
     'VA-95279': [2, 2], // filed WITH provider 106 attached (an OD) and no ask-spent flag: the surgeon-tie fix (vf/surgery-surgeon-tie) refiles it; then this rule takes it to OCS
-    'VA-95177': [1, 1], // optical kept it home: "needs an appointment" is not a scheduling cue (detectCrossQueue), so it was never an appointment filing
+    'VA-95177': [1, 15], // filed Optical Other: v302 reads it as a visit ask, and v315 decision 1 moves a Spanish caller's catch-all to the OCS Hub
     'VA-95009': [8, 8], // the after-hours teardown floor files everything to After Hours (vf/afterhours-cancel-reschedule)
   };
   it.each(Object.entries(expected))('%s: %j', (ticket, [before, after]) => {
@@ -102,9 +102,10 @@ describe('every candidate filing in the window', () => {
     expect({ calls: corpus.calls.length, spanish: spanish.length, moved: moved.length, perLine }).toEqual({
       calls: 70,
       spanish: 26,
-      // v315: +1 no-ivr Spanish cancel/confirm that filed (R-030).
-      moved: 18,
-      perLine: { 'optical:9->15': 11, 'surgery:9->15': 2, 'surgery:2->15': 2, 'no-ivr:9->15': 3 },
+      // v315: +1 no-ivr Spanish cancel/confirm that filed (R-030); decision 1
+      // adds 1 optical and 1 surgery catch-all.
+      moved: 20,
+      perLine: { 'optical:9->15': 11, 'optical:1->15': 1, 'surgery:9->15': 2, 'surgery:2->15': 3, 'no-ivr:9->15': 3 },
     });
   });
 });

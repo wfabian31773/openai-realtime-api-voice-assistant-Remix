@@ -99,6 +99,17 @@ describe('opticalLineNeedFor: optical work and bare callbacks stay in Optical', 
   });
 });
 
+describe('a request that carries a symptom is never moved on a guess (Codex P2 on #579)', () => {
+  it.each([
+    'Has an appointment next week and reports mild eye pain',
+    'Wants to confirm the appointment, her eye is red and she sees flashes',
+    'Quiere cambiar su cita, tiene dolor en el ojo',
+  ])('%s -> stays', text => {
+    expect(opticalLineNeedRedirect(text, undefined)).toBeNull();
+    expect(opticalLineNeedRedirect(text, 'Spanish')).toBeNull();
+  });
+});
+
 describe('filingLanguageFor: the caller\'s own Spanish routes a filing', () => {
   afterEach(() => resetCallLanguagesForTests());
 

@@ -1506,8 +1506,8 @@ export function schedulingRedirectForStatedIntent(
  * medication, records, then any appointment talk (the HVA Hub; Spanish
  * callers then move to OCS through `routeSpanishSchedulingToOcs`).
  */
-const OPTICAL_NEED_EYEWEAR =
-  /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|vendor|prescriptions?|rx|orders?|ordered|pick\s*-?\s*up|picked\s+up|repairs?|repaired|adjust\w*|fitting|receta|graduacion|pedido)\b/;
+export const OPTICAL_NEED_EYEWEAR =
+  /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|vendor|prescriptions?|rx|orders?|ordered|pick\s*-?\s*up|picked\s+up|repairs?|repaired|adjust\w*|fitting|receta|graduacion|pedido|armazon|recoger|recojo|reparar|reparacion|lentillas)\b/;
 /** Store hours are not a visit ask ("the schedule for opening today"). */
 const OPTICAL_NEED_HOURS = /\b(?:opening|open|hours|closing|horario)\b/;
 const OPTICAL_NEED_SURGERY = /\b(?:surgery|surgeries|surgical|surgeon|cataract|lasik|pre-?op|post-?op|cirugia|operacion)\b/;

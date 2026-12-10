@@ -58,8 +58,7 @@ import { NAME_SCAFFOLDING } from "./nameScaffolding";
 import { detectCrossQueue, type QueueRedirect } from "../tools/queueRouting";
 import { opticalLineNeedRedirect } from "../tools/opticalLineNeed";
 import { filingLanguageFor } from "../services/callLanguage";
-import { hasClinicalComplaint } from "../tools/requestClassification";
-import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
+import { describesASymptom } from "../tools/symptomRead";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
@@ -629,12 +628,7 @@ export const TEARDOWN_SURGEON_REFILE_DEPARTMENT = 2;
  * is mirrored by the ticketing app and is not widened. None of the 5 corpus
  * tickets matches either, so this costs no rescue.
  */
-const SEES_DOUBLE = /\b(?:seeing|see|sees|saw) double\b|\bveo doble\b/;
-
-function describesASymptom(request: string): boolean {
-  const text = request.toLowerCase().replace(/[’‘]/g, "'");
-  return hasClinicalComplaint(request) || CALLER_SYMPTOM.test(text) || SEES_DOUBLE.test(text);
-}
+// (`describesASymptom` lives in tools/symptomRead.ts since v315, shared with the live filing tool.)
 
 /**
  * v254: AND THE CALLER'S OWN WORDS ARE READ TOO (the safety-direction P1 on

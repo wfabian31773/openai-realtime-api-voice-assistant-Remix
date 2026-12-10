@@ -49,6 +49,7 @@
  * no staff note is added there. The log line below is the deploy marker.
  */
 import { filingLanguageFor } from './callLanguage';
+import { describesASymptom, namesAClinicalNeed, namesOpticalWork } from '../tools/symptomRead';
 
 /** `CROSSWALK_DEPARTMENTS.ocs_hub` (ticketing-app #478, crosswalk.ts:42). */
 export const OCS_HUB_DEPARTMENT_ID = 15;
@@ -90,7 +91,7 @@ const R038_REASONS: ReadonlySet<number> = new Set([
   152, // Specialist Referral Appointment
 ]);
 
-export type OcsRule = 'R-028' | 'R-030' | 'R-038';
+export type OcsRule = 'R-028' | 'R-030' | 'R-038' | 'OTHER';
 
 /** 'es', 'es-MX', 'spanish'. Anything else, or nothing, is not Spanish. */
 export function isSpanishLanguage(tag: string | undefined | null): boolean {
@@ -99,7 +100,33 @@ export function isSpanishLanguage(tag: string | undefined | null): boolean {
   return t === 'es' || t.startsWith('es-') || t === 'spanish';
 }
 
+/**
+ * v315 (Wayne, 2026-12-10): A SPANISH CALLER'S UNCLASSIFIED "OTHER" TICKET GOES
+ * TO THE OCS HUB, on any line. Measured, 1,414 voice tickets on Spanish calls
+ * in 31 days: staff moved 109 Optical Other, 25 Surgery Other, 17 Tech Other and
+ * 11 HVA Other tickets to OCS (the HVA sweep of 2026-12-10 moved more).
+ *
+ * The pairs are the four departments' own catch-alls (`otherReason.ts`).
+ * CLASSIFIED WORK STAYS: only these pairs move, so a refill, a pre-op reason
+ * or an eligibility request keeps its department. A ticket whose own words
+ * name results or medication (Technicians has no results reason, so those
+ * file as its Other) or a symptom stays too, as does a surgeon-coordination
+ * Other with a surgeon on it. Real optical work (glasses, contacts, an order,
+ * a pickup, a prescription) filed as the catch-all stays in Optical. The destination is the OCS Hub's own catch-all,
+ * 15 / type 75 / reason 545, not the scheduling reason.
+ */
+const OTHER_CATCH_ALLS: ReadonlyArray<{ dept: number; type: number; reason: number }> = [
+  { dept: 1, type: 66, reason: 536 }, // Optical
+  { dept: 2, type: 65, reason: 535 }, // Surgery
+  { dept: 3, type: 72, reason: 542 }, // Technicians
+  { dept: 9, type: 69, reason: 539 }, // HVA Hub
+];
+export const OCS_OTHER_REQUEST_TYPE_ID = 75;
+export const OCS_OTHER_REASON_ID = 545;
+export const OCS_OTHER_REASON = 'Other - See Description';
+
 export interface SchedulingFiling {
+  description?: string;
   departmentId?: number;
   requestTypeId?: number;
   requestReasonId?: number;
@@ -114,6 +141,22 @@ export function spanishSchedulingRule(filing: SchedulingFiling, language: string
   // Urgent wins over language (R-035; #556, #557).
   if (filing.priority === 'urgent') return null;
   if (filing.departmentId === AFTER_HOURS_DEPARTMENT_ID && filing.requestTypeId === AFTER_HOURS_URGENT_TYPE_ID) return null;
+
+  if (
+    OTHER_CATCH_ALLS.some(
+      (c) =>
+        c.dept === filing.departmentId &&
+        c.reason === filing.requestReasonId &&
+        (filing.requestTypeId === undefined || filing.requestTypeId === c.type),
+    ) &&
+    !filing.providerId &&
+    // Surgery asks for the surgeon once (R-020): the first attempt is the ask,
+    // so only an Other whose ask is spent moves, as for R-038 below.
+    (filing.departmentId !== SURGERY_DEPARTMENT_ID || filing.routingAskExhausted === true) &&
+    !(typeof filing.description === 'string' && (describesASymptom(filing.description) || namesAClinicalNeed(filing.description) || namesOpticalWork(filing.description)))
+  ) {
+    return 'OTHER';
+  }
 
   if (filing.departmentId === HVA_HUB_DEPARTMENT_ID) {
     if (filing.requestTypeId !== undefined && filing.requestTypeId !== APPOINTMENT_REQUEST_TYPE_ID) return null;
@@ -168,8 +211,8 @@ export function routeSpanishSchedulingToOcs<
   const moved: T = {
     ...params,
     departmentId: OCS_HUB_DEPARTMENT_ID,
-    requestTypeId: SPANISH_OUTREACH_REQUEST_TYPE_ID,
-    requestReasonId: SPANISH_OUTREACH_SCHEDULING_REASON_ID,
+    requestTypeId: rule === 'OTHER' ? OCS_OTHER_REQUEST_TYPE_ID : SPANISH_OUTREACH_REQUEST_TYPE_ID,
+    requestReasonId: rule === 'OTHER' ? OCS_OTHER_REASON_ID : SPANISH_OUTREACH_SCHEDULING_REASON_ID,
   };
   // Surgery-only fields: the unassigned-surgeon exit and the surgeon's name.
   delete moved.routingAskExhausted;
@@ -209,12 +252,13 @@ export function spanishSubmitRoute<T extends SubmitScheduling>(params: T, langua
     lang,
   );
   if (!rule) return { params, rule: null };
+  const other = rule === 'OTHER';
   const moved: T = {
     ...params,
     departmentId: OCS_HUB_DEPARTMENT_ID,
-    suggestedRequestTypeId: SPANISH_OUTREACH_REQUEST_TYPE_ID,
-    suggestedRequestReasonId: SPANISH_OUTREACH_SCHEDULING_REASON_ID,
-    suggestedRequestReason: SPANISH_OUTREACH_SCHEDULING_REASON,
+    suggestedRequestTypeId: other ? OCS_OTHER_REQUEST_TYPE_ID : SPANISH_OUTREACH_REQUEST_TYPE_ID,
+    suggestedRequestReasonId: other ? OCS_OTHER_REASON_ID : SPANISH_OUTREACH_SCHEDULING_REASON_ID,
+    suggestedRequestReason: other ? OCS_OTHER_REASON : SPANISH_OUTREACH_SCHEDULING_REASON,
   };
   delete moved.routingAskExhausted;
   logMove(rule, params.departmentId, params.callSid);

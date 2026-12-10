@@ -1,4 +1,5 @@
 import { opticalLineNeedFor, type QueueRedirect } from './queueRouting';
+import { describesASymptom } from './symptomRead';
 import {
   isSpanishLanguage,
   OCS_HUB_DEPARTMENT_ID,
@@ -21,6 +22,9 @@ import {
  * Hub is chosen here, with the same triple the override files.
  */
 export function opticalLineNeedRedirect(text: string, language: string | undefined): QueueRedirect | null {
+  // A request that carries a symptom is never moved on a guess (Codex on #579):
+  // it files where it did before this reader, with the clinical handling there.
+  if (describesASymptom(text)) return null;
   const need = opticalLineNeedFor(text);
   if (!need) return null;
   if (need.departmentId === 9 && need.requestTypeId === 32 && isSpanishLanguage(language)) {
