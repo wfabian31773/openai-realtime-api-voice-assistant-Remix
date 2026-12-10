@@ -35,16 +35,20 @@ export function homeFiledMessage(ticketNumber: string | undefined): string {
  * VA-95946, VA-96056, VA-96067, VA-96085).
  *
  * Only a department this module can name replaces the tool's own name; any
- * other id (or none) keeps it.
+ * other id (or none) keeps it. Null when the filing cannot say where the
+ * ticket is (a stored or cached ticket): the tool then names no team.
  */
 const FILED_TEAM_NAMES: Record<number, string> = {
   [OCS_HUB_DEPARTMENT_ID]: 'OCS Hub',
 };
 
 export function filedTeam(
-  res: { filedDepartmentId?: number },
+  res: { filedDepartmentId?: number; filedDepartmentUnknown?: boolean },
   asked: { departmentId: number; departmentName: string },
-): { departmentId: number; departmentName: string } {
+): { departmentId: number; departmentName: string } | null {
+  // A stored payload or a cached ticket: the department is not this request's
+  // to claim, so no team is named (the caller hears "our team will follow up").
+  if (res.filedDepartmentUnknown) return null;
   const id = res.filedDepartmentId;
   if (id == null || id === asked.departmentId) return asked;
   const name = FILED_TEAM_NAMES[id];

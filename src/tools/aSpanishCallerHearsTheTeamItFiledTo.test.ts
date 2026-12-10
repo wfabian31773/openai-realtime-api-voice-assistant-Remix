@@ -141,6 +141,22 @@ describe('UNCHANGED', () => {
   });
 
   it('a department this module cannot name keeps the tool\'s own name', () => {
-    expect(filedTeam({ filedDepartmentId: 3 }, { departmentId: 9, departmentName: 'HVA Hub' }).departmentName).toBe('HVA Hub');
+    expect(filedTeam({ filedDepartmentId: 3 }, { departmentId: 9, departmentName: 'HVA Hub' })?.departmentName).toBe('HVA Hub');
+  });
+});
+
+describe('NO TEAM when the filing cannot say where the ticket is (Codex P2s on #584)', () => {
+  it('a stored outbox payload or a cached ticket names no team, on routed_to or in the message', async () => {
+    const [sid, , tool, reason] = CORPUS[0];
+    noteCallLanguage(sid, 'es');
+    file.mockImplementation(async () => ({ success: true, ticketNumber: 'VA-REPLAY', filedDepartmentUnknown: true }));
+    const out = (await runTool(tool, args(sid, reason))) as Record<string, unknown>;
+    expect(out.success).toBe(true);
+    expect(out.routed_to).toBeUndefined();
+    expect(String(out.message)).not.toMatch(/HVA Hub|OCS Hub/);
+  });
+
+  it('filedTeam answers null for an unknown department', () => {
+    expect(filedTeam({ filedDepartmentUnknown: true }, { departmentId: 9, departmentName: 'HVA Hub' })).toBeNull();
   });
 });

@@ -83,6 +83,8 @@ export interface DurableCreateResult extends CreateTicketResponse {
    * the one this call built, so `filedDepartmentId` is not reported for it.
    */
   sentStoredPayload?: boolean;
+  /** The ticket exists but which department holds it is not known here: name no team. */
+  filedDepartmentUnknown?: boolean;
 }
 
 function sentPriority(p: CreateTicketParams | undefined): TicketPriority | undefined {
@@ -423,9 +425,12 @@ async function fileOnce(
 ): Promise<DurableCreateResult> {
   const params = routeSpanishSchedulingToOcs(requested).params;
   const res = await fileRouted(params, options);
-  return res.success && res.ticketNumber && !res.alreadyFiled && !res.sentStoredPayload
-    ? { ...res, filedDepartmentId: params.departmentId }
-    : res;
+  if (!res.success || !res.ticketNumber || res.alreadyFiled) return res;
+  // A stored outbox payload, or the app's cached answer for this key, may carry
+  // an earlier department than this request's (Codex P2s on #584): the tool
+  // then names no team rather than guess.
+  if (res.sentStoredPayload || res.cached === true) return { ...res, filedDepartmentUnknown: true };
+  return { ...res, filedDepartmentId: params.departmentId };
 }
 
 async function fileRouted(

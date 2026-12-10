@@ -101,6 +101,14 @@ describe('createTicketDurable (optical, surgery, tech, records)', () => {
     expect(r.filedDepartmentId).toBeUndefined();
   });
 
+  it('a cached answer from the app (an earlier ticket for this key) reports the department as unknown (Codex P2 on #584)', async () => {
+    noteCallLanguage(SID, 'es');
+    h.attemptSend.mockResolvedValue({ success: true, ticketNumber: 'VA-3', cached: true });
+    const r = await createTicketDurable({ ...HVA_RESCHEDULE, idempotencyKey: `call-${SID}` });
+    expect(r.filedDepartmentId).toBeUndefined();
+    expect(r.filedDepartmentUnknown).toBe(true);
+  });
+
   it('a repeat answered with the existing ticket reports no department', async () => {
     noteCallLanguage(SID, 'es');
     h.writeToOutbox.mockResolvedValue({ outboxId: 'o1', alreadyExists: true, status: 'sent', ticketNumber: 'VA-9' });

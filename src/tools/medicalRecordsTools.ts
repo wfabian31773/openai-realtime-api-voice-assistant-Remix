@@ -1969,19 +1969,18 @@ registerTool({
       // v225: closed set, no PHI, on the timeline allow-list: how many
       // records-line filings were a correction or a cancellation is a count.
       ...(notAccess ? { records_work: notAccess } : {}),
-      ...(routedAway && filedTo
+      ...(routedAway
         ? {
             // The team it was FILED to (filedTeam.ts): a Spanish appointment ask moves to the OCS Hub.
-            routed_to: filedTo.departmentName,
-            routed_department_id: filedTo.departmentId,
+            ...(filedTo ? { routed_to: filedTo.departmentName, routed_department_id: filedTo.departmentId } : {}),
             form_applies: false,
             // The model channel, not `message` (v43). The link may already
             // have been offered on the prompt's say-so before this answer.
             fix:
-              `This request was routed to the ${filedTo.departmentName} team, not Medical Records, so no ` +
+              `This request was routed to ${filedTo ? `the ${filedTo.departmentName} team` : 'another team'}, not Medical Records, so no ` +
               `signing form applies to it. Do not offer a link, do not ask text or email, and do not call ` +
               `send_records_form. If you already offered a link, tell the caller no form is needed for this ` +
-              `request and that the ${filedTo.departmentName} team will follow up.`,
+              `request and that ${filedTo ? `the ${filedTo.departmentName} team` : 'our team'} will follow up.`,
           }
         : notAccess
           ? { form_applies: false, fix: notAccessFix(notAccess, true) }
