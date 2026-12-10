@@ -70,7 +70,7 @@ import {
   noteCallValue, callValue, forgetCallValue,
   PATIENT_NAME_ASKED_FACT,
 } from './gateAttempts';
-import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED, REJECTED_NUMBER_NOTE } from './callbackConfirm';
 
 /**
  * The per-patient suffix PCP passes for a call's second and later patients.
@@ -407,7 +407,10 @@ export function recoveryAfterRefusalNote(r: {
     r.office ? `Office given on the call: ${r.office}.` : undefined,
     r.provider ? `Provider given on the call: ${r.provider}.` : undefined,
     r.email ? `Email given on the call: ${r.email}.` : undefined,
-    `Call back on ${r.phone}. Call reference ${r.callSid || 'not captured'}.`,
+    // Never the rejected number (Codex P1 on #577, 8be0a3aa; Wayne's ruling).
+    r.phone && r.phone !== PHONE_NOT_PROVIDED
+      ? `Call back on ${r.phone}. Call reference ${r.callSid || 'not captured'}.`
+      : `No usable callback number: ${REJECTED_NUMBER_NOTE}. Call reference ${r.callSid || 'not captured'}.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -1753,11 +1756,12 @@ registerTool({
             dob: parts ? `${parts.month}/${parts.day}/${parts.year}` : undefined,
             requester: requesterRaw || cap.requesterType,
             request: cleanDescription.value,
-            phone: normalizePhone(callbackBase),
+            phone: filedCallback,
             callSid,
             staffLines: [
               dobStaffNote,
               filedExtension ? `Callback extension: ${filedExtension}` : undefined,
+              callbackAlternateLine(callback) ?? undefined,
             ],
             office: cleanLocation || undefined,
             provider: cleanProvider || undefined,

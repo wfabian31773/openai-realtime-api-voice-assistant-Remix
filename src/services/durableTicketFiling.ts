@@ -30,6 +30,7 @@
  *    pages anyone — that is #46, the "tickets filed = 0" alarm, and until it
  *    exists a long outage is still found by a human noticing.
  */
+import { withoutRejectedNumbers } from '../tools/rejectedNumberGuard';
 import { ticketingApiClient } from '../../server/services/ticketingApiClient';
 import { loggableTicketingError } from './loggableTicketingError';
 // One-way edge: the registry does not import this module, the tools import both.
@@ -386,6 +387,9 @@ export async function createTicketDurable(
   requested: CreateTicketParams,
   options: DurableFilingOptions = {},
 ): Promise<DurableCreateResult> {
+  // #577: sanitized BEFORE the outbox stores it, so a retry from another process
+  // or after the call's record expired never sends a rejected number (Codex P1, 8be0a3aa).
+  requested = withoutRejectedNumbers(requested, { stripCallerPhone: false });
   if (options.surgeonTie === 'skip') return fileOnce(requested, options);
   const tied = await guardSurgeonTie(requested, { lookup: options.specialtyLookup });
   const res = await fileOnce(tied.params, options);

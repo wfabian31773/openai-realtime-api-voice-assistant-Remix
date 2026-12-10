@@ -242,6 +242,14 @@ export function readCallback(lines: readonly string[]): HeardCallback {
     const asked = lastAgent !== undefined && ASKS_FOR_A_NUMBER.test(lastAgent) && !NOT_THE_CALLERS.test(lastAgent);
     if (asked || CALLER_SAYS_ITS_THEIRS.test(turn.text)) {
       stated = numbers[numbers.length - 1];
+      // A replacement that shares a plain rejected suffix narrows that rejection
+      // to everything BUT the replacement, so a later last-four yes to it never
+      // revives the original (Codex P2 on #577, 8be0a3aa).
+      for (let k = 0; k < rejected.length; k += 1) {
+        if (rejected[k].startsWith('tail:') && !rejected[k].includes('~') && stated.endsWith(rejected[k].slice(5))) {
+          rejected[k] = `${rejected[k]}~${stated}`;
+        }
+      }
       // A new number replaces what was confirmed before it: a yes to the old
       // number is not a yes after the correction (Codex P1 on #577).
       const keep = stated;
