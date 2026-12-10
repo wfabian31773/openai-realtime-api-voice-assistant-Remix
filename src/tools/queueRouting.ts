@@ -1485,3 +1485,67 @@ export function schedulingRedirectForStatedIntent(
     note: 'Scheduling request — taken on another line and routed here.',
   };
 }
+
+/**
+ * v315 (provisional): THE OPTICAL LINE FILES ONLY OPTICAL WORK.
+ *
+ * Wayne's rule (2026-12-10): the optical line files real optical work
+ * (glasses, contacts, lab and vendor jobs, Rx copies) and everything else
+ * routes by need. A request the optical classifier could not place used to
+ * file as Optical "Other" (1/66/536) whenever `detectCrossQueue` saw nothing,
+ * and the Support Desk sweep of 2026-12-10 found 25 such optical-line tickets
+ * staff had to move: 12 Spanish and 6 English scheduling asks, 7 results,
+ * billing, records, surgery and after-hours needs. The cross-queue reader
+ * misses them because they are written as reports, not asks ("has an
+ * appointment in December, requests the scheduling team verify the details",
+ * "is running late for her appointment", "quiere ver los resultados").
+ *
+ * ONLY FOR A REQUEST THE OPTICAL CLASSIFIER DID NOT CLASSIFY, and only when
+ * it names nothing optical: a request with an eyewear word stays in Optical.
+ * The order is the need's specificity: surgery, billing, results,
+ * medication, records, then any appointment talk (the HVA Hub; Spanish
+ * callers then move to OCS through `routeSpanishSchedulingToOcs`).
+ */
+const OPTICAL_NEED_EYEWEAR =
+  /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|vendor|prescriptions?|rx|orders?|ordered|pick\s*-?\s*up|picked\s+up|repairs?|repaired|adjust\w*|fitting|receta|graduacion|pedido)\b/;
+/** Store hours are not a visit ask ("the schedule for opening today"). */
+const OPTICAL_NEED_HOURS = /\b(?:opening|open|hours|closing|horario)\b/;
+const OPTICAL_NEED_SURGERY = /\b(?:surgery|surgeries|surgical|surgeon|cataract|lasik|pre-?op|post-?op|cirugia|operacion)\b/;
+const OPTICAL_NEED_BILLING = /\b(?:bill|bills|billing|billed|statement|balance|invoice|copay|co-pay|charged?|charges|payment|factura|cobro|cuenta)\b/;
+const OPTICAL_NEED_RESULTS = /\b(?:results?|resultados?)\b/;
+const OPTICAL_NEED_MEDICATION = /\b(?:drops|eye\s+drops|medication|medicine|pharmacy|refill|gotas|medicina|medicamento)\b/;
+const OPTICAL_NEED_RECORDS =
+  /\b(?:fax(?:ed|es|ing)?|paperwork|medical\s+records?|expediente|(?:copy|copies)\s+of\s+(?:(?:my|her|his|their|the)\s+)?(?:records?|notes|chart|visit))\b/;
+const OPTICAL_NEED_APPOINTMENT =
+  /\b(?:appointments?|appts?|visits?|scheduling|schedule[ds]?|reschedul\w*|exam|examen|eye\s+test|eyes\s+test|seen|citas?|consulta)\b/;
+
+export function opticalLineNeedFor(text: string): QueueRedirect | null {
+  const t = fold(text);
+  if (!t.trim()) return null;
+  // A lens named with a surgery is the implant, not eyewear ("her surgery
+  // appointment ... about the lens", VA-91399, which staff moved to Surgery).
+  const eyewearText = OPTICAL_NEED_SURGERY.test(t) ? t.replace(/\blens(?:es)?\b/g, ' ') : t;
+  if (OPTICAL_NEED_EYEWEAR.test(eyewearText)) return null;
+  const note = 'Request taken on the optical line and routed by its need.';
+  if (OPTICAL_NEED_SURGERY.test(t)) {
+    return { departmentId: SURGERY, departmentName: 'Surgery Coordination', requestTypeId: 65, requestReasonId: 535, requestReason: 'Other - See Description', note };
+  }
+  if (OPTICAL_NEED_BILLING.test(t)) {
+    return { departmentId: BILLING, departmentName: 'Billing', ...billingPairFor(text), note };
+  }
+  if (OPTICAL_NEED_RESULTS.test(t) || OPTICAL_NEED_MEDICATION.test(t)) {
+    return { departmentId: TECH, departmentName: 'Clinical Tech Support', requestTypeId: 72, requestReasonId: 542, requestReason: 'Other - See Description', note };
+  }
+  if (OPTICAL_NEED_RECORDS.test(t)) {
+    return { departmentId: MEDICAL_RECORDS, departmentName: 'Medical Records', requestTypeId: 58, requestReasonId: 504, requestReason: 'Other Records Request', note };
+  }
+  if (OPTICAL_NEED_APPOINTMENT.test(t) && !(OPTICAL_NEED_HOURS.test(t) && !/\b(?:appointments?|appts?|citas?)\b/.test(t))) {
+    const pair = /\b(?:cancel\w*|cancelar)\b/.test(t) ? [148, 'Cancel Appointment']
+      : /\b(?:reschedul\w*|chang\w*|mov(?:e|ed|ing)|postpon\w*|cambiar|mover|reprogramar)\b/.test(t) ? [147, 'Reschedule Existing Appointment']
+      : /\b(?:confirm\w*|verify\w*|verif\w*|details|running\s+late|late\s+for|check(?:ing)?\s+(?:on|if)|confirmar)\b/.test(t) ? [149, 'Appointment Confirmation Call']
+      : [146, 'New Appointment Request'];
+    return { departmentId: HVA_HUB, departmentName: 'HVA Hub', requestTypeId: 32, requestReasonId: pair[0] as number, requestReason: pair[1] as string,
+      note: 'Scheduling request — taken on another line and routed here.' };
+  }
+  return null;
+}

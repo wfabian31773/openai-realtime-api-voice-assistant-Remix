@@ -26,9 +26,9 @@
  *   - Urgent. An urgent filing (priority 'urgent', or After Hours type 34 —
  *     `URGENT_NON_TRANSFER_FILING`, #556/#557) is the R-035 follow-up and stays
  *     in After Hours whatever the language. Urgent wins over language.
- *   - Cancel (148) and confirm (149). R-030 also routes by language, but it is
- *     the live-action gate (file only when the live cancel/confirm failed),
- *     which is not this change.
+ *   - (v315: cancel 148 and confirm 149 now move too, under R-030, when they
+ *     file; the live cancel/confirm gate that decides whether they file is
+ *     not touched. See R030_REASONS.)
  *   - Records (R-008 comes first in ROUTE_ORDER), optical, tech, billing and
  *     every other request type: only R-028 and R-038 are in scope.
  *   - A surgery request WITH a surgeon (R-004, surgeon coordination), and the
@@ -48,7 +48,7 @@
  * Not the description: on create-ticket it becomes the caller's SMS body, so
  * no staff note is added there. The log line below is the deploy marker.
  */
-import { callLanguageFor } from './callLanguage';
+import { filingLanguageFor } from './callLanguage';
 
 /** `CROSSWALK_DEPARTMENTS.ocs_hub` (ticketing-app #478, crosswalk.ts:42). */
 export const OCS_HUB_DEPARTMENT_ID = 15;
@@ -74,11 +74,23 @@ const R028_REASONS: ReadonlySet<number> = new Set([
   151, // Same-Day Appointment Request
 ]);
 /** Type-32 reasons that are a consult (R-038). */
+/**
+ * v315 (provisional): type-32 cancel and confirm (R-030). The table files a
+ * Spanish caller's cancel or confirm to the OCS Hub whenever it files one
+ * (`voice-table-contract.md` §3, R-030 "es -> OCS Hub (type 57)"); the live
+ * cancel/confirm gate decides whether it files at all, and that gate is not
+ * touched here. On the legacy path these stayed in the HVA Hub: VA-96114
+ * (Support Desk moved it to OCS, 2026-12-10) and VA-95702, VA-95898.
+ */
+const R030_REASONS: ReadonlySet<number> = new Set([
+  148, // Cancel Appointment
+  149, // Appointment Confirmation Call
+]);
 const R038_REASONS: ReadonlySet<number> = new Set([
   152, // Specialist Referral Appointment
 ]);
 
-export type OcsRule = 'R-028' | 'R-038';
+export type OcsRule = 'R-028' | 'R-030' | 'R-038';
 
 /** 'es', 'es-MX', 'spanish'. Anything else, or nothing, is not Spanish. */
 export function isSpanishLanguage(tag: string | undefined | null): boolean {
@@ -108,6 +120,7 @@ export function spanishSchedulingRule(filing: SchedulingFiling, language: string
     if (filing.requestReasonId === undefined) return 'R-028';
     if (R028_REASONS.has(filing.requestReasonId)) return 'R-028';
     if (R038_REASONS.has(filing.requestReasonId)) return 'R-038';
+    if (R030_REASONS.has(filing.requestReasonId)) return 'R-030';
     return null;
   }
 
@@ -149,7 +162,7 @@ export function routeSpanishSchedulingToOcs<
   ) {
     return { params: { ...params, requestReasonId: SPANISH_OUTREACH_SCHEDULING_REASON_ID }, rule: null };
   }
-  const lang = language ?? (callSid ? callLanguageFor(callSid) : undefined);
+  const lang = language ?? (callSid ? filingLanguageFor(callSid) : undefined);
   const rule = spanishSchedulingRule(params, lang);
   if (!rule) return { params, rule: null };
   const moved: T = {
@@ -184,7 +197,7 @@ export interface SubmitScheduling {
 export function spanishSubmitRoute<T extends SubmitScheduling>(params: T, language?: string): { params: T; rule: OcsRule | null } {
   if (params.departmentId === undefined) return { params, rule: null };
   if (params.suggestedUrgent === true) return { params, rule: null };
-  const lang = language ?? (params.callSid ? callLanguageFor(params.callSid) : undefined);
+  const lang = language ?? (params.callSid ? filingLanguageFor(params.callSid) : undefined);
   const rule = spanishSchedulingRule(
     {
       departmentId: params.departmentId,

@@ -56,6 +56,8 @@ import { classifyOptical, classificationByReasonId } from "../tools/opticalTaxon
 import { sanitizeForSms } from "../services/gsm7";
 import { NAME_SCAFFOLDING } from "./nameScaffolding";
 import { detectCrossQueue, type QueueRedirect } from "../tools/queueRouting";
+import { opticalLineNeedRedirect } from "../tools/opticalLineNeed";
+import { filingLanguageFor } from "../services/callLanguage";
 import { hasClinicalComplaint } from "../tools/requestClassification";
 import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
@@ -661,6 +663,34 @@ export function sweptTechRequestForOptical(
   return redirect?.departmentId === 1 ? redirect : null;
 }
 
+/**
+ * v315 (provisional): AN OPTICAL-LINE REQUEST THAT IS NOT OPTICAL WORK FILES
+ * BY ITS NEED at teardown too, as `file_optical_ticket` now does
+ * (`opticalLineNeedFor`). Measured: 3 of the 25 non-optical tickets of the
+ * 2026-12-10 Support Desk sweep (VA-95042, VA-95884, VA-96015) were filed
+ * here, not by the tool, in Optical "Other". Only when the request names
+ * nothing the optical classifier places, carries no symptom in the request
+ * or in the caller's own lines, and the lane's own reason is the catch-all.
+ * The rest of `detectCrossQueue` stays off the sweep (v253's measurement).
+ */
+export function sweptOpticalLineNeed(
+  slug: string,
+  request: string | undefined,
+  callerSaid: string | undefined,
+  homeReasonId: number,
+  language: string | undefined,
+): QueueRedirect | null {
+  if (slug !== "optical" || !request?.trim()) return null;
+  if (!isCatchAll(DEPARTMENT_BY_SLUG.optical!, homeReasonId)) return null;
+  if (classifyOptical(request)) return null;
+  if (describesASymptom(request)) return null;
+  if (callerSaid && describesASymptom(callerSaid)) return null;
+  return opticalLineNeedRedirect(request, language);
+}
+
+export const SWEPT_BY_NEED_NOTE =
+  `FILED BY NEED at teardown: the optical line files only optical work, and this request is not.`;
+
 export const SWEPT_TO_OPTICAL_NOTE =
   `FILED IN OPTICAL at teardown: the request is about glasses or contact lenses, which the tech line's own filing sends to Optical.`;
 
@@ -1085,9 +1115,6 @@ export function buildSweptTicket(
   const toOptical = urgentSymptom
     ? null
     : sweptTechRequestForOptical(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
-  const departmentId = urgentSymptom
-    ? URGENT_NON_TRANSFER_FILING.departmentId
-    : toOptical ? toOptical.departmentId : homeDepartmentId;
   const homeReason = resolveSweepReason({
     departmentId: homeDepartmentId,
     capturedReason: input.capturedReason,
@@ -1096,6 +1123,18 @@ export function buildSweptTicket(
     draftedRequest: input.draftedRequest,
     toolEvents: input.toolEvents,
   });
+  const byNeed = urgentSymptom || toOptical
+    ? null
+    : sweptOpticalLineNeed(
+        input.slug,
+        input.draftedRequest?.trim() || readFromRecording,
+        callerSaid,
+        homeReason.requestReasonId,
+        filingLanguageFor(input.callSid),
+      );
+  const departmentId = urgentSymptom
+    ? URGENT_NON_TRANSFER_FILING.departmentId
+    : toOptical ? toOptical.departmentId : byNeed ? byNeed.departmentId : homeDepartmentId;
   const reason: SweepReason = urgentSymptom
     ? {
         requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
@@ -1104,6 +1143,8 @@ export function buildSweptTicket(
       }
     : toOptical
     ? { requestTypeId: toOptical.requestTypeId, requestReasonId: toOptical.requestReasonId, source: homeReason.source }
+    : byNeed
+    ? { requestTypeId: byNeed.requestTypeId, requestReasonId: byNeed.requestReasonId, source: homeReason.source }
     : homeReason;
   const infoOnly = looksInfoOnly(input);
   const callerDob = callerDobFields(input);
@@ -1171,6 +1212,7 @@ export function buildSweptTicket(
       (readFromRecording ? `${REQUEST_FROM_RECORDING_NOTE} ${readFromRecording}\n` : "") +
       (infoOnly ? `${INFO_ONLY_NOTE}\n` : "") +
       (toOptical ? `${SWEPT_TO_OPTICAL_NOTE}\n` : "") +
+      (byNeed ? `${SWEPT_BY_NEED_NOTE}\n` : "") +
       (urgentSymptom ? `${SWEPT_URGENT_SYMPTOM_NOTE}\n` : "") +
       `Call back on ${input.callerPhone}. Call reference ${input.callSid}.\n` +
       `What the caller said: ${callerSaid}`,

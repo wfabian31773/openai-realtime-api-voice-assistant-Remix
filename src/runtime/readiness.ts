@@ -2607,8 +2607,23 @@ import { callEnvironment } from "./callRecord";
  * and 9). Above v309 (main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
+/*
+ * v315 optical-files-only-optical (2026-12-10, provisional number): the
+ * optical line files only optical work. A request the optical classifier did
+ * not place and `detectCrossQueue` did not move files by its need
+ * (src/tools/queueRouting.ts `opticalLineNeedFor`, src/tools/opticalLineNeed.ts):
+ * appointment talk to the HVA Hub, or the OCS Hub for a Spanish caller;
+ * results and medication to Technicians; billing; records; surgery. The
+ * teardown sweep does the same on the optical lane. A Spanish caller's
+ * cancel or confirm that files now moves to the OCS Hub too (R-030), and a
+ * filing routes by the caller's own Spanish when the agent filed before
+ * switching languages (src/services/callLanguage.ts `filingLanguageFor`).
+ * Corpus: Support Desk sweeps of 2026-12-10 (25 optical-line tickets, 52 HVA
+ * tickets). Above v310 (main); pending PRs hold v300 (#564), v305 (#570) and
+ * v311 (#576). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v310-pcp-office-which-patient-20261210";
+  "voice-runtime-v315-optical-files-only-optical-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
