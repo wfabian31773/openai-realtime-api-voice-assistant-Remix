@@ -103,6 +103,12 @@ describe('pickTheAppointments', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     expect(pickTheAppointments('confirm', [am, pm], { day: '2026-10-06', time: '9:00', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
   });
+  it('a time that contradicts its own part of day is refused', () => {
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM in the afternoon', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today', time: '9 AM in the morning', now })).toEqual({ targets: [am] });
+  });
   it('a compact time beside a readable one is a second time: refuse', () => {
     const am = fact({ appointmentId: 'am', begin: '0900' });
     const now = new Date('2026-10-06T10:00:00Z');
@@ -348,6 +354,8 @@ describe('only the request that was done is not filed', () => {
     expect(asked({ summary: 'Tuesday, October 6: cancel the appointment.' })).toBe(true); // a date resolves the weekday
     expect(asked({ time: '1430', summary: 'Wants to cancel the appointment.' })).toBe(false);
     expect(asked({ time: '9:00 AM and 1430', summary: 'Wants to cancel the appointment.' })).toBe(false);
+    expect(asked({ time: '9 AM', summary: 'Wants to cancel today at 9 AM and 1430.' })).toBe(false);
+    expect(asked({ time: '9 AM', summary: 'Wants to cancel on October 6, 2026 at 9 AM.' })).toBe(true);
     // a part of day beside a stated a.m./p.m. must agree with it
     expect(asked({ summary: 'Wants to cancel the afternoon appointment, 9 AM.' })).toBe(false);
     expect(asked({ summary: 'Wants to cancel the morning appointment, 9 AM.' })).toBe(true);

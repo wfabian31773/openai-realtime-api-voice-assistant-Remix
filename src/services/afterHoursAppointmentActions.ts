@@ -370,6 +370,9 @@ export function pickTheAppointments(
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
     if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time)))) return { refusal: 'appointment_ambiguous' };
+    // "9 AM in the afternoon": the words contradict themselves, so nothing is written.
+    const half = partOfDayHalf(input.time);
+    if (half === 'both' || (half && timesNamedIn(input.time).some((t) => t.meridiemStated && (half === 'am') !== (t.minutes < 720)))) return { refusal: 'appointment_ambiguous' };
     const said = readClockTime(input.time);
     if (!said) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
@@ -582,6 +585,8 @@ export function liveRequestIsHandled(
   // A clock word the reader cannot resolve ("9 AM and noon") names a time that
   // was not checked: not handled.
   if (UNRESOLVED_CLOCK_WORDS.test(text)) return false;
+  // A compact time anywhere in the words ("9 AM and 1430") is a time that was not checked.
+  if (COMPACT_TIME.test(text)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;
   // A date before today (a date of birth said in the same words) is not a day asked about.
