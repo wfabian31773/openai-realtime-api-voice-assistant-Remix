@@ -60,6 +60,7 @@ import {
   liveActionFor,
   liveActionDoneAny,
   liveRequestIsHandled,
+  liveActionHandledWords,
   liveAppointmentActionsAvailable,
   recordLiveAction,
   type LiveActionResult,
@@ -3104,7 +3105,9 @@ The ticket will include schedule context (last appointment info) automatically.`
       // it, an urgent symptom) tells staff it is done, so nobody redoes it.
       const doneOnTheCall = (['cancel', 'confirm'] as const).filter((k) => liveActionDoneAny(liveKey, k));
       const doneOnTheCallNote = doneOnTheCall.length
-        ? `DONE ON THE CALL: the agent ${doneOnTheCall.map((k) => (k === 'cancel' ? 'cancelled' : 'confirmed')).join(' and ')} the appointment in the schedule. Do not redo it.`
+        ? `DONE ON THE CALL: the agent ${doneOnTheCall.map((k) => (k === 'cancel' ? 'cancelled' : 'confirmed')).join(' and ')} the appointment in the schedule` +
+          ` (${doneOnTheCall.map((k) => `${k === 'cancel' ? 'cancelled' : 'confirmed'}: ${liveActionHandledWords(liveKey, k) || 'date not recorded'}`).join('; ')}).` +
+          ' Do not redo those. Any other appointment the caller asked about was NOT done and is still to be handled.'
         : null;
       const routedHint =
         route.kind === 'optical'

@@ -202,6 +202,22 @@ describe('one appointment, a read time, and what the call did per appointment', 
     expect(h.writes).toEqual([]);
   });
 
+  it('the fallback ticket for a second cancel says which visit WAS done and that the other was not', async () => {
+    vi.setSystemTime(pacific('07:19'));
+    onFileMany([{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }]);
+    h.service.failWrites = new Set([apptId(2)]);
+    const { agent } = await agentFor();
+    await call(agent, 'lookup_schedule', ID);
+    await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true });
+    await call(agent, 'cancel_appointment', { appointment_date: DAY2, caller_said_yes: true });
+    const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: 'Wants to cancel the 3:00 PM appointment.' });
+    expect(t.ticketCreated).toBe(true);
+    const note = String(submitted()[0].additionalDetails);
+    expect(note).toMatch(/DONE ON THE CALL: the agent cancelled the appointment in the schedule \(cancelled: 2026-10-06 at 9:00 AM\)/);
+    expect(note).toMatch(/Any other appointment the caller asked about was NOT done/);
+    expect(note).not.toMatch(/3:00 PM\)/);
+  });
+
   it('a failed second cancel is still filed at the end-of-call floor, a first one that worked is not', async () => {
     vi.setSystemTime(pacific('07:19'));
     const { recordLiveAction, liveActionFor } = await import('../services/afterHoursAppointmentActions');

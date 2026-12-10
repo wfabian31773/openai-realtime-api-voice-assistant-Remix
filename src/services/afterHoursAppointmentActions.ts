@@ -194,11 +194,22 @@ const spoken = (hhmm: string) => {
  * 4 cancels asked for "11:00 AM and 11:10 AM" style pairs). Same reading rules
  * as spokenTimeOf, taken left to right without overlap.
  */
+/**
+ * spokenTimeOf, except that a zero-padded hour with no a.m./p.m. ("09:00") is a
+ * 24-hour time, not "either half of the clock" (Codex P1 on #564, round 19):
+ * a caller who says 09:00 does not mean the 9 PM visit.
+ */
+export function readClockTime(text: string | undefined): { minutes: number; meridiemStated: boolean } | undefined {
+  const t = spokenTimeOf(text);
+  if (t && !t.meridiemStated && /(?:^|[^\d:])0\d:\d{2}(?!\s*[ap]\.?\s?m)(?![\d:])/i.test(text ?? '')) return { minutes: t.minutes, meridiemStated: true };
+  return t;
+}
+
 export function timesNamedIn(text: string | undefined): Array<{ minutes: number; meridiemStated: boolean }> {
   const out: Array<{ minutes: number; meridiemStated: boolean }> = [];
   const re = /\b(\d{1,2}):(\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?|\b(\d{1,2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)|\b(?:at|a las)\s+(\d{1,2})(?![\d/:])/gi;
   for (const m of (text ?? '').matchAll(re)) {
-    const t = spokenTimeOf(m[0]);
+    const t = readClockTime(m[0]);
     if (t) out.push(t);
   }
   return out;
@@ -249,7 +260,7 @@ export function pickTheAppointments(
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
     if (timesNamed.size > 1 || (timesNamed.size === 1 && UNRESOLVED_CLOCK_WORDS.test(input.time))) return { refusal: 'appointment_ambiguous' };
-    const said = spokenTimeOf(input.time);
+    const said = readClockTime(input.time);
     if (!said) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
       const only = onDay[0];
@@ -456,14 +467,21 @@ export function liveRequestIsHandled(
   const times = timesNamedIn(text);
   const todayIso = pacificNow(now).isoDate;
   const day = appointmentDayOf(text, todayIso);
-  if (day && !r.handled.some((h) => h.isoDate === day)) {
-    // "today" and the like name the same day only when it is that day: a date that is not theirs is another visit.
-    return false;
+  // The day and the time must belong to the SAME done visit: Monday 9 AM and
+  // Tuesday 10 AM done does not cover "Monday at 10 AM".
+  const candidates = day ? r.handled.filter((h) => h.isoDate === day) : r.handled;
+  if (day && candidates.length === 0) return false;
+  if (times.length === 0) {
+    // The mirror lags a write: the visits done on this call do not count as left.
+    return r.otherLiveIds.every((id) => r.doneIds.has(id));
   }
-  // The mirror lags a write: the visits done on this call do not count as left.
-  if (times.length === 0) return r.otherLiveIds.every((id) => r.doneIds.has(id));
-  const doneTimes = r.handled.filter((h) => h.begin).map((h) => minutesOf(h.begin as string));
-  return times.every((t) => doneTimes.some((d) => (t.meridiemStated ? d === t.minutes : d % 720 === t.minutes % 720)));
+  return times.every((t) => candidates.some((h) => h.begin && (t.meridiemStated ? minutesOf(h.begin) === t.minutes : minutesOf(h.begin) % 720 === t.minutes % 720)));
+}
+
+/** The visits done on the call, as words for staff: "2026-10-06 at 9:00 AM". */
+export function liveActionHandledWords(callKey: string | undefined, action: LiveAppointmentAction): string {
+  const r = callKey ? done.get(callKey)?.get(action) : undefined;
+  return (r?.handled ?? []).map((h) => `${h.isoDate}${h.begin ? ` at ${spoken(h.begin)}` : ''}`).join('; ');
 }
 
 /** True when at least one appointment of this kind was done on the call, whatever came after. */
