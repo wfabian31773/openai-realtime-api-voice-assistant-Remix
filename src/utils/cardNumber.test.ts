@@ -120,6 +120,14 @@ describe('v312 fix 1: every way a card can be written', () => {
     const out = removeCardNumbers('CALLER: 4111 1111\nAGENT: ¿Puede repetir eso?\nCALLER: 1111 1111');
     expect(out).not.toMatch(/1111/);
   });
+  it('a long repeat prompt between the halves does not break the group (Codex, v312)', () => {
+    const out = removeCardNumbers("CALLER: 4111 1111\nAGENT: Sorry, I didn't catch the last part of that number. Could you repeat it?\nCALLER: 1111 1111");
+    expect(out).not.toMatch(/1111/);
+  });
+  it('slashes between groups do not hide a card (Codex, v312)', () => {
+    expect(removeCardNumbers('card 4111/1111/1111/1111 ok')).toBe('card [card number removed] ok');
+    expect(removeCardNumbers('born 03/17/1973')).toBe('born 03/17/1973');
+  });
   it('payloads: the stored tool payload loses a fullwidth card', () => {
     expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
   });

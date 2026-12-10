@@ -76,7 +76,7 @@ export const CARD_REMOVED = '[card number removed]';
 
 // A run of digits with up to a few separator characters between them (spaces,
 // tabs, line breaks, dashes, dots, commas). Applied to normalised text.
-const CANDIDATE = /(?<![\d])(?:\d[\s\-.,\u2010-\u2015]{0,6}){12,}\d(?!\d)/g;
+const CANDIDATE = /(?<![\d])(?:\d[\s\-.,\u2010-\u2015/]{0,6}){12,}\d(?!\d)/g;
 
 function inline(text: string, replacement: string): string {
   return text.replace(CANDIDATE, (m) => (containsACard(m.replace(/\D/g, '')) ? replacement : m));
@@ -113,7 +113,7 @@ function acrossTurns(text: string, replacement: string): string {
         const digits = group.map((i) => lines[i].replace(/\D/g, '')).join('');
         if (containsACard(digits)) {
           for (const i of group) {
-            lines[i] = lines[i].replace(/(?:\d[\s\-.,\u2010-\u2015]{0,6})*\d/g, replacement);
+            lines[i] = lines[i].replace(/(?:\d[\s\-.,\u2010-\u2015/]{0,6})*\d/g, replacement);
           }
         }
       }
@@ -125,7 +125,10 @@ function acrossTurns(text: string, replacement: string): string {
         // The group goes on only through short statements between: a question
         // ("and the date of birth?") means the next number is a new answer.
         const between = lines.slice(lastAt + 1, i);
-        const quiet = between.every((l) => l.split(/\s+/).length <= 11 && (!l.includes('?') || ASKS_FOR_MORE.test(l)));
+        const quiet = between.every((l) => {
+          const words = l.split(/\s+/).length;
+          return ASKS_FOR_MORE.test(l) ? words <= 30 : words <= 11 && !l.includes('?');
+        });
         if (group.length && (i - lastAt > GAP + 1 || !quiet)) flush();
         group.push(i);
         lastAt = i;

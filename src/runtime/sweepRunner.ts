@@ -489,7 +489,11 @@ export async function runRequestSweep(
      */
     let sideEffectReading: RequestReading | undefined;
     if (!decision.file && decision.reason === "no-name" && record.slug === "research") {
-      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, [], record.callSid);
+      const heldNames = [
+        identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName, spoken?.firstName, spoken?.lastName,
+        unconfirmedCandidateFor(record.callSid)?.firstName, unconfirmedCandidateFor(record.callSid)?.lastName,
+      ].filter((n): n is string => typeof n === "string" && n.trim().length > 0);
+      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, heldNames, record.callSid);
       if (reading.kind === "request" && reading.sentence && isSideEffectReport(reading.sentence)) {
         input = { ...input, requestFromRecording: reading.sentence };
         sideEffectReading = reading;
