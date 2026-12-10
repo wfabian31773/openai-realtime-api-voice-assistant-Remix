@@ -44,6 +44,7 @@ import {
   LAST_NAME_FIELD_DESCRIPTION,
 } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
+import { PHONE_NOT_PROVIDED } from './phoneNotProvided';
 import { splitCallbackExtension } from '../utils/phone';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
@@ -796,6 +797,23 @@ registerTool({
         "That's more digits than one phone number — can you give me just the callback number, without a second number?",
       );
     }
+    /**
+     * AN OUTSIDE OFFICE'S CALLBACK IS NOT THE PATIENT'S PHONE. The app texts
+     * the patient welcome SMS to a dialable `patientPhone`, so filing the
+     * office's number there texted the office a message meant for the
+     * patient: 110 of 112 PCP professional records tickets in 31 days carried
+     * the caller ID as `patientPhone`. Set only by pcpAgent's
+     * `fileToMedicalRecords` on its professional route; NOT a schema field
+     * (like `pcp_classified_records`), so no model can send it. The number
+     * still has to pass the checks above: staff need a real callback, and it
+     * reaches them on the staff-only note, never the description.
+     */
+    const callbackReachesOffice = input.callback_reaches_office === true;
+    const filedPatientPhone = callbackReachesOffice ? PHONE_NOT_PROVIDED : normalizePhone(callbackBase);
+    const requesterCallbackNote = callbackReachesOffice
+      ? `Requester callback: ${normalizePhone(callbackBase)} reaches the requesting office, not the patient ` +
+        `(${input.callback_source === 'given' ? 'given by the caller' : 'caller ID, unverified'})`
+      : undefined;
 
     /**
      * ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
@@ -985,8 +1003,12 @@ registerTool({
       }
     }
 
+    // Never a link for an outside office's filing. PCP cannot reach one today:
+    // it never sends `form_channel` and always sets `on_clock_ask_exhausted`,
+    // so the defaulted 'sms' above is not taken. Guarded anyway, because the
+    // link goes to the patient's phone and this filing has none.
     let formChannel: 'sms' | 'email' | undefined =
-      cap.onClock && (formChannelRaw === 'sms' || formChannelRaw === 'email')
+      cap.onClock && !callbackReachesOffice && (formChannelRaw === 'sms' || formChannelRaw === 'email')
         ? (formChannelRaw as 'sms' | 'email')
         : undefined;
     // Neither the email question nor the spoken directions belong on a request
@@ -1506,7 +1528,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedPatientPhone,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -1597,11 +1619,12 @@ registerTool({
         agentUsed: 'records',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
+        ...(dobStaffNote || callbackExtension || requesterCallbackNote
           ? {
               transcript: [
                 dobStaffNote,
                 callbackExtension ? `Callback extension: ${callbackExtension}` : null,
+                requesterCallbackNote,
               ]
                 .filter(Boolean)
                 .join('\n'),
@@ -1662,7 +1685,7 @@ registerTool({
           && known.lastName.trim().toLowerCase() === last.trim().toLowerCase()
           ? { patientFirstName: known.firstName, patientLastName: known.lastName }
           : {}),
-        patientPhone: normalizePhone(callbackBase),
+        patientPhone: filedPatientPhone,
         preferredContactMethod: 'phone',
         description: recoveryDescription,
         priority: 'high',
@@ -1681,6 +1704,7 @@ registerTool({
             staffLines: [
               dobStaffNote,
               callbackExtension ? `Callback extension: ${callbackExtension}` : undefined,
+              requesterCallbackNote,
             ],
             office: cleanLocation || undefined,
             provider: cleanProvider || undefined,

@@ -206,6 +206,9 @@ export function filingFingerprint(p: CreateTicketParams): string {
     // (Codex P2 on #404). Only that line: the rest of the note is not a detail
     // the caller added.
     /^Callback extension: (.+)$/m.exec(p.callData?.transcript ?? '')?.[1]?.trim() ?? '',
+    // An outside office's callback rides there too, with `patientPhone` "not
+    // provided", so a later direct line from the office is still read as new.
+    /^Requester callback: (\d+)/m.exec(p.callData?.transcript ?? '')?.[1] ?? '',
   ]);
   return createHash('sha256').update(canonical).digest('hex').slice(0, 12);
 }

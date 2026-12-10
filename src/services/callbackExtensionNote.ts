@@ -11,10 +11,17 @@ interface Filing {
 type Update = { callSid?: string; ticketNumber?: string; transcript?: string };
 type Response = { success: boolean; ticketNumber?: string; error?: string };
 
+/**
+ * The filed staff lines the post-call transcript must not wipe: the callback
+ * extension, and an outside office's callback (filed with `patientPhone` "not
+ * provided", so this line is the only place staff find that number).
+ */
 function noteOf(payload: unknown): string | undefined {
   const item = payload as { kind?: string; params?: CreateTicketParams } | null;
   if (item?.kind !== 'create_ticket_v1') return undefined;
-  return item.params?.callData?.transcript?.split('\n').find(line => /^Callback extension: \d+$/.test(line));
+  const lines = (item.params?.callData?.transcript ?? '').split('\n').filter(line =>
+    /^Callback extension: \d+$/.test(line) || /^Requester callback: \d{10} /.test(line));
+  return lines.length ? lines.join('\n') : undefined;
 }
 
 /** Read the same per-patient keys the filing path uses; the outbox survives a restart. */
@@ -74,8 +81,9 @@ export async function syncWithCallbackExtensions<T extends Update>(
   for (const target of targets) {
     if (seen.has(target.ticketNumber)) continue;
     seen.add(target.ticketNumber);
-    const transcript = target.note && !payload.transcript.split('\n').includes(target.note)
-      ? `${payload.transcript}\n${target.note}` : payload.transcript;
+    const have = payload.transcript.split('\n');
+    const absent = (target.note ?? '').split('\n').filter(line => line && !have.includes(line));
+    const transcript = absent.length ? `${payload.transcript}\n${absent.join('\n')}` : payload.transcript;
     const result = await send({ ...byTicket, ticketNumber: target.ticketNumber, transcript } as T);
     if (!result.success) return result;
   }
