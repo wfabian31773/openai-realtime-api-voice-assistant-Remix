@@ -185,6 +185,18 @@ export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment
   return onNamedDays.some(isOperation) && (!named.length || onNamedDays.every(isOperation));
 }
 
+/**
+ * The held visits a question can mean (Wayne, 2026-12-10). A surgery question
+ * means only a surgery-typed visit, and only on a day no other visit shares,
+ * so the date the agent read out answers it only if it is that surgery's; with
+ * none, the call files. Any other question can mean any held visit.
+ */
+export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment[]): HeldAppointment[] {
+  if (!NAMES_AN_OPERATION.test(fold(text))) return [...held];
+  const isOperation = (a: HeldAppointment) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' '));
+  return held.filter((a) => isOperation(a) && held.every((b) => b.date !== a.date || isOperation(b)));
+}
+
 const pacificDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(d);
 
 /** The text names a held visit's day: its month and day, or "today"/"tomorrow" (Pacific) when one is held then. */
@@ -301,7 +313,7 @@ export function heldAppointmentAnswered(
     ticketCreated: false,
     answered_on_the_call: true,
     // The visit(s) the request names, not just the first few (Codex P2 on #580).
-    upcoming_appointments: askedAbout(description, held, now),
+    upcoming_appointments: askedAbout(description, visitsTheAskCanMean(description, held), now),
     message: 'No ticket needed: the caller asked about an appointment that is on the schedule.',
     fix:
       'Do not file and do not give a ticket number. Read the appointment to the caller if you have not (date, time, office), ' +

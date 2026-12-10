@@ -249,7 +249,7 @@ describe('VA-79561 shape: the tool could not file, the caller will call the offi
     expect(f.calls).toHaveLength(0);
   });
 
-  it.each(['records', 'optical', 'surgery'] as const)('%s: nothing written down (as on VA-79561) is not filed either', async (lane) => {
+  it.each(['records'] as const)('%s: nothing written down (as on VA-79561) is not filed either', async (lane) => {
     identify(SID_79561);
     const events = [1, 2].map(() => ({ name: FILE_TOOL[lane], ok: true, succeeded: false, atMs: 30_000, requestReasonId: 535 }));
     const { out, f } = await sweep(SID_79561, lane, OFFICE_CALL, undefined,
@@ -312,5 +312,93 @@ describe('VA-79561 shape: the tool could not file, the caller will call the offi
 
   it('the reader is told this case counts as answered', () => {
     expect(REQUEST_INSTRUCTIONS).toMatch(/gave the caller the office's own number, and the caller said they would call that office themselves/);
+  });
+});
+
+describe("Wayne's decisions on #580 (2026-12-10)", () => {
+  beforeEach(() => {
+    resetVerifiedIdentities();
+    resetStatedNames();
+    resetDraftedRequests();
+    delete process.env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV];
+  });
+
+  it.each(['optical', 'surgery', 'tech'] as const)('the office hand-off skip is the records line\'s only: %s files', async (lane) => {
+    identify(SID_79561);
+    const events = [1, 2].map(() => ({ name: FILE_TOOL[lane], ok: true, succeeded: false, atMs: 30_000, requestReasonId: 535 }));
+    const { out } = await sweep(SID_79561, lane, OFFICE_CALL, undefined,
+      answers({ request: 'Asking whether a follow-up visit is set.', answeredOnTheCall: true }), events);
+    expect(out.filed).toBe(true);
+  });
+
+  it.each(['optical', 'surgery'] as const)('written down, the hand-off skip does not run on %s either', async (lane) => {
+    identify(SID_79561);
+    const events = [1, 2].map(() => ({ name: FILE_TOOL[lane], ok: true, succeeded: false, atMs: 30_000 }));
+    const { out } = await sweep(SID_79561, lane, OFFICE_CALL, 'Patient wants to know whether a follow-up visit is set for tomorrow.',
+      answers({ request: 'Asking whether a follow-up visit is booked.', answeredOnTheCall: true }), events);
+    expect(out.filed).toBe(true);
+  });
+
+  it('records line: a symptom beside a records ask in the caller\'s words files urgent', async () => {
+    identify(SID_79561);
+    const lines = ['CALLER: I need a copy of my records because I suddenly have a curtain over my vision.', 'AGENT: One moment.'];
+    const { out, f } = await sweep(SID_79561, 'records', lines, 'Wants a copy of her records.',
+      answers({ request: 'Wants a copy of her records.', answeredOnTheCall: false }));
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].priority).toBe('urgent');
+  });
+
+  it('records line: a condition the records only name is not urgent', async () => {
+    identify(SID_79561);
+    const lines = ['CALLER: I need my records for my retinal detachment repair sent to my new doctor.', 'AGENT: One moment.'];
+    const { out, f } = await sweep(SID_79561, 'records', lines, 'Wants records for a past retinal detachment repair sent to a new doctor.',
+      answers({ request: 'Wants records sent to a new doctor.', answeredOnTheCall: false }));
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].priority).not.toBe('urgent');
+    expect(f.calls[0].departmentId).toBe(16);
+  });
+
+  it('records line: the reader alone, one clause with a records ask and a symptom, files urgent (Codex P1 on #580, 32d791b)', async () => {
+    identify(SID_95375);
+    const { out, f } = await sweep(SID_95375, 'records', CONFIRM_CALL, CONFIRM_WRITTEN,
+      answers({ request: 'Patient wants a copy of her medical records because she suddenly has a curtain over her vision.', answeredOnTheCall: true }));
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].priority).toBe('urgent');
+  });
+
+  describe('a surgery question with no date accepts only a surgery-typed visit (Codex P2 on #580, 32d791b)', () => {
+    const row = (isoDate: string, appointmentType: string) => ({ date: isoDate, isoDate, dayOfWeek: 'x', timeOfDay: '3:00 PM',
+      startTime: '15:00', location: 'Sampleton', provider: 'Dr Sample', status: 'Scheduled', appointmentType });
+    const rows = (r: ReturnType<typeof row>[]) => rememberVerifiedIdentity(SID_95375, {
+      firstName: 'Testa', lastName: 'Lake', dateOfBirth: '1950-01-02', certain: true,
+      nextAppointment: { date: r[0].isoDate, location: 'Sampleton' },
+      appointmentContext: { upcomingAppointments: r, pastAppointments: [] } as never,
+    });
+    const ASK = 'Patient wants to confirm when her surgery is.';
+    const said = answers({ request: 'Asking when the surgery is.', answeredOnTheCall: true });
+
+    it('the agent read the exam date, the surgery is another day: files', async () => {
+      rows([row('2026-12-08', 'Exam'), row('2026-12-20', 'Cataract Surgery')]);
+      const { out } = await sweep(SID_95375, 'surgery', CONFIRM_CALL, ASK, said);
+      expect(out.filed).toBe(true);
+    });
+
+    it('no surgery-typed visit at all: files', async () => {
+      rows([row('2026-12-08', 'Post-Op')]);
+      const { out } = await sweep(SID_95375, 'surgery', CONFIRM_CALL, ASK, said);
+      expect(out.filed).toBe(true);
+    });
+
+    it('a surgery and an exam share the date the agent read: files', async () => {
+      rows([row('2026-12-08', 'Exam'), row('2026-12-08', 'Cataract Surgery')]);
+      const { out } = await sweep(SID_95375, 'surgery', CONFIRM_CALL, ASK, said);
+      expect(out.filed).toBe(true);
+    });
+
+    it('the agent read the surgery\'s own date: not filed', async () => {
+      rows([row('2026-12-08', 'Cataract Surgery'), row('2026-12-20', 'Exam')]);
+      const { out } = await sweep(SID_95375, 'surgery', CONFIRM_CALL, ASK, said);
+      expect(out).toEqual({ filed: false, reason: 'answered-on-the-call' });
+    });
   });
 });

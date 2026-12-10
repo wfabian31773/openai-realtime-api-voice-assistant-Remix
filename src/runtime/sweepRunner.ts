@@ -82,10 +82,10 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
   return /^(1|true|on)$/i.test((env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] ?? "").trim());
 }
 import { draftedRequestFor } from "../tools/draftedRequest";
-import { recordsWorkToLog, recordsAskKind } from "../tools/recordsAsk";
+import { recordsWorkToLog, recordsAskKind, withoutRecordsSubjects } from "../tools/recordsAsk";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import {
-  agentReadAHeldAppointment, asksForAChange, asksOnlyAboutHeldAppointment, callerWillCallTheOffice, heldAppointmentsFor, heldVisitFitsTheAsk,
+  agentReadAHeldAppointment, asksForAChange, asksOnlyAboutHeldAppointment, callerWillCallTheOffice, heldAppointmentsFor, heldVisitFitsTheAsk, visitsTheAskCanMean,
   namedDatesAreHeld,
 } from "../tools/heldAppointmentAsk";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
@@ -557,11 +557,12 @@ export async function runRequestSweep(
         buildSweptTicket(input, decision).priority !== "urgent") {
       const held = heldAppointmentsFor(record.callSid);
       const appointmentRead = asksOnlyAboutHeldAppointment(written) && namedDatesAreHeld(written, held) &&
-        heldVisitFitsTheAsk(written, held) && agentReadAHeldAppointment(record.transcript, held);
+        heldVisitFitsTheAsk(written, held) && agentReadAHeldAppointment(record.transcript, visitsTheAskCanMean(written, held));
       // Only after a filing tool tried and failed: a classify tool alone also
       // writes a request down (Codex P2 on #580).
       const filingFailed = (input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name) && !e.succeeded);
-      const handedToTheOffice = !appointmentRead && filingFailed && !asksForAChange(written) &&
+      // The hand-off skip is the records line's only (Wayne, 2026-12-10).
+      const handedToTheOffice = record.slug === "records" && !appointmentRead && filingFailed && !asksForAChange(written) &&
         callerWillCallTheOffice(record.transcript);
       if (appointmentRead || handedToTheOffice) {
         const names = [decision.firstName, decision.lastName, identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName]
@@ -571,15 +572,11 @@ export async function runRequestSweep(
         // symptom the written request left out; that call always files, urgent,
         // with the reader's words beside the written request. And a records ask
         // only the reader saw (P2) always files too.
-        // On the records line the symptom is read apart from the records ask
-        // (a records request is never judged urgent there, but a symptom beside
-        // one still is: Codex P1 on #580, c18e439).
-        const urgentClauses = reading.kind === "request" && reading.sentence
-          ? (record.slug === "records"
-              ? reading.sentence.split(/[.;]|\band\b/).filter((c) => recordsAskKind(c) === null && !recordsWorkToLog(c))
-              : [reading.sentence])
-          : [];
-        const readUrgent = urgentClauses.length > 0 && assessUrgentSymptom({ texts: urgentClauses }).status === "urgent";
+        // An urgent symptom always wins over a records ask in the same
+        // sentence (Wayne, 2026-12-10); on the records line only the condition
+        // the records name as their subject is set aside (withoutRecordsSubjects).
+        const readUrgent = reading.kind === "request" && !!reading.sentence &&
+          assessUrgentSymptom({ texts: [record.slug === "records" ? withoutRecordsSubjects(reading.sentence) : reading.sentence] }).status === "urgent";
         const readRecords = reading.kind === "request" && !!reading.sentence &&
           (recordsAskKind(reading.sentence) !== null || (record.slug === "records" && recordsWorkToLog(reading.sentence)));
         // Either way the reader's words go on the ticket beside the written request.
@@ -640,7 +637,8 @@ export async function runRequestSweep(
       // A tool that tried is no longer proof something is left then; the
       // reader's literal true still decides, and a change or a document
       // always files.
-      const handedOff = fileToolCalled && !asksForAChange(asked) && callerWillCallTheOffice(record.transcript);
+      // Records line only (Wayne, 2026-12-10): not tech, optical or surgery.
+      const handedOff = record.slug === "records" && fileToolCalled && !asksForAChange(asked) && callerWillCallTheOffice(record.transcript);
       // A reason a tool captured on the call still files; a keyword label the
       // sweep derives from the caller's words afterwards ("surgery", "office")
       // does not outweigh the reader, or every answered surgery-time question

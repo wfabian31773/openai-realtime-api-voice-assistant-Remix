@@ -144,9 +144,14 @@ export function recordsAskEvidence(text: string): { kind: RecordsAskKind; rule: 
   let t = fold(request);
   if (!t.trim() || !RECORDS_ASK_GATE.test(t)) return null;
   for (const re of RECORD_NOT_A_DOCUMENT) t = t.replace(re, ' ');
+  // Wayne, 2026-12-10: a prescription copy or test results are Tech's, not a
+  // records ask, unless records, a chart or notes are asked for as well.
+  if (wantsAPrescriptionOrResults(request) && !/\b(?:records?|charts?|notes|expediente)\b/.test(fold(request))) return null;
   const withoutPrescriptions = t.replace(PRESCRIPTION, ' rxcopy ');
   if (CHART_AUDIT.test(t)) return { kind: 'chart_audit', rule: 'chart_audit' };
-  if (SEEN_VERIFICATION.test(t)) return { kind: 'seen_verification', rule: 'seen_verification' };
+  // Wayne, 2026-12-10: a "seen or scheduled" check with the PCP stays with PCP.
+  const pcpCheck = /\b(?:pcp|primary\s+care|primary\s+(?:doctor|physician|provider))\b|\bseen\s+or\s+scheduled\b|\bscheduled\s+or\s+seen\b/.test(t);
+  if (!pcpCheck && SEEN_VERIFICATION.test(t)) return { kind: 'seen_verification', rule: 'seen_verification' };
   if (CLEARANCE_TO_ANOTHER_DOCTOR.test(t)) return { kind: 'clearance_to_another_doctor', rule: 'clearance' };
   if (RECORDS_FAX.test(t)) {
     // Codex P2 on #580 (870e94e): a copy asked for beside the fax number is
@@ -226,7 +231,49 @@ export function recordsRedirectFor(text: string): RecordsRedirect | null {
  */
 export function recordsLineDestination(text: string): ReturnType<typeof recordsLineRedirect> {
   if (asksForRecords(text)) return null;
-  return recordsLineRedirect(text);
+  // Wayne, 2026-12-10: a check whether a member was seen or scheduled with
+  // their PCP stays with PCP Support (R-008 leaves PCP its own path).
+  const asked = fold(callerRequestText(text));
+  if (PCP_SEEN_CHECK.test(asked)) {
+    return {
+      departmentId: 18,
+      departmentName: 'PCP Support',
+      requestTypeId: 80,
+      requestReasonId: 550,
+      requestReason: 'Other - See Description',
+      note: 'PCP Support request — taken on the records line and routed here.',
+    } as NonNullable<ReturnType<typeof recordsLineRedirect>>;
+  }
+  // Wayne, 2026-12-10: a prescription copy or test results are not records
+  // work; on the records line they go to Clinical Tech Support, not stay here.
+  if (wantsAPrescriptionOrResults(text)) {
+    return {
+      departmentId: 3,
+      departmentName: 'Clinical Tech Support',
+      requestTypeId: 72,
+      requestReasonId: 542,
+      requestReason: 'Other - See Description',
+      note: 'Clinical Tech Support request — taken on the records line and routed here.',
+    } as NonNullable<ReturnType<typeof recordsLineRedirect>>;
+  }
+  const shared = recordsLineRedirect(text);
+  if (shared) return shared;
+  return null;
+}
+
+/** "seen or scheduled", or seen / scheduled with or by the PCP (not a records request from a PCP office). */
+const PCP_SEEN_CHECK =
+  /\bseen\s+or\s+scheduled\b|\bscheduled\s+or\s+seen\b|\b(?:seen|scheduled|established)\s+(?:with|by|at)\s+(?:(?:their|her|his|my|the|a|an|our)\s+)?(?:pcp|primary\s+care|primary\s+(?:doctor|physician|provider))\b/;
+/** A prescription asked for as a copy or sent somewhere (not a refill or a new prescription). */
+const PRESCRIPTION_COPY =
+  /\b(?:cop(?:y|ies)|send\w*|sent|e-?mail\w*|fax\w*|mail\w*|print\w*|text\w*|forward\w*|need\s+my|get\s+my|have\s+my|want\s+my|like\s+my)\b(?:\s+\w+){0,6}?\s+(?:prescriptions?|rx|recetas?)\b|\b(?:prescriptions?|rx|recetas?)\b(?:\s+\w+){0,3}?\s+(?:cop(?:y|ies)|sent|e-?mailed|faxed|mailed|printed|texted)\b/;
+const TEST_RESULTS =
+  /\b(?:(?:test|lab|labs|oct|scan|imaging|visual\s+field|field|mri|ct|blood\s*work|biopsy|pathology|exam)\s+)?results?\b|\bresultados?\b/;
+/** A prescription copy (asked for, or sent somewhere) or test results, read from the request. */
+export function wantsAPrescriptionOrResults(text: string): boolean {
+  const t = fold(callerRequestText(text))
+    .replace(/\b(?:do not|don't|dont|no longer|never|not)\s+(?:\w+\s+){0,4}?(?:results?|prescriptions?|rx)\b/g, ' ');
+  return PRESCRIPTION_COPY.test(t) || TEST_RESULTS.test(t);
 }
 
 /**
@@ -243,6 +290,26 @@ export function recordsWorkToLog(sentence: string | undefined | null): boolean {
   const kind = recordsAskKind(text);
   if (kind === 'records_fax_number') return false;
   if (kind) return true;
+  // A prescription copy or test results are Tech's work now, but still work:
+  // never dropped as answered on the call.
+  if (wantsAPrescriptionOrResults(text)) return true;
   const purpose = recordsLinePurpose(callerRequestText(text));
   return purpose === 'records' || purpose === 'amendment' || purpose === 'cancellation';
+}
+
+/**
+ * v313 (Wayne, 2026-12-10, ai-bridge #124 direction): an urgent symptom always
+ * wins over a records ask in the same sentence, from any source. What a
+ * records ask names as its SUBJECT is not a symptom happening now ("records
+ * for her retinal detachment repair", "a records request for a flashes visit
+ * in 2023"), so that phrase is taken out before urgency is read; everything
+ * else the caller said ("because she suddenly has a curtain over her vision",
+ * "; she has severe eye pain since this morning") is read as it stands.
+ */
+const RECORDS_SUBJECT =
+  /\b(?:records?|charts?|notes|reports?|files?|history)\s+(?:requests?\s+)?(?:for|from|of|about|regarding|on|after)\s+(?:(?!\b(?:because|but|since|now|currently|today|tonight|right\s+now|and\s+(?:she|he|i|they|we|now|also|reports?|says?|said|has|have|had|is|was|it|her|his|my))\b)[^.;,!?])*/gi;
+/** A legal matter's name ("a personal injury case") is not an injury to the eye now. */
+const LEGAL_MATTER = /\b(?:personal\s+injury|(?:injury|accident|auto|car|workers'?\s+comp\w*)\s+(?:case|claim|lawsuit|attorney|lawyer|law\s+firm|matter))\b/gi;
+export function withoutRecordsSubjects(text: string): string {
+  return text.replace(RECORDS_SUBJECT, ' ').replace(LEGAL_MATTER, ' ');
 }

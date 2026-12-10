@@ -28,7 +28,8 @@ vi.mock('../../server/services/ticketingApiClient', () => ({
 vi.mock('../services/scheduleLookupService', () => ({ scheduleLookupService: {} }));
 
 import { detectCrossQueue } from './queueRouting';
-import { asksForRecords, recordsAskKind, recordsAskEvidence, recordsLineDestination, recordsWorkToLog, recordsRedirectFor, RECORDS_REDIRECT_NOTE } from './recordsAsk';
+import { assessUrgentSymptom } from '../services/urgentSymptomOnLine';
+import { asksForRecords, recordsAskKind, recordsAskEvidence, withoutRecordsSubjects, recordsLineDestination, recordsWorkToLog, recordsRedirectFor, RECORDS_REDIRECT_NOTE } from './recordsAsk';
 import { recordsLineRedirect } from '../../shared/records-request-intent';
 import { homeFiledMessage } from './filedTeam';
 import { runTool } from './registry';
@@ -276,4 +277,36 @@ describe('Codex P2 on #580 (5dc9ba4): an appointment named only as the purpose',
     'Do not send my records and please reschedule my appointment.',
     "Don't fax the chart, I just need to reschedule my appointment.",
   ])('a copy refused is not one: %s', (t) => expect(asksForRecords(t)).toBe(false));
+});
+
+describe("Wayne's decisions on #580 (2026-12-10): what is not the records rule's", () => {
+  it.each([
+    'Wants a copy of her glasses prescription.',
+    'Wants her test results from last week.',
+    'Calling for the results of her visual field test.',
+  ])('a prescription copy or test results is not a records ask, and on the records line goes to Tech: %s', (t) => {
+    expect(asksForRecords(t)).toBe(false);
+    expect(recordsLineDestination(t)).toMatchObject({ departmentId: 3 });
+  });
+  it.each([
+    'A doctor office asking if the member was seen or scheduled with their PCP.',
+    'Health plan checking whether the patient has been seen by a primary care doctor this year.',
+  ])('a PCP seen-or-scheduled check stays with PCP: %s', (t) => {
+    expect(recordsAskKind(t)).not.toBe('seen_verification');
+    expect(recordsLineDestination(t)).toMatchObject({ departmentId: 18 });
+  });
+  it.each(['Wants a copy of her glasses prescription.', 'Wants her test results from last week.'])('still work, never dropped as answered: %s', (t) => {
+    expect(recordsWorkToLog(t)).toBe(true);
+  });
+  it('a records copy beside test results is still records', () => {
+    expect(asksForRecords('Wants a copy of her medical records, including her test results.')).toBe(true);
+  });
+  it.each([
+    ['Needs medical records for her retinal detachment repair sent to a new doctor.', false],
+    ['Records request for a flashes and floaters visit in 2023.', false],
+    ['Wants a copy of her medical records because she suddenly has a curtain over her vision.', true],
+    ['Needs records sent; she has severe eye pain since this morning.', true],
+  ] as const)('urgency beside a records ask: %s', (t, urgent) => {
+    expect(assessUrgentSymptom({ texts: [withoutRecordsSubjects(t)] }).status === 'urgent').toBe(urgent);
+  });
 });

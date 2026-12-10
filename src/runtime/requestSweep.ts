@@ -61,6 +61,7 @@ import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
+import { withoutRecordsSubjects } from "../tools/recordsAsk";
 import { billingLineElsewhere, billingReasonById, classifyBillingRequest, redactCardNumbers } from "../tools/billingTaxonomy";
 import { classifyResearchRequest, isSideEffectReport, researchReasonById } from "../tools/researchTaxonomy";
 
@@ -734,8 +735,10 @@ export function sweptUrgentSymptom(input: Pick<SweepInput, "slug" | "transcript"
   // that the caller lines do not carry; it files urgent (sweepRunner sets it).
   if (input.urgentFromRecording) return true;
   const said = callerLines(input.transcript);
+  // v313 (Wayne, 2026-12-10): on a records ask an urgent symptom still wins;
+  // only the condition the records name as their subject is set aside.
   if (input.slug === "records" && RECORDS_REQUEST.test(` ${said.join(". ").toLowerCase().replace(/[’‘]/g, "'")} `)) {
-    return false;
+    return assessUrgentSymptom({ texts: said.map(withoutRecordsSubjects) }).status === "urgent";
   }
   return assessUrgentSymptom({ texts: said }).status === "urgent";
 }

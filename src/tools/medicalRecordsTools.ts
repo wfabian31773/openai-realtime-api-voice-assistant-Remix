@@ -1,6 +1,6 @@
 import { heldAppointmentAnswered } from './heldAppointmentAsk';
 import { ticketIdentityFields } from './ticketIdentity';
-import { recordsLineDestination } from './recordsAsk';
+import { recordsLineDestination, withoutRecordsSubjects } from './recordsAsk';
 import {
   recordsLinePurpose, recordsRequestText, recordsLineRedirect, recordsWorkNotAccess, type RecordsWorkNotAccess,
 } from '../../shared/records-request-intent';
@@ -56,7 +56,7 @@ import { verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
 import { spokenDobAnywhereFor } from './spokenDob';
 import { recordsDeliveryHeard } from './spokenRecordsDelivery';
 import { RECORDS_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
-import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { assessUrgentSymptom, onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { RECORDS_REQUEST } from '../services/afterHoursEscalationGate';
 import type { QueueRedirect } from './queueRouting';
@@ -809,7 +809,15 @@ registerTool({
      * the after-hours gate's RECORDS_REQUEST).
      */
     const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
-    const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
+    // v313 (Wayne, 2026-12-10): an urgent symptom beside a records ask still
+    // wins. Read with the records' own subject taken out, from the request and
+    // the caller's own lines; on a records ask only 'urgent' counts (no
+    // clarifying question for a condition the records merely name).
+    const urgentBesideRecords = asksForRecords &&
+      assessUrgentSymptom({ texts: [description, ...callerUtterances(callSid)].map(withoutRecordsSubjects) }).status === 'urgent';
+    const onLine = asksForRecords
+      ? (urgentBesideRecords ? { status: 'urgent' as const, categories: [] } : null)
+      : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket', onLine.ask);
     // v313 (VA-96102): a question about a visit the agent can read is answered,
     // not filed. Never a records ask: those always log (CAP SOP, v203).

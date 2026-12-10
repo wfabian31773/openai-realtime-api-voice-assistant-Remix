@@ -2661,6 +2661,12 @@ import { callEnvironment } from "./callRecord";
  * files nothing when the written request was such a question the agent read
  * out, or when the tool could not file and the caller said they would call the
  * office, and the reader also says answered. Changes and documents always file.
+ * Wayne, 2026-12-10: an urgent symptom wins over a records ask in the same
+ * sentence, from any source (the condition the records only name is set
+ * aside); a surgery question with no date is answered only by a surgery-typed
+ * visit; prescription copies and test results go to Clinical Tech Support and
+ * a PCP seen-or-scheduled check to PCP Support, not Medical Records; the
+ * office hand-off skip is the records line's only.
  * Above v312 (main, #578) and v311 (#570). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
