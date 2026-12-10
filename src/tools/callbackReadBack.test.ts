@@ -375,3 +375,18 @@ describe('Codex review of #577, round 6 (4db78b9e)', () => {
     expect(wasConfirmed(heard, '2125550100')).toBe(false);
   });
 });
+
+describe('Codex review of #577, round 7 (ee14174f)', () => {
+  it('P2: "Call me at …" in answer to a read-back corrects the old number away; it is not a staff alternate', () => {
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: Call me at 909 555 0188.',
+      'AGENT: Just to confirm, the best number to reach you is 909-555-0188?',
+      'CALLER: Yes.',
+    ]);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d).toMatchObject({ kind: 'file', digits: '9095550188' });
+    expect(callbackAlternateLine(d)).toBeNull();
+  });
+});

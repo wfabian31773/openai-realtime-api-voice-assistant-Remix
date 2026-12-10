@@ -148,8 +148,16 @@ export function readCallback(lines: readonly string[]): HeardCallback {
         }
         continue;
       }
-      // An answer that itself gives a number is a correction, not a yes.
-      if (phoneNumbersIn(answer.text).length) continue;
+      // An answer that itself gives a number is a correction, not a yes: the
+      // read-back number is corrected away, like a "no" (Codex P2 on #577, ee14174f).
+      if (phoneNumbersIn(answer.text).length) {
+        for (const n of readBack) {
+          if (phoneNumbersIn(answer.text).includes(n)) continue;
+          rejected.push(n);
+          dropMatching(confirmed, n);
+        }
+        continue;
+      }
       if (!YES.test(answer.text)) continue;
       for (const n of readBack) {
         confirmed.push(n);
