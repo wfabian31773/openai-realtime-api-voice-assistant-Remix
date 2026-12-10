@@ -1,5 +1,6 @@
 import { nameKey, rememberVerifiedIdentity } from '../tools/verifiedIdentity';
 import { nameOnTheNumber, verifyPatient } from '../services/patientVerification';
+import { asksForRecords } from '../tools/recordsAsk';
 import { filedUnderAnotherNameNote, recordNameForTheFiling } from './afterHoursFiledName';
 import { FOLLOW_UP_OWED_DESCRIPTION, answeredQuestionResult } from './afterHoursAnsweredQuestion';
 import { callerAffirmedThePhoneMatch } from '../tools/greetingAffirmation';
@@ -2857,7 +2858,17 @@ The ticket will include schedule context (last appointment info) automatically.`
       // v190: a records request — the model's category, or one the escalation
       // gate refused on this call — files to Medical Records with who asked.
       const recordsNoted = afterHoursRecordsRequestFor(metadata.callSid);
-      const recordsRequest = params.request_category === 'medical_records_request' || Boolean(recordsNoted);
+      // v313 (VA-95120): or the request's own words ask Medical Records for
+      // something (copies, notes, a chart audit, "was the member seen", the
+      // dates of a past surgery) under another category. Never when the
+      // request is urgent: an urgent call keeps the urgent path.
+      const recordsAskInWords =
+        !ahHint.classification.urgent && asksForRecords(String(params.request_summary ?? ''));
+      const recordsRequest =
+        params.request_category === 'medical_records_request' || Boolean(recordsNoted) || recordsAskInWords;
+      if (recordsAskInWords && params.request_category !== 'medical_records_request' && !recordsNoted) {
+        console.info(`[AFTER-HOURS ROUTE] records ask in the request (category ${params.request_category}) -> Medical Records on ${metadata.callSid}`);
+      }
       const recordsAskedBy =
         (params.records_requester ? RECORDS_REQUESTER_TYPES[params.records_requester] : undefined) ?? recordsNoted?.requester;
       const recordsRequester = recordsRequest

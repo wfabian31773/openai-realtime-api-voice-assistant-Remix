@@ -443,3 +443,39 @@ describe('both prompt bodies carry the ruling', () => {
     expect(grokSource).toMatch(/Records never transfer: take their name and office, then one at a time the PATIENT's name/);
   });
 });
+
+describe('v313 (VA-95120): a records ask in the summary files to Medical Records under any category', () => {
+  const PAT = { first_name: 'Pat', last_name: 'Example', date_of_birth: '03/04/1960', callback_number: '2025550100' };
+
+  it.each([
+    'Health plan calling to verify whether a member was seen at one of the offices.',
+    "Doctor's office needs the patient's last consult notes faxed over.",
+    'Patient wants the dates of both of her past laser surgeries.',
+  ])('general_question: %s', async (summary) => {
+    const c = await call(['I have a question.']);
+    await invoke(c.agent, 'create_ticket', { ...PAT, request_category: 'general_question', request_summary: summary });
+    const sent = h.submitSimplifiedTicket.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.departmentId).toBe(16);
+    expect(c.handoff).not.toHaveBeenCalled();
+  });
+
+  it('an appointment request is not a records ask', async () => {
+    const c = await call(['I need to move my appointment.']);
+    await invoke(c.agent, 'create_ticket', {
+      ...PAT, request_category: 'appointment_request', request_summary: 'Patient needs to reschedule her eye exam to another week.',
+    });
+    const sent = h.submitSimplifiedTicket.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.departmentId).not.toBe(16);
+  });
+
+  it('an urgent request that also asks for records keeps the urgent path, not Medical Records', async () => {
+    const c = await call(['I have a curtain over my vision.']);
+    await invoke(c.agent, 'create_ticket', {
+      ...PAT, request_category: 'general_question',
+      request_summary: 'Sudden curtain over the vision in the left eye since this morning; also wants a copy of her records.',
+    });
+    const sent = h.submitSimplifiedTicket.mock.calls[0]?.[0] as Record<string, unknown> | undefined;
+    expect(sent, 'the urgent request still files').toBeDefined();
+    expect(sent?.departmentId).not.toBe(16);
+  });
+});

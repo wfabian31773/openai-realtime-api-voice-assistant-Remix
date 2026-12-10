@@ -27,6 +27,7 @@ import { ticketIdentityFields, validatedPatientFor } from './ticketIdentity';
  * resolve_location, check_open_tickets — come from `sharedPatientTools`, one
  * definition each, made queue-aware rather than forked.
  */
+import { homeFiledMessage } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -1050,7 +1051,9 @@ registerTool({
         : {}),
       message: redirect || noSurgeonRefile
         ? `Filed as ${res.ticketNumber} with our ${redirect ? redirect.departmentName : noSurgeonDest.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+        : urgentSymptom
+          ? `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`
+          : homeFiledMessage(res.ticketNumber),
       ...(noSurgeonRefile
         ? {
             // For the model, never read aloud. VA-95049 (2026-12-08): the agent told a caller "we

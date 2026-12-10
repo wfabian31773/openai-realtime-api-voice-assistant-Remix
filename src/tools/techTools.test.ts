@@ -123,7 +123,6 @@ describe('the reason is the one the words earned', () => {
     ['my new drops are burning my eyes', 209, 'a symptom, not a refill'],
     ['I need a refill on my eye drops', 154, 'drops with no drug named'],
     ['I need to transfer my prescription to a different pharmacy', 158, 'a real transfer'],
-    ['I need a copy of my medical records', 216, 'not medication at all'],
   ];
 
   for (const [text, reasonId, why] of cases) {
@@ -134,6 +133,14 @@ describe('the reason is the one the words earned', () => {
       expect(create.mock.calls[0][0].requestReasonId).toBe(reasonId);
     });
   }
+
+  it('v313: a records ask on the medication line files to Medical Records, not Technicians 216', async () => {
+    const api = await client();
+    const create = vi.spyOn(api, 'createTicket').mockResolvedValueOnce(ok('VA-T2'));
+    await runTool('file_tech_ticket', { ...BASE, request_description: 'I need a copy of my medical records' });
+    expect(create.mock.calls[0][0].departmentId).toBe(16);
+    expect(create.mock.calls[0][0].requestReasonId).not.toBe(216);
+  });
 
   it('cannot be handed a reason from another department', async () => {
     const api = await client();

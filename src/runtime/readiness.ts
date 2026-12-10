@@ -2607,8 +2607,22 @@ import { callEnvironment } from "./callRecord";
  * and 9). Above v309 (main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
+/*
+ * v313 records-to-medical-records (2026-12-10): a records ask files to Medical
+ * Records from every line (VA-95120: a provider office's records request filed
+ * to Optical, moved by hand twice). The optical, surgery and tech filing tools
+ * and the answering-service path redirect a records ask (src/tools/recordsAsk.ts:
+ * copies, notes, reports, chart audits, "was the member seen", past surgery
+ * dates, a clearance sent to another doctor, the records fax number) into
+ * department 16; the no-IVR after-hours route treats one as a records request;
+ * the records line keeps one in Medical Records whatever the shared reader
+ * says. Urgent symptoms keep their urgent path; PCP keeps its own R-008 path;
+ * prescription copies and test results are not decided here. A ticket that
+ * stays on its line names no team; prompts no longer hardcode the line's team.
+ * Above v310 (main). No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v310-pcp-office-which-patient-20261210";
+  "voice-runtime-v313-records-to-medical-records-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

@@ -2,6 +2,8 @@ import { correctSurgeryIntake, hasClinicalComplaint, isSurgeryRequest } from './
 import { SCHEDULING } from '../../shared/scheduling-cues';
 import { SURGERY_SCHEDULING_CUES } from './surgeryTaxonomy';
 import { TECH_KEYTERMS } from '../config/techKeyterms';
+import { matchUrgentCategories } from '../config/urgentSymptomList';
+import { recordsRedirectFor } from './recordsAsk';
 
 export { SCHEDULING, type SchedulingCue } from '../../shared/scheduling-cues';
 
@@ -54,16 +56,24 @@ const SURGERY = 2;
 const TECH = 3;
 const HVA_HUB = 9;
 /**
- * Medical Records is a HOME department here, never a destination.
+ * Medical Records: a home department, and since v313 a destination for one
+ * class of request, a RECORDS ASK (`recordsAsk.ts`).
  *
- * Nothing redirects INTO it: "can I get a copy of my records" on the optical
- * line is a question the optician can pass along, and a records team is not a
- * place to send a call on a keyword. But records requests constantly name
+ * Until v313 nothing redirected INTO it: "can I get a copy of my records" on
+ * the optical line was left for the optician to pass along. VA-95120
+ * (2026-12-08) showed what that costs: a provider office's records request
+ * filed to Optical Support, moved by hand to the HVA Hub, then by hand again
+ * to Medical Records. Over 30 days staff moved 91 voice tickets into Medical
+ * Records from another queue. See the records rule in `detectCrossQueue`.
+ *
+ * Records requests also constantly name
  * another department's subject — "the notes from the surgery I had on 7/30",
  * "a copy of my glasses prescription" — and without a guard those would be
  * dragged off the records queue by the surgery and optical cues below.
  */
 const MEDICAL_RECORDS = 16;
+/** PCP Support files records requests on its own path (pcpAgent, R-008). */
+const PCP_SUPPORT = 18;
 
 /**
  * What a records request sounds like. Used ONLY to keep such a request on the
@@ -1136,6 +1146,27 @@ export function detectCrossQueue(
       ...billingPairFor(text),
       note: 'Billing question — taken on another line and routed here.',
     };
+  }
+
+  // v313: a records ask files to Medical Records, from every line that files
+  // through here (optical, surgery, tech, the answering service and no-IVR
+  // v2). Not from the records line (it is home) nor from PCP Support, whose
+  // agent files records on its own path (`fileToMedicalRecords`, R-008). An
+  // urgent symptom is never sent to Medical Records: the queue tools never
+  // redirect an urgent filing, and the answering-service path keeps its
+  // clinical department for one. See recordsAsk.ts.
+  if (homeDepartmentId !== MEDICAL_RECORDS && homeDepartmentId !== PCP_SUPPORT) {
+    const records = recordsRedirectFor(text);
+    if (records && matchUrgentCategories(text).length === 0) {
+      return {
+        departmentId: records.departmentId,
+        departmentName: records.departmentName,
+        requestTypeId: records.requestTypeId,
+        requestReasonId: records.requestReasonId,
+        requestReason: records.requestReason,
+        note: records.note,
+      };
+    }
   }
 
   const corrected = correctSurgeryIntake(text, homeDepartmentId);

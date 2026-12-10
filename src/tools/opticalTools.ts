@@ -13,6 +13,7 @@ import { validatedPatientFor } from './ticketIdentity';
  * why routing by queue makes the prompt small — nothing here has to decide
  * whether the call is optical.
  */
+import { homeFiledMessage } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 // lookup_patient, resolve_location and check_open_tickets are registered by the
@@ -921,7 +922,9 @@ registerTool({
         : {}),
       message: redirect
         ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+        : urgentSymptom
+          ? `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`
+          : homeFiledMessage(res.ticketNumber),
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res),
     };

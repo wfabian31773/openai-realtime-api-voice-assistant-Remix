@@ -1,4 +1,5 @@
 import { ticketIdentityFields } from './ticketIdentity';
+import { recordsLineDestination } from './recordsAsk';
 import {
   recordsLinePurpose, recordsRequestText, recordsLineRedirect, recordsWorkNotAccess, type RecordsWorkNotAccess,
 } from '../../shared/records-request-intent';
@@ -476,7 +477,8 @@ registerTool({
       './medicalRecordsTaxonomy'
     );
     const description = requestDescription(input);
-    const redirect = recordsLineRedirect(description);
+    // v313: a records ask stays in Medical Records (recordsAsk.ts).
+    const redirect = recordsLineDestination(description);
     if (redirect) return {
       success: true, classified: recordsLinePurpose(description) !== 'unknown', is_records_request: false,
       department_id: redirect.departmentId, request_type_id: redirect.requestTypeId,
@@ -695,7 +697,7 @@ registerTool({
      * NOT a schema field (like `patient_scope`), so no model can send it, and
      * the urgent route below is untouched.
      */
-    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineRedirect(description);
+    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineDestination(description);
     // v225: a correction, or withdrawing a request, on the same words. Never a
     // redirect (`recordsLineRedirect` is null for both), and never access: see
     // NOT_ACCESS_HEADER for everything below that stands down for it.
