@@ -207,3 +207,21 @@ export function recordsLineDestination(text: string): ReturnType<typeof recordsL
   if (asksForRecords(text)) return null;
   return recordsLineRedirect(text);
 }
+
+/**
+ * v313 (VA-96102): is there Medical Records work in this sentence that has to
+ * be logged even when the agent answered the caller on the call? The CAP SOP
+ * logs every access request, so a records ask, a correction or a withdrawal is
+ * always work. The records fax number, given on the call, is not: it is
+ * information, like an office's address. An appointment time, an address or a
+ * phone number read out on the records line is not records work at all.
+ */
+export function recordsWorkToLog(sentence: string | undefined | null): boolean {
+  const text = String(sentence ?? '').trim();
+  if (!text) return true; // nothing to read: never drop it on a guess
+  const kind = recordsAskKind(text);
+  if (kind === 'records_fax_number') return false;
+  if (kind) return true;
+  const purpose = recordsLinePurpose(callerRequestText(text));
+  return purpose === 'records' || purpose === 'amendment' || purpose === 'cancellation';
+}

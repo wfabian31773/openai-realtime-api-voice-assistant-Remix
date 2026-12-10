@@ -80,6 +80,7 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
   return /^(1|true|on)$/i.test((env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] ?? "").trim());
 }
 import { draftedRequestFor } from "../tools/draftedRequest";
+import { recordsWorkToLog } from "../tools/recordsAsk";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
 
@@ -552,6 +553,33 @@ export async function runRequestSweep(
           : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION) &&
         // An urgent symptom in the caller's words is always filed (ai-bridge #124).
         buildSweptTicket(input, decision).priority !== "urgent";
+      /**
+       * v313 (VA-96102, CAca8eb9d6a1edb543d2a27cf0f077eb77): THE RECORDS LINE
+       * TOO, FOR A QUESTION THAT IS NOT RECORDS WORK. The caller asked when
+       * his next appointment was, the agent read it to him, he said "that'll
+       * be all", and this sweep filed a high-priority callback the app sent to
+       * the HVA Hub. v290 skipped answered questions on optical, surgery and
+       * tech only, because the Medical Records CAP SOP logs every access
+       * request (v203). That stands: a records ask, a correction or a
+       * withdrawal still files, answered or not (`recordsWorkToLog`). Only an
+       * answered question that is not records work (an appointment time, an
+       * office's address or phone, the records fax number) files nothing.
+       * Measured, swept records-line tickets 2026-11-10..12-10: 21 of 200
+       * were questions answered on the call.
+       */
+      const recordsAnswered =
+        record.slug === "records" &&
+        answered &&
+        !sweepFilesWithoutARequest() &&
+        !recordsWorkToLog(asked) &&
+        !reasonCapturedOnTheCall(input) &&
+        !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name)) &&
+        buildSweptTicket(input, decision).priority !== "urgent";
+      if (recordsAnswered) {
+        noteReading(record, { verdict: "answered", filed: false });
+        console.info(`[REQUEST SWEEP] records: not filed — an answered question that is not records work (${record.callSid})`);
+        return { filed: false, reason: "answered-on-the-call" };
+      }
       noteReading(record, { verdict: answered ? "answered" : reading.kind, filed: !skip });
       if (skip) {
         console.info(

@@ -2619,6 +2619,9 @@ import { callEnvironment } from "./callRecord";
  * says. Urgent symptoms keep their urgent path; PCP keeps its own R-008 path;
  * prescription copies and test results are not decided here. A ticket that
  * stays on its line names no team; prompts no longer hardcode the line's team.
+ * VA-96102: the records-line teardown sweep files nothing for a question the
+ * agent answered on the call that is not records work (an appointment time, an
+ * address, the records fax number); records asks still always file.
  * Above v310 (main). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
