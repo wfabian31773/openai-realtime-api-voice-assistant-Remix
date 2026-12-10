@@ -77,6 +77,14 @@ describe("the pre-publish gate", () => {
     expect(out.verdict).toBe("unreadable");
   });
 
+  it("a malformed activeStreams is unreadable, never a reason to trust activeCalls (Codex P2, #578)", async () => {
+    const r = rig([{ activeStreams: "0" as unknown as number, activeCalls: 0 }]);
+    const out = await waitForIdle(r.opts);
+    expect(out.verdict).toBe("unreadable");
+    const r2 = rig([{ activeStreams: null as unknown as number, activeCalls: 0 }]);
+    expect((await waitForIdle(r2.opts)).verdict).toBe("unreadable");
+  });
+
   it("a negative or junk count is not idle", async () => {
     const r = rig([{ activeStreams: -1 }, { activeStreams: "0" as unknown as number }]);
     const out = await waitForIdle(r.opts);

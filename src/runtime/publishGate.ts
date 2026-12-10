@@ -49,13 +49,20 @@ export const DEFAULT_GATE_MAX_WAIT_MS = 10 * 60_000;
 /** Consecutive unreadable polls before the gate stops guessing. */
 const MAX_UNREADABLE = 3;
 
+function validCount(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+/**
+ * The legacy counter is used only when `activeStreams` is ABSENT (a runtime
+ * from before VF-19). A present but malformed `activeStreams` is unreadable,
+ * never a reason to trust the older, looser counter (Codex P2 on #578).
+ */
 function countOf(h: HealthReading): { n: number; source: "activeStreams" | "activeCalls" } | null {
-  if (typeof h.activeStreams === "number" && Number.isFinite(h.activeStreams) && h.activeStreams >= 0) {
-    return { n: h.activeStreams, source: "activeStreams" };
+  if (h.activeStreams !== undefined) {
+    return validCount(h.activeStreams) ? { n: h.activeStreams, source: "activeStreams" } : null;
   }
-  if (typeof h.activeCalls === "number" && Number.isFinite(h.activeCalls) && h.activeCalls >= 0) {
-    return { n: h.activeCalls, source: "activeCalls" };
-  }
+  if (validCount(h.activeCalls)) return { n: h.activeCalls, source: "activeCalls" };
   return null;
 }
 

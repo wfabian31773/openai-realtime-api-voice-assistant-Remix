@@ -50,9 +50,22 @@ describe("a SIGTERM drain lets a call finish before the process exits", () => {
     expect(out.result).toBe("idle");
     expect(out.startedWith).toBe(1);
     expect(out.forcedEnd).toBe(0);
-    expect(out.waitedMs).toBeLessThan(5_000);
+    expect(out.waitedMs).toBeGreaterThanOrEqual(3_000 + 5_000); // the call's writes get their settle
     expect(forced).not.toHaveBeenCalled();
     expect(d.isDraining()).toBe(true);
+  });
+
+  it("a call that ends on its own is given time to write its record before the exit (Codex P1, #578)", async () => {
+    let release: () => void = () => undefined;
+    const c = clock((t) => {
+      if (t >= 1_000_000 + 250) release();
+    });
+    const d = new StreamDrain({ now: c.now, sleep: c.sleep, log: () => undefined });
+    release = d.begin("CA1");
+    const started = c.at();
+    const out = await d.drain({ maxMs: 45_000, settleMs: 7_000 });
+    expect(out.result).toBe("idle");
+    expect(c.at() - started).toBeGreaterThanOrEqual(7_000);
   });
 
   it("exits at once with nothing up", async () => {

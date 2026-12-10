@@ -32,6 +32,13 @@ export const DEFAULT_DRAIN_MAX_MS = 45_000;
 export const DRAIN_MAX_MS_CEILING = 120_000;
 /** After the cap, how long the forced teardowns get before the process exits. */
 export const DEFAULT_FORCE_END_GRACE_MS = 6_000;
+/**
+ * After the LAST call ends on its own, how long its record, request sweep and
+ * ticket floor get before the process exits. A call's count ends when its
+ * socket closes; its teardown writes keep running for a few seconds after
+ * (Codex P1 on #578). Only paid when a call was up when the drain began.
+ */
+export const DEFAULT_SETTLE_MS = 5_000;
 const POLL_MS = 250;
 
 export interface DrainResult {
@@ -92,7 +99,7 @@ export class StreamDrain {
   }
 
   /** Stop being a server and wait for the calls. Resolves when it is time to exit. */
-  async drain(opts: { maxMs: number; graceMs?: number }): Promise<DrainResult> {
+  async drain(opts: { maxMs: number; graceMs?: number; settleMs?: number }): Promise<DrainResult> {
     const startedAt = this.now();
     this.drainingSince ??= startedAt;
     const startedWith = this.count();
@@ -105,6 +112,7 @@ export class StreamDrain {
       await this.sleep(POLL_MS);
     }
     if (this.count() === 0) {
+      if (startedWith > 0) await this.sleep(opts.settleMs ?? DEFAULT_SETTLE_MS);
       const waitedMs = this.now() - startedAt;
       this.log(`[drain] idle after ${waitedMs} ms; exiting`);
       return { result: "idle", startedWith, forcedEnd: 0, waitedMs };

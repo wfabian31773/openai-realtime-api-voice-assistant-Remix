@@ -751,6 +751,22 @@ describe("one whole call, end to end, offline", () => {
     expect(streamDrain.count()).toBe(0);
   });
 
+  it("at the drain cap a call still being set up has its socket closed, not forgotten (VF-19, Codex P1 #578)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain, stallFirstEvent: true, firstEventTimeoutMs: 5_000, connectRetries: 0 });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain3", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain3", tokenFrom(answered.text));
+    const closed = new Promise<void>((resolve) => ws.once("close", () => resolve()));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length >= 1, "the call to be set up but not yet bridged");
+    expect(h.persisted).toHaveLength(0);
+
+    const out = await streamDrain.drain({ maxMs: 50, graceMs: 50 });
+
+    expect(out).toMatchObject({ result: "cap", forcedEnd: 1 });
+    await closed;
+    expect(streamDrain.count()).toBe(0);
+  });
+
   it("/voice/health names the build SHA beside the marker (v111)", async () => {
     const h = await harness();
     const res = await fetch(`${h.base}/voice/health`);

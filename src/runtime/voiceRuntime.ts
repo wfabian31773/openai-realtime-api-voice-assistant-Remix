@@ -1311,7 +1311,13 @@ export function mountVoiceRuntime(
         clearClaimDeadline();
         // Counted for the SIGTERM drain; at the drain's cap the call ends
         // through the teardown a closed Twilio socket runs.
-        releaseStream = drain.begin(entry.callSid, () => bridge?.handleSocketClosed());
+        // A call still being set up has no bridge yet: closing its socket
+        // takes the path a caller who hung up mid-setup takes (socketGone),
+        // which the setup already handles (Codex P1 on #578).
+        releaseStream = drain.begin(entry.callSid, () => {
+          if (bridge) bridge.handleSocketClosed();
+          else twilioSocket.close();
+        });
         // The public host the webhook was reached on rides in as a stream
         // parameter, so the recording callback can be named without a second
         // way of learning it. Absent on older TwiML; the starter falls back
