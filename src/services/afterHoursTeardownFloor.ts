@@ -12,6 +12,7 @@ import { confirmedClinicFor, verifiedIdentityFor } from '../tools/verifiedIdenti
 import { dobTheCallerGave, floorRequestType, officeTheCallerGave } from './afterHoursCallFacts';
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { answeredWithoutTicket } from './answeredCallDisposition';
+import { callerAskedToBeContacted } from './callbackRequested';
 import { liveActionFor, liveRequestIsHandled, mentionsAnotherRequest } from './afterHoursAppointmentActions';
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from './standInName';
 import { getAzulTimeline } from './toolTimeline';
@@ -350,6 +351,7 @@ export async function sweepAfterHoursUnfiledCall(
     // (a sentence can repeat the done one and leave out a second).
     const doneLive =
       !mentionsAnotherRequest(callerText) && !mentionsAnotherRequest(sentence) &&
+      !callerAskedToBeContacted(callerText) &&
       (      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
         liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText, personId: identity?.personId }) &&
         liveRequestIsHandled(metadata.callSid, 'cancel', { summary: callerText, personId: identity?.personId })) ||

@@ -67,7 +67,7 @@ import {
   type LiveActionResult,
   type LiveAppointmentAction,
 } from "../services/afterHoursAppointmentActions";
-import { callbackNeeded } from "../services/callbackRequested";
+import { callbackNeeded, callerAskedToBeContacted } from "../services/callbackRequested";
 import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID, afterHoursReasonById } from "../tools/afterHoursTaxonomy";
 import { OPTICAL_DEPARTMENT_ID } from "../tools/opticalTaxonomy";
 import { otherReasonFor } from "../tools/otherReason";
@@ -3076,6 +3076,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
         if (liveActionFor(liveKey, liveKind) === 'done' &&
           !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
+          !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
           liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary, personId: verifiedPersonId }) &&
           (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId), personId: verifiedPersonId }))) {
           console.info(`[AFTER-HOURS ROUTE] ${liveKind} already done on the call — no ticket (R-030) on ${metadata.callSid}`);

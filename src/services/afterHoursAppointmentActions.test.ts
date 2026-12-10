@@ -120,6 +120,12 @@ describe('pickTheAppointments', () => {
     const unknown = fact({ appointmentId: 'u', begin: null });
     expect(pickTheAppointments('cancel', [unknown], { day: 'today', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
   });
+  it('a time said in the day field ("today at 10 AM") is checked like a time field', () => {
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [am], { day: 'today at 10 AM', now })).toEqual({ refusal: 'appointment_not_found' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today at 9 AM', now })).toEqual({ targets: [am] });
+  });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     const now = new Date('2026-10-06T10:00:00Z');
@@ -391,6 +397,8 @@ describe('only the request that was done is not filed', () => {
     // a time the clock reader does not take ("around 10") is a time named and not read
     expect(asked('Wants to confirm the 9:00 AM appointment today, or around 10.')).toBe(false);
     expect(asked('Wants to cancel around 10.')).toBe(false);
+    expect(asked('Wants to confirm the 9:00 AM appointment yesterday.')).toBe(false);
+    expect(asked('Quiere confirmar la cita de ayer a las 9:00 AM.')).toBe(false);
     expect(asked('Wants to confirm the 9:00 AM appointment today, about 2 weeks ago she booked.')).toBe(true);
   });
   it('a call with a patient the agent never named (no person id) is never suppressed', () => {

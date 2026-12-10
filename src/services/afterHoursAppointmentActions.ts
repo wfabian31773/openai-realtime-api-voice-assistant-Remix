@@ -199,7 +199,7 @@ function weekdayContradicts(words: string | undefined, day: string | undefined):
 
 /** Parts of the day, which name a half the clock reading does not carry. */
 /** Words that name another day relative to the one resolved: "today and next Friday". An ISO date never has one. */
-const RELATIVE_DAY = /\b(?:next|following|coming|upcoming|later|week|month|other|another|both|semana|mes|pr[oó]xim[ao]|siguiente|otro|otra)\b/i;
+const RELATIVE_DAY = /\b(?:next|following|coming|upcoming|later|week|month|other|another|both|semana|mes|pr[oó]xim[ao]|siguiente|otro|otra|yesterday|ayer|anteayer|previous|earlier)\b/i;
 const PART_OF_DAY = /\b(?:morning|afternoon|evening|tonight|night|ma[nñ]ana por la|por la (?:ma[nñ]ana|tarde|noche))\b/i;
 
 /**
@@ -393,22 +393,25 @@ export function pickTheAppointments(
   const onDay = live.filter((f) => f.isoDate === day);
   if (onDay.length === 0) return { refusal: 'appointment_not_found' };
   let targets: ActionableAppointment[];
-  if (input.time?.trim()) {
+  // A clock time said in the day field ("today at 10 AM") is the time asked for, with or without a time field.
+  const clockInDay = /\d{1,2}\s*:\s*\d{2}|\d\s*[ap]\.?\s?m|\b(?:at|a las)\s+\d|(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/i.test(input.day ?? '');
+  const timeWords = [clockInDay ? input.day : '', input.time].filter((x): x is string => Boolean(x && x.trim())).join(' ');
+  if (timeWords.trim()) {
     // A visit whose start time is not known could be the one asked for: refuse rather than guess.
     if (onDay.length > 1 && onDay.some((f) => !f.begin)) return { refusal: 'appointment_ambiguous' };
     // A day named in the time field ("tomorrow at 9 AM") must be the day chosen.
-    const spokenDays = daysNamedIn(`${input.day ?? ''} ${input.time}`, today);
-    if (spokenDays.size > 1 || (spokenDays.size === 1 && !spokenDays.has(day)) || weekdayContradicts(input.time, day) || RELATIVE_DAY.test(input.time)) return { refusal: 'appointment_ambiguous' };
+    const spokenDays = daysNamedIn(`${input.day ?? ''} ${timeWords}`, today);
+    if (spokenDays.size > 1 || (spokenDays.size === 1 && !spokenDays.has(day)) || weekdayContradicts(timeWords, day) || RELATIVE_DAY.test(timeWords)) return { refusal: 'appointment_ambiguous' };
     // Two different times named is a request for two visits: this tool does one.
-    const timesNamed = distinctTimesNamed(input.time);
+    const timesNamed = distinctTimesNamed(timeWords);
     // "9:00 or 9:00 AM": the same minutes read two ways is two readings, not one time.
-    const readings = new Set(timesNamedIn(input.time).map((t) => `${t.minutes}:${t.meridiemStated}`));
+    const readings = new Set(timesNamedIn(timeWords).map((t) => `${t.minutes}:${t.meridiemStated}`));
     if (readings.size > 1) return { refusal: 'appointment_ambiguous' };
-    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time) || unreadClockTokens(input.time) > 0 || strayNumberInTime(input.time)))) return { refusal: 'appointment_ambiguous' };
+    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(timeWords) || COMPACT_TIME.test(timeWords) || unreadClockTokens(timeWords) > 0 || strayNumberInTime(timeWords)))) return { refusal: 'appointment_ambiguous' };
     // "9 AM in the afternoon": the words contradict themselves, so nothing is written.
-    const half = partOfDayHalf(input.time);
-    if (half === 'both' || (half && timesNamedIn(input.time).some((t) => t.meridiemStated && (half === 'am') !== (t.minutes < 720)))) return { refusal: 'appointment_ambiguous' };
-    const said = readClockTime(input.time);
+    const half = partOfDayHalf(timeWords);
+    if (half === 'both' || (half && timesNamedIn(timeWords).some((t) => t.meridiemStated && (half === 'am') !== (t.minutes < 720)))) return { refusal: 'appointment_ambiguous' };
+    const said = readClockTime(timeWords);
     if (!said) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
       const only = onDay[0];
