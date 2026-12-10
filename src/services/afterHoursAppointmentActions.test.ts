@@ -10,6 +10,7 @@ import {
   pickTheAppointments,
   distinctTimesNamed,
   daysNamedIn,
+  timesNamedIn,
   weekdaysNamedIn,
   readClockTime,
   recordLiveAction,
@@ -100,6 +101,15 @@ describe('pickTheAppointments', () => {
     const am = fact({ appointmentId: 'am', begin: '0900' });
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     expect(pickTheAppointments('confirm', [am, pm], { day: '2026-10-06', time: '9:00', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
+  it('a part of the day is the a.m. / p.m.: "9:00 in the morning" is never the 9 PM visit', () => {
+    const pm = fact({ appointmentId: 'pm', begin: '2100' });
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [pm], { day: 'today', time: '9:00 in the morning', now })).toEqual({ refusal: 'appointment_not_found' });
+    expect(pickTheAppointments('cancel', [pm], { day: 'today', time: 'at 9 in the evening', now })).toEqual({ targets: [pm] });
+    expect(pickTheAppointments('confirm', [am, pm], { day: 'today', time: '9:00 in the morning', now })).toEqual({ targets: [am] });
+    expect(timesNamedIn('at 9 in the morning and at 3 in the afternoon')).toEqual([{ minutes: 540, meridiemStated: true }, { minutes: 900, meridiemStated: true }]);
   });
   it('a zero-padded 09:00 is 9 AM, never the 9 PM visit; an unpadded 9:00 still fits either half', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
@@ -335,6 +345,7 @@ describe('only the request that was done is not filed', () => {
     const asked = (summary: string) => liveRequestIsHandled('CA-h7', 'cancel', { summary }, MORNING);
     expect(asked('Wants to cancel today at 3 in the morning.')).toBe(false);
     expect(asked('Wants to cancel today at 3:00 PM.')).toBe(true);
+    expect(asked('Wants to cancel today at 3:00 PM and next week.')).toBe(false); // a relative day beside a resolved one
     expect(asked('My date of birth is 01/15/1980 and I want to cancel the 3:00 PM appointment.')).toBe(true);
     expect(asked('My date of birth is January 15, 1980 and I want to cancel the 3:00 PM appointment.')).toBe(true);
   });

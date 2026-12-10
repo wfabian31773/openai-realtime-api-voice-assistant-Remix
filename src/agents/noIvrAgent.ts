@@ -3073,7 +3073,8 @@ The ticket will include schedule context (last appointment info) automatically.`
       const liveKey = metadata.callSid ?? metadata.callId;
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
         if (liveActionFor(liveKey, liveKind) === 'done' &&
-          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary })) {
+          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary }) &&
+          (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId) }))) {
           console.info(`[AFTER-HOURS ROUTE] ${liveKind} already done on the call — no ticket (R-030) on ${metadata.callSid}`);
           return {
             success: true,

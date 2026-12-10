@@ -266,16 +266,27 @@ const spoken = (hhmm: string) => {
 export function readClockTime(text: string | undefined): { minutes: number; meridiemStated: boolean } | undefined {
   const t = spokenTimeOf(text);
   if (t && !t.meridiemStated && /(?:^|[^\d:])0\d:\d{2}(?!\s*[ap]\.?\s?m)(?![\d:])/i.test(text ?? '')) return { minutes: t.minutes, meridiemStated: true };
+  // "9:00 in the morning", "3 in the afternoon": the part of the day is the a.m. / p.m.
+  if (t && !t.meridiemStated) {
+    const morning = /\b(?:morning|por la ma[nñ]ana)\b/i.test(text ?? '');
+    const later = /\b(?:afternoon|evening|tonight|night|por la tarde|por la noche)\b/i.test(text ?? '');
+    if (morning && !later) return { minutes: t.minutes % 720, meridiemStated: true };
+    if (later && !morning) return { minutes: (t.minutes % 720) + 720, meridiemStated: true };
+  }
   return t;
 }
 
 export function timesNamedIn(text: string | undefined): Array<{ minutes: number; meridiemStated: boolean }> {
   const out: Array<{ minutes: number; meridiemStated: boolean }> = [];
+  const src = text ?? '';
   const re = /\b(\d{1,2}):(\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?|\b(\d{1,2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)|\b(?:at|a las)\s+(\d{1,2})(?![\d/:])/gi;
-  for (const m of (text ?? '').matchAll(re)) {
-    const t = readClockTime(m[0]);
+  const found = [...src.matchAll(re)];
+  found.forEach((m, k) => {
+    // The words up to the next time belong to this one ("9 in the morning and 3 in the afternoon").
+    const end = found[k + 1]?.index ?? src.length;
+    const t = readClockTime(src.slice(m.index ?? 0, end));
     if (t) out.push(t);
-  }
+  });
   return out;
 }
 
@@ -548,6 +559,7 @@ export function liveRequestIsHandled(
   // A day or a visit named in words the reader cannot resolve ("Friday", "next
   // week", "the other one") is not the done one unless a date says so.
   if (!day && UNRESOLVED_DAY_WORDS.test(text)) return false;
+  if (RELATIVE_DAY.test(text)) return false;
   if (weekdayContradicts(text, day)) return false;
   if (OTHER_VISIT_WORDS.test(text)) return false;
   // "this afternoon" names a half of the day no clock reading carries: only a time can match it.

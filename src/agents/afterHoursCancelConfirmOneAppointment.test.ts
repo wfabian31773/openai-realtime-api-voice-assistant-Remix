@@ -218,6 +218,19 @@ describe('one appointment, a read time, and what the call did per appointment', 
     expect(note).not.toMatch(/3:00 PM\)/);
   });
 
+  it('the summary repeats only the done visit but the caller also asked for a second: create_ticket files it', async () => {
+    const { recordCallerSpeech } = await import('../services/symptomCorroboration');
+    vi.setSystemTime(pacific('07:19'));
+    onFileMany([{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }]);
+    const { agent, callSid } = await agentFor();
+    recordCallerSpeech(`call-${callSid}`, 'I need to cancel my 9:00 AM appointment today and my 3:00 PM appointment tomorrow.');
+    await call(agent, 'lookup_schedule', ID);
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: 'Wants to cancel the 9:00 AM appointment.' });
+    expect(t.ticketCreated).toBe(true);
+    expect(String(submitted()[0].additionalDetails)).toMatch(/NOT done/);
+  });
+
   it('a failed second cancel is still filed at the end-of-call floor, a first one that worked is not', async () => {
     vi.setSystemTime(pacific('07:19'));
     const { recordLiveAction, liveActionFor } = await import('../services/afterHoursAppointmentActions');
