@@ -162,7 +162,7 @@ describe('replay: VA-95600 (tech)', () => {
     expect(r.success).toBe(true);
     const p = create.mock.calls[0][0] as unknown as Record<string, unknown>;
     expect(p.patientPhone).toBe(STATED);
-    expect(String(p.description)).toContain('Other number on the call: 909-555-0100');
+    expect(String((p.callData as { transcript?: string })?.transcript)).toContain('other number on the call 909-555-0100');
   });
 });
 
@@ -198,5 +198,43 @@ describe('what this must not move', () => {
     expect(r.missingFields ?? []).not.toContain('callback_number');
     expect(r.success, JSON.stringify(r).slice(0, 300)).toBe(true);
     expect((create.mock.calls[0][0] as unknown as Record<string, unknown>).patientPhone).toBe(CALLER_ID);
+  });
+});
+
+describe('Codex review of #577', () => {
+  it('P2: an office number read out and answered "okay" confirms nothing', () => {
+    const heard = readCallback([
+      'AGENT: Our office number is 760-555-0100 if you need it.',
+      'CALLER: Okay.',
+    ]);
+    expect(heard.confirmed).toEqual([]);
+  });
+
+  it('P1: a yes to number A before the caller switches to B is not a yes after it', () => {
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is 909-555-0100 the best number to reach you?',
+      'CALLER: Yes.',
+      'CALLER: Actually, call me at 909 555 0188 instead.',
+    ]);
+    const heard = readCallback([
+      'AGENT: Is 909-555-0100 the best number to reach you?',
+      'CALLER: Yes.',
+      'CALLER: Actually, call me at 909 555 0188 instead.',
+    ]);
+    expect(wasConfirmed(heard, CALLER_ID)).toBe(false);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d.kind, 'filing A must not go straight through').toBe('ask');
+  });
+
+  it('P1: the alternate number goes on the staff note, never the description (an SMS body)', async () => {
+    const create = await createSpy();
+    const sid = freshSid();
+    noteSpokenCallback(sid, VA95600_AFTER_READ_BACK);
+    const r = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
+    expect(r.success).toBe(true);
+    const p = create.mock.calls[0][0] as unknown as { description: string; callData?: { transcript?: string } };
+    expect(p.description).not.toContain('909-555-0100');
+    expect(String(p.callData?.transcript)).toContain('Callback note: other number on the call 909-555-0100');
   });
 });

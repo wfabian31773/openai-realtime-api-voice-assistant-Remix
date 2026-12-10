@@ -517,14 +517,14 @@ registerTool({
       locationSource: input.locationSource === 'history' ? 'history' : 'caller',
       locationIdSource: input.locationSource === 'history' ? 'history' : 'caller',
       lastProviderSeen: cleanProvider || undefined,
-      description: filedDescriptionWithDobStatus + callbackAlternateLine(callback),
+      description: filedDescriptionWithDobStatus,
       priority,
       callData: {
         agentUsed: 'tech',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null].filter(Boolean).join('\n') }
+        ...(dobStaffNote || callbackExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never

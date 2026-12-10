@@ -849,14 +849,14 @@ registerTool({
       locationIdSource: cleanLocation && input.locationSource !== 'history' ? 'caller' : 'history',
       ...(lookup.providerId ? { providerId: lookup.providerId } : {}),
       lastProviderSeen: cleanProvider || undefined,
-      description: routedDescriptionWithDobStatus + callbackAlternateLine(callback),
+      description: routedDescriptionWithDobStatus,
       priority: filedPriority,
       callData: {
         agentUsed: 'optical',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null].filter(Boolean).join('\n') }
+        ...(dobStaffNote || callbackExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never

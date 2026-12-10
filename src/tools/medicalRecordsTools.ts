@@ -1594,7 +1594,7 @@ registerTool({
       locationSource: input.locationSource === 'history' ? 'history' : 'caller',
       locationIdSource: input.locationSource === 'history' ? 'history' : 'caller',
       lastProviderSeen: cleanProvider || undefined,
-      description: filedDescriptionWithDobStatus + callbackAlternateLine(callback),
+      description: filedDescriptionWithDobStatus,
       // Raised only when an outage cost us an id we had the name for — never
       // for a name the lookup ran and rejected, which is an ordinary fact
       // about the call. See the block above the lookup for why this is the
@@ -1665,11 +1665,12 @@ registerTool({
         agentUsed: 'records',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension || destinationAfterFiling
+        ...(dobStaffNote || callbackExtension || destinationAfterFiling || callbackAlternateLine(callback)
           ? {
               transcript: [
                 dobStaffNote,
                 callbackExtension ? `Callback extension: ${callbackExtension}` : null,
+                callbackAlternateLine(callback),
                 destinationAfterFiling ? `${DESTINATION_AFTER_FILING_PREFIX}${oneLine(deliverTo)}` : null,
               ]
                 .filter(Boolean)

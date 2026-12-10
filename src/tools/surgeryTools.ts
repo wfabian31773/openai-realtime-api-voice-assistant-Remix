@@ -981,14 +981,14 @@ registerTool({
       // Send this even if /lookup returned an id: the API already refused
       // that office (e.g. it cannot receive assignment), and re-asks must end.
       ...(officeAskExhausted ? { routingAskExhausted: true } : {}),
-      description: filedDescriptionWithDobStatus + callbackAlternateLine(callback),
+      description: filedDescriptionWithDobStatus,
       priority,
       callData: {
         agentUsed: 'surgery',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null].filter(Boolean).join('\n') }
+        ...(dobStaffNote || callbackExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never

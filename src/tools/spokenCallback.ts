@@ -81,6 +81,8 @@ const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|o
 const ASKS_FOR_A_NUMBER = /\b(phone|number|callback|call back|reach you|best number|telefono|numero|celular|devolucion de llamada)\b/;
 /** The caller saying the number in the turn is theirs. */
 const CALLER_SAYS_ITS_THEIRS = /\b(call me|reach me|text me|my (cell|cellphone|phone|number|mobile|home number|work number)|call ?back|different number|other number|another number|better number|best number|new number|mi (numero|telefono|celular)|llam\w*|marqu\w*|comuniquese)\b/;
+/** An agent line that is reading back the CALLER's callback number. */
+const READ_BACK_CUE = /\b(reach you|call you|callback|call back|best number|your (phone|number|cell|callback)|confirm|correct|is that right|devolucion|comunicarnos|comunicarse|su (numero|telefono|celular)|llamarle|contactarle|confirmo|confirmar|mejor numero|correcto)\b/;
 const YES = /\b(yes|yeah|yep|yup|correct|right|that'?s it|that'?s me|sure|uh huh|mm hmm|si|correcto|exacto|eso es|asi es|claro|perfecto|ok|okay)\b/;
 const TAKES_IT_BACK = /\b(no|nope|not|wrong|incorrect|different|actually|other|wait|instead)\b/;
 const ENDING_IN = /\b(?:ending in|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
@@ -110,6 +112,9 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       const full = phoneNumbersIn(turn.text);
       const tail = ENDING_IN.exec(turn.text)?.[1]?.replace(/\D/g, '');
       if (!full.length && !(tail && tail.length === 4)) continue;
+      // Only a read-back OF THE CALLBACK confirms one: "our office number is
+      // …" answered "okay" confirms nothing (Codex P2 on #577).
+      if (!READ_BACK_CUE.test(turn.text) || NOT_THE_CALLERS.test(turn.text)) continue;
       const answer = turns.slice(i + 1).find((t) => t.role === 'caller' || t.role === 'agent');
       if (!answer || answer.role !== 'caller') continue;
       if (!YES.test(answer.text) || TAKES_IT_BACK.test(answer.text)) continue;
@@ -123,7 +128,16 @@ export function readCallback(lines: readonly string[]): HeardCallback {
     const numbers = phoneNumbersIn(turn.text);
     if (!numbers.length) continue;
     const asked = lastAgent !== undefined && ASKS_FOR_A_NUMBER.test(lastAgent) && !NOT_THE_CALLERS.test(lastAgent);
-    if (asked || CALLER_SAYS_ITS_THEIRS.test(turn.text)) stated = numbers[numbers.length - 1];
+    if (asked || CALLER_SAYS_ITS_THEIRS.test(turn.text)) {
+      stated = numbers[numbers.length - 1];
+      // A new number replaces what was confirmed before it: a yes to the old
+      // number is not a yes after the correction (Codex P1 on #577).
+      const keep = stated;
+      for (let k = confirmed.length - 1; k >= 0; k -= 1) {
+        const c = confirmed[k];
+        if (c !== keep && !(c.startsWith('tail:') && c.slice(5) === keep.slice(-4))) confirmed.splice(k, 1);
+      }
+    }
   }
   return { ...(stated ? { stated } : {}), confirmed };
 }

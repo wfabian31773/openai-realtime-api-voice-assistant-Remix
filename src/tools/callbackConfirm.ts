@@ -90,12 +90,16 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
 }
 
 /**
- * The line a ticket carries when the gate filed with one number and the call
- * heard another: staff can try both. Empty when there is no other number.
+ * The STAFF-NOTE line (callData.transcript, never the description: that can
+ * become the patient's SMS body — Codex P1 on #577) when the gate filed with
+ * one number and the call heard another, so staff can try both. Null when
+ * there is no other number. Carried through the post-call sync
+ * (`callbackExtensionNote.ts`, CARRIED_NOTE_LINE).
  */
-export function callbackAlternateLine(decision: CallbackDecision): string {
-  if (decision.kind !== 'file' || !decision.alternate) return '';
+export const CALLBACK_NOTE_PREFIX = 'Callback note: ';
+export function callbackAlternateLine(decision: CallbackDecision): string | null {
+  if (decision.kind !== 'file' || !decision.alternate) return null;
   return decision.reason === 'stated_unconfirmed'
-    ? `\n\nCallback: the caller gave ${spoken(decision.digits)} on the call (not read back). Other number on the call: ${spoken(decision.alternate)}.`
-    : `\n\nOther number on the call: ${spoken(decision.alternate)}.`;
+    ? `${CALLBACK_NOTE_PREFIX}filed the number the caller gave on the call (not read back); other number on the call ${spoken(decision.alternate)}`
+    : `${CALLBACK_NOTE_PREFIX}other number on the call ${spoken(decision.alternate)}`;
 }

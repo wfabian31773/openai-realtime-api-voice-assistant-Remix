@@ -14,10 +14,11 @@ type Response = { success: boolean; ticketNumber?: string; error?: string };
 /**
  * The staff-note lines a filing carries that the post-call sync must keep on
  * the ticket: the callback extension (v132) and, since v313, a records
- * destination given after the request was filed (VA-96098). Everything else
+ * destination given after the request was filed (VA-96098), and the other
+ * callback number the call heard (`callbackConfirm.ts`). Everything else
  * in a filing's note is superseded by the call's own record.
  */
-const CARRIED_NOTE_LINE = /^(Callback extension: \d+|Records send to \(given after filing\): .+)$/;
+const CARRIED_NOTE_LINE = /^(Callback extension: \d+|Records send to \(given after filing\): .+|Callback note: .+)$/;
 
 function notesOf(payload: unknown): string[] {
   const item = payload as { kind?: string; params?: CreateTicketParams } | null;
