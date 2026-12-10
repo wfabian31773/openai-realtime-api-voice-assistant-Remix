@@ -214,6 +214,7 @@ async function forwardRepeatFiling(
   params: CreateTicketParams,
   outboxKey: string,
   firstOutboxId: string,
+  addsDestination = false,
 ): Promise<{ addition: RepeatAddition; filedPriority?: TicketPriority }> {
   // The first filing's payload landed, so its priority is a floor, unless the
   // app answered that send with a bare replay, which the row records
@@ -250,6 +251,16 @@ async function forwardRepeatFiling(
       return { addition: 'added', filedPriority: higherPriority(firstPriority, sentPriority(params)) };
     }
     if (sent.success && sent.cached === true && sent.detailsAdded === false) {
+      // v313 (VA-96098): a records destination given after filing is new by
+      // construction, so the app saying "nothing to add" is not the truth the
+      // model may repeat. It is carried by the staff note instead
+      // (`callbackExtensionNote.ts`), and the model hears not_confirmed:
+      // "the team will see it in the record of this call", never "already filed,
+      // nothing to add", which told the caller the address could not be taken.
+      if (addsDestination) {
+        console.info('[TICKET OUTBOX] a destination given after filing was not taken as an addition; the staff note carries it');
+        return { addition: 'not_confirmed', filedPriority: firstPriority };
+      }
       return { addition: 'nothing_new', filedPriority: firstPriority };
     }
     console.info(
@@ -349,6 +360,12 @@ export interface DurableFilingOptions {
   refusalFallbackDescription?: string;
   /** Tests only: the ticketing app's provider-specialty answer (surgeonTie.ts). */
   specialtyLookup?: ProviderSpecialtyLookup;
+  /**
+   * v313: this filing carries a records destination the call's first filing
+   * lacked (VA-96098). A repeat the app does not take as an addition is then
+   * reported as not confirmed, never as nothing new; see forwardRepeatFiling.
+   */
+  addsDestination?: boolean;
 }
 
 /**
@@ -402,7 +419,7 @@ async function fileOnce(
       const write = await TicketOutboxService.writeToOutbox(wrapCreateTicketPayload(params, fallback), key.slice(5));
       outboxId = write.outboxId;
       if (write.alreadyExists && write.status === 'sent' && write.ticketNumber) {
-        const { addition, filedPriority } = await forwardRepeatFiling(params, key.slice(5), write.outboxId);
+        const { addition, filedPriority } = await forwardRepeatFiling(params, key.slice(5), write.outboxId, options.addsDestination === true);
         return { success: true, ticketNumber: write.ticketNumber, alreadyFiled: true, addition, filedPriority };
       }
       const sent = await TicketOutboxService.attemptSend(write.outboxId, { liveCaller: true });

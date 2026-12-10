@@ -118,6 +118,38 @@ export const STALE_CALLER_TURN_MS = 5_000;
 export const TRANSPORT_ERROR_HOLD_MS = 1_500;
 
 /**
+ * AN UPSTREAM CONNECTION FAILURE EARLY IN THE CALL IS RETRIED (v313).
+ *
+ * 2026-12-09, 2:26-2:51 PM PT: 16 calls on five lanes ended `provider_failure`
+ * with the provider's own `error` event, code `connection_failed`, type
+ * `upstream_voice_backend_error`, 0.96 to 3.2 s after the socket opened. The
+ * session was configured each time, and 35+ other calls in the same minutes
+ * connected fine on a fresh socket. The wrapper above reconnects a dropped
+ * socket, but an error EVENT arrives on a socket that is still open, so it
+ * went straight to the bridge as fatal and 8 of those callers got nothing
+ * filed at all (no name had been heard, so by the Dec 4 ruling nothing could
+ * be filed).
+ *
+ * So an error event that says the provider could not reach its own voice
+ * backend, inside the first EARLY_PROVIDER_ERROR_WINDOW_MS of the call, is
+ * treated as a drop: the socket is closed by us and the reconnect above runs,
+ * at most MAX_EARLY_ERROR_RETRIES times. Any other error (a request this
+ * session made that the provider refused) stays fatal, as before, and so does
+ * a third early failure: by then the backend is not coming back for this
+ * caller and the technical-trouble line is the honest answer.
+ */
+export const EARLY_PROVIDER_ERROR_WINDOW_MS = 20_000;
+export const MAX_EARLY_ERROR_RETRIES = 2;
+
+/** An upstream connection failure the provider reported, which a fresh socket can survive. */
+export function isRetryableProviderError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const { providerErrorCode, providerErrorType } = err as { providerErrorCode?: unknown; providerErrorType?: unknown };
+  if (providerErrorCode === "connection_failed") return true;
+  return typeof providerErrorType === "string" && /^upstream_/.test(providerErrorType);
+}
+
+/**
  * RUNTIME_RECONNECT: "1", "true", "on" or "all" for every lane, or a comma-
  * separated list of lane slugs. Anything else, unset included, is off.
  */
@@ -349,6 +381,10 @@ export class ReconnectingSession implements BridgeSession {
    */
   private replacementConfiguredAtMs: number | null = null;
   private reconnects = 0;
+  /** Early upstream errors turned into a reconnect on this call (v313). */
+  private earlyErrorRetries = 0;
+  /** The generation an early error abandoned: its own close must not end the call. */
+  private abandonedGeneration: number | null = null;
   private readonly events: ReconnectEvent[] = [];
   /** A socket error held for the close behind it (TRANSPORT_ERROR_HOLD_MS). */
   private heldError: { generation: number; timer: unknown } | null = null;
@@ -544,6 +580,8 @@ export class ReconnectingSession implements BridgeSession {
           this.failReconnect("connect_failed");
           return;
         }
+        if (generation === this.abandonedGeneration) return;
+        if (isLive() && this.retryEarlyProviderError(err, generation)) return;
         if (isLive()) h.onError(err);
       },
       onClosed: () => {
@@ -556,6 +594,9 @@ export class ReconnectingSession implements BridgeSession {
           return;
         }
         if (generation !== this.generation) return;
+        // The socket we closed after an early error (v313): the reconnect is
+        // already under way, and this close is ours, not a second drop.
+        if (generation === this.abandonedGeneration) return;
         this.handleDrop();
       },
     };
@@ -563,7 +604,37 @@ export class ReconnectingSession implements BridgeSession {
 
   // ── The drop ─────────────────────────────────────────────────────────
 
-  private handleDrop(): void {
+  /**
+   * An early upstream error becomes a drop (v313, see
+   * EARLY_PROVIDER_ERROR_WINDOW_MS). True when the reconnect took it; false
+   * leaves the error to the bridge exactly as before.
+   */
+  private retryEarlyProviderError(err: unknown, generation: number): boolean {
+    if (!isRetryableProviderError(err)) return false;
+    if (this.earlyErrorRetries >= MAX_EARLY_ERROR_RETRIES) return false;
+    if (this.configuredAtMs === null || this.gap !== null) return false;
+    const into = this.msIntoCall();
+    if (into === null || into > EARLY_PROVIDER_ERROR_WINDOW_MS) return false;
+    if (!this.reconnectAllowed()) return false;
+    if (this.reconnects >= this.maxReconnects) return false;
+    this.earlyErrorRetries += 1;
+    this.log(
+      `[RECONNECT] ${this.deps.slug} ${this.deps.callSid}: provider reported an upstream connection failure ` +
+        `${into} ms into the call; retrying on a fresh socket (early retry ${this.earlyErrorRetries}/${MAX_EARLY_ERROR_RETRIES})`,
+    );
+    const dropped = this.liveTransport;
+    this.handleDrop({ earlyError: true });
+    if (this.gap === null) return true; // handleDrop ended the call itself
+    this.abandonedGeneration = generation;
+    try {
+      dropped.close();
+    } catch {
+      /* the provider's side may already be gone */
+    }
+    return true;
+  }
+
+  private handleDrop(opts: { earlyError?: boolean } = {}): void {
     const h = this.deps.handlers;
     const allowed = this.configuredAtMs !== null && this.gap === null && this.reconnectAllowed();
     if (!allowed) {
@@ -595,8 +666,10 @@ export class ReconnectingSession implements BridgeSession {
     // A reconnected session that could not last half a minute: the path is
     // not holding, so the call ends here rather than pausing again (v274).
     // quickRedropMs 0 turns this off, whatever the clock reads.
+    // An early upstream error (v313) is retried whatever the replacement
+    // lived: its bound is MAX_EARLY_ERROR_RETRIES, inside the first seconds.
     const livedMs =
-      this.quickRedropMs <= 0 || this.replacementConfiguredAtMs === null
+      opts.earlyError || this.quickRedropMs <= 0 || this.replacementConfiguredAtMs === null
         ? null
         : this.now() - this.replacementConfiguredAtMs;
     if (livedMs !== null && livedMs < this.quickRedropMs) {

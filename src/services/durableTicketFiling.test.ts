@@ -482,3 +482,32 @@ describe('a fresh row reports what its row recorded, not what this call wrote (g
     expect(res.filedPriority).toBeUndefined();
   });
 });
+
+describe('v313 (VA-96098): a records destination given after filing is never "nothing new"', () => {
+  const SID = 'CA0000000000000000000000000000d313';
+  const base = {
+    departmentId: 16, requestTypeId: 44, requestReasonId: 120, patientFirstName: 'Testcaller', patientLastName: 'Records',
+    patientPhone: '5555550147', priority: 'medium' as const, callData: { callSid: SID }, idempotencyKey: `call-${SID}`,
+  };
+  const first = { ...base, description: 'Records request.\nSend to: NOT CAPTURED\nDates needed: everything' };
+  const later = { ...base, description: 'Records request.\nSend to: by email\nDates needed: everything' };
+
+  function appAnswersCachedNothingAdded() {
+    writeToOutbox.mockResolvedValueOnce({ outboxId: 'ob-first', alreadyExists: true, status: 'sent', ticketNumber: 'VA-91313' });
+    storedFiling.mockResolvedValueOnce({ params: first, priority: 'medium' });
+    writeToOutbox.mockResolvedValueOnce({ outboxId: 'ob-add', alreadyExists: false });
+    attemptSend.mockResolvedValueOnce({ success: true, ticketNumber: 'VA-91313', cached: true, detailsAdded: false, outboxId: 'ob-add' });
+  }
+
+  it('v309 behaviour, kept for every other repeat: cached with nothing added is nothing_new', async () => {
+    appAnswersCachedNothingAdded();
+    const res = await createTicketDurable(later as never);
+    expect(res).toMatchObject({ success: true, ticketNumber: 'VA-91313', addition: 'nothing_new' });
+  });
+
+  it('with addsDestination the model hears not_confirmed, not "already filed"', async () => {
+    appAnswersCachedNothingAdded();
+    const res = await createTicketDurable(later as never, { addsDestination: true });
+    expect(res).toMatchObject({ success: true, ticketNumber: 'VA-91313', addition: 'not_confirmed' });
+  });
+});

@@ -41,6 +41,7 @@ import { TECH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { callValue, noteCallValue } from './gateAttempts';
+import { decideCallback, callbackAlternateLine } from './callbackConfirm';
 
 /** Reason 155, Glaucoma Medication Refill: the one reason that files high. */
 const GLAUCOMA_REFILL_REASON = 155;
@@ -475,6 +476,12 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_tech_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+
     const res = await createTicketDurable({
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
       departmentId: filedDepartmentId,
@@ -490,7 +497,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -510,7 +517,7 @@ registerTool({
       locationSource: input.locationSource === 'history' ? 'history' : 'caller',
       locationIdSource: input.locationSource === 'history' ? 'history' : 'caller',
       lastProviderSeen: cleanProvider || undefined,
-      description: filedDescriptionWithDobStatus,
+      description: filedDescriptionWithDobStatus + callbackAlternateLine(callback),
       priority,
       callData: {
         agentUsed: 'tech',

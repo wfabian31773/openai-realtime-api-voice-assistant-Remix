@@ -44,6 +44,7 @@ import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../ser
 import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { isOptometrySpecialty, isSurgeonSpecialty } from '../services/surgeonTie';
 import type { SurgeonCandidate } from '../services/scheduleLookupService';
+import { decideCallback, callbackAlternateLine } from './callbackConfirm';
 
 /** The ticketing app's specialty for the provider a /lookup matched, when it says. */
 const specialtyOf = (l: unknown): string | undefined =>
@@ -894,6 +895,12 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_surgery_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+
     const ticketParams: import('../../server/services/ticketingApiClient').CreateTicketParams = {
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
       departmentId: filedDepartmentId,
@@ -909,7 +916,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -974,7 +981,7 @@ registerTool({
       // Send this even if /lookup returned an id: the API already refused
       // that office (e.g. it cannot receive assignment), and re-asks must end.
       ...(officeAskExhausted ? { routingAskExhausted: true } : {}),
-      description: filedDescriptionWithDobStatus,
+      description: filedDescriptionWithDobStatus + callbackAlternateLine(callback),
       priority,
       callData: {
         agentUsed: 'surgery',

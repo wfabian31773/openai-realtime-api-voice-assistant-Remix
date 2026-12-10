@@ -30,6 +30,7 @@ import { spokenDobAnywhereFor } from './spokenDob';
 import { OPTICAL_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
+import { decideCallback, callbackAlternateLine } from './callbackConfirm';
 
 /** This tool's own name, for the per-call gate counter. */
 const OPTICAL_FILE_TOOL = 'file_optical_ticket';
@@ -752,6 +753,12 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_optical_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+
     const res = await createTicketDurable({
       ...(validated ? { validatedPatient: filedDepartmentId === OPTICAL_DEPARTMENT_ID ? { ...validated,
         confirmedClinic: cleanLocation || officeFromRecord || validated.confirmedClinic } : validated } : {}),
@@ -768,7 +775,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -842,7 +849,7 @@ registerTool({
       locationIdSource: cleanLocation && input.locationSource !== 'history' ? 'caller' : 'history',
       ...(lookup.providerId ? { providerId: lookup.providerId } : {}),
       lastProviderSeen: cleanProvider || undefined,
-      description: routedDescriptionWithDobStatus,
+      description: routedDescriptionWithDobStatus + callbackAlternateLine(callback),
       priority: filedPriority,
       callData: {
         agentUsed: 'optical',

@@ -2594,8 +2594,28 @@ import { callEnvironment } from "./callRecord";
  * closed days. Above v308 (#573, on main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
+/*
+ * v313 intake-reliability (2026-12-10), four fixes from the Dec 9 Daybook that
+ * need no product ruling:
+ *  - Callback (VA-95600, VA-95912): a number the caller stated beats caller ID;
+ *    the tech, optical, surgery and records tools file only a number read back
+ *    and confirmed, after at most one read-back ask per call
+ *    (src/tools/spokenCallback.ts, callbackConfirm.ts).
+ *  - Records delivery (VA-96098): the destination and the dates are asked
+ *    separately; a dates-only answer does not spend the destination ask; a
+ *    destination given after filing goes on the ticket's staff note and is
+ *    never answered "nothing to add".
+ *  - Outage (16 calls on Dec 9): an upstream connection_failed in the first
+ *    20 s is retried up to twice on a fresh socket before it ends the call.
+ *    The "office will follow up" wording is unchanged (Wayne is ruling on it).
+ *  - PCP (CA8d64, CAe9cf): a lookup that matches nobody files instead of asking
+ *    for a record number; a second request asks who it is about before the
+ *    title and the email.
+ * Above v309 (main); pending PRs hold v310 (#564), v311 (routing switchover)
+ * and v312 (#570); renumbered at merge. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v309-practice-holiday-calendar-20261209";
+  "voice-runtime-v313-intake-reliability-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

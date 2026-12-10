@@ -1066,10 +1066,34 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
               'If they gave it and it still does not match, tell them you cannot confirm that patient\'s details on this call and offer to take the request for the team.',
           };
         }
+        /**
+         * v313: A MISS FILES; IT NEVER INVENTS A QUESTION. CA8d64a27…, 2026-12-09:
+         * the intake had answered "file" (nothing more to ask), two lookups on
+         * the caller's name and date of birth matched nobody, and the model,
+         * told only "confirm the patient before reading appointment details",
+         * asked for a record number no question on this line asks for. The
+         * caller hung up seven seconds later with nothing filed. A request does
+         * not need a match to be worked: the team matches the chart.
+         */
+        const missedEveryone = !context.patientFound && context.scheduleReadStatus !== 'unavailable';
+        const misses = missedEveryone ? pcpDirector.noteLookupMiss(callId) : 0;
+        const missGuidance = !missedEveryone
+          ? undefined
+          : misses >= 2
+            ? 'Still no record matches. Do not ask anything more about who the patient is: no record number, MRN, account number, ' +
+              'address or ID. File the request now with create_pcp_task, saying the patient was not matched on the call; the team ' +
+              'will match the chart. Then tell the caller it is logged.'
+            : 'No record matches that name and date of birth. Do NOT ask for a record number, MRN, account number, address or any ' +
+              'other identifier: no question on this line asks for one. If the name may be spelled differently, ask them to spell ' +
+              'the last name once and look up again. Otherwise, file the request now with create_pcp_task, saying the patient was ' +
+              'not matched on the call.';
         return {
           success: true,
           patientFound: context.patientFound,
           ...appointmentAccess(context, confirmed),
+          ...(missGuidance
+            ? { appointment_instruction: missGuidance, guidance: missGuidance, next_step: misses >= 2 ? 'file' : 'spell_once_or_file' }
+            : {}),
           upcomingAppointments: context.upcomingAppointments,
           pastAppointments: context.pastAppointments,
           // v308: the only case in which the agent may say the number is on their record.

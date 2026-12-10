@@ -70,6 +70,7 @@ import {
   noteCallValue, callValue, forgetCallValue,
   PATIENT_NAME_ASKED_FACT,
 } from './gateAttempts';
+import { decideCallback, callbackAlternateLine } from './callbackConfirm';
 
 /**
  * The per-patient suffix PCP passes for a call's second and later patients.
@@ -144,7 +145,24 @@ const PATIENT_NAME_ASK = 'patient_name';
  * asked for it once.
  */
 const PATIENT_NAME_HALF_ASK = 'patient_name_half';
-const ON_CLOCK_ASK = 'on_clock_fields';
+/**
+ * v313: THE DESTINATION AND THE DATES ARE TWO QUESTIONS, EACH WITH ITS OWN ASK.
+ *
+ * They were one ask, `on_clock_fields`, put as one compound question ("where
+ * should these be sent, and which dates do you need covered?"). VA-96098
+ * (2026-12-09, v309): the caller answered the dates, the one ask was spent,
+ * and the next invocation filed "Send to: NOT CAPTURED" about an email
+ * request whose address the caller gave a turn later. 8 of 239 email or fax
+ * records tickets in the 30 days to 2026-12-10 carry the same mismatch. Now
+ * the destination is asked on its own, and only that question spends the
+ * destination's ask; the dates are asked after it, on their own. Keyed per
+ * method, like the off-clock ask: a caller who switches from fax to email is
+ * asked for the address, which is a different question.
+ */
+const ON_CLOCK_DESTINATION_ASK = 'on_clock_deliver_to';
+const ON_CLOCK_DATES_ASK = 'on_clock_date_range';
+const DATES_MISSING_AT_DESTINATION_ASK = 'dates_missing_when_asked';
+const DESTINATION_REASKED = 'reasked';
 const FORM_EMAIL_ASK = 'form_email';
 const FORM_CHANNEL_ASK = 'form_channel';
 const DELIVERY_METHOD_ASK = 'delivery_method';
@@ -205,6 +223,18 @@ function formAskOutcome(callSid: string | undefined, field: string): FormAsk {
 }
 /** Per-call latch: a records request has been filed on this call, so a re-send has something to re-send. */
 const RECORDS_FILED_FACT = 'records_ticket_filed';
+/**
+ * v313: the records request filed on this call went out with no destination.
+ * A later filing on the call that carries one (VA-96098: the address came a
+ * turn after the ticket) writes it as its own staff-note line, which the
+ * post-call sync carries onto the ticket (`callbackExtensionNote.ts`) whether
+ * or not the ticketing app took the repeat filing as an addition.
+ */
+const RECORDS_FILED_NO_DESTINATION_FACT = 'records_ticket_filed_no_destination';
+/** The staff-note line a destination given after filing travels on. */
+export const DESTINATION_AFTER_FILING_PREFIX = 'Records send to (given after filing): ';
+/** One line, bounded: a staff-note line is read by a regex that stops at the line break. */
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200);
 /**
  * The signing link already went out on this call, by this channel. A repeat
  * filing reads it so it never tells the model to send the link again: a
@@ -1184,24 +1214,52 @@ registerTool({
        * on the ticket in the same words the PCP exit uses, so a clerk chases
        * the destination instead of a request that never existed.
        */
-      const onClockAskSpent = gateRefusalsSoFar(callSid, RECORDS_TOOL, ON_CLOCK_ASK) >= RECORDS_ASK_LIMIT;
-      if (gaps.length && (askExhausted || onClockAskSpent)) {
+      const destinationAsk = `${ON_CLOCK_DESTINATION_ASK}:${deliveryMethod || 'any'}`;
+      const destinationAskSpent = gateRefusalsSoFar(callSid, RECORDS_TOOL, destinationAsk) >= RECORDS_ASK_LIMIT;
+      const datesAskSpent = gateRefusalsSoFar(callSid, RECORDS_TOOL, ON_CLOCK_DATES_ASK) >= RECORDS_ASK_LIMIT;
+      const askFix =
+        'Ask ONLY that, ONCE, and wait for the answer. Whatever they answer — or if they cannot — call ' +
+        'file_records_ticket again with everything you have; it will file with any gap noted for the records team.';
+      // v313 (VA-96098): the destination ask is not used up by an answer that
+      // was not a destination. When the dates arrived after the destination
+      // was asked and the destination still did not, the caller answered the
+      // other half — so the destination is asked once more, on its own.
+      const answeredWithDatesInstead =
+        destinationAskSpent &&
+        gaps.includes('deliver_to') &&
+        !gaps.includes('date_range') &&
+        callFactNoted(callSid, `${destinationAsk}:${DATES_MISSING_AT_DESTINATION_ASK}`) &&
+        !callFactNoted(callSid, `${destinationAsk}:${DESTINATION_REASKED}`);
+      if (answeredWithDatesInstead && !askExhausted) {
+        noteCallFact(callSid, `${destinationAsk}:${DESTINATION_REASKED}`);
+        return missing(
+          ['deliver_to'],
+          destinationQuestion ?? 'And where should these be sent — to you, or to an office?',
+          `${askFix} The dates are captured; this is the destination only.`,
+        );
+      }
+      if (gaps.includes('deliver_to') && !askExhausted && !destinationAskSpent) {
+        noteGateRefusal(callSid, RECORDS_TOOL, destinationAsk);
+        if (gaps.includes('date_range')) noteCallFact(callSid, `${destinationAsk}:${DATES_MISSING_AT_DESTINATION_ASK}`);
+        return missing(
+          ['deliver_to'],
+          destinationQuestion ?? 'And where should these be sent — to you, or to an office?',
+          `${askFix} Do not ask about dates in the same question; that comes next, on its own.`,
+        );
+      }
+      if (gaps.includes('date_range') && !askExhausted && !datesAskSpent) {
+        noteGateRefusal(callSid, RECORDS_TOOL, ON_CLOCK_DATES_ASK);
+        return missing(
+          ['date_range'],
+          'And which dates do you need covered? "Everything" is a fine answer.',
+          askFix,
+        );
+      }
+      if (gaps.length) {
         console.warn(
           `[RECORDS] on-clock fields not captured (${gaps.join(', ')}) and the ask is spent ` +
-            `(${askExhausted ? 'caller flagged it' : 'asked once on this call'}) — ` +
+            `(${askExhausted ? 'caller flagged it' : 'asked once each on this call'}) — ` +
             `filing to Medical Records with the gap recorded rather than refusing (${callSid || 'no sid'})`,
-        );
-      } else if (gaps.length) {
-        noteGateRefusal(callSid, RECORDS_TOOL, ON_CLOCK_ASK);
-        return missing(
-          gaps,
-          gaps.length === 2
-            ? 'Two quick things so the records team can start on this — where should these be sent, and which dates do you need covered?'
-            : gaps[0] === 'deliver_to'
-              ? destinationQuestion ?? 'And where should these be sent — to you, or to an office?'
-              : 'And which dates do you need covered? "Everything" is a fine answer.',
-          'Ask ONCE. Whatever they answer — or if they cannot — call file_records_ticket again ' +
-            'with everything you have; it will file with the gap noted for the records team.',
         );
       }
     }
@@ -1220,6 +1278,10 @@ registerTool({
     // On their own lines so a records clerk reads them rather than hunting
     // through a paragraph for a fax number.
     const deliverTo = effectiveDeliverTo;
+    // v313: this call already filed the request with no destination, and the
+    // caller has given one since (VA-96098). See RECORDS_FILED_NO_DESTINATION_FACT.
+    const destinationAfterFiling =
+      Boolean(deliverTo) && !redirect && !notAccess && callFactNoted(callSid, RECORDS_FILED_NO_DESTINATION_FACT);
     const dateRange = str(input.date_range);
     // The clock line goes FIRST. A records clerk opening this ticket should not
     // have to read to the bottom to learn whether it is CAP-reportable.
@@ -1486,6 +1548,12 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_records_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits;
+
     // ONE ENDPOINT, ALWAYS. create-ticket, with the department stated.
     // Never submit-ticket: it re-derives the DEPARTMENT server-side and
     // defaults to 8.
@@ -1506,7 +1574,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -1526,7 +1594,7 @@ registerTool({
       locationSource: input.locationSource === 'history' ? 'history' : 'caller',
       locationIdSource: input.locationSource === 'history' ? 'history' : 'caller',
       lastProviderSeen: cleanProvider || undefined,
-      description: filedDescriptionWithDobStatus,
+      description: filedDescriptionWithDobStatus + callbackAlternateLine(callback),
       // Raised only when an outage cost us an id we had the name for — never
       // for a name the lookup ran and rejected, which is an ordinary fact
       // about the call. See the block above the lookup for why this is the
@@ -1597,11 +1665,12 @@ registerTool({
         agentUsed: 'records',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
+        ...(dobStaffNote || callbackExtension || destinationAfterFiling
           ? {
               transcript: [
                 dobStaffNote,
                 callbackExtension ? `Callback extension: ${callbackExtension}` : null,
+                destinationAfterFiling ? `${DESTINATION_AFTER_FILING_PREFIX}${oneLine(deliverTo)}` : null,
               ]
                 .filter(Boolean)
                 .join('\n'),
@@ -1615,7 +1684,7 @@ registerTool({
       // ticket. Not a schema field, so no model on any lane is offered it.
       // Codex P1, #351.
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}${scope}` } : {}),
-    });
+    }, { addsDestination: destinationAfterFiling });
 
     if (!res.success || !res.ticketNumber) {
       const failed = postFailureToolResult(res, 'file_records_ticket');
@@ -1662,7 +1731,7 @@ registerTool({
           && known.lastName.trim().toLowerCase() === last.trim().toLowerCase()
           ? { patientFirstName: known.firstName, patientLastName: known.lastName }
           : {}),
-        patientPhone: normalizePhone(callbackBase),
+        patientPhone: filedCallback,
         preferredContactMethod: 'phone',
         description: recoveryDescription,
         priority: 'high',
@@ -1756,6 +1825,11 @@ registerTool({
         ? RECORDS_ROUTED_AWAY_FACT
         : notAccess ? RECORDS_HELD_NO_FORM_FACT : RECORDS_FILED_FACT,
     );
+    // v313: a records request filed with no destination, so a destination
+    // given later on this call is carried to the ticket (see the fact).
+    if (!routedAway && !notAccess && !redirect && !formChannel && !deliverTo && !res.alreadyFiled) {
+      noteCallFact(callSid, RECORDS_FILED_NO_DESTINATION_FACT);
+    }
 
     const sendForm = Boolean(formChannel) && !redirect;
     const formSent = sendForm && res.form?.sent === true;
