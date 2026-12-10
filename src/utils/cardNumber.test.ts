@@ -209,6 +209,11 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'I have 2 kids and one dog';
     expect(removeCardNumbers(t)).toBe(t);
   });
+  it('periods between spoken groups do not hide the card (Codex, v312)', () => {
+    const t = 'four one one one. one one one one. one one one one. one one one one';
+    expect(removeCardNumbers(t)).toBe(CARD_REMOVED);
+    expect(removeCardNumbers('oh. oh, I see, one.')).toBe('oh. oh, I see, one.');
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);

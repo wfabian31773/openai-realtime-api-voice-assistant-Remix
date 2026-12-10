@@ -227,10 +227,10 @@ const DIGIT_WORD = '(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|ce
 // Spanish "o" count only inside such a run.
 // A single digit word right beside a digit ("… 1111 111 one"), either side.
 const WORD_BESIDE_DIGIT = new RegExp(
-  `(?<=\\d[\\s,\\-]{1,3})${DIGIT_WORD}(?![\\p{L}])|(?<![\\p{L}])${DIGIT_WORD}(?=[\\s,\\-]{1,3}\\d)`,
+  `(?<=\\d[\\s,.\\-]{1,3})${DIGIT_WORD}(?![\\p{L}])|(?<![\\p{L}])${DIGIT_WORD}(?=[\\s,.\\-]{1,3}\\d)`,
   'giu',
 );
-const WORD_RUN = new RegExp(`(?<![\\p{L}])${DIGIT_WORD}(?:[\\s,\\-]+${DIGIT_WORD})+(?![\\p{L}])`, 'giu');
+const WORD_RUN = new RegExp(`(?<![\\p{L}])${DIGIT_WORD}(?:[\\s,.\\-]+${DIGIT_WORD})+(?![\\p{L}])`, 'giu');
 
 /**
  * A card read out as words ("four one one one…", "cuatro uno uno…") becomes
@@ -239,9 +239,9 @@ const WORD_RUN = new RegExp(`(?<![\\p{L}])${DIGIT_WORD}(?:[\\s,\\-]+${DIGIT_WORD
  */
 export function spokenDigitsToDigits(text: string): string {
   // "… 111 and one": a conjunction between spoken pieces is not part of the number.
-  text = text.replace(new RegExp(`(\\d|${DIGIT_WORD})([\\s,\\-]+)(?:and|y)[\\s,\\-]+(?=\\d|${DIGIT_WORD}(?![\\p{L}]))`, 'giu'), '$1$2');
+  text = text.replace(new RegExp(`(\\d|${DIGIT_WORD})([\\s,.\\-]+)(?:and|y)[\\s,.\\-]+(?=\\d|${DIGIT_WORD}(?![\\p{L}]))`, 'giu'), '$1$2');
   return text.replace(WORD_RUN, (run) => {
-    const words = run.split(/[\s,\-]+/);
+    const words = run.split(/[\s,.\-]+/);
     // A lone run of "o"/"oh" ("oh, oh") is not a number.
     if (words.every((w) => /^(?:o|oh)$/i.test(w))) return run;
     return words.map((w) => DIGIT_WORDS[w.toLowerCase()]).join(' ');
