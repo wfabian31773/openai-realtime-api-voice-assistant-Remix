@@ -115,6 +115,7 @@ describe('generic order / pick-up words do not hide a records, results or medica
 describe('an office cancellation is a rebook, not a caller cancel (Codex P2 on #579)', () => {
   it('"the clinic canceled her appointment and she wants to rebook" -> 147; "wants to cancel" -> 148', () => {
     expect(opticalLineNeedFor('The clinic canceled her appointment and she wants to rebook')?.requestReasonId).toBe(147);
+    expect(opticalLineNeedFor('The office canceled her appointment')?.requestReasonId).toBe(147);
     expect(opticalLineNeedFor('Wants to cancel her appointment')?.requestReasonId).toBe(148);
   });
 });

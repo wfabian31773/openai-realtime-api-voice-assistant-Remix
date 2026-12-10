@@ -1558,7 +1558,8 @@ export function opticalLineNeedFor(text: string): QueueRedirect | null {
   if (OPTICAL_NEED_APPOINTMENT.test(t) && !(OPTICAL_NEED_HOURS.test(t) && !/\b(?:appointments?|appts?|citas?)\b/.test(t))) {
     // The office cancelling her visit is a rebook, not a caller cancellation.
     const officeCancelled = /\b(?:clinic|office|practice|doctor|dr|staff|they|you|we|ustedes|clinica|consultorio)\s+(?:has\s+|have\s+|had\s+)?(?:cancel\w*|cancelaron)\b/.test(t);
-    const pair = /\b(?:cancel\w*|cancelar)\b/.test(t) && !officeCancelled ? [148, 'Cancel Appointment']
+    const pair = officeCancelled ? [147, 'Reschedule Existing Appointment']
+      : /\b(?:cancel\w*|cancelar)\b/.test(t) ? [148, 'Cancel Appointment']
       : /\b(?:reschedul\w*|re-?book\w*|chang\w*|mov(?:e|ed|ing)|postpon\w*|cambiar|mover|reprogramar)\b/.test(t) ? [147, 'Reschedule Existing Appointment']
       : /\b(?:confirm\w*|verify\w*|verif\w*|details|running\s+late|late\s+for|check(?:ing)?\s+(?:on|if)|confirmar)\b/.test(t) ? [149, 'Appointment Confirmation Call']
       : [146, 'New Appointment Request'];
