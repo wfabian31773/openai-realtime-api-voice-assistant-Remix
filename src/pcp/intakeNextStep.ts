@@ -44,7 +44,7 @@
  * follow and never read out.
  */
 import { getPcpCallPurpose } from './policy';
-import { ABOUT_A_PATIENT_STEP, NO_TRANSFER_ASK_LINE } from './refusals';
+import { ABOUT_A_PATIENT_STEP, ABOUT_A_PATIENT_STEP_NO_TRANSFER, NO_TRANSFER_ASK_LINE } from './refusals';
 import type { PcpConversationState, PcpDirectorDecision } from './director';
 import { aboutAPatientUnread } from './whoIsTheRequestAbout';
 
@@ -120,6 +120,8 @@ export function nextStepWhenIntakeIsDone(
   ].filter(Boolean);
 
   const unread = aboutAPatientUnread(state);
+  // A caller who asked for a person, with a transfer open, skips the read (review of #575).
+  const aboutAPatientStep = decision.transferOnAsk === true ? ABOUT_A_PATIENT_STEP : ABOUT_A_PATIENT_STEP_NO_TRANSFER;
   return {
     nextStep: 'connect_answer_or_file',
     guidance:
@@ -131,7 +133,7 @@ export function nextStepWhenIntakeIsDone(
         : 'The intake has nothing more to ask before this request is handled. ') +
       'Do not ask for their title, role or email address now: create_pcp_task hands you those questions after the request is filed. ' +
       (unread
-        ? `${ABOUT_A_PATIENT_STEP} When no question is waiting for an answer, do one of these. ${steps.join(' ')}`
+        ? `${aboutAPatientStep} When no question is waiting for an answer, do one of these. ${steps.join(' ')}`
         : `Do one of these on this turn. ${steps.join(' ')}`),
   };
 }

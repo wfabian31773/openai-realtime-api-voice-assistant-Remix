@@ -52,18 +52,40 @@ interface RefusalCopy {
 const FILE_IT = 'file it with create_pcp_task';
 
 /**
+ * v310: the "about one patient?" read, model-facing only and never read out
+ * (whoIsTheRequestAbout.ts). Two shapes, chosen by `intakeNextStep.ts` from the
+ * director's `transferOnAsk`:
+ *
+ * - `ABOUT_A_PATIENT_STEP`, a transfer is open. A caller who asked to speak to
+ *   a person skips the read entirely, even when they said what they need in
+ *   the same breath: `callerRequestedHuman` only latches inside
+ *   `handoff_to_pcp`, so a read sent first would run v235's name and date of
+ *   birth before the dial, against the v200/v235 rule that a caller headed for
+ *   a person is never held on a date of birth (review of #575).
+ * - `ABOUT_A_PATIENT_STEP_NO_TRANSFER`, no one can be put through. Nothing is
+ *   dialled, so a caller with a stated need is read like any other; one who
+ *   asked only for a person is not read until they say what they need.
+ */
+const READ_THE_REQUEST =
+  'first call record_pcp_intake with requestIsAboutAPatient: true if it concerns one specific patient '
+  + '(a medication, prescription, pre-op clearance or order, report, referral, results), otherwise false. '
+  + 'If it returns a question, ask it and wait for the answer: do nothing else on this turn.';
+
+export const ABOUT_A_PATIENT_STEP =
+  'If the caller has asked to speak to a person, skip this read entirely, even if they also said what they need: '
+  + 'do not send requestIsAboutAPatient and do not ask for a patient; go straight to the steps below and call handoff_to_pcp. '
+  + `Otherwise, if they have said what they need, ${READ_THE_REQUEST}`;
+
+export const ABOUT_A_PATIENT_STEP_NO_TRANSFER =
+  `If they have said what they need, ${READ_THE_REQUEST} `
+  + 'If they have only asked for a person, do not send it until they say what they need; go straight to the steps below.';
+
+/**
  * The line for a caller who asked only for a person and cannot be put
  * through: it says so and asks what they need, and claims nothing was taken
  * down, because nothing has been (v204). One copy, read by the refusals
  * below and by the done-intake guidance (`intakeNextStep.ts`, v215).
  */
-/** v310: the "about one patient?" read, model-facing only and never read out (whoIsTheRequestAbout.ts). */
-export const ABOUT_A_PATIENT_STEP =
-  'If they have said what they need, first call record_pcp_intake with requestIsAboutAPatient: true if it concerns one specific patient '
-  + '(a medication, prescription, pre-op clearance or order, report, referral, results), otherwise false. '
-  + 'If it returns a question, ask it and wait for the answer: do nothing else on this turn. '
-  + 'If they have only asked for a person, do not send it until they say what they need; go straight to the steps below.';
-
 export const NO_TRANSFER_ASK_LINE =
   "I'm not able to put you through from this line, but I can take a message for the team. What can I help you with today?";
 

@@ -115,9 +115,12 @@ describe('the corpus: the done-intake reply asks for the read before it says fil
 
 describe('a caller who has asked only for a person (Codex P2 on #575)', () => {
   it('the step itself says so, wherever it is used', async () => {
-    const { ABOUT_A_PATIENT_STEP } = await import('./refusals');
-    expect(ABOUT_A_PATIENT_STEP).toMatch(/^If they have said what they need, first call/);
-    expect(ABOUT_A_PATIENT_STEP).toMatch(/do not send it until they say what they need; go straight to the steps below\./);
+    const { ABOUT_A_PATIENT_STEP, ABOUT_A_PATIENT_STEP_NO_TRANSFER } = await import('./refusals');
+    expect(ABOUT_A_PATIENT_STEP_NO_TRANSFER).toMatch(/^If they have said what they need, first call/);
+    expect(ABOUT_A_PATIENT_STEP_NO_TRANSFER).toMatch(/do not send it until they say what they need; go straight to the steps below\./);
+    // A transfer is open: an ask for a person skips the read, need or no need.
+    expect(ABOUT_A_PATIENT_STEP).toMatch(/^If the caller has asked to speak to a person, skip this read entirely, even if they also said what they need/);
+    expect(ABOUT_A_PATIENT_STEP).toMatch(/call handoff_to_pcp\. Otherwise, if they have said what they need, first call record_pcp_intake/);
   });
 });
 
@@ -127,7 +130,93 @@ describe('the person-only path is never gated on the read (Codex P2 on #575)', (
     await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
     const done = await call(agent, 'record_pcp_intake', OFFICE);
     expect(done.guidance).not.toMatch(/If it returns no question/);
-    expect(done.guidance).toMatch(/go straight to the steps below\. When no question is waiting for an answer, do one of these\./);
+    expect(done.guidance).toMatch(/do nothing else on this turn\. When no question is waiting for an answer, do one of these\./);
+    pcpDirector.clear(callId);
+  });
+});
+
+/**
+ * REVIEW OF #575: AN OFFICE THAT ASKS FOR A PERSON AND STATES ITS NEED IN THE
+ * SAME TURN GOES TO THE TRANSFER, NOT TO THE PATIENT QUESTIONS.
+ *
+ * `callerRequestedHuman` only latches inside `handoff_to_pcp`. A read sent
+ * first would have asked the patient's name, then date of birth, before the
+ * dial (v200/v235: a caller headed for a person is never held on a date of
+ * birth). 251 of the 465 calls the first draft put under the read ended in a
+ * live transfer over 2026-11-16..12-09.
+ */
+describe('an office that asks for a person and states its need in one turn', () => {
+  it('with a transfer open, the reply skips the read and the call goes to the transfer with no name or DOB asked', async () => {
+    const { agent, callId } = agentFor('CAv310person0000000000000000000000');
+    await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
+    const done = await call(agent, 'record_pcp_intake', OFFICE);
+    expect(done.transferOnAsk).toBe(true);
+    expect(done.nextQuestion).toBeUndefined();
+    const skip = done.guidance.indexOf('If the caller has asked to speak to a person, skip this read entirely');
+    expect(skip).toBeGreaterThanOrEqual(0);
+    expect(skip).toBeLessThan(done.guidance.indexOf('first call record_pcp_intake with requestIsAboutAPatient'));
+    expect(done.guidance).toMatch(/If the caller asked to speak to a person, call handoff_to_pcp now/);
+
+    // The model follows the skip: straight to the transfer, no read sent.
+    const ask = await call(agent, 'handoff_to_pcp', {
+      narrative: 'Caller asked to speak to someone in the office about a synthetic request.',
+      urgency: 'normal',
+      callerStatedARequest: true,
+    });
+    // The transfer path (its queue warning), not a refusal and not a filed ticket.
+    expect(ask.error).toBe('queue_choice');
+    expect(ticketing.createPcpTicket).not.toHaveBeenCalled();
+    const after = pcpDirector.next(callId);
+    expect(after.handoffEligible).toBe(true);
+    // No patient name or date of birth is waiting in front of the dial.
+    expect(after.nextQuestion?.field).not.toBe('patientFirstName');
+    expect(after.nextQuestion?.field).not.toBe('patientLastName');
+    expect(after.nextQuestion?.field).not.toBe('patientDob');
+    expect(pcpDirector.get(callId).requestIsAboutAPatient).toBeUndefined();
+    pcpDirector.clear(callId);
+  });
+
+  it('with no transfer open (lunch), nothing is dialled, so a stated need is still read', async () => {
+    vi.setSystemTime(new Date('2026-12-09T20:30:00Z')); // 12:30 Pacific
+    try {
+      const { agent, callId } = agentFor('CAv310lunch00000000000000000000000');
+      await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
+      const done = await call(agent, 'record_pcp_intake', OFFICE);
+      expect(done.transferOnAsk).not.toBe(true);
+      expect(done.guidance).not.toMatch(/skip this read entirely/);
+      expect(done.guidance).toMatch(/If they have said what they need, first call record_pcp_intake with requestIsAboutAPatient/);
+      pcpDirector.clear(callId);
+    } finally {
+      vi.setSystemTime(NOT_LUNCH);
+    }
+  });
+});
+
+/**
+ * REVIEW OF #575: ONLY `service_inquiry` IS READ. The other no-patient purposes
+ * are about the practice (a provider, a plan, a rep, a survey) and file as on
+ * main, without the read.
+ */
+describe('purposes about the practice file without the read', () => {
+  it.each([
+    'provider_information',
+    'plan_participation',
+    'pharmaceutical_representative',
+    'new_patient_survey',
+    'accessibility_survey',
+  ])('%s: no read in the reply, and it files', async (purpose) => {
+    const { agent, callId } = agentFor(`CAv310${purpose}`.padEnd(34, '0').slice(0, 34));
+    await call(agent, 'record_pcp_intake', { callPurpose: purpose });
+    const done = await call(agent, 'record_pcp_intake', OFFICE);
+    expect(aboutAPatientUnread(pcpDirector.get(callId))).toBe(false);
+    if (done.guidance) {
+      expect(done.guidance).not.toMatch(/requestIsAboutAPatient/);
+      expect(done.guidance).toMatch(/^The intake has nothing more to ask/);
+    }
+    expect(done.nextQuestion?.field).not.toBe('patientFirstName');
+    const filed = await call(agent, 'create_pcp_task', { narrative: 'Synthetic practice question.', callerStatedARequest: true });
+    expect(filed.success).toBe(true);
+    expect(ticketing.createPcpTicket).toHaveBeenCalledTimes(1);
     pcpDirector.clear(callId);
   });
 });
@@ -162,6 +251,10 @@ describe('what does not change', () => {
     ['an explicit true', { callPurpose: 'service_inquiry', requestIsAboutAPatient: true }],
     ['no purpose yet', {}],
     ['a caller who named no organisation or facility (Codex P2 on #575)', { callPurpose: 'service_inquiry', callerName: 'Test Caller' }],
+    ['provider_information (review of #575)', { callPurpose: 'provider_information' }],
+    ['plan_participation (review of #575)', { callPurpose: 'plan_participation' }],
+    ['a pharmaceutical representative (review of #575)', { callPurpose: 'pharmaceutical_representative' }],
+    ['a survey (review of #575)', { callPurpose: 'new_patient_survey' }],
   ] as const)('%s is not asked for the read', (label, state) => {
     const org = label.startsWith('a caller who named no') ? {} : { callerOrganization: 'Example Family Practice' };
     expect(aboutAPatientUnread({ toolFailures: {}, ...org, ...state } as never)).toBe(false);

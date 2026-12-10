@@ -24,6 +24,16 @@
  * exactly as on main. An explicit false, a patient on the phone, a purpose
  * that already asks for the patient, a pharmacy (v291), or a patient already
  * named are all unchanged, and nothing here decides who gets a ticket.
+ *
+ * ONLY `service_inquiry` (review of #575). The 24-day replay (2026-11-16..12-09)
+ * put 465 calls under the read, 314 of the 404 nameless office filings on
+ * `service_inquiry`; the rest were `provider_information`, `plan_participation`,
+ * `pharmaceutical_representative` and the surveys, which are about the practice,
+ * not a patient. Those file as on main, without the read.
+ *
+ * A CALLER WHO ASKED FOR A PERSON skips the read while a transfer is open
+ * (`ABOUT_A_PATIENT_STEP`): it would otherwise hold the dial on v235's name and
+ * date of birth.
  */
 import { requestConcernsAPatient, type PcpConversationState } from './director';
 
@@ -31,6 +41,8 @@ import { requestConcernsAPatient, type PcpConversationState } from './director';
 export function aboutAPatientUnread(state: PcpConversationState): boolean {
   if (state.callPurpose === 'patient_caller' || state.callerIsThePatient) return false;
   if (!state.callPurpose) return false;
+  // Only the general inquiry slug; the other no-patient purposes are about the practice.
+  if (state.callPurpose !== 'service_inquiry') return false;
   // Only a caller who named an organisation or facility (Codex P2 on #575):
   // a person asking a general question is not an office request.
   if (!state.callerOrganization?.trim() && !state.callerFacilityType) return false;
