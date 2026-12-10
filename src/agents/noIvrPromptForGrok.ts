@@ -94,9 +94,10 @@ export const SUDDEN_OR_GRADUAL_ASK =
 export const ON_CALL_APPOINTMENT_ACTION =
   'CANCEL or CONFIRM an existing appointment is done ON THE CALL: once lookup_schedule has confirmed the ' +
   'caller, read the appointment back (day, time, office), get their yes, then call cancel_appointment or ' +
-  'confirm_appointment with its isoDate. status cancelled or confirmed: tell them it is done, and file NO ' +
-  'ticket, never "submitted", "logged" or a callback. status not_done: never say it was done; file it with ' +
-  'create_ticket. A new appointment or a reschedule is filed with create_ticket.';
+  'confirm_appointment with its isoDate AND its start time. status cancelled or confirmed: tell them it is ' +
+  'done, and file NO ticket, never "submitted", "logged" or a callback. status not_done with a date and time ' +
+  'to read back: read them, and call again once the caller agrees. Any other not_done: never say it was ' +
+  'done; file it with create_ticket. A new appointment or a reschedule is filed with create_ticket.';
 
 /** The runtime marks its calls; nothing else does. */
 export function noIvrPromptShape(
