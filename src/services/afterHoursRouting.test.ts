@@ -235,3 +235,66 @@ describe('the staff note', () => {
     expect(afterHoursRouteNote('default')).toBeNull();
   });
 });
+
+describe('v300: an existing-appointment action goes to the HVA Hub, today too', async () => {
+  const { routeAfterHoursTicket: route, existingAppointmentAction } = await import('./afterHoursRouting');
+  // Tuesday 2026-10-06 07:15 Pacific: inside the same-day window.
+  const MORNING_TODAY = new Date('2026-10-06T14:15:00Z');
+
+  it('reads the action from the category, and from the shared cues for the legacy category', () => {
+    expect(existingAppointmentAction('cancel_appointment', 'x')).toBe('cancel');
+    expect(existingAppointmentAction('confirm_appointment', 'x')).toBe('confirm');
+    expect(existingAppointmentAction('reschedule_appointment', 'x')).toBe('reschedule');
+    expect(existingAppointmentAction('new_appointment', 'x')).toBeNull();
+    expect(existingAppointmentAction('general_question', 'cancel my appointment')).toBeNull();
+    expect(existingAppointmentAction('appointment_request', 'needs to reschedule the appointment')).toBe('reschedule');
+  });
+
+  for (const action of ['cancel', 'confirm', 'reschedule'] as const) {
+    it(`a ${action} about today files to department 9, not the same-day department 8`, () => {
+      const r = route({
+        text: `Wants to ${action} the appointment this morning`,
+        appointmentToday: true,
+        appointmentIntent: true,
+        existingAppointmentAction: action,
+        now: MORNING_TODAY,
+      });
+      expect(r).toEqual({ kind: 'existing_appointment', departmentId: 9 });
+    });
+  }
+
+  it('urgent (taxonomy) or a listed urgent symptom keeps today\'s same-day route', () => {
+    const base = { text: 'Wants to cancel the appointment this morning', appointmentToday: true, appointmentIntent: true, existingAppointmentAction: 'cancel' as const, now: MORNING_TODAY };
+    expect(route({ ...base, urgent: true }).kind).toBe('same_day');
+    expect(route({ ...base, urgentListed: true }).kind).toBe('same_day');
+  });
+
+  it('a listed urgent symptom on a later-day request never gets the Hub either (Codex P2 round 5 on #564)', () => {
+    const later = new Date('2026-10-07T03:00:00Z'); // 20:00 Pacific, after the office day
+    const r = route({ text: 'Wants to cancel next week\'s appointment', appointmentIntent: true, existingAppointmentAction: 'cancel', urgentListed: true, now: later });
+    expect(r.kind).toBe('default');
+  });
+
+  it('a NEW booking with a listed symptom keeps main\'s Hub route (VA-88341 shape; staff kept it there)', () => {
+    const later = new Date('2026-10-07T03:00:00Z');
+    const r = route({ text: 'Wants a new appointment next week', appointmentIntent: true, existingAppointmentAction: null, urgentListed: true, now: later });
+    expect(r.kind).toBe('scheduling');
+  });
+
+  it('a named operation keeps the surgery-date exception', () => {
+    const r = route({ text: 'Needs to move her cataract surgery this morning', appointmentToday: true, appointmentIntent: true, existingAppointmentAction: 'reschedule', now: MORNING_TODAY });
+    expect(r.kind).not.toBe('existing_appointment');
+  });
+
+  it('records, post-op medication, optical and billing still win first', () => {
+    const base = { text: 'Wants to cancel the appointment this morning', existingAppointmentAction: 'cancel' as const, now: MORNING_TODAY };
+    expect(route({ ...base, recordsRequest: true }).kind).toBe('medical_records');
+    expect(route({ ...base, postOpMedication: true }).kind).toBe('post_op_medication');
+    expect(route({ ...base, opticalRequest: true }).kind).toBe('optical');
+    expect(route({ ...base, billingQuestion: true }).kind).toBe('billing');
+  });
+
+  it('no action: a running-late call this morning is still same-day', () => {
+    expect(route({ text: 'Running late for the appointment this morning', appointmentIntent: true, now: MORNING_TODAY }).kind).toBe('same_day');
+  });
+});

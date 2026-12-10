@@ -160,7 +160,10 @@ describe("the Grok body is the shape xAI's Prompting Guide prescribes", () => {
       // on it. Measured 15,202 by day and 15,232 overnight. Then 15,250 to
       // 15,500 (Wayne 2026-12-06): the one sudden-or-gradual question for an
       // unclear vision change. Measured 15,452 by day and 15,482 overnight.
-      expect(grok.length).toBeLessThan(15_500);
+      // Then 15,500 to 16,000 (Wayne 2026-12-08, v300): a cancel or confirm
+      // is done on the call (ON_CALL_APPOINTMENT_ACTION). Measured 15,943 by
+      // day and 15,973 overnight.
+      expect(grok.length).toBeLessThan(16_000);
     } finally {
       vi.useRealTimers();
     }
@@ -179,7 +182,7 @@ describe("the Grok body is the shape xAI's Prompting Guide prescribes", () => {
       'classify_optical_request', 'send_records_form', 'handoff_to_pcp', 'record_pcp_intake',
       'create_pcp_task', 'record_automated_resolution', 'transfer_call', 'end_call', 'web_search',
       'lookup_schedule', 'check_open_tickets', 'emit_decision', 'record_answered_question', 'create_ticket', 'escalate_to_human',
-      'terminate_call', 'set_spoken_language',
+      'terminate_call', 'set_spoken_language', 'cancel_appointment', 'confirm_appointment',
     ];
     for (const meta of [{ pipeline: 'runtime' }, {}]) {
       const p = await prompt(meta);
@@ -242,6 +245,8 @@ const RULINGS: Array<[string, RegExp]> = [
   ['the urgent-symptom list is present', /URGENT SYMPTOMS/],
   ['the triage block is present', /Triage — ask one question, then decide/i],
   // Wayne 2026-12-06: sudden versus over time decides a vision change; unclear, ask.
+  // Wayne 2026-12-08 (R-030): cancel and confirm are done on the call, never filed when they worked.
+  ['a cancel or confirm is done on the call, and files only when not_done', /CANCEL or CONFIRM an existing appointment is done ON THE CALL.*file NO ticket.*Other not_done: never say done; file it with create_ticket/s],
   ['an unclear vision change gets one sudden-or-gradual question', /ask ONE question, "Did that come on suddenly, or gradually over time\?" Sudden: escalate_to_human\. Gradual and they want an appointment: a routine appointment request via create_ticket\./],
 ];
 

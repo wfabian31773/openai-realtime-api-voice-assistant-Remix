@@ -2640,8 +2640,38 @@ import { callEnvironment } from "./callRecord";
  * window (v308 and v309 cut 4 on 2026-12-09). Numbered at merge, above v311
  * (#570); #564 and #577 renumber above it. No migration.
  */
+
+/*
+ * v313 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
+ * v300): on the after-hours line a cancel, confirm or reschedule
+ * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
+ * even when it is about today, instead of the same-day After Hours route
+ * (routing table R-005 / R-030 / R-037; Support Desk audit, VA-94996,
+ * VA-94999, VA-95010). A cancel or confirm is DONE ON THE CALL (Wayne,
+ * 2026-12-08; R-030 / DF-04 / DF-05): new cancel_appointment and
+ * confirm_appointment tools on /voice/no-ivr write through the Eye Care
+ * scheduling service for the person the call verified, and file no ticket
+ * when they worked; only one that could not be done files to the Hub, 32 /
+ * 148 or 149. Off switch AFTER_HOURS_LIVE_APPOINTMENT_ACTIONS=off. A
+ * reschedule has no on-call tool here and files 32 / 147. The end-of-call teardown floor, which pinned dept 8 for every
+ * request (VA-95009), files a scheduling request to the Hub with its type-32
+ * pair the same way. A cancel or confirm acts on ONE appointment, the one at
+ * the time the caller stated: several at that time, several that day with no
+ * time, or a time that cannot be read ("noon") refuse and file the Hub ticket
+ * (a lone appointment is refused with its real time to read back first); what
+ * the call did is tracked per appointment, so a second cancel that fails still
+ * files, live and at the teardown floor. Urgent and listed urgent symptoms keep After Hours
+ * (#556/#557). STRICT: a done cancel or confirm drops a later ticket only for exactly one
+ * patient, one done visit and no other date or time; everything else files.
+ * A cancel or confirm needs a read-back date AND start time, else the tool
+ * refuses and the model reads it back; a schedule longer than 40 rows is treated
+ * as not unique and files. The ticket note about a done visit names only that
+ * ticket's patient. Above v312 (#578), v311 (#570) and v310 (#575), on main, all contained
+ * here. No migration. A Spanish
+ * request goes to OCS (#563) before this route is read.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v312-publish-drain-20261210";
+  "voice-runtime-v313-after-hours-cancel-confirm-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
