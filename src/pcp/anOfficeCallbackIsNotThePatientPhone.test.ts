@@ -30,7 +30,7 @@ vi.mock('../../server/services/ticketingApiClient', () => ({
 
 const { createPcpAgent } = await import('../agents/pcpAgent');
 const { getTool } = await import('../tools/registry');
-const { PHONE_NOT_PROVIDED } = await import('../tools/phoneNotProvided');
+const { PHONE_NOT_PROVIDED } = await import('../tools/callbackConfirm');
 const { filingFingerprint } = await import('../services/durableTicketFiling');
 
 async function call(agent: any, name: string, args: Record<string, unknown> = {}) {

@@ -40,10 +40,11 @@ import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedI
 import { spokenDobAnywhereFor } from './spokenDob';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
-import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
+import { NO_SURGEON_FILING, noSurgeonNeedIsScheduling, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
 import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { isOptometrySpecialty, isSurgeonSpecialty } from '../services/surgeonTie';
 import type { SurgeonCandidate } from '../services/scheduleLookupService';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 
 /** The ticketing app's specialty for the provider a /lookup matched, when it says. */
 const specialtyOf = (l: unknown): string | undefined =>
@@ -806,7 +807,10 @@ registerTool({
      * app derives on its own still files in Surgery on the first attempt, because
      * the first attempt is still sent to the app as department 2.
      */
-    const noSurgeonRefile = filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted;
+    // v313 (Wayne, 2026-12-10): a non-scheduling need (payment, post-op
+    // question) keeps its Surgery ticket and the unassigned exit; the table routes it.
+    const noSurgeonRefile = filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted &&
+      noSurgeonNeedIsScheduling(description, cls?.requestReasonId);
     if (noSurgeonRefile && !lookup.locationId && !cleanLocation) {
       // Rule 1: the consult is booked at an office. No office anywhere, so ask.
       return missing(['location'], 'Which of our offices would be easiest for you to come to?');
@@ -894,6 +898,14 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_surgery_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
+    // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
+    const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
+
     const ticketParams: import('../../server/services/ticketingApiClient').CreateTicketParams = {
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
       departmentId: filedDepartmentId,
@@ -909,7 +921,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -980,8 +992,8 @@ registerTool({
         agentUsed: 'surgery',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null].filter(Boolean).join('\n') }
+        ...(dobStaffNote || filedExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, filedExtension ? `Callback extension: ${filedExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never

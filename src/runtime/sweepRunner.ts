@@ -82,6 +82,9 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
 import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
+import { missingIntake, sweepRequiresComplete } from "./sweepCompleteness";
+import { readCallback, wasRejected } from "../tools/spokenCallback";
+import { CALLBACK_NOTE_PREFIX, PHONE_NOT_PROVIDED, REJECTED_NUMBER_NOTE } from "../tools/callbackConfirm";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX, isSideEffectReport } from "../tools/researchTaxonomy";
 import { callValue } from "../tools/gateAttempts";
@@ -203,7 +206,7 @@ export const lookUpTheCallingNumber: NumberLookup = async (phone) => {
 export interface SweepOutcome {
   filed: boolean;
   /** Present when nothing was filed — why, in the decision's own words. */
-  reason?: SweepSkipReason | "no-dob" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
+  reason?: SweepSkipReason | "no-dob" | "incomplete-intake" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
   ticketNumber?: string;
 }
 
@@ -672,6 +675,30 @@ export async function runRequestSweep(
       carryCallerClinic = acceptsFacility('optical', verifiedHit.facilityKind);
     }
     if (callerClinic && carryCallerClinic) Object.assign(ticket, { locationOfLastVisit: callerClinic, locationSource: 'caller' });
+    // Wayne, 2026-12-10 (Codex P1 on #577): a number the caller rejected on a
+    // read-back is never filed as patientPhone, by the sweep either. It still files.
+    if (ticket.patientPhone && wasRejected(readCallback(record.transcript.split("\n")), ticket.patientPhone)) {
+      ticket.patientPhone = PHONE_NOT_PROVIDED;
+      ticket.staffNote = `${ticket.staffNote ? `${ticket.staffNote}\n` : ""}${CALLBACK_NOTE_PREFIX}${REJECTED_NUMBER_NOTE}`;
+    }
+    // v314: the completeness counter and lever (sweepCompleteness.ts). It runs BEFORE
+    // the v303 no-DOB drop so a call missing both is counted too (Codex P2 on #577).
+    // Report by default; the no-DOB drop below is v303's, already live.
+    const lacking = missingIntake(ticket);
+    // v305 (#570): a Research patient or participant keeps the in-call DOB rule.
+    const researchPatient =
+      record.slug === "research" && /^(?:patient|participant)$/.test(callValue(record.callSid, RESEARCH_ROLE_VALUE) ?? "");
+    const droppedByV303 =
+      (SWEEP_FILES_WITHOUT_DOB[record.slug] === false || researchPatient) && !ticket.patientBirthYear && ticket.priority !== "urgent";
+    if (lacking.length) {
+      const enforce = sweepRequiresComplete();
+      const dropped = enforce || droppedByV303;
+      console.info(
+        `[SWEEP INCOMPLETE] ${record.slug}: missing=${lacking.join("+")} mode=${enforce ? "enforce" : "report"} ` +
+          `${dropped ? "dropped" : "filed"} (${record.callSid})`,
+      );
+      if (enforce && !droppedByV303) return { filed: false, reason: "incomplete-intake" };
+    }
     /**
      * v303: NO DATE OF BIRTH, NO TICKET, ON THE FOUR QUEUE LINES. Wayne,
      * 2026-12-07 (Rule 1) and 2026-12-08 ("tighten the tech, optical and records
@@ -685,9 +712,7 @@ export async function runRequestSweep(
     // v305: Research files without a date of birth at teardown (a sponsor or
     // monitor has none to give) unless the caller said they are a patient or
     // participant on the call, in which case the in-call rule holds.
-    const researchPatient =
-      record.slug === "research" && /^(?:patient|participant)$/.test(callValue(record.callSid, RESEARCH_ROLE_VALUE) ?? "");
-    if ((SWEEP_FILES_WITHOUT_DOB[record.slug] === false || researchPatient) && !ticket.patientBirthYear && ticket.priority !== "urgent") {
+    if (droppedByV303) {
       console.info(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );

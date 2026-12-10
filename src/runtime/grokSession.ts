@@ -97,6 +97,26 @@ export interface GrokTransport {
 }
 
 /**
+ * A provider `error` EVENT, carrying the provider's own type and code (v313).
+ *
+ * The message is unchanged from the plain Error it replaces, so every reader
+ * of the text reads what it always did. The type and code are added so the
+ * reconnect wrapper can tell an upstream connection failure, which a fresh
+ * socket survives, from an error about this session's own requests, which it
+ * would not. Both are short provider enums, never caller data.
+ */
+export class ProviderErrorEvent extends Error {
+  constructor(
+    message: string,
+    readonly providerErrorType?: string,
+    readonly providerErrorCode?: string,
+  ) {
+    super(message);
+    this.name = "ProviderErrorEvent";
+  }
+}
+
+/**
  * How an xAI socket ended (v259). Every field is about the connection, never
  * the call: no audio, no transcript, no provider error message.
  *
@@ -806,8 +826,10 @@ export class GrokVoiceSession {
           // nothing: the close row says the provider error was not recorded
         }
         this.handlers.onError?.(
-          new Error(
+          new ProviderErrorEvent(
             `Grok provider error: ${event.error?.message ?? event.error?.type ?? "unknown"}`,
+            event.error?.type,
+            event.error?.code,
           ),
         );
         break;
