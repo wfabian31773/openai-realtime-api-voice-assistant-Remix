@@ -61,13 +61,18 @@ import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
+import { billingLineElsewhere, billingReasonById, classifyBillingRequest, redactCardNumbers } from "../tools/billingTaxonomy";
+import { classifyResearchRequest, isSideEffectReport, researchReasonById } from "../tools/researchTaxonomy";
 
 /** The lanes this runs on. Each is a queue whose department is its routing. */
-const DEPARTMENT_BY_SLUG: Record<string, number> = {
+export const DEPARTMENT_BY_SLUG: Record<string, number> = {
   optical: 1,
   surgery: 2,
   tech: 3,
   records: 16,
+  // v305: the Billing and Research lines' sweep, with their own taxonomies.
+  billing: 4,
+  research: 11,
 };
 
 export interface SweepToolEvent {
@@ -422,6 +427,27 @@ export function alreadyFiledByTool(events: readonly SweepToolEvent[]): boolean {
   return events.some((e) => /^file_.*_ticket$/.test(e.name) && e.succeeded);
 }
 
+/**
+ * A Research side-effect report as the sweep can see it: the caller's words, the
+ * request the model drafted or the recording gave, or a captured reason 225
+ * (a model that classified it before the caller hung up).
+ */
+function researchSideEffectOnTheCall(input: SweepInput, departmentId: number): boolean {
+  const said = callerLines(input.transcript).join(" ");
+  const words = [said, input.draftedRequest, input.requestFromRecording].filter(Boolean).join(" ");
+  if (isSideEffectReport(words)) return true;
+  return (
+    resolveSweepReason({
+      departmentId,
+      capturedReason: input.capturedReason,
+      summary: input.summary,
+      callerSaid: said,
+      draftedRequest: input.draftedRequest,
+      toolEvents: input.toolEvents,
+    }).requestReasonId === 225
+  );
+}
+
 export function decideSweep(input: SweepInput): SweepDecision {
   const departmentId = DEPARTMENT_BY_SLUG[input.slug];
   if (departmentId === undefined) return { file: false, reason: "not-a-queue-lane" };
@@ -466,7 +492,12 @@ export function decideSweep(input: SweepInput): SweepDecision {
   if (
     input.toolEvents.some(
       (e) => e.name === "check_open_tickets" && e.succeeded && e.foundOpenTicket === true,
-    )
+    ) &&
+    // v305: on the Billing and Research lines an open ticket does not mean the
+    // request is handled — check_open_tickets searches every department, and
+    // the ticketing app already folds a repeat into an open ticket in the same
+    // department (`consolidated`), so filing cannot duplicate one there.
+    input.slug !== "billing" && input.slug !== "research"
   ) {
     return { file: false, reason: "status-check" };
   }
@@ -501,7 +532,9 @@ export function decideSweep(input: SweepInput): SweepDecision {
   if (!first || !last) {
     // Lanes in FILES_WITHOUT_A_NAME would file anyway — none since
     // 2026-12-04 (records was the one). A half name is not a name.
-    if (FILES_WITHOUT_A_NAME.has(input.slug)) {
+    // v312: a Research side-effect report is never dropped for want of a name
+    // (Wayne, 2026-12-10): the caller may have hung up the moment they said it.
+    if (FILES_WITHOUT_A_NAME.has(input.slug) || (input.slug === "research" && researchSideEffectOnTheCall(input, departmentId))) {
       return { file: true, callerSaid: callerLines(input.transcript).join(" ") };
     }
     return { file: false, reason: "no-name" };
@@ -661,6 +694,26 @@ export function sweptTechRequestForOptical(
   return redirect?.departmentId === 1 ? redirect : null;
 }
 
+/**
+ * v305: a swept Billing-line request that is a PRICE question, not a bill,
+ * files with the product's department (billingTaxonomy.ts) as the in-call tool
+ * does. Read from the drafted request or the recording only, the same sources
+ * the tech-to-optical move reads; null keeps it in Billing.
+ */
+export function sweptBillingPriceRoute(
+  slug: string,
+  request: string | undefined,
+  callerSaid?: string,
+): { departmentId: number; requestTypeId: number; requestReasonId: number } | null {
+  const text = request?.trim() || callerSaid?.trim();
+  if (slug !== "billing" || !text) return null;
+  const c = classifyBillingRequest(text);
+  if (c.kind === "price") return { departmentId: c.departmentId, requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId };
+  // Not about money at all: where the in-call tool would send it (Codex, PR #570).
+  const elsewhere = billingLineElsewhere(text);
+  return elsewhere ? { departmentId: elsewhere.departmentId, requestTypeId: elsewhere.requestTypeId, requestReasonId: elsewhere.requestReasonId } : null;
+}
+
 export const SWEPT_TO_OPTICAL_NOTE =
   `FILED IN OPTICAL at teardown: the request is about glasses or contact lenses, which the tech line's own filing sends to Optical.`;
 
@@ -811,6 +864,14 @@ function reasonPairFor(
           ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId }
           : null;
       }
+      case 4: {
+        const hit = billingReasonById(reasonId);
+        return hit ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId } : null;
+      }
+      case 11: {
+        const hit = researchReasonById(reasonId);
+        return hit ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId } : null;
+      }
       default:
         return null;
     }
@@ -840,6 +901,10 @@ export function reasonLabelFor(departmentId: number, reasonId: number): string |
       return surgeryReasonById(reasonId)?.requestReason;
     case 1:
       return classificationByReasonId(reasonId)?.requestReason;
+    case 4:
+      return billingReasonById(reasonId)?.requestReason;
+    case 11:
+      return researchReasonById(reasonId)?.requestReason;
     default:
       return undefined;
   }
@@ -981,6 +1046,15 @@ function classifySweepText(
         ? { requestTypeId: hit.requestTypeId, requestReasonId: hit.requestReasonId }
         : null;
     }
+    case 4: {
+      // A bill's reason only: a price is moved by `sweptBillingPriceRoute`.
+      const c = classifyBillingRequest(text);
+      return c.kind === "bill" ? { requestTypeId: c.requestTypeId, requestReasonId: c.requestReasonId } : null;
+    }
+    case 11: {
+      const { classification } = classifyResearchRequest(text);
+      return { requestTypeId: classification.requestTypeId, requestReasonId: classification.requestReasonId };
+    }
     default:
       return null;
   }
@@ -1077,7 +1151,12 @@ export function buildSweptTicket(
   decision: Extract<SweepDecision, { file: true }>,
 ): SweptTicket {
   const homeDepartmentId = DEPARTMENT_BY_SLUG[input.slug]!;
-  const callerSaid = decision.callerSaid;
+  // v305: the Billing line never keeps a card number — not in the staff note,
+  // not in the drafted description (the in-call tool removes it the same way).
+  const scrub = (t: string | undefined): string | undefined =>
+    t !== undefined && input.slug === "billing" ? redactCardNumbers(t).value : t;
+  input = { ...input, draftedRequest: scrub(input.draftedRequest), requestFromRecording: scrub(input.requestFromRecording) };
+  const callerSaid = scrub(decision.callerSaid) ?? "";
   const readFromRecording =
     !input.draftedRequest?.trim() && input.requestFromRecording?.trim() ? input.requestFromRecording.trim() : undefined;
   const sentenceDescribes = readFromRecording;
@@ -1085,9 +1164,21 @@ export function buildSweptTicket(
   const toOptical = urgentSymptom
     ? null
     : sweptTechRequestForOptical(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
+  // v305: on the Billing line a price question files with the product's
+  // department (Wayne, 2026-12-09), swept or not.
+  const billingPrice = urgentSymptom || toOptical
+    ? null
+    : sweptBillingPriceRoute(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
   const departmentId = urgentSymptom
     ? URGENT_NON_TRANSFER_FILING.departmentId
-    : toOptical ? toOptical.departmentId : homeDepartmentId;
+    : toOptical ? toOptical.departmentId : billingPrice ? billingPrice.departmentId : homeDepartmentId;
+  // v305: a Research side-effect report is urgent swept or not, as in the
+  // in-call tool — which also means the sweep never drops it for want of a
+  // date of birth (sweepRunner exempts urgent tickets).
+  const researchSideEffectWords =
+    !urgentSymptom &&
+    input.slug === "research" &&
+    isSideEffectReport([input.draftedRequest, input.requestFromRecording, readFromRecording, callerSaid].filter(Boolean).join(" "));
   const homeReason = resolveSweepReason({
     departmentId: homeDepartmentId,
     capturedReason: input.capturedReason,
@@ -1096,6 +1187,9 @@ export function buildSweptTicket(
     draftedRequest: input.draftedRequest,
     toolEvents: input.toolEvents,
   });
+  // A captured Side Effects Report reason (225) is urgent too.
+  const researchSideEffect =
+    researchSideEffectWords || (!urgentSymptom && input.slug === "research" && homeReason.requestReasonId === 225);
   const reason: SweepReason = urgentSymptom
     ? {
         requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
@@ -1104,6 +1198,10 @@ export function buildSweptTicket(
       }
     : toOptical
     ? { requestTypeId: toOptical.requestTypeId, requestReasonId: toOptical.requestReasonId, source: homeReason.source }
+    : billingPrice
+    ? { requestTypeId: billingPrice.requestTypeId, requestReasonId: billingPrice.requestReasonId, source: homeReason.source }
+    : researchSideEffect
+    ? { requestTypeId: 45, requestReasonId: 225, source: homeReason.source }
     : homeReason;
   const infoOnly = looksInfoOnly(input);
   const callerDob = callerDobFields(input);
@@ -1172,12 +1270,13 @@ export function buildSweptTicket(
       (infoOnly ? `${INFO_ONLY_NOTE}\n` : "") +
       (toOptical ? `${SWEPT_TO_OPTICAL_NOTE}\n` : "") +
       (urgentSymptom ? `${SWEPT_URGENT_SYMPTOM_NOTE}\n` : "") +
+      (researchSideEffect ? `SIDE EFFECT REPORT — filed urgent. The caller may not have heard the emergency advice.\n` : "") +
       `Call back on ${input.callerPhone}. Call reference ${input.callSid}.\n` +
       `What the caller said: ${callerSaid}`,
     // Not "medium". Nobody has looked at this request yet and the caller has
     // been told nothing true about it; on three of today's five the agent said
     // it was filed when it was not. An urgent symptom files urgent (#124).
-    priority: urgentSymptom ? URGENT_NON_TRANSFER_FILING.priority : "high",
+    priority: urgentSymptom ? URGENT_NON_TRANSFER_FILING.priority : researchSideEffect ? "urgent" : "high",
     callSid: input.callSid,
     /**
      * THE SAME KEY THE AGENT'S OWN TOOLS USE — `call-<sid>`, deliberately.

@@ -50,16 +50,20 @@ beforeAll(async () => {
   recognisedFirstName = gp.recognisedFirstName;
   chooseGreeting = (await import('./voiceRuntime')).chooseGreeting;
   RECOGNITION_BLOCK_LANES = (await import('./recognisedCallerBlock')).RECOGNITION_BLOCK_LANES;
-  const [optical, surgery, tech, records] = await Promise.all([
+  const [optical, surgery, tech, records, billing, research] = await Promise.all([
     import('../agents/opticalAgent'),
     import('../agents/surgeryAgent'),
     import('../agents/techAgent'),
     import('../agents/recordsAgent'),
+    import('../agents/billingAgent'),
+    import('../agents/researchAgent'),
   ]);
   LANES.optical = { greeting: optical.opticalAgentConfig.greeting, build: optical.buildOpticalPrompt as never };
   LANES.surgery = { greeting: surgery.surgeryAgentConfig.greeting, build: surgery.buildSurgeryPrompt as never };
   LANES.tech = { greeting: tech.techAgentConfig.greeting, build: tech.buildTechPrompt as never };
   LANES.records = { greeting: records.recordsAgentConfig.greeting, build: records.buildRecordsPrompt as never };
+  LANES.billing = { greeting: billing.billingAgentConfig.greeting, build: billing.buildBillingPrompt as never };
+  LANES.research = { greeting: research.researchAgentConfig.greeting, build: research.buildResearchPrompt as never };
 });
 
 /** What pre-context returns for a number that matches one person: no validation flag. */

@@ -233,8 +233,8 @@ describe('the lever and the lanes', () => {
     expect(sweepFilesWithoutARequest({})).toBe(false);
   });
 
-  it('the lanes are optical, surgery and tech', () => {
-    expect([...SWEEP_FILES_ONLY_A_REQUEST_LANES].sort()).toEqual(['optical', 'surgery', 'tech']);
+  it('the lanes are optical, surgery and tech, plus billing and research (v305)', () => {
+    expect([...SWEEP_FILES_ONLY_A_REQUEST_LANES].sort()).toEqual(['billing', 'optical', 'research', 'surgery', 'tech']);
   });
 });
 

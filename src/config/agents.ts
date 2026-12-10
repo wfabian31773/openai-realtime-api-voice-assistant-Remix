@@ -19,6 +19,8 @@ import { createOpticalAgent, opticalAgentConfig } from '../agents/opticalAgent';
 import { createSurgeryAgent, surgeryAgentConfig } from '../agents/surgeryAgent';
 import { createTechAgent, techAgentConfig } from '../agents/techAgent';
 import { createRecordsAgent, recordsAgentConfig } from '../agents/recordsAgent';
+import { createBillingAgent, billingAgentConfig } from '../agents/billingAgent';
+import { createResearchAgent, researchAgentConfig } from '../agents/researchAgent';
 import { createRuntimeProofAgent, runtimeProofAgentConfig } from '../agents/runtimeProofAgent';
 
 export type AgentFactory = (...args: any[]) => RealtimeAgent | Promise<RealtimeAgent>;
@@ -197,6 +199,36 @@ export class AgentRegistry {
       voice: recordsAgentConfig.voice,
       language: recordsAgentConfig.language,
       greeting: recordsAgentConfig.greeting,
+    });
+
+    // v305 — Billing (department 4) and Research (department 11). The queue
+    // pattern again: its own number, its own slug, its own prompt, everything
+    // else shared. NO handoff (operator ruling 2026-08-12). Twilio points the
+    // dedicated numbers at /voice/billing and /voice/research once /voice/health
+    // lists both as servable.
+    this.register({
+      id: billingAgentConfig.slug,
+      factory: createBillingAgent as AgentFactory,
+      enabled: true,
+      description: billingAgentConfig.description,
+      twilioNumbers: [],
+      agentType: 'inbound',
+      version: billingAgentConfig.version,
+      voice: billingAgentConfig.voice,
+      language: billingAgentConfig.language,
+      greeting: billingAgentConfig.greeting,
+    });
+    this.register({
+      id: researchAgentConfig.slug,
+      factory: createResearchAgent as AgentFactory,
+      enabled: true,
+      description: researchAgentConfig.description,
+      twilioNumbers: [],
+      agentType: 'inbound',
+      version: researchAgentConfig.version,
+      voice: researchAgentConfig.voice,
+      language: researchAgentConfig.language,
+      greeting: researchAgentConfig.greeting,
     });
 
     // The operator's proving lane: every registry capability on one agent,
