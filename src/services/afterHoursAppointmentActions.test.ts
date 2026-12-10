@@ -126,6 +126,12 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('cancel', [am], { day: 'today at 10 AM', now })).toEqual({ refusal: 'appointment_not_found' });
     expect(pickTheAppointments('cancel', [am], { day: 'today at 9 AM', now })).toEqual({ targets: [am] });
   });
+  it('an unresolved clock in the day field ("today at noon") is refused', () => {
+    const pm = fact({ appointmentId: 'pm', begin: '1500' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    expect(pickTheAppointments('cancel', [pm], { day: 'today at noon', now })).toEqual({ refusal: 'appointment_ambiguous' });
+    expect(pickTheAppointments('cancel', [pm], { day: 'today around 10', now })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     const now = new Date('2026-10-06T10:00:00Z');

@@ -2596,13 +2596,15 @@ This does NOT affect the call - it's purely for internal tracking.`,
         recordLiveAction(key, action, 'not_done');
         return liveActionReply({ ok: false, action, reason: 'procedure_appointment' });
       }
+      // The person is captured once: a lookup that verifies someone else while the write is in flight must not take credit for it.
+      const actingPersonId = verifiedPersonId;
       const result = await actOnTheAppointment({
         action,
-        personId: verifiedPersonId,
+        personId: actingPersonId,
         day: params.appointment_date,
         time: params.appointment_time,
       });
-      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive, personId: verifiedPersonId } : undefined);
+      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive, personId: actingPersonId } : undefined);
       return liveActionReply(result);
     },
   });
@@ -3074,6 +3076,8 @@ The ticket will include schedule context (last appointment info) automatically.`
           ? appointmentAction : null;
       const liveKey = metadata.callSid ?? metadata.callId;
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
+        // The model's own requires_callback flag does not keep the ticket: it follows the category default and is
+        // true on a plain confirm (VA-94996). A caller who ASKED to be called, or who named another request, does.
         if (liveActionFor(liveKey, liveKind) === 'done' &&
           !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
           !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
