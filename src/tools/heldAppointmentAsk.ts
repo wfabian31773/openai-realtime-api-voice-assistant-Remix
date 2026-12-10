@@ -171,9 +171,13 @@ const AROUND_THE_OPERATION = /\b(?:post|pre)[- ]?(?:op|operative|surg\w*)\b/gi;
  * a held row whose type says so (on the date named, when one is named); the
  * routing copy of the next visit carries no type, so it never answers one.
  */
-export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment[]): boolean {
-  if (!NAMES_AN_OPERATION.test(fold(text))) return true;
-  const named = monthDaysNamed(text);
+export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment[], now: Date = new Date()): boolean {
+  const f = fold(text);
+  if (!NAMES_AN_OPERATION.test(f)) return true;
+  // "today" / "tomorrow" name a day too (Codex P2 on #580, 108eef3).
+  const relative = [/\btoday\b/.test(f) ? pacificDay(now) : '', /\btomorrow\b/.test(f) ? pacificDay(new Date(now.getTime() + 24 * 3600 * 1000)) : '']
+    .filter(Boolean).map((d) => d.slice(5));
+  const named = [...monthDaysNamed(text), ...relative];
   const isOperation = (a: HeldAppointment) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' '));
   const onNamedDays = held.filter((a) => !named.length || named.includes(a.date.slice(5)));
   // Codex P2 on #580 (2b8bfa8): a surgery and an exam on the same day are two
@@ -287,7 +291,7 @@ export function heldAppointmentAnswered(
   if (urgent || !asksOnlyAboutHeldAppointment(description)) return undefined;
   const held = heldAppointmentsFor(callSid);
   if (!held.length || !namesAHeldDate(description, held, now) || !namedDatesAreHeld(description, held) ||
-      !heldVisitFitsTheAsk(description, held)) return undefined;
+      !heldVisitFitsTheAsk(description, held, now)) return undefined;
   if (callFactNoted(callSid, APPOINTMENT_ANSWERED_FACT)) return undefined;
   noteCallFact(callSid, APPOINTMENT_ANSWERED_FACT);
   console.info('[HELD APPOINTMENT] not filed: the caller asked about a visit on the schedule; the agent reads it instead');

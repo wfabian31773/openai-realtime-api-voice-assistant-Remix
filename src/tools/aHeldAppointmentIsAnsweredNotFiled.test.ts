@@ -114,6 +114,18 @@ describe('the filing tools decline a question about a held visit, once', () => {
     expect(out).not.toMatchObject({ answered_on_the_call: true });
   });
 
+  it('"tomorrow" with a surgery and an exam on that day is not an answer either (Codex P2 on #580, 108eef3)', async () => {
+    resetVerifiedIdentities();
+    const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(Date.now() + 24 * 3600 * 1000));
+    const row = (appointmentType: string, startTime: string) => ({ date: tomorrow, isoDate: tomorrow, dayOfWeek: 'x', timeOfDay: startTime,
+      startTime, location: 'Sampleton', provider: 'Dr Sample', status: 'Scheduled', appointmentType });
+    rememberVerifiedIdentity(sid, { firstName: 'Testa', lastName: 'Lake', dateOfBirth: '1950-01-02', certain: true,
+      nextAppointment: { date: tomorrow, location: 'Sampleton' },
+      appointmentContext: { upcomingAppointments: [row('Cataract Surgery', '07:00'), row('Exam', '09:00')], pastAppointments: [] } as any });
+    const out = await runTool('file_surgery_ticket', { ...base, request_description: 'Patient wants to confirm her surgery tomorrow.' });
+    expect(out).not.toMatchObject({ answered_on_the_call: true });
+  });
+
   it('names the visit asked about, not just the first few (Codex P2 on #580)', async () => {
     resetVerifiedIdentities();
     const row = (isoDate: string) => ({ date: isoDate, isoDate, dayOfWeek: 'x', timeOfDay: '9:00 AM', startTime: '09:00',

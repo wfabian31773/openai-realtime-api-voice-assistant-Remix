@@ -131,9 +131,10 @@ describe('VA-95375 shape: a written confirmation, read out and accepted, files n
 
   it('a records ask only the reader heard files it, answered or not (Codex P2 on #580, 2b8bfa8)', async () => {
     identify(SID_95375);
-    const { out } = await sweep(SID_95375, 'optical', CONFIRM_CALL, CONFIRM_WRITTEN,
+    const { out, f } = await sweep(SID_95375, 'optical', CONFIRM_CALL, CONFIRM_WRITTEN,
       answers({ request: 'Wants to confirm an appointment and a copy of her chart sent to another office.', answeredOnTheCall: true }));
     expect(out.filed).toBe(true);
+    expect(String(f.calls[0].description)).toContain('copy of her chart');
   });
 
   it('an urgent symptom the written request left out files it, answered or not (Codex P1 on #580)', async () => {

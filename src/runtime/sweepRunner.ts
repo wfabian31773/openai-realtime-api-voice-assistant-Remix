@@ -576,8 +576,9 @@ export async function runRequestSweep(
           !(record.slug === "records" && recordsWorkToLog(reading.sentence));
         const readRecords = reading.kind === "request" && !!reading.sentence &&
           (recordsAskKind(reading.sentence) !== null || (record.slug === "records" && recordsWorkToLog(reading.sentence)));
-        if (readUrgent && reading.kind === "request") {
-          input = { ...input, urgentFromRecording: true,
+        // Either way the reader's words go on the ticket beside the written request.
+        if ((readUrgent || readRecords) && reading.kind === "request") {
+          input = { ...input, ...(readUrgent ? { urgentFromRecording: true } : {}),
             draftedRequest: `${written} ${reading.sentence}`.replace(/\s+/g, " ").trim() };
         }
         if (reading.kind === "request" && reading.answeredOnTheCall === true && !readUrgent && !readRecords) {

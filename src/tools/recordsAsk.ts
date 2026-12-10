@@ -117,7 +117,7 @@ const WANTS_THE_DOCUMENT =
   /\b(?:cop(?:y|ies)|send\w*|sent|fax\w*|e-?mail\w*|mail\w*|print\w*|pick\s+up|release\w*|transfer\w*|forward\w*)\b/;
 
 const EXPLICIT_RECORDS_COPY =
-  /(?<!\b(?:not|don't|dont|never|no)\s+(?:\w+\s+){0,2})\b(?:cop(?:y|ies)\s+of\s+(?:\w+\s+){0,3}(?:chart|records?|file)|medical\s+records?|(?:send|fax|e-?mail|mail|forward|transfer)\w*\s+(?:\w+\s+){0,3}(?:chart|records?))\b/;
+  /(?<!\b(?:not|don't|dont|never|no)\s+(?:\w+\s+){0,2})\b(?:cop(?:y|ies)\s+of\s+(?:\w+\s+){0,3}(?:chart|records?|file|notes?|reports?|summary|results?)|medical\s+records?|(?:send|fax|e-?mail|mail|forward|transfer)\w*\s+(?:\w+\s+){0,3}(?:chart|records?|notes?|reports?|summary|results?|letter))\b/;
 
 const APPOINTMENT_ASK =
   /\b(?:reschedul\w*|rebook\w*|cancel\w* (?:my|her|his|their|the|an?) (?:appointment|appt|visit|exam)|(?:make|book|schedule|get|set up|need|needs|want|wants) (?:an? |my |her |his )?(?:new )?(?:appointment|appt)|(?:make|book|schedule|set up) (?:an? |my |her |his )?(?:new |follow-?up )?(?:visit|exam|follow-?up)|(?:a|another) new appointment|next appointment|when is (?:my|her|his|their|the) (?:next )?(?:appointment|appt|visit))\b/;
