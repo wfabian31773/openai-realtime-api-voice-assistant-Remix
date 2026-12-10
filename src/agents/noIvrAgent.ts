@@ -1,5 +1,6 @@
 import { nameKey, rememberVerifiedIdentity } from '../tools/verifiedIdentity';
 import { nameOnTheNumber, verifyPatient } from '../services/patientVerification';
+import { asksForRecords, withoutRecordsSubjects } from '../tools/recordsAsk';
 import { filedUnderAnotherNameNote, recordNameForTheFiling } from './afterHoursFiledName';
 import { FOLLOW_UP_OWED_DESCRIPTION, answeredQuestionResult } from './afterHoursAnsweredQuestion';
 import { callerAffirmedThePhoneMatch } from '../tools/greetingAffirmation';
@@ -89,6 +90,7 @@ import {
   spokenFirstNameAgreesWithChart,
 } from "../tools/lookupUnsure";
 import { callerSaid, callerUtterances, corroborate } from "../services/symptomCorroboration";
+import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { markCallConcluded } from "../services/callConclusion";
 import { GHOST_CALL_RESTRICTION, ghostCallRefusal, hasCallerTranscript } from "../services/ghostCallProtection";
 import { requestSipHangup, type SipGhostHangupMetadata } from "../services/sipGhostHangup";
@@ -3039,7 +3041,32 @@ The ticket will include schedule context (last appointment info) automatically.`
       // v190: a records request — the model's category, or one the escalation
       // gate refused on this call — files to Medical Records with who asked.
       const recordsNoted = afterHoursRecordsRequestFor(metadata.callSid);
-      const recordsRequest = params.request_category === 'medical_records_request' || Boolean(recordsNoted);
+      // v313 (VA-95120): or the request's own words ask Medical Records for
+      // something (copies, notes, a chart audit, "was the member seen", the
+      // dates of a past surgery) under another category. Never when the
+      // request is urgent: an urgent call keeps the urgent path.
+      const recordsAskInWords =
+        !ahHint.classification.urgent && asksForRecords(String(params.request_summary ?? ''));
+      // Wayne, 2026-12-10 (ai-bridge #124 direction): an urgent symptom beside
+      // a records ask wins, whatever made it a records request (the category,
+      // an earlier records note, or the words). Read with the condition the
+      // records only name set aside, over the summary and the caller's lines.
+      const urgentBesideRecords =
+        assessUrgentSymptom({
+          texts: [
+            String(params.request_summary ?? ''),
+            ...(callerUtterances(metadata.callSid).length > 0 ? callerUtterances(metadata.callSid) : callerUtterances(callId)),
+          ].map(withoutRecordsSubjects),
+        }).status === 'urgent';
+      const recordsRequest =
+        !urgentBesideRecords &&
+        (params.request_category === 'medical_records_request' || Boolean(recordsNoted) || recordsAskInWords);
+      if (urgentBesideRecords && (params.request_category === 'medical_records_request' || recordsNoted)) {
+        console.info(`[AFTER-HOURS ROUTE] urgent symptom beside a records request -> urgent path, not Medical Records, on ${metadata.callSid}`);
+      }
+      if (recordsAskInWords && params.request_category !== 'medical_records_request' && !recordsNoted) {
+        console.info(`[AFTER-HOURS ROUTE] records ask in the request (category ${params.request_category}) -> Medical Records on ${metadata.callSid}`);
+      }
       const recordsAskedBy =
         (params.records_requester ? RECORDS_REQUESTER_TYPES[params.records_requester] : undefined) ?? recordsNoted?.requester;
       const recordsRequester = recordsRequest
@@ -3090,7 +3117,7 @@ The ticket will include schedule context (last appointment info) automatically.`
         text: routeText,
         confirmedUpcoming: recordConfirmed ? enrichedContext?.upcomingAppointments : undefined,
         appointmentIntent: CATEGORY_TO_REQUEST_TYPE[params.request_category] === 'Appointment Request',
-        urgent: Boolean(ahHint.classification.urgent),
+        urgent: Boolean(ahHint.classification.urgent) || urgentBesideRecords,
         // v281: a question about a bill that already happened files to
         // Billing. Read over the model's own summary; its billing_question
         // category alone never routes (a price question is one).
@@ -3259,6 +3286,8 @@ The ticket will include schedule context (last appointment info) automatically.`
                 suggestedRequestReason: ahHint.classification.requestReason,
                 suggestedUrgent: Boolean(ahHint.classification.urgent),
               }),
+        // An urgent symptom beside a records ask files urgent (Wayne, 2026-12-10).
+        ...(urgentBesideRecords && route.kind !== 'post_op_medication' ? { priority: 'urgent' as const, suggestedUrgent: true } : {}),
         callStartTime: new Date().toISOString(),
         // Transcript deliberately NOT sent at filing.
         //

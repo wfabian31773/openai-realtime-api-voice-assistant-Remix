@@ -16,7 +16,8 @@
  * caller had an unanswered question, so the reader says false and they file.
  * Not in scope, and not touched: 3 answered calls where the agent itself
  * called the filing tool (VA-93827, VA-93381, VA-93913) and one records call
- * (VA-94078; records logs every access request, v203).
+ * (VA-94078; records logs every access request, v203; since v313 an answered
+ * question that is not records work files nothing there too, see the end).
  *
  * The SIDs and ticket numbers are real; every word below is synthetic.
  */
@@ -28,7 +29,7 @@ vi.hoisted(() => {
 vi.mock('../../server/db', () => ({ db: {} }));
 
 import { resetStatedNames } from '../tools/statedName';
-import { resetVerifiedIdentities } from '../tools/verifiedIdentity';
+import { rememberVerifiedIdentity, resetVerifiedIdentities } from '../tools/verifiedIdentity';
 import { resetDraftedRequests, noteDraftedRequestFromArgs } from '../tools/draftedRequest';
 import { runRequestSweep, SWEEP_FILES_WITHOUT_A_REQUEST_ENV, type SweepFiler, type NumberLookup } from './sweepRunner';
 import { REQUEST_INSTRUCTIONS, readTheRequest, requestMessages, retryCorrection, LEAVE_OUT, type RequestAsker, type RequestRetry } from './requestFromTheRecording';
@@ -169,11 +170,10 @@ describe('what still files', () => {
     }
   });
 
-  it('a records call is never skipped as answered (records logs every access request)', async () => {
-    // Since v289 (#551) a records call with no name the caller said files
-    // nothing (no-name); what this pins is that the answered rule never decides it.
+  it('a nameless records call is decided by the name rule, not the answered rule', async () => {
+    // Since v289 (#551) a records call with no name the caller said files nothing (no-name).
     const { out } = await sweep('CAc1626f84efd0925d206c0ee2b068b404', 'records', EXCHANGE.address, answers({ request: SENTENCE.address, answeredOnTheCall: true }));
-    expect(out.reason).not.toBe('answered-on-the-call');
+    expect(out.filed).toBe(false);
   });
 
   it('a request the agent drafted on the call files it, whatever the reader would say', async () => {
@@ -285,3 +285,71 @@ vi.mock('../config/surgeryIntakeRules', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../config/surgeryIntakeRules')>()),
   SWEEP_FILES_WITHOUT_DOB: {},
 }));
+
+/**
+ * v313 — VA-96102 (CAca8eb9d6a1edb543d2a27cf0f077eb77, records line, 2026-12-09):
+ * the caller asked when his next appointment was, the agent read it out, the
+ * caller said "that'll be all", and the sweep filed a callback the app sent to
+ * the HVA Hub. On the records line an answered question that is not records
+ * work now files nothing; a records ask still files, answered or not (CAP SOP).
+ * Measured over 2026-11-10..12-10: 21 of 200 swept records-line tickets were
+ * questions answered on the call. Every word below is synthetic.
+ */
+describe('v313: the records line skips an answered question that is not records work (VA-96102)', () => {
+  const SID = 'CAca8eb9d6a1edb543d2a27cf0f077eb77';
+  const VA_96102 = [
+    'CALLER: Uh, when is my next scheduled appointment?',
+    'AGENT: Your next appointment is on a Monday in February, in the morning, at the Sampleton office. Anything else?',
+    "CALLER: That'll be all, thank you.",
+  ];
+  const named = (sid: string) => rememberVerifiedIdentity(sid, { firstName: 'Testa', lastName: 'Lake', certain: true });
+
+  it('VA-96102: an appointment read out and accepted files nothing', async () => {
+    named(SID);
+    const { out, f, notes } = await sweep(SID, 'records', VA_96102,
+      answers({ request: 'Wants to know the date and time of the next scheduled appointment.', answeredOnTheCall: true }));
+    expect(out).toMatchObject({ filed: false, reason: 'answered-on-the-call' });
+    expect(f.calls).toHaveLength(0);
+    expect(notes).toEqual([{ verdict: 'answered', filed: false }]);
+  });
+
+  it.each([
+    ['an office address', EXCHANGE.address, SENTENCE.address],
+    ['office hours', EXCHANGE.hours, SENTENCE.hours],
+    ['the records fax number', ['CALLER: What is the fax number for medical records?', 'AGENT: It is five five five, five five five, zero one zero zero.', 'CALLER: Okay, thank you.'], 'Needs the fax number for medical records.'],
+  ])('%s answered on the records line files nothing', async (_label, lines, sentence) => {
+    const sid = 'CA' + 'd'.repeat(32);
+    named(sid);
+    const { out, f } = await sweep(sid, 'records', lines, answers({ request: sentence, answeredOnTheCall: true }));
+    expect(out.filed).toBe(false);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it.each([
+    'Patient wants a copy of her medical records sent to her new doctor.',
+    "A doctor's office needs the patient's last consult notes.",
+    'Health plan calling to verify whether a member was seen.',
+    'Patient wants to correct an error in her medical record.',
+  ])('a records ask still files even when the reader says answered: %s', async (sentence) => {
+    const sid = 'CA' + 'e'.repeat(32);
+    named(sid);
+    const { out, f } = await sweep(sid, 'records', EXCHANGE.confirm, answers({ request: sentence, answeredOnTheCall: true }));
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].description).toBe(sentence);
+  });
+
+  it('an answer the reader is unsure of still files on the records line', async () => {
+    named(SID);
+    const { out } = await sweep(SID, 'records', VA_96102,
+      answers({ request: 'Wants to know the date and time of the next scheduled appointment.', answeredOnTheCall: 'true' }));
+    expect(out.filed).toBe(true);
+  });
+
+  it('the lever puts the old rule back on the records line too', async () => {
+    process.env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] = '1';
+    named(SID);
+    const { out } = await sweep(SID, 'records', VA_96102,
+      answers({ request: 'Wants to know the date and time of the next scheduled appointment.', answeredOnTheCall: true }));
+    expect(out.filed).toBe(true);
+  });
+});

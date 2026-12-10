@@ -1,4 +1,6 @@
+import { heldAppointmentAnswered } from './heldAppointmentAsk';
 import { ticketIdentityFields } from './ticketIdentity';
+import { recordsLineDestination, withoutRecordsSubjects } from './recordsAsk';
 import {
   recordsLinePurpose, recordsRequestText, recordsLineRedirect, recordsWorkNotAccess, type RecordsWorkNotAccess,
 } from '../../shared/records-request-intent';
@@ -54,7 +56,7 @@ import { verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
 import { spokenDobAnywhereFor } from './spokenDob';
 import { recordsDeliveryHeard } from './spokenRecordsDelivery';
 import { RECORDS_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
-import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { assessUrgentSymptom, onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { RECORDS_REQUEST } from '../services/afterHoursEscalationGate';
 import type { QueueRedirect } from './queueRouting';
@@ -514,7 +516,8 @@ registerTool({
       './medicalRecordsTaxonomy'
     );
     const description = requestDescription(input);
-    const redirect = recordsLineRedirect(description);
+    // v313: a records ask stays in Medical Records (recordsAsk.ts).
+    const redirect = recordsLineDestination(description);
     if (redirect) return {
       success: true, classified: recordsLinePurpose(description) !== 'unknown', is_records_request: false,
       department_id: redirect.departmentId, request_type_id: redirect.requestTypeId,
@@ -733,7 +736,7 @@ registerTool({
      * NOT a schema field (like `patient_scope`), so no model can send it, and
      * the urgent route below is untouched.
      */
-    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineRedirect(description);
+    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineDestination(description);
     // v225: a correction, or withdrawing a request, on the same words. Never a
     // redirect (`recordsLineRedirect` is null for both), and never access: see
     // NOT_ACCESS_HEADER for everything below that stands down for it.
@@ -856,8 +859,20 @@ registerTool({
      * the after-hours gate's RECORDS_REQUEST).
      */
     const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
-    const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
+    // v313 (Wayne, 2026-12-10): an urgent symptom beside a records ask still
+    // wins. Read with the records' own subject taken out, from the request and
+    // the caller's own lines; on a records ask only 'urgent' counts (no
+    // clarifying question for a condition the records merely name).
+    const urgentBesideRecords = asksForRecords &&
+      assessUrgentSymptom({ texts: [description, ...callerUtterances(callSid)].map(withoutRecordsSubjects) }).status === 'urgent';
+    const onLine = asksForRecords
+      ? (urgentBesideRecords ? { status: 'urgent' as const, categories: [] } : null)
+      : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket', onLine.ask);
+    // v313 (VA-96102): a question about a visit the agent can read is answered,
+    // not filed. Never a records ask: those always log (CAP SOP, v203).
+    const answeredHere = asksForRecords ? undefined : heldAppointmentAnswered(callSid, description, onLine?.status === 'urgent');
+    if (answeredHere) return answeredHere;
     const urgentRoute: QueueRedirect | null = onLine?.status === 'urgent'
       ? {
           departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
