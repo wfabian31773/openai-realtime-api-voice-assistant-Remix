@@ -269,7 +269,10 @@ export async function sweepAfterHoursUnfiledCall(
     if (!saidMoreThanTheirOwnIdentity(transcript, identity)) return;
 
     const events = getAzulTimeline(callId) ?? [];
-    if (answeredWithoutTicket({ events })) return;
+    // A cancel or confirm done on the call suppresses its OWN ticket with a "no ticket needed" reply; that reply must not
+    // stand for the whole call: a later request (a refill) hung up on before another tool ran is read from the transcript.
+    const doneOnTheCall = liveActionDoneAny(metadata.callSid, 'cancel') || liveActionDoneAny(metadata.callSid, 'confirm');
+    if (!doneOnTheCall && answeredWithoutTicket({ events })) return;
     if (events.some(({ tool, outcome }) =>
       outcome.ticket_number || outcome.ticketNumber || outcome.filed_pending === true ||
       (tool === 'create_ticket' && outcome.success === true && outcome.ticketCreated !== false),

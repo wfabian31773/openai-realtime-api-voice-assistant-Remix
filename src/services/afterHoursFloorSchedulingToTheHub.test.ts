@@ -19,6 +19,7 @@
  * Every word below is a synthetic stand-in. No transcript, name or number
  * from a call is in this file.
  */
+import { recordAzulToolEvent } from './toolTimeline';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 
@@ -77,6 +78,8 @@ async function sweep(
     identity?: { firstName: string; lastName: string; dateOfBirth?: string; personId?: string };
     /** A records request the escalation noted on the call (v190). */
     records?: boolean;
+    /** Tool events on the call's timeline, before the hang-up. */
+    timeline?: Array<{ tool: string; result: Record<string, unknown> }>;
     /** v300: what the agent did on the call with the on-call tools. */
     live?: { action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done'; ids?: string[]; detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLive?: Array<{ id: string; isoDate: string; begin: string | null }> } } | Array<{ action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done'; ids?: string[]; detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLive?: Array<{ id: string; isoDate: string; begin: string | null }> } }>;
   } = {},
@@ -86,6 +89,7 @@ async function sweep(
   const callId = `synthetic-floor-hub-${n}`;
   floor.registerAfterHoursFloor({ callId, callSid, callerPhone: '+12025550100', dialedNumber: '+12025550199' }, 'no-ivr');
   if (opts.records) noteAfterHoursRecordsRequest(callSid);
+  for (const e of opts.timeline ?? []) recordAzulToolEvent(callId, e.tool, {}, JSON.stringify(e.result), 1, { callSid });
   for (const l of opts.live ? [opts.live].flat() : []) recordLiveAction(callSid, l.action, l.outcome, l.ids, l.outcome === 'done' ? { ...l.detail, personId: 'p1' } : l.detail);
   if (opts.identity) h.verifiedIdentityFor.mockReturnValue({ ...opts.identity, certain: true });
   const askName = vi.fn(async () => opts.heard ?? null);
@@ -233,6 +237,15 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     expect(payload).toMatchObject({ departmentId: HUB, suggestedRequestTypeId: 32, suggestedRequestReasonId: action === 'cancel' ? 148 : 149 });
   });
 
+  it('a done cancel whose own ticket was suppressed does not hide a later request the caller hung up on (Codex P1 #564)', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment today.', 'Also I need a refill of my drops.'), {
+      identity: ID, request: { request: 'Wants to cancel an appointment today and needs a refill.' },
+      timeline: [{ tool: 'create_ticket', result: { success: true, ticketCreated: false, callbackRequired: false, disposition: 'DF-04' } }],
+      live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
+    });
+    expect(payload).toBeDefined();
+  });
   it('a repeat failure about the appointment that already worked changes nothing: still nothing filed', async () => {
     at(EVENING);
     const { payload } = await sweep(say('I need to cancel my appointment today.'), {
