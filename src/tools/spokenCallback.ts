@@ -81,9 +81,11 @@ export function phoneNumbersIn(text: string): string[] {
 }
 
 /** Numbers that are not the caller's own: never read as a stated callback. */
-const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|office|oficina|doctor'?s?|clinic|clinica|hospital|insurance|seguro|member|policy|account|record number|mrn|chart|npi)\b/;
+const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|office|oficina|doctor'?s?|clinic|clinica|hospital|insurance|seguro|member|policy|account|record number|mrn|chart|npi|confirmation|reference|order|tracking|claim|case|ticket|referencia|confirmacion|orden)\b/;
 /** An agent line asking how to reach the caller. */
-const ASKS_FOR_A_NUMBER = /\b(phone|number|callback|call back|reach you|best number|telefono|numero|celular|devolucion de llamada)\b/;
+// Callback-specific (Codex P2 on #577): a bare "number" ("your confirmation
+// number") is not an ask for the caller's phone.
+const ASKS_FOR_A_NUMBER = /\b(phone|callback|call back|call you|reach you|best number|contact number|cell number|number (?:to|where) (?:we can )?(?:reach|call)|telefono|celular|numero de (?:telefono|contacto|celular)|devolucion de llamada|comunicarnos|llamarle)\b/;
 /** The caller saying the number in the turn is theirs. */
 const CALLER_SAYS_ITS_THEIRS = /\b(call me|reach me|text me|my (cell|cellphone|phone|number|mobile|home number|work number)|call ?back|different number|other number|another number|better number|best number|new number|mi (numero|telefono|celular)|llam\w*|marqu\w*|comuniquese)\b/;
 /** An agent line that is reading back the CALLER's callback number. */

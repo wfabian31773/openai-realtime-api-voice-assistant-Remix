@@ -57,8 +57,11 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
   // be reached at any more (Codex P1 on #577).
   const statedUsable = heard.stated && !wasRejected(heard, heard.stated) ? heard.stated : undefined;
   const stated = statedUsable && statedUsable !== digits ? statedUsable : undefined;
+  // A number the caller rejected is never offered to staff as an alternate
+  // (Codex P1 on #577, ef94bf65).
+  const usableAlternate = wasRejected(heard, digits) ? undefined : digits;
   if (stated && wasConfirmed(heard, stated)) {
-    return { kind: 'file', digits: stated, alternate: digits, reason: 'stated_confirmed' };
+    return { kind: 'file', digits: stated, ...(usableAlternate ? { alternate: usableAlternate } : {}), reason: 'stated_confirmed' };
   }
   if (!stated && wasConfirmed(heard, digits)) return { kind: 'file', digits, reason: 'confirmed' };
   if (stated && wasConfirmed(heard, digits)) {
@@ -114,7 +117,7 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
       ),
     };
   }
-  if (stated) return { kind: 'file', digits: stated, alternate: digits, reason: 'stated_unconfirmed' };
+  if (stated) return { kind: 'file', digits: stated, ...(usableAlternate ? { alternate: usableAlternate } : {}), reason: 'stated_unconfirmed' };
   return { kind: 'file', digits, reason: 'ask_spent' };
 }
 

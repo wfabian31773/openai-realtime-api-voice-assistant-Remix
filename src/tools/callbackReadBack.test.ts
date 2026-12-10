@@ -162,7 +162,8 @@ describe('replay: VA-95600 (tech)', () => {
     expect(r.success).toBe(true);
     const p = create.mock.calls[0][0] as unknown as Record<string, unknown>;
     expect(p.patientPhone).toBe(STATED);
-    expect(String((p.callData as { transcript?: string })?.transcript)).toContain('other number on the call 909-555-0100');
+    // Round 5 (Codex P1): the caller said no to 0100, so it is not offered to staff as an alternate.
+    expect(String((p.callData as { transcript?: string })?.transcript ?? '')).not.toContain('909-555-0100');
   });
 });
 
@@ -230,7 +231,13 @@ describe('Codex review of #577', () => {
   it('P1: the alternate number goes on the staff note, never the description (an SMS body)', async () => {
     const create = await createSpy();
     const sid = freshSid();
-    noteSpokenCallback(sid, VA95600_AFTER_READ_BACK);
+    // The caller states another number and confirms it; caller ID was never rejected.
+    noteSpokenCallback(sid, [
+      "AGENT: What's the best phone number to reach you?",
+      'CALLER: 909 555 0188.',
+      'AGENT: Just to confirm, the best number to reach you is 909-555-0188?',
+      'CALLER: Yes, that is right.',
+    ]);
     const r = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
     expect(r.success).toBe(true);
     const p = create.mock.calls[0][0] as unknown as { description: string; callData?: { transcript?: string } };
@@ -322,5 +329,39 @@ describe('Codex review of #577, round 4', () => {
     ]);
     expect(heard.rejected).toEqual(['tail:0100']);
     expect(heard.stated, 'an office number is still not filed as theirs').toBeUndefined();
+  });
+});
+
+describe('Codex review of #577, round 5 (ef94bf65)', () => {
+  it('P1: a rejected number is never offered to staff as the alternate once a replacement is confirmed', () => {
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: No, that is not my number.',
+      "AGENT: What's the best number to reach you?",
+      'CALLER: 909 555 0188.',
+      'AGENT: Just to confirm, the best number to reach you is 909-555-0188?',
+      'CALLER: Yes.',
+    ]);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d).toMatchObject({ kind: 'file', digits: '9095550188', reason: 'stated_confirmed' });
+    expect(d.kind === 'file' && d.alternate).toBeFalsy();
+    expect(callbackAlternateLine(d)).toBeNull();
+  });
+
+  it('P2: a confirmation code read out after "your confirmation number" is not a callback', () => {
+    const heard = readCallback([
+      'AGENT: What is your confirmation number?',
+      'CALLER: 7605550142.',
+    ]);
+    expect(heard.stated).toBeUndefined();
+  });
+
+  it('P2: a real callback ask still captures the number', () => {
+    const heard = readCallback([
+      "AGENT: What's the best phone number to reach you?",
+      'CALLER: 760 555 0142.',
+    ]);
+    expect(heard.stated).toBe('7605550142');
   });
 });
