@@ -502,3 +502,23 @@ describe("Wayne's rulings on #577's Codex P1/P2 (2026-12-10)", () => {
     expect(heard.rejected).toEqual(['tail:0100~6465550100']);
   });
 });
+
+describe('Codex review of #577 (8c756b85)', () => {
+  it('P1: a full yes to a same-suffix replacement keeps the old suffix rejected', () => {
+    const sid = freshSid();
+    const lines = [
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      "CALLER: No, that's not it.",
+      'AGENT: What is the best number to reach you?',
+      'CALLER: 646 555 0100.',
+      'AGENT: Just to confirm, the best number to reach you is 646-555-0100?',
+      'CALLER: Yes.',
+    ];
+    noteSpokenCallback(sid, lines);
+    const heard = readCallback(lines);
+    expect(heard.rejected).toEqual(['tail:0100~6465550100']);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d.kind === 'file' && d.digits).toBe('6465550100');
+    expect(d.kind === 'file' ? d.alternate : undefined).toBeUndefined();
+  });
+});

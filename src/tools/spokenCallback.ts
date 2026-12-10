@@ -212,7 +212,15 @@ export function readCallback(lines: readonly string[]): HeardCallback {
         // to the replacement: the old number stays rejected (Wayne, 2026-12-10).
         for (let k = rejected.length - 1; k >= 0; k -= 1) {
           if (n.startsWith('tail:') && rejected[k].includes('~')) continue;
-          if (sameNumber(rejected[k], n)) rejected.splice(k, 1);
+          if (!sameNumber(rejected[k], n)) continue;
+          // A full yes to a number on a rejected suffix exempts only that number:
+          // the suffix rejection stays for every other number (Codex P1 on #577, 8c756b85).
+          if (!n.startsWith('tail:') && rejected[k].startsWith('tail:')) {
+            const [tail, keep] = rejected[k].split('~');
+            rejected[k] = `${tail}~${[...(keep ? keep.split(',') : []), n].join(',')}`;
+            continue;
+          }
+          rejected.splice(k, 1);
         }
       }
       continue;
