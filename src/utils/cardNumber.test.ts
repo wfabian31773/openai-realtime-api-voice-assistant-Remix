@@ -201,6 +201,14 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: And your date of birth?\nCALLER: 03 17 1973';
     expect(removeCardNumbers(t)).toBe(t);
   });
+  it('a conjunction before the last spoken digit does not hide the card (Codex, v312)', () => {
+    expect(removeCardNumbers('4111 1111 1111 111 and one')).toBe(CARD_REMOVED);
+    expect(removeCardNumbers('cuatro 4111 1111 1111 111 y uno')).not.toMatch(/4111/);
+  });
+  it('words around a number are left alone when there is no card', () => {
+    const t = 'I have 2 kids and one dog';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);

@@ -118,7 +118,7 @@ describe('v312 fix 3 at teardown: a side effect and an early hang-up', () => {
     );
     expect(out.filed).toBe(true);
     expect(calls.map((t) => [t.departmentId, t.requestReasonId, t.priority])).toEqual([[8, 159, 'urgent'], [11, 225, 'urgent']]);
-    expect(calls[0].idempotencyKey).toMatch(/-research-alert$/);
+    expect(calls[0].idempotencyKey).toMatch(/-p90$/);
     expect(calls[0].idempotencyKey).not.toBe(calls[1].idempotencyKey);
   });
   it('a nameless call the agent already classified as a side effect (reason 225) is filed, even when the words miss the keywords', async () => {

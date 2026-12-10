@@ -118,8 +118,13 @@ export const RESEARCH_EMERGENCY_ADVICE =
 /** The per-call value the research tool notes and the teardown sweep reads (v305). */
 export const RESEARCH_ROLE_VALUE = 'research_caller_role';
 
-/** v312: a side-effect report also files in After Hours (staffed), under this key suffix. */
-export const RESEARCH_ALERT_KEY_SUFFIX = '-research-alert';
+/**
+ * v312: a side-effect report also files in After Hours (staffed), under this key
+ * suffix. It is a `-pN` key so the durable outbox takes it on the first attempt
+ * (it accepts only `call-<sid>` and `call-<sid>-p<n>`); Research uses no other
+ * `-pN`, so 90 cannot collide.
+ */
+export const RESEARCH_ALERT_KEY_SUFFIX = '-p90';
 export const RESEARCH_ALERT_LINE =
   'RESEARCH SIDE-EFFECT REPORT — urgent. Filed here because the Research queue is not staffed; the Research ticket holds the same report.';
 

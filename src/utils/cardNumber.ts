@@ -238,6 +238,8 @@ const WORD_RUN = new RegExp(`(?<![\\p{L}])${DIGIT_WORD}(?:[\\s,\\-]+${DIGIT_WORD
  * used when a card is found; otherwise the original text is returned.
  */
 export function spokenDigitsToDigits(text: string): string {
+  // "… 111 and one": a conjunction between spoken pieces is not part of the number.
+  text = text.replace(new RegExp(`(\\d|${DIGIT_WORD})([\\s,\\-]+)(?:and|y)[\\s,\\-]+(?=\\d|${DIGIT_WORD}(?![\\p{L}]))`, 'giu'), '$1$2');
   return text.replace(WORD_RUN, (run) => {
     const words = run.split(/[\s,\-]+/);
     // A lone run of "o"/"oh" ("oh, oh") is not a number.

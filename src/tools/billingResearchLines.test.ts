@@ -326,7 +326,7 @@ describe('v312 fix 3: a side effect is never left only in the unstaffed Research
     expect(res.success).toBe(true);
     const [alert, main] = filed();
     expect(alert).toMatchObject({ departmentId: 8, requestTypeId: 34, requestReasonId: 159, priority: 'urgent' });
-    expect(alert.idempotencyKey).toMatch(/-research-alert$/);
+    expect(alert.idempotencyKey).toMatch(/-p90$/);
     expect(main).toMatchObject({ departmentId: 11, requestReasonId: 225, priority: 'urgent' });
     expect(main.idempotencyKey).not.toBe(alert.idempotencyKey);
     expect(res.alerted_after_hours).toBe(true);
