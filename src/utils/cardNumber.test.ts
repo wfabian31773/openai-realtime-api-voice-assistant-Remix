@@ -128,6 +128,40 @@ describe('v312 fix 1: every way a card can be written', () => {
     expect(removeCardNumbers('card 4111/1111/1111/1111 ok')).toBe('card [card number removed] ok');
     expect(removeCardNumbers('born 03/17/1973')).toBe('born 03/17/1973');
   });
+  it('a card dictated as English words, with "oh" for zero, is removed (Wayne, v312)', () => {
+    const out = removeCardNumbers('CALLER: it is four one one one, one one one one, one one one one, one one one one');
+    expect(out).toContain(CARD_REMOVED);
+    expect(out).not.toMatch(/one one/);
+    // 4000 0000 0000 0002 is a Luhn-valid test number read with "oh".
+    expect(removeCardNumbers('four oh oh oh oh oh oh oh oh oh oh oh oh oh oh two')).toBe(CARD_REMOVED);
+  });
+  it('a card dictated as Spanish words is removed', () => {
+    const out = removeCardNumbers('CALLER: cuatro uno uno uno uno uno uno uno uno uno uno uno uno uno uno uno');
+    expect(out).toContain(CARD_REMOVED);
+    expect(out).not.toMatch(/uno uno/);
+  });
+  it('a card dictated in words across two turns is removed', () => {
+    const out = removeCardNumbers('CALLER: four one one one one one one one\nAGENT: Go on.\nCALLER: one one one one one one one one');
+    expect(out).not.toMatch(/one one/);
+  });
+  it('a phone number, a date of birth and a dollar amount in words are left alone', () => {
+    for (const t of [
+      'CALLER: five five five, five five five, oh one oh oh',
+      'CALLER: my birthday is march third, nineteen sixty',
+      'CALLER: the charge was one hundred seventeen dollars',
+      'CALLER: cinco cinco cinco, cinco cinco cinco, cero uno cero cero',
+      'CALLER: oh, oh, I see',
+    ]) expect(removeCardNumbers(t)).toBe(t);
+  });
+  it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
+    const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
+  it('only the pieces that make the card are removed; a neighbouring number stays', () => {
+    const out = removeCardNumbers('CALLER: 4111 1111\nAGENT: Go on.\nCALLER: 1111 1111\nAGENT: And your number?\nCALLER: 212-555-0100');
+    expect(out).not.toMatch(/1111/);
+    expect(out).toContain('212-555-0100');
+  });
   it('payloads: the stored tool payload loses a fullwidth card', () => {
     expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
   });

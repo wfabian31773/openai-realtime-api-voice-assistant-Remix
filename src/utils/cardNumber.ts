@@ -10,7 +10,10 @@
  *     dots and commas, and line breaks inside one string;
  *   - a number split across caller turns of a transcript, with the agent's
  *     lines between (and the agent's own read-back of it);
- *   - a card read with its security code or after a callback number in one run.
+ *   - a card read with its security code or after a callback number in one run;
+ *   - a card dictated as words, English or Spanish, "oh" for zero.
+ * Across turns, only whole pieces that together make a plausible card are
+ * joined and removed; money and dates never join.
  */
 
 /** The code point of the digit ZERO of every Unicode decimal-digit block. */
@@ -101,19 +104,55 @@ function digitIsh(body: string): boolean {
 const ASKS_FOR_MORE =
   /\b(?:repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon)\b|repet|repit|otra vez|de nuevo|escuch|entend|perd[oó]n|disculp|contin[uú]|adelante|el resto|siguiente|despacio/i;
 
+/** A digit piece that is money or a date: never part of a card read across turns. */
+function moneyOrDate(line: string, start: number, end: number, piece: string): boolean {
+  const before = line.slice(Math.max(0, start - 2), start);
+  const after = line.slice(end, end + 12);
+  if (/[$€£]\s?$/.test(before)) return true;
+  if (/^\s*(?:dollars?|cents?|bucks|d[oó]lares|pesos|centavos)\b/i.test(after)) return true;
+  if (/^\d{1,3}(?:,\d{3})*\.\d{2}$/.test(piece)) return true;
+  if (/^\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}$/.test(piece)) return true;
+  return false;
+}
+
+const PIECE = /(?:\d[\s\-.,\u2010-\u2015/]{0,6})*\d/g;
+
+/**
+ * Cross-turn pass (v312, Wayne 2026-12-10): pieces of digits in one speaker's
+ * nearby lines are joined ONLY when consecutive whole pieces, put together,
+ * make a plausible card — 13 to 19 digits, a network first digit (2-6), Luhn
+ * valid. Only those pieces are removed; money and dates never join, so a
+ * callback number followed by a dollar amount survives.
+ */
 function acrossTurns(text: string, replacement: string): string {
   const lines = text.split('\n');
   if (lines.length < 2) return text;
   const GAP = 4;
+  type Piece = { line: number; start: number; end: number; digits: string };
+  const remove: Piece[] = [];
   for (const who of ['CALLER', 'AGENT']) {
     let group: number[] = [];
     let lastAt = -100;
     const flush = () => {
       if (group.length >= 2) {
-        const digits = group.map((i) => lines[i].replace(/\D/g, '')).join('');
-        if (containsACard(digits)) {
-          for (const i of group) {
-            lines[i] = lines[i].replace(/(?:\d[\s\-.,\u2010-\u2015/]{0,6})*\d/g, replacement);
+        const pieces: Piece[] = [];
+        for (const i of group) {
+          for (const m of lines[i].matchAll(PIECE)) {
+            const start = m.index!;
+            const end = start + m[0].length;
+            if (moneyOrDate(lines[i], start, end, m[0])) continue;
+            pieces.push({ line: i, start, end, digits: m[0].replace(/\D/g, '') });
+          }
+        }
+        for (let s = 0; s < pieces.length; s++) {
+          let digits = '';
+          for (let e = s; e < pieces.length; e++) {
+            digits += pieces[e].digits;
+            if (digits.length > 19) break;
+            if (e > s && digits.length >= 13 && /^[2-6]/.test(digits) && passesLuhn(digits)) {
+              remove.push(...pieces.slice(s, e + 1));
+              break;
+            }
           }
         }
       }
@@ -123,7 +162,8 @@ function acrossTurns(text: string, replacement: string): string {
       const m = lines[i].match(SPEAKER);
       if (m && m[1] === who && digitIsh(lines[i].slice(m[0].length))) {
         // The group goes on only through short statements between: a question
-        // ("and the date of birth?") means the next number is a new answer.
+        // ("and the date of birth?") means the next number is a new answer,
+        // unless it only asks for the number again or for its rest.
         const between = lines.slice(lastAt + 1, i);
         const quiet = between.every((l) => {
           const words = l.split(/\s+/).length;
@@ -136,6 +176,16 @@ function acrossTurns(text: string, replacement: string): string {
     }
     flush();
   }
+  // Replace from the end of each line so earlier offsets stay valid.
+  const seen = new Set<string>();
+  const uniq = remove.filter((p) => {
+    const k = `${p.line}:${p.start}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  uniq.sort((x, y) => x.line - y.line || y.start - x.start);
+  for (const p of uniq) lines[p.line] = lines[p.line].slice(0, p.start) + replacement + lines[p.line].slice(p.end);
   return lines.join('\n');
 }
 
@@ -144,9 +194,32 @@ function acrossTurns(text: string, replacement: string): string {
  * normalised, when it holds none; otherwise the NFKC-normalised text with each
  * card replaced.
  */
+const DIGIT_WORDS: Record<string, string> = {
+  zero: '0', oh: '0', o: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+  cero: '0', uno: '1', una: '1', dos: '2', tres: '3', cuatro: '4', cinco: '5', seis: '6', siete: '7', ocho: '8', nueve: '9',
+};
+const DIGIT_WORD = '(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|cero|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)';
+// Two or more digit words in a row (or a digit word beside a digit). "oh" and
+// Spanish "o" count only inside such a run.
+const WORD_RUN = new RegExp(`(?<![\\p{L}])${DIGIT_WORD}(?:[\\s,\\-]+${DIGIT_WORD})+(?![\\p{L}])`, 'giu');
+
+/**
+ * A card read out as words ("four one one one…", "cuatro uno uno…") becomes
+ * digits, keeping the spacing so the separators still read as separators. Only
+ * used when a card is found; otherwise the original text is returned.
+ */
+export function spokenDigitsToDigits(text: string): string {
+  return text.replace(WORD_RUN, (run) => {
+    const words = run.split(/[\s,\-]+/);
+    // A lone run of "o"/"oh" ("oh, oh") is not a number.
+    if (words.every((w) => /^(?:o|oh)$/i.test(w))) return run;
+    return words.map((w) => DIGIT_WORDS[w.toLowerCase()]).join(' ');
+  });
+}
+
 export function removeCardNumbers(text: string, replacement = CARD_REMOVED): string {
   if (!text) return text;
-  const normal = normaliseDigits(text);
+  const normal = spokenDigitsToDigits(normaliseDigits(text));
   if (digitCount(normal) < 13) return text;
   const once = acrossTurns(inline(normal, replacement), replacement);
   return once.includes(replacement) ? once : text;
