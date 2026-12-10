@@ -1,0 +1,157 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_DRAIN_MAX_MS,
+  StreamDrain,
+  drainMaxMs,
+  installSigtermDrain,
+  streamDrain as processDrain,
+} from "./streamDrain";
+
+/** A clock the test moves by hand; sleep advances it and lets a hook run. */
+function clock(onTick?: (nowMs: number) => void) {
+  let t = 1_000_000;
+  return {
+    now: () => t,
+    sleep: async (ms: number) => {
+      t += ms;
+      onTick?.(t);
+    },
+    at: () => t,
+  };
+}
+
+describe("StreamDrain counts the streams a process serves", () => {
+  it("counts a claimed stream and drops it on release, once", () => {
+    const d = new StreamDrain({ log: () => undefined });
+    const release = d.begin("CA1");
+    d.begin("CA2");
+    expect(d.count()).toBe(2);
+    release();
+    release();
+    expect(d.count()).toBe(1);
+  });
+
+  it("is not draining until asked", () => {
+    const d = new StreamDrain({ log: () => undefined });
+    expect(d.isDraining()).toBe(false);
+  });
+});
+
+describe("a SIGTERM drain lets a call finish before the process exits", () => {
+  it("exits as soon as the last call ends on its own, without ending anyone", async () => {
+    const forced = vi.fn();
+    let release: () => void = () => undefined;
+    const c = clock((t) => {
+      if (t >= 1_000_000 + 3_000) release();
+    });
+    const d = new StreamDrain({ now: c.now, sleep: c.sleep, log: () => undefined });
+    release = d.begin("CA1", forced);
+    const out = await d.drain({ maxMs: 45_000 });
+    expect(out.result).toBe("idle");
+    expect(out.startedWith).toBe(1);
+    expect(out.forcedEnd).toBe(0);
+    expect(out.waitedMs).toBeLessThan(5_000);
+    expect(forced).not.toHaveBeenCalled();
+    expect(d.isDraining()).toBe(true);
+  });
+
+  it("exits at once with nothing up", async () => {
+    const c = clock();
+    const d = new StreamDrain({ now: c.now, sleep: c.sleep, log: () => undefined });
+    const out = await d.drain({ maxMs: 45_000 });
+    expect(out).toMatchObject({ result: "idle", startedWith: 0, forcedEnd: 0, waitedMs: 0 });
+  });
+
+  it("at the cap ends each call still up through its teardown, then waits the grace", async () => {
+    const forced = vi.fn();
+    const c = clock();
+    const d = new StreamDrain({ now: c.now, sleep: c.sleep, log: () => undefined });
+    d.begin("CA1", forced);
+    d.begin("CA2", forced);
+    const started = c.at();
+    const out = await d.drain({ maxMs: 10_000, graceMs: 6_000 });
+    expect(out.result).toBe("cap");
+    expect(out.forcedEnd).toBe(2);
+    expect(forced).toHaveBeenCalledTimes(2);
+    expect(c.at() - started).toBeGreaterThanOrEqual(16_000);
+  });
+
+  it("one call's failing teardown does not stop another's", async () => {
+    const second = vi.fn();
+    const c = clock();
+    const d = new StreamDrain({ now: c.now, sleep: c.sleep, log: () => undefined });
+    d.begin("CA1", () => {
+      throw new Error("boom");
+    });
+    d.begin("CA2", second);
+    const out = await d.drain({ maxMs: 1_000, graceMs: 100 });
+    expect(out.forcedEnd).toBe(2);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("RUNTIME_DRAIN_MAX_MS=0 puts back the old behaviour: no waiting, nobody ended", async () => {
+    const forced = vi.fn();
+    const d = new StreamDrain({ log: () => undefined });
+    d.begin("CA1", forced);
+    const out = await d.drain({ maxMs: 0 });
+    expect(out).toMatchObject({ result: "immediate", startedWith: 1, forcedEnd: 0, waitedMs: 0 });
+    expect(forced).not.toHaveBeenCalled();
+  });
+});
+
+describe("the cap comes from RUNTIME_DRAIN_MAX_MS", () => {
+  it("defaults, clamps and ignores junk", () => {
+    expect(drainMaxMs({})).toBe(DEFAULT_DRAIN_MAX_MS);
+    expect(drainMaxMs({ RUNTIME_DRAIN_MAX_MS: "" })).toBe(DEFAULT_DRAIN_MAX_MS);
+    expect(drainMaxMs({ RUNTIME_DRAIN_MAX_MS: "abc" })).toBe(DEFAULT_DRAIN_MAX_MS);
+    expect(drainMaxMs({ RUNTIME_DRAIN_MAX_MS: "0" })).toBe(0);
+    expect(drainMaxMs({ RUNTIME_DRAIN_MAX_MS: "30000" })).toBe(30_000);
+    expect(drainMaxMs({ RUNTIME_DRAIN_MAX_MS: "9999999" })).toBe(120_000);
+    expect(drainMaxMs({ RUNTIME_DRAIN_MAX_MS: "-5" })).toBe(0);
+  });
+});
+
+describe("installSigtermDrain", () => {
+  it("drains on SIGTERM and only then exits 0", async () => {
+    let handler: () => void = () => undefined;
+    const exit = vi.fn();
+    const c = clock();
+    const d = new StreamDrain({ now: c.now, sleep: c.sleep, log: () => undefined });
+    let release: () => void = () => undefined;
+    release = d.begin("CA1");
+    const sleep = c.sleep;
+    // end the call after the drain has waited a little
+    (d as unknown as { sleep: (ms: number) => Promise<void> }).sleep = async (ms) => {
+      await sleep(ms);
+      release();
+    };
+    installSigtermDrain({
+      drain: d,
+      env: { RUNTIME_DRAIN_MAX_MS: "20000" },
+      proc: { once: (_sig, h) => void (handler = h) },
+      exit,
+    });
+    expect(exit).not.toHaveBeenCalled();
+    handler();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    expect(d.isDraining()).toBe(true);
+  });
+
+  it("registers for SIGTERM only", () => {
+    const seen: string[] = [];
+    installSigtermDrain({
+      drain: new StreamDrain({ log: () => undefined }),
+      proc: { once: (sig) => void seen.push(sig) },
+      exit: () => undefined,
+    });
+    expect(seen).toEqual(["SIGTERM"]);
+  });
+});
+
+describe("one tracker per process", () => {
+  it("is the same object whichever way the module was reached", async () => {
+    const again = await import("./streamDrain");
+    expect(again.streamDrain).toBe(processDrain);
+    expect((globalThis as Record<string, unknown>).__azulStreamDrain).toBe(processDrain);
+  });
+});

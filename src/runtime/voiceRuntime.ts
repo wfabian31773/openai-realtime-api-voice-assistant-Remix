@@ -298,6 +298,7 @@ import {
   DEFAULT_QUICK_REDROP_MS,
 } from "./reconnectingSession";
 import type { ProviderCloseDiagnostics } from "./grokSession";
+import { streamDrain as processStreamDrain, type StreamDrain } from "./streamDrain";
 import { CallerAudioMeter, type CallerAudioCounts } from "./callerAudioEnergy";
 import { withGreetingAlreadyPlayed } from "./greetingAlreadyPlayed";
 import { withNewOrExistingAsk } from "./newOrExistingAsk";
@@ -503,6 +504,8 @@ export interface VoiceRuntimeOptions {
    */
   outboundStore?: OutboundStore;
   liveCalls?: LiveCallRegistry;
+  /** Counts the Twilio streams this process serves, for the SIGTERM drain (streamDrain.ts). Injected for tests. */
+  streamDrain?: StreamDrain;
   operatorInboundStore?: PluginStore;
   operatorInboundNotifier?: OperatorInboundNotifier;
   /** Places outbound calls. Injected for tests; production wraps the Twilio
@@ -736,6 +739,7 @@ export function mountVoiceRuntime(
   const env = options.env ?? process.env;
   const registry = options.registry ?? new CallSessionRegistry();
   const liveCalls = options.liveCalls ?? liveCallRegistry;
+  const drain = options.streamDrain ?? processStreamDrain;
   // Resolved lazily and cached: importing src/config/agents pulls in every
   // agent (and their database and API clients), which must not happen at
   // boot or in a health check.
@@ -1025,6 +1029,11 @@ export function mountVoiceRuntime(
       // healthy everywhere else (Codex, PR #236, per-lane this time).
       lanes,
       activeCalls: registry.activeCount(),
+      // Streams being served right now, and whether a SIGTERM drain is under
+      // way (streamDrain.ts). The pre-publish gate reads these: a count of
+      // zero is the only moment a publish cuts nobody.
+      activeStreams: drain.count(),
+      draining: drain.isDraining(),
     });
   });
 
@@ -1231,6 +1240,8 @@ export function mountVoiceRuntime(
      * closes (Codex review, PR #227).
      */
     let socketGone = false;
+    /** Ends this call's count in the SIGTERM drain; set when the stream is claimed. */
+    let releaseStream: (() => void) | null = null;
     /**
      * WHEN the caller's socket closed. `socketGone` says whether; the
      * setup-failure floor needs when, because a hangup during the
@@ -1298,6 +1309,9 @@ export function mountVoiceRuntime(
         }
         claimed = true;
         clearClaimDeadline();
+        // Counted for the SIGTERM drain; at the drain's cap the call ends
+        // through the teardown a closed Twilio socket runs.
+        releaseStream = drain.begin(entry.callSid, () => bridge?.handleSocketClosed());
         // The public host the webhook was reached on rides in as a stream
         // parameter, so the recording callback can be named without a second
         // way of learning it. Absent on older TwiML; the starter falls back
@@ -1338,6 +1352,7 @@ export function mountVoiceRuntime(
       socketGone = true;
       socketGoneAtMs ??= Date.now();
       bridge?.handleSocketClosed();
+      releaseStream?.();
     });
     ws.on("error", () => {
       clearClaimDeadline();
@@ -1345,6 +1360,7 @@ export function mountVoiceRuntime(
       socketGone = true;
       socketGoneAtMs ??= Date.now();
       bridge?.handleSocketClosed();
+      releaseStream?.();
     });
 
     /** Armed once the provider socket is being opened, cleared by the

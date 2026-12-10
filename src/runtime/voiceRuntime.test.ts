@@ -32,6 +32,7 @@ import {
   chooseGreeting,
   type RuntimeTransport,
 } from "./voiceRuntime";
+import { StreamDrain } from "./streamDrain";
 import type { OutboundStore } from "./outbound/store";
 import { FakeOutboundStore } from "./outbound/store.testkit";
 import { answerUrl } from "./outbound/dialer";
@@ -307,6 +308,8 @@ async function harness(
     /** The outbound layer's store (src/runtime/outbound/). */
     outboundStore?: OutboundStore;
     liveCalls?: LiveCallRegistry;
+    /** Counts the streams served, for the SIGTERM drain (streamDrain.ts). */
+    streamDrain?: StreamDrain;
     /** The after-hours on-call chain (src/runtime/onCall/). */
     onCall?: OnCallWiring;
     /** Mount on an app another harness already mounted on (a second mount, round 15). */
@@ -374,6 +377,7 @@ async function harness(
     resolveGreeting: over.resolveGreeting,
     outboundStore: over.outboundStore,
     liveCalls: over.liveCalls,
+    streamDrain: over.streamDrain,
     onCall: over.onCall,
     openCallRow:
       over.openCallRow ??
@@ -700,6 +704,51 @@ describe("one whole call, end to end, offline", () => {
     ws.close();
     await settle(8);
     expect(h.stamped).toHaveLength(1);
+  });
+
+  it("counts the stream it serves, so a publish can wait for it (VF-19)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain });
+    const health = async () =>
+      (await (await fetch(`${h.base}/voice/health`)).json()) as { activeStreams: number; draining: boolean };
+    expect(await health()).toMatchObject({ activeStreams: 0, draining: false });
+
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain1", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain1", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1, "the stream to be counted");
+    expect(await health()).toMatchObject({ activeStreams: 1, draining: false });
+
+    ws.close();
+    await waitFor(() => streamDrain.count() === 0, "the stream to be released");
+    expect(await health()).toMatchObject({ activeStreams: 0 });
+  });
+
+  it("a refused stream is never counted (VF-19)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain });
+    const { ws } = await openStream(h, "CAunknown", "wrong-token");
+    await settle();
+    expect(streamDrain.count()).toBe(0);
+    ws.close();
+  });
+
+  it("at the drain cap a call still up ends through its teardown and is persisted (VF-19)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain2", From: "+15551234567", To: "+15559876543" });
+    openStream(h, "CAdrain2", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length === 1, "the call to be up");
+    const grok = h.transports[0];
+    grok.emit({ type: "session.created" } as GrokServerEvent);
+    grok.emit({ type: "session.updated" } as GrokServerEvent);
+    expect(h.persisted).toHaveLength(0);
+
+    const out = await streamDrain.drain({ maxMs: 50, graceMs: 50 });
+
+    expect(out).toMatchObject({ result: "cap", startedWith: 1, forcedEnd: 1 });
+    await waitFor(() => h.persisted.length === 1, "the forced teardown to persist the call");
+    expect(h.persisted[0]).toMatchObject({ callSid: "CAdrain2" });
+    expect(streamDrain.count()).toBe(0);
   });
 
   it("/voice/health names the build SHA beside the marker (v111)", async () => {
