@@ -26,6 +26,7 @@
  * said is kept.
  */
 import { isTwilioCallSid } from "../tools/callSid";
+import { looksSpanish } from "../director/director";
 
 const MAX_CALLS = 500;
 const TTL_MS = 2 * 60 * 60 * 1000;
@@ -59,12 +60,57 @@ export function callLanguageFor(callSid: string, now = Date.now()): string | und
   return entry.language;
 }
 
+/**
+ * v314: THE CALLER'S OWN SPANISH, FOR ROUTING.
+ *
+ * The switch above is recorded only when the agent calls
+ * `set_spoken_language`, and an agent can answer a Spanish caller in Spanish
+ * and file before it does. Measured after the v297 Spanish-to-OCS override
+ * went live (2026-12-09 04:58 ET to 2026-12-10 05:30 ET): 3 Spanish callers'
+ * new-appointment or reschedule tickets (VA-95809, VA-95830, VA-95957) stayed
+ * in the HVA Hub because the switch came after the filing.
+ *
+ * So the bridge counts the caller's lines that read as Spanish (the
+ * director's `looksSpanish`: an inverted mark or two distinct Spanish words),
+ * and a filing routes by Spanish once two have been heard and no switch says
+ * otherwise. A switch always wins, either way (a caller who switched back to
+ * English files in English). Only filing routes read this; what the caller is
+ * texted still follows the switch alone.
+ */
+const SPANISH_LINES_TO_ROUTE = 2;
+const callerSpanish = new Map<string, { lines: number; at: number }>();
+
+export function noteCallerLine(callSid: string, text: string, now = Date.now()): void {
+  if (!isTwilioCallSid(callSid) || typeof text !== "string" || !looksSpanish(text)) return;
+  const prior = callerSpanish.get(callSid);
+  callerSpanish.delete(callSid);
+  while (callerSpanish.size >= MAX_CALLS) {
+    const oldest = callerSpanish.keys().next().value;
+    if (oldest === undefined) break;
+    callerSpanish.delete(oldest);
+  }
+  const fresh = prior && now - prior.at <= TTL_MS ? prior.lines : 0;
+  callerSpanish.set(callSid, { lines: fresh + 1, at: now });
+}
+
+/** The language a filing routes by: the switch, else Spanish the caller has spoken, else undefined. */
+export function filingLanguageFor(callSid: string, now = Date.now()): string | undefined {
+  const switched = callLanguageFor(callSid, now);
+  if (switched) return switched;
+  if (!isTwilioCallSid(callSid)) return undefined;
+  const heard = callerSpanish.get(callSid);
+  if (!heard || now - heard.at > TTL_MS) return undefined;
+  return heard.lines >= SPANISH_LINES_TO_ROUTE ? "Spanish" : undefined;
+}
+
 /** The runtime's teardown. */
 export function releaseCallLanguage(callSid: string): void {
   languages.delete(callSid);
+  callerSpanish.delete(callSid);
 }
 
 /** Tests only. */
 export function resetCallLanguagesForTests(): void {
   languages.clear();
+  callerSpanish.clear();
 }

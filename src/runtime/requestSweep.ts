@@ -56,8 +56,9 @@ import { classifyOptical, classificationByReasonId } from "../tools/opticalTaxon
 import { sanitizeForSms } from "../services/gsm7";
 import { NAME_SCAFFOLDING } from "./nameScaffolding";
 import { detectCrossQueue, type QueueRedirect } from "../tools/queueRouting";
-import { hasClinicalComplaint } from "../tools/requestClassification";
-import { CALLER_SYMPTOM } from "../services/symptomCorroboration";
+import { opticalLineNeedRedirect } from "../tools/opticalLineNeed";
+import { filingLanguageFor } from "../services/callLanguage";
+import { describesASymptom } from "../tools/symptomRead";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
@@ -663,12 +664,7 @@ export const TEARDOWN_SURGEON_REFILE_DEPARTMENT = 2;
  * is mirrored by the ticketing app and is not widened. None of the 5 corpus
  * tickets matches either, so this costs no rescue.
  */
-const SEES_DOUBLE = /\b(?:seeing|see|sees|saw) double\b|\bveo doble\b/;
-
-function describesASymptom(request: string): boolean {
-  const text = request.toLowerCase().replace(/[’‘]/g, "'");
-  return hasClinicalComplaint(request) || CALLER_SYMPTOM.test(text) || SEES_DOUBLE.test(text);
-}
+// (`describesASymptom` lives in tools/symptomRead.ts since v314, shared with the live filing tool.)
 
 /**
  * v254: AND THE CALLER'S OWN WORDS ARE READ TOO (the safety-direction P1 on
@@ -696,6 +692,38 @@ export function sweptTechRequestForOptical(
   const redirect = detectCrossQueue(request, DEPARTMENT_BY_SLUG.tech!);
   return redirect?.departmentId === 1 ? redirect : null;
 }
+
+/**
+ * v314: AN OPTICAL-LINE REQUEST THAT IS NOT OPTICAL WORK FILES
+ * BY ITS NEED at teardown too, as `file_optical_ticket` now does
+ * (`opticalLineNeedFor`). Measured: 3 of the 25 non-optical tickets of the
+ * 2026-12-10 Support Desk sweep (VA-95042, VA-95884, VA-96015) were filed
+ * here, not by the tool, in Optical "Other". Only when the request names
+ * nothing the optical classifier places, carries no symptom in the request
+ * or in the caller's own lines, and the lane's own reason is the catch-all.
+ * The rest of `detectCrossQueue` stays off the sweep (v253's measurement).
+ */
+export function sweptOpticalLineNeed(
+  slug: string,
+  request: string | undefined,
+  callerSaid: string | undefined,
+  homeReasonId: number,
+  language: string | undefined,
+): QueueRedirect | null {
+  if (slug !== "optical" || !request?.trim()) return null;
+  if (!isCatchAll(DEPARTMENT_BY_SLUG.optical!, homeReasonId)) return null;
+  if (classifyOptical(request)) return null;
+  if (describesASymptom(request)) return null;
+  if (callerSaid && describesASymptom(callerSaid)) return null;
+  const need = opticalLineNeedRedirect(request, language);
+  // The sweep has no surgeon to give, and Surgery refuses a ticket without one
+  // where Optical "Other" files unassigned (Codex P1 on #579): it stays home.
+  return need && need.departmentId === 2 ? null : need;
+}
+
+export const SWEPT_BY_NEED_NOTE =
+  `FILED BY NEED at teardown: the optical line files only optical work, and this request is not.`;
+
 
 /**
  * v305: a swept Billing-line request that is a PRICE question, not a bill,
@@ -1177,9 +1205,6 @@ export function buildSweptTicket(
   const billingPrice = urgentSymptom || toOptical
     ? null
     : sweptBillingPriceRoute(input.slug, input.draftedRequest?.trim() || readFromRecording, callerSaid);
-  const departmentId = urgentSymptom
-    ? URGENT_NON_TRANSFER_FILING.departmentId
-    : toOptical ? toOptical.departmentId : billingPrice ? billingPrice.departmentId : homeDepartmentId;
   // v305: a Research side-effect report is urgent swept or not, as in the
   // in-call tool — which also means the sweep never drops it for want of a
   // date of birth (sweepRunner exempts urgent tickets).
@@ -1195,6 +1220,18 @@ export function buildSweptTicket(
     draftedRequest: input.draftedRequest,
     toolEvents: input.toolEvents,
   });
+  const byNeed = urgentSymptom || toOptical
+    ? null
+    : sweptOpticalLineNeed(
+        input.slug,
+        input.draftedRequest?.trim() || readFromRecording,
+        callerSaid,
+        homeReason.requestReasonId,
+        filingLanguageFor(input.callSid),
+      );
+  const departmentId = urgentSymptom
+    ? URGENT_NON_TRANSFER_FILING.departmentId
+    : toOptical ? toOptical.departmentId : billingPrice ? billingPrice.departmentId : byNeed ? byNeed.departmentId : homeDepartmentId;
   // A captured Side Effects Report reason (225) is urgent too.
   const researchSideEffect =
     researchSideEffectWords || (!urgentSymptom && input.slug === "research" && homeReason.requestReasonId === 225);
@@ -1206,6 +1243,8 @@ export function buildSweptTicket(
       }
     : toOptical
     ? { requestTypeId: toOptical.requestTypeId, requestReasonId: toOptical.requestReasonId, source: homeReason.source }
+    : byNeed
+    ? { requestTypeId: byNeed.requestTypeId, requestReasonId: byNeed.requestReasonId, source: homeReason.source }
     : billingPrice
     ? { requestTypeId: billingPrice.requestTypeId, requestReasonId: billingPrice.requestReasonId, source: homeReason.source }
     : researchSideEffect
@@ -1277,6 +1316,7 @@ export function buildSweptTicket(
       (readFromRecording ? `${REQUEST_FROM_RECORDING_NOTE} ${readFromRecording}\n` : "") +
       (infoOnly ? `${INFO_ONLY_NOTE}\n` : "") +
       (toOptical ? `${SWEPT_TO_OPTICAL_NOTE}\n` : "") +
+      (byNeed ? `${SWEPT_BY_NEED_NOTE}\n` : "") +
       (urgentSymptom ? `${SWEPT_URGENT_SYMPTOM_NOTE}\n` : "") +
       (researchSideEffect ? `SIDE EFFECT REPORT — filed urgent. The caller may not have heard the emergency advice.\n` : "") +
       `Call back on ${input.callerPhone}. Call reference ${input.callSid}.\n` +
