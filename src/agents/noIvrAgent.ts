@@ -37,7 +37,7 @@ import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from 
 import { gateRefusalAgeMs, gateRefusalsSoFar, noteGateRefusal } from "../tools/gateAttempts";
 import { missingFieldsFromRefusal, routingFieldFromRefusal, spokenFieldName, spokenMissingFields } from "../services/missingFieldsRefusal";
 import { buildCompactLocationReference } from "../config/azulVisionKnowledge";
-import { buildNoIvrGrokBody, noIvrPromptShape, SUDDEN_OR_GRADUAL_ASK } from "./noIvrPromptForGrok";
+import { buildNoIvrGrokBody, noIvrPromptShape, ON_CALL_APPOINTMENT_ACTION, SUDDEN_OR_GRADUAL_ASK } from "./noIvrPromptForGrok";
 import { getNextBusinessDayContext } from "../utils/timeAware";
 import { type TriageOutcome } from "../config/afterHoursTicketing";
 import { storage } from "../../server/storage";
@@ -53,12 +53,25 @@ import {
   sameDayTimeConflict,
   sameDayTimeConflictNote,
   schedulingHintFor,
+  existingAppointmentAction,
 } from "../services/afterHoursRouting";
-import { callbackNeeded } from "../services/callbackRequested";
+import {
+  actOnTheAppointment,
+  liveActionFor,
+  liveActionDoneAny,
+  liveRequestIsHandled,
+  mentionsAnotherRequest,
+  liveActionHandledWords,
+  liveAppointmentActionsAvailable,
+  recordLiveAction,
+  type LiveActionResult,
+  type LiveAppointmentAction,
+} from "../services/afterHoursAppointmentActions";
+import { callbackNeeded, callerAskedToBeContacted } from "../services/callbackRequested";
 import { AFTER_HOURS_DEPARTMENT_ID as AFTER_HOURS_ROUTE_DEPARTMENT_ID, afterHoursReasonById } from "../tools/afterHoursTaxonomy";
 import { OPTICAL_DEPARTMENT_ID } from "../tools/opticalTaxonomy";
 import { otherReasonFor } from "../tools/otherReason";
-import { billingPairFor, isAfterTheFactBillingQuestion } from "../tools/queueRouting";
+import { billingPairFor, isAfterTheFactBillingQuestion, namesAProcedure } from "../tools/queueRouting";
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from "../services/standInName";
 import {
   decideOnCallIdentityAsk,
@@ -324,7 +337,7 @@ export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
 }
 
 /**
- * v313 (Wayne, 2026-12-10): the refusals that hand the agent ONE question and
+ * v314 (Wayne, 2026-12-10): the refusals that hand the agent ONE question and
  * the caller ONE second pass. The four funnel codes, plus
  * `symptoms_not_stated_by_caller`: a caller who has not described the symptom
  * clearly is asked one simple, open question before the on-call is refused
@@ -333,6 +346,65 @@ export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
  */
 export function asksOneQuestion(code: string): code is FunnelRefusalCode | 'symptoms_not_stated_by_caller' {
   return isFunnelRefusal(code) || code === 'symptoms_not_stated_by_caller';
+}
+
+/**
+ * v300: calls whose cancel or confirm create_ticket was sent back once to the
+ * on-call tool (the agent had a verified record and had not tried it). A
+ * second attempt files. Bounded.
+ */
+const LIVE_ACTION_NUDGED = new Set<string>();
+const LIVE_ACTION_NUDGED_CAP = 5000;
+
+/** What the agent hears back from cancel_appointment / confirm_appointment. */
+export function liveActionReply(result: LiveActionResult): Record<string, unknown> {
+  const verb = result.action === 'cancel' ? 'cancelled' : 'confirmed';
+  if (result.ok) {
+    const when = [result.isoDate, result.startTimes.length ? `at ${result.startTimes.join(' and ')}` : '']
+      .filter(Boolean).join(' ');
+    return {
+      success: true,
+      status: verb,
+      appointment: { isoDate: result.isoDate, startTimes: result.startTimes },
+      agent_instruction:
+        `Done in the schedule: the appointment on ${when} is ${verb}` +
+        (result.already ? ' (it already was).' : '.') +
+        ` Tell the caller it is ${verb}. No ticket is needed: do NOT call create_ticket for this, and do not say ` +
+        'it was logged, noted, submitted or passed along. Ask if they need anything else; if not, call ' +
+        'record_answered_question with follow_up_owed false.',
+    };
+  }
+  if (result.reason === 'caller_not_verified') {
+    return {
+      success: false,
+      status: 'not_done',
+      reason: result.reason,
+      agent_instruction:
+        'Nothing was changed. The caller is not verified on this call. Confirm their full name and date of birth ' +
+        'with lookup_schedule, then try again. If they cannot be verified, file it with create_ticket.',
+    };
+  }
+  if (result.reason === 'time_unclear' && result.readBackTime) {
+    return {
+      success: false,
+      status: 'not_done',
+      reason: result.reason,
+      agent_instruction:
+        `Nothing was changed. The time given could not be matched to the appointment. Read the appointment's own time back ` +
+        `to the caller: ${result.readBackDate ? `${result.readBackDate} at ` : ''}${result.readBackTime}. Only if they say yes to that exact date and time, call ${result.action}_appointment again ` +
+        `with ${result.readBackDate ? `appointment_date "${result.readBackDate}", ` : ''}appointment_time "${result.readBackTime}" and caller_said_yes true. If they do not, or you cannot, file it with ` +
+        `create_ticket (request_category ${result.action}_appointment). Never say it was ${verb} before the tool says so.`,
+    };
+  }
+  return {
+    success: false,
+    status: 'not_done',
+    reason: result.reason,
+    agent_instruction:
+      `The schedule change could not be confirmed. Never say the appointment was ${verb}. File it with create_ticket ` +
+      `(request_category ${result.action}_appointment) so the scheduling team can check it and finish it, and only after ` +
+      'create_ticket succeeds tell the caller their request was sent to the scheduling team.',
+  };
 }
 
 /**
@@ -1720,7 +1792,7 @@ Full stop. Do not create a ticket instead.
 TRUE MEDICAL EMERGENCIES ONLY — the URGENT SYMPTOMS list below is the list.
 
 ✅ HANDLE YOURSELF (create ticket — do NOT escalate):
-• Appointments (confirm, schedule, reschedule, cancel)
+• Appointments: schedule, reschedule (cancel, confirm: on the call, below)
 • Medication refills, prescription questions
 • Billing, insurance, payment questions
 • General questions, office info, directions
@@ -1896,6 +1968,7 @@ MEDICATION REFILL (always ask):
 
 APPOINTMENT REQUESTS:
 - "Are you calling to schedule a NEW appointment, reschedule an existing appointment, or confirm an EXISTING one?"
+${ON_CALL_APPOINTMENT_ACTION}
 
 MESSAGE FOR PROVIDER:
 - "Which doctor is this message for?"
@@ -2114,6 +2187,11 @@ export async function createNoIvrAgent(
     )) as typeof tool;
 
   let scheduleContext: PatientScheduleContext | undefined;
+  /**
+   * v300: the person this call CONFIRMED (name and date of birth, or the
+   * greeting's yes). The only person the on-call cancel and confirm act for.
+   */
+  let verifiedPersonId: string | undefined;
   /** The schedule the caller's yes to the greeting confirmed on this call (v172). */
   let greetingConfirmed: PatientScheduleContext | undefined;
   /** v264: every first name `lookup_schedule` was sent on this call, folded. */
@@ -2240,6 +2318,8 @@ is not an identity. Confirm the name and date of birth, then call again with the
 
         const held = validatedPatientFor(metadata.callSid, params.first_name, params.last_name, params.date_of_birth);
         let confirmedByGreeting = false;
+        // Looking up someone the held identity does not match: the last patient's id is not this caller's any more.
+        if (!held) verifiedPersonId = undefined;
         // v175: the yes the start-of-call context cannot confirm (the book has
         // no rows for the number, or several people on it) is asked of the
         // person base, narrowed by the affirmed first name, as on the queue lanes.
@@ -2377,6 +2457,7 @@ is not an identity. Confirm the name and date of birth, then call again with the
           };
           rememberVerifiedIdentity(metadata.callSid, { ...result.patientData, ...joinedAppointments(result), certain: true });
           scheduleContext = result;
+          verifiedPersonId = result.patientData?.personId || undefined;
           if (confirmedByGreeting) greetingConfirmed = result;
           return {
             found: true,
@@ -2516,6 +2597,67 @@ This does NOT affect the call - it's purely for internal tracking.`,
     execute: async ({ follow_up_owed }) => answeredQuestionResult(follow_up_owed),
   }), ['follow_up_owed']);
 
+  /**
+   * v300: CANCEL AND CONFIRM ON THE CALL (Wayne, 2026-12-08; routing table
+   * R-030). The write goes through the Eye Care scheduling service for the
+   * person THIS call verified, never for a name the model passes
+   * (`afterHoursAppointmentActions.ts`). A listed urgent symptom is not
+   * handled here: it keeps its After Hours routing.
+   */
+  const liveAppointmentTool = (action: LiveAppointmentAction) => recordedTool({
+    name: action === 'cancel' ? 'cancel_appointment' : 'confirm_appointment',
+    description: `${action === 'cancel' ? 'CANCEL' : 'CONFIRM (caller is coming to)'} the verified caller's appointment, on the call. WRITE. Only after lookup_schedule, read-back and their yes. ${action === 'cancel' ? 'cancelled' : 'confirmed'}: done, file NO ticket. not_done: change not confirmed; file it with create_ticket.`,
+    parameters: z.object({
+      appointment_date: z.string().optional().describe("REQUIRED: read-back date (isoDate, or 'today')."),
+      appointment_time: z.string().optional().describe('REQUIRED: read-back start time, e.g. "1:10 PM".'),
+      caller_said_yes: z.boolean().describe('TRUE only after the read-back and their yes.'),
+    }),
+    execute: async (params) => {
+      if (params.caller_said_yes !== true) {
+        return {
+          success: false,
+          status: 'not_done',
+          reason: 'needs_read_back',
+          agent_instruction: `Nothing was changed. Read the appointment back (day, time, office) and ask the caller to confirm, then call ${action}_appointment again with caller_said_yes true.`,
+        };
+      }
+      const key = metadata.callSid ?? metadata.callId;
+      if (urgentRefusalFiling(callerSaid(metadata.callId)) !== null) {
+        return {
+          success: false,
+          status: 'not_done',
+          reason: 'urgent_symptom',
+          agent_instruction: 'Nothing was changed. The caller described an urgent symptom: handle it as urgent (URGENT SYMPTOMS), not as a scheduling change.',
+        };
+      }
+      // A surgery or procedure the caller names is the surgery team's (the
+      // routing's surgery-date exception); the visit type is checked too.
+      if (namesAProcedure(callerSaid(metadata.callId))) {
+        recordLiveAction(key, action, 'not_done');
+        return liveActionReply({ ok: false, action, reason: 'procedure_appointment' });
+      }
+      // The person is captured once: a lookup that verifies someone else while the write is in flight must not take credit for it.
+      const actingPersonId = verifiedPersonId;
+      // A hang-up while the write is in flight: the teardown floor waits for the result before it decides to file.
+      const finishLiveWrite = reserveAfterHoursTicketFiling(callId);
+      let result: Awaited<ReturnType<typeof actOnTheAppointment>>;
+      try {
+        result = await actOnTheAppointment({
+          action,
+          personId: actingPersonId,
+          day: params.appointment_date,
+          time: params.appointment_time,
+        });
+        if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLive: result.otherLive, personId: actingPersonId } : undefined);
+      } finally {
+        finishLiveWrite(false);
+      }
+      return liveActionReply(result);
+    },
+  });
+  const cancelAppointmentTool = liveAppointmentTool('cancel');
+  const confirmAppointmentTool = liveAppointmentTool('confirm');
+
   const createTicketTool = recordedTool({
     name: "create_ticket",
     description: `Create a ticket in the EXTERNAL TICKETING SYSTEM for non-urgent after-hours requests. 
@@ -2569,7 +2711,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       appointment_today: z
         .boolean()
         .optional()
-        .describe("TRUE when the request is about an appointment or visit TODAY: confirming, cancelling or moving it, running late, at the office now, or needing to be seen today. Files to the After Hours team."),
+        .describe("TRUE when the request is about an appointment or visit TODAY: confirming, cancelling or moving it, running late, at the office now, or needing to be seen today."),
       post_op_prescription: z
         .boolean()
         .optional()
@@ -2801,6 +2943,8 @@ The ticket will include schedule context (last appointment info) automatically.`
           dateOfBirth: enrichedContext.patientData?.dateOfBirth || params.date_of_birth,
         } };
         scheduleContext = enrichedContext;
+        // A different family member without a person id must not keep the last one's id.
+        verifiedPersonId = enrichedContext.patientData?.personId || undefined;
         // The cache was just replaced; the yes still confirms this record.
         if (confirmedByGreetingHere) greetingConfirmed = enrichedContext;
         rememberVerifiedIdentity(metadata.callSid,
@@ -2927,7 +3071,18 @@ The ticket will include schedule context (last appointment info) automatically.`
           `[AFTER-HOURS ROUTE] post_op_prescription set, but no recent surgery in the request — not honoured on ${metadata.callSid}`,
         );
       }
+      // v300: a cancel, confirm or reschedule of an existing appointment goes
+      // to the HVA Hub even about today (routing table R-005 / R-030 / R-037);
+      // a listed urgent symptom keeps it on today's routing (#556/#557).
+      const appointmentAction = existingAppointmentAction(params.request_category, routeText);
+      // The caller's own words too: a symptom the summary left out still keeps
+      // the call off the Hub override and the no-ticket confirm (Codex P1
+      // round 10 on #564).
+      const urgentListed =
+        urgentRefusalFiling(routeText) !== null || urgentRefusalFiling(callerSaid(metadata.callId)) !== null;
       const route = routeAfterHoursTicket({
+        existingAppointmentAction: appointmentAction,
+        urgentListed,
         postOpMedication: postOpFlag,
         appointmentToday: params.appointment_today,
         recordsRequest,
@@ -2958,12 +3113,70 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (timeConflict) {
         console.warn(`[AFTER-HOURS ROUTE] same-day appointment time conflict on ${metadata.callSid} — filed high`);
       }
+      // v300: a cancel or confirm is done on the call (routing table R-030,
+      // DF-04 / DF-05; Wayne 2026-12-08). Done already: no ticket. Not tried
+      // yet, with a verified caller: sent back once to the on-call tool. Tried
+      // and not done, or no verified caller: files to the Hub, 32 / 148 or 149.
+      // Anything urgent keeps its routing (#556/#557).
+      // Whose ticket this is: the held identity, and only when the ticket's own name and birth date agree with it.
+      // A ticket for someone the held identity does not match drops the live-write identity until that person is verified.
+      const ticketPersonId = validatedPatientFor(metadata.callSid, params.first_name, params.last_name, params.date_of_birth)?.personId;
+      if (ticketPersonId !== verifiedPersonId) verifiedPersonId = undefined;
+      const liveKind: LiveAppointmentAction | null =
+        route.kind === 'existing_appointment' && (appointmentAction === 'cancel' || appointmentAction === 'confirm')
+          ? appointmentAction : null;
+      const liveKey = metadata.callSid ?? metadata.callId;
+      if (liveKind && !urgentListed && !ahHint.classification.urgent) {
+        // The model's own requires_callback flag does not keep the ticket: it follows the category default and is
+        // true on a plain confirm (VA-94996). A caller who ASKED to be called, or who named another request, does.
+        if (liveActionFor(liveKey, liveKind) === 'done' &&
+          !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
+          !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
+          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary, personId: ticketPersonId }) &&
+          (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId), personId: ticketPersonId }))) {
+          console.info(`[AFTER-HOURS ROUTE] ${liveKind} already done on the call — no ticket (R-030) on ${metadata.callSid}`);
+          return {
+            success: true,
+            ticketCreated: false,
+            callbackRequired: false,
+            disposition: liveKind === 'cancel' ? 'DF-04' : 'DF-05',
+            message:
+              `No ticket was created: the appointment was already ${liveKind === 'cancel' ? 'cancelled' : 'confirmed'} on this call. ` +
+              'Do not say it was logged, noted or submitted. Ask whether they need anything else.',
+          };
+        }
+        if (liveActionFor(liveKey, liveKind) === undefined && verifiedPersonId && ticketPersonId === verifiedPersonId && liveAppointmentActionsAvailable() &&
+          !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
+          !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
+          !LIVE_ACTION_NUDGED.has(liveKey ?? '')) {
+          if (LIVE_ACTION_NUDGED.size >= LIVE_ACTION_NUDGED_CAP) LIVE_ACTION_NUDGED.clear();
+          if (liveKey) LIVE_ACTION_NUDGED.add(liveKey);
+          console.info(`[AFTER-HOURS ROUTE] ${liveKind} sent back to the on-call tool — not filed on ${metadata.callSid}`);
+          return {
+            success: false,
+            ticketCreated: false,
+            status: 'use_on_call_tool',
+            message:
+              `No ticket was created. Do not file a ${liveKind}: do it on the call. Read the appointment back, ` +
+              `get the caller's yes, then call ${liveKind}_appointment. Only if it reports not_done, file it with create_ticket.`,
+          };
+        }
+      }
+      // A cancel or confirm already done on the call that still files here
+      // (another route: a surgery word, a records or billing request beside
+      // it, an urgent symptom) tells staff it is done, so nobody redoes it.
+      const doneOnTheCall = (['cancel', 'confirm'] as const).filter((k) => liveActionDoneAny(liveKey, k, { personId: ticketPersonId }));
+      const doneOnTheCallNote = doneOnTheCall.length
+        ? `DONE ON THE CALL: the agent ${doneOnTheCall.map((k) => (k === 'cancel' ? 'cancelled' : 'confirmed')).join(' and ')} the appointment in the schedule` +
+          ` (${doneOnTheCall.map((k) => `${k === 'cancel' ? 'cancelled' : 'confirmed'}: ${liveActionHandledWords(liveKey, k, { personId: ticketPersonId }) || 'date not recorded'}`).join('; ')}).` +
+          ' Do not redo those. Any other appointment the caller asked about was NOT done and is still to be handled.'
+        : null;
       const routedHint =
         route.kind === 'optical'
           ? otherReasonFor(OPTICAL_DEPARTMENT_ID)
           : route.kind === 'billing'
             ? billingPairFor(routeText)
-            : route.kind === 'scheduling'
+            : route.kind === 'scheduling' || route.kind === 'existing_appointment'
               ? schedulingHintFor(params.request_category, routeText)
               : null;
 
@@ -3011,6 +3224,7 @@ The ticket will include schedule context (last appointment info) automatically.`
           emailEscaped ? EMAIL_ESCAPE_NOTE : null,
           recordName ? filedUnderAnotherNameNote(recordName.filedAs) : null,
           params.appointment_time ? `Appointment: ${params.appointment_time}` : null,
+          doneOnTheCallNote,
         ].filter(Boolean).join('\n') || undefined,
         callSid: metadata.callSid,
         callerPhone: metadata.callerPhone,
@@ -3037,7 +3251,7 @@ The ticket will include schedule context (last appointment info) automatically.`
                 suggestedRequestReasonId: routedHint.requestReasonId,
                 suggestedRequestReason: routedHint.requestReason,
               }
-          : ahHint.isCatchAll || route.kind === 'medical_records' || route.kind === 'scheduling'
+          : ahHint.isCatchAll || route.kind === 'medical_records' || route.kind === 'scheduling' || route.kind === 'existing_appointment'
             ? {}
             : {
                 suggestedRequestTypeId: ahHint.classification.requestTypeId,
@@ -3833,6 +4047,8 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
     instructions,
     tools: [
       lookupScheduleTool,
+      cancelAppointmentTool,
+      confirmAppointmentTool,
       checkOpenTicketsTool,
       emitDecisionTool,
       recordAnsweredQuestionTool,
@@ -3847,6 +4063,8 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
 
   console.log(`[${agentTag}] ✓ Agent created with tools:`, [
     "lookup_schedule",
+    "cancel_appointment",
+    "confirm_appointment",
     "check_open_tickets",
     "emit_decision",
     "record_answered_question",

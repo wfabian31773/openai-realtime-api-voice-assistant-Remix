@@ -293,7 +293,12 @@ describe('what the descriptions cost on the wire', () => {
     // gained follow_up_owed, required on the wire, so the model says whether
     // anything is still owed before it closes a call as answered (6 after-hours
     // requests lost behind that record in 14 days). Measured 13,986.
-    ['no-ivr', 14_050],
+    // v300 RAISED no-ivr once, 14,050 -> 15,550: two new TOOLS, not longer
+    // descriptions — cancel_appointment and confirm_appointment (Wayne,
+    // 2026-12-08: a cancel or confirm is done on the call, routing table
+    // R-030). Measured 15,469 with one-sentence descriptions; each tool's
+    // skeleton is most of it.
+    ['no-ivr', 15_550],
     // v197 RAISED pcp once, 7,000 -> 7,500: handle_patient_medical_records_request
     // gained the eight fields it asks for (operator, 2026-11-10, on PCP-82755:
     // the answers had nowhere to land). Measured 7,422 after cutting every new
