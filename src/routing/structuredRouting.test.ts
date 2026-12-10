@@ -63,6 +63,10 @@ describe('intakeFor: classifier reading -> request_type', () => {
   it('a dated surgery with no past-tense cue reads as before', () => {
     expect(surgeryStatusFrom('drops for surgery on December 15')).toBe('before');
   });
+  it('"following surgery on <date>" is not read as before (Codex P2 on #576)', () => {
+    expect(surgeryStatusFrom('I need more drops following surgery on December 1')).not.toBe('before');
+    expect(intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'more drops following surgery on December 1', urgent: false }).request_type).toBe('medication');
+  });
   it('after surgery stays medication with status after', () => {
     const i = intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'drops after surgery last week', urgent: false });
     expect(i.request_type).toBe('medication');

@@ -123,7 +123,7 @@ const BEFORE_SURGERY = new RegExp(
 );
 const AFTER_SURGERY = new RegExp(
   String.raw`\bpost[- ]?op(?:erative)?\b|\bpost[- ]?surg(?:ery|ical)\b|\bafter\s+${OWNER}${SURGERY_NOUN}|\bhad\s+${OWNER}${SURGERY_NOUN}` +
-  String.raw`|\bsince\s+${OWNER}${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+(?:was\s+)?(?:yesterday|last\s+week|done)|\bdespu[eé]s\s+de\s+(?:la|su|mi)\s+(?:cirug[ií]a|operaci[oó]n)`,
+  String.raw`|\b(?:since|following|from)\s+${OWNER}${SURGERY_NOUN}|\b${SURGERY_NOUN}\s+(?:was\s+)?(?:yesterday|last\s+week|done)|\bdespu[eé]s\s+de\s+(?:la|su|mi)\s+(?:cirug[ií]a|operaci[oó]n)`,
   'i',
 );
 

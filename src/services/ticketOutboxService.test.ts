@@ -1067,3 +1067,21 @@ describe('v311: a routing-table decline (filed:false) is final and keeps its scr
     expect(createTicket).not.toHaveBeenCalled();
   });
 });
+
+describe('v311: a declined row does not swallow the next need on the call (Codex P1 on #576)', () => {
+  it('reopens a sent row that filed nothing with the new payload', async () => {
+    insertResults.push([]); // the key is taken
+    selectResults.push([{ id: 'ob-1', ticketNumber: null, status: 'sent', payload: { notFiled: { reasonCode: 'DF-06' } } }]);
+    updateResults.push([{ id: 'ob-1' }]);
+    const res = await TicketOutboxService.writeToOutbox(wrapCreateTicketPayload(OPTICAL_OTHER), 'CA0001');
+    expect(res).toMatchObject({ outboxId: 'ob-1', status: 'pending', reopened: true });
+    expect(setPayloads[0]).toMatchObject({ status: 'pending', sentAt: null });
+  });
+  it('leaves a sent row with a ticket alone', async () => {
+    insertResults.push([]);
+    selectResults.push([{ id: 'ob-1', ticketNumber: 'VA-1', status: 'sent', payload: {} }]);
+    const res = await TicketOutboxService.writeToOutbox(wrapCreateTicketPayload(OPTICAL_OTHER), 'CA0001');
+    expect(res).toMatchObject({ status: 'sent', ticketNumber: 'VA-1' });
+    expect(setPayloads).toHaveLength(0);
+  });
+});

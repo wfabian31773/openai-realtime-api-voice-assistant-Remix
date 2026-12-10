@@ -387,9 +387,16 @@ async function fileOnce(
    * Here, before the outbox write, so a replay carries the same department.
    * Urgent filings and English calls come back unchanged (spanishSchedulingToOcs.ts).
    */
-  // v311: a structured filing carries caller_language; the table's R-028 /
-  // R-038 do this, so the voice-side override does not run for it.
-  const params = isStructured(requested) ? requested : routeSpanishSchedulingToOcs(requested).params;
+  // v311: a structured filing carries caller_language and the table's R-028 /
+  // R-038 decide. Its LEGACY triple still takes the OCS move (Codex P2 on
+  // #576): the wire body drops it, but a row queued now and replayed after
+  // STRUCTURED_ROUTING_MODE=off must file where v297 would have.
+  const spanish = routeSpanishSchedulingToOcs(requested);
+  const params: CreateTicketParams = !isStructured(requested) ? spanish.params
+    : spanish.rule
+      ? { ...requested, departmentId: spanish.params.departmentId, requestTypeId: spanish.params.requestTypeId,
+          requestReasonId: spanish.params.requestReasonId, routingAskExhausted: undefined }
+      : requested;
   /**
    * v279: every first filing carries the routing exit. `wrapCreateTicketPayload`
    * keeps it only on an Optical or Surgery payload that has not taken the exit

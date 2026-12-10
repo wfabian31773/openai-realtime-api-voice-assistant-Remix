@@ -344,7 +344,7 @@ export class TicketOutboxService {
 
       if (!entry) {
         const existing = await db
-          .select({ id: ticketOutbox.id, ticketNumber: ticketOutbox.ticketNumber, status: ticketOutbox.status })
+          .select({ id: ticketOutbox.id, ticketNumber: ticketOutbox.ticketNumber, status: ticketOutbox.status, payload: ticketOutbox.payload })
           .from(ticketOutbox)
           .where(eq(ticketOutbox.idempotencyKey, idempotencyKey))
           .limit(1);
@@ -375,6 +375,30 @@ export class TicketOutboxService {
            * both reopen: whoever loses falls through and reports the row as it
            * found it.
            */
+          /**
+           * v311: A ROUTING-TABLE DECLINE FILED NOTHING EITHER (Codex P1 on
+           * #576). The key is call-wide, so a caller whose first need was
+           * declined (DF-06, say) and who then raises a fileable one would be
+           * handed the first decline. Like a dead letter there is no ticket to
+           * duplicate, so the row is reopened with the new payload; the same
+           * need sent again simply gets the same decline back.
+           */
+          const declined = existing[0].status === 'sent' && !existing[0].ticketNumber
+            && !!(existing[0].payload as { notFiled?: unknown } | null)?.notFiled;
+          if (declined) {
+            const reopenedAt = new Date();
+            const reopened = await db
+              .update(ticketOutbox)
+              .set({ payload: params as any, status: 'pending', retryCount: 0, lastError: null,
+                sentAt: null, nextRetryAt: reopenedAt, updatedAt: reopenedAt })
+              .where(and(eq(ticketOutbox.id, existing[0].id), eq(ticketOutbox.status, 'sent'), isNull(ticketOutbox.ticketNumber)))
+              .returning({ id: ticketOutbox.id });
+            if (reopened.length > 0) {
+              console.info(`[TICKET OUTBOX] ↻ Reopened declined row ${existing[0].id} for a new filing (${idempotencyKey})`);
+              return { outboxId: existing[0].id, idempotencyKey, alreadyExists: true, status: 'pending', reopened: true };
+            }
+          }
+
           if (existing[0].status === 'dead_letter') {
             const reopenedAt = new Date();
             const reopened = await db
