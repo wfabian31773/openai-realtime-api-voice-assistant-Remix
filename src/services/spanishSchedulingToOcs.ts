@@ -171,7 +171,10 @@ export function spanishSchedulingRule(filing: SchedulingFiling, language: string
     filing.departmentId === SURGERY_DEPARTMENT_ID &&
     filing.routingAskExhausted === true &&
     !filing.providerId &&
-    filing.requestTypeId !== SURGERY_MEDICATION_PRE_TYPE_ID
+    filing.requestTypeId !== SURGERY_MEDICATION_PRE_TYPE_ID &&
+    // A Surgery "Other" is not scheduling: it moves only through the OTHER
+    // rule above, after its text guard (post-op drops stay in Surgery).
+    filing.requestReasonId !== 535
   ) {
     return 'R-038';
   }
@@ -231,6 +234,9 @@ export interface SubmitScheduling {
   suggestedRequestReasonId?: number;
   suggestedRequestReason?: string;
   suggestedUrgent?: boolean;
+  /** The request text, so the Other rule's symptom/clinical/optical guard reads it. */
+  reasonForCalling?: string;
+  additionalDetails?: string;
 }
 
 /**
@@ -248,6 +254,7 @@ export function spanishSubmitRoute<T extends SubmitScheduling>(params: T, langua
       requestReasonId: params.suggestedRequestReasonId,
       priority: params.priority,
       routingAskExhausted: params.routingAskExhausted,
+      description: [params.reasonForCalling, params.additionalDetails].filter(Boolean).join(' ') || undefined,
     },
     lang,
   );

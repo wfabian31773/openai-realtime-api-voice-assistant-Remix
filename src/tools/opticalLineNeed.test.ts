@@ -99,6 +99,19 @@ describe('opticalLineNeedFor: optical work and bare callbacks stay in Optical', 
   });
 });
 
+describe('generic order / pick-up words do not hide a records, results or medication ask (Codex P2 on #579)', () => {
+  it('picks up a copy of her medical records -> Medical Records', () => {
+    expect(opticalLineNeedFor('Wants to pick up a copy of her medical records')?.departmentId).toBe(16);
+    expect(opticalLineNeedFor('Ordered a copy of her records, wants them faxed')?.departmentId).toBe(16);
+  });
+  it('a prescription refill -> Technicians; eyewear itself still stays', () => {
+    expect(opticalLineNeedFor('Needs a prescription refill for her drops')?.departmentId).toBe(3);
+    expect(opticalLineNeedFor('Glasses order is ready for pick up')).toBeNull();
+    expect(opticalLineNeedFor('Wants to pick up his order')).toBeNull();
+    expect(opticalLineNeedFor('Contact lens prescription for the records')).toBeNull();
+  });
+});
+
 describe('a request that carries a symptom is never moved on a guess (Codex P2 on #579)', () => {
   it.each([
     'Has an appointment next week and reports mild eye pain',

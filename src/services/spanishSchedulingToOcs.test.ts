@@ -158,6 +158,30 @@ describe('routeSpanishSchedulingToOcs: the create-ticket triple', () => {
 });
 
 describe('spanishSubmitRoute: the /submit-ticket shape (after-hours line)', () => {
+  it('an after-hours Other moves to OCS Other, unless its text names a symptom, a result, a drop or optical work (Codex P2 on #579)', () => {
+    noteCallLanguage(SID, 'es');
+    const other = { callSid: SID, departmentId: 1, suggestedRequestTypeId: 66, suggestedRequestReasonId: 536 };
+    const moved = spanishSubmitRoute({ ...other, reasonForCalling: 'Question', additionalDetails: 'Wants a call back' });
+    expect(moved.rule).toBe('OTHER');
+    expect(moved.params).toMatchObject({ departmentId: 15, suggestedRequestTypeId: 75, suggestedRequestReasonId: 545 });
+    for (const text of ['her eye is red and painful', 'asking about test results', 'needs her eye drops refilled', 'glasses are ready for pickup']) {
+      expect(spanishSubmitRoute({ ...other, reasonForCalling: 'Question', additionalDetails: text }).rule).toBeNull();
+    }
+    resetCallLanguagesForTests();
+  });
+
+  it('a Surgery Other whose text fails the guard stays in Surgery even with the surgeon ask spent', () => {
+    expect(
+      routeSpanishSchedulingToOcs({ departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true, description: 'asks about his post-op drops' }, 'Spanish').rule,
+    ).toBeNull();
+    expect(
+      routeSpanishSchedulingToOcs({ departmentId: 2, requestReasonId: 535, routingAskExhausted: true, description: 'asks about his post-op drops' }, 'Spanish').rule,
+    ).toBeNull();
+    expect(
+      routeSpanishSchedulingToOcs({ departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true, description: 'wants a call back' }, 'Spanish').rule,
+    ).toBe('OTHER');
+  });
+
   it('the HVA scheduling route with a type-32 hint becomes OCS with the type-57 hint', () => {
     noteCallLanguage(SID, 'es');
     const out = spanishSubmitRoute({

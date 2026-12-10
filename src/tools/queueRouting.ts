@@ -1508,6 +1508,14 @@ export function schedulingRedirectForStatedIntent(
  */
 export const OPTICAL_NEED_EYEWEAR =
   /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|vendor|prescriptions?|rx|orders?|ordered|pick\s*-?\s*up|picked\s+up|repairs?|repaired|adjust\w*|fitting|receta|graduacion|pedido|armazon|recoger|recojo|reparar|reparacion|lentillas)\b/;
+/**
+ * The words that name eyewear itself. The rest of OPTICAL_NEED_EYEWEAR
+ * (order, pick up, prescription, repair ...) are generic and must not hide a
+ * records, results, medication, billing or surgery ask ("pick up a copy of
+ * her medical records").
+ */
+const OPTICAL_NEED_EYEWEAR_STRONG =
+  /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|armazon|lentillas)\b/;
 /** Store hours are not a visit ask ("the schedule for opening today"). */
 const OPTICAL_NEED_HOURS = /\b(?:opening|open|hours|closing|horario)\b/;
 const OPTICAL_NEED_SURGERY = /\b(?:surgery|surgeries|surgical|surgeon|cataract|lasik|pre-?op|post-?op|cirugia|operacion)\b/;
@@ -1525,7 +1533,14 @@ export function opticalLineNeedFor(text: string): QueueRedirect | null {
   // A lens named with a surgery is the implant, not eyewear ("her surgery
   // appointment ... about the lens", VA-91399, which staff moved to Surgery).
   const eyewearText = OPTICAL_NEED_SURGERY.test(t) ? t.replace(/\blens(?:es)?\b/g, ' ') : t;
-  if (OPTICAL_NEED_EYEWEAR.test(eyewearText)) return null;
+  if (OPTICAL_NEED_EYEWEAR_STRONG.test(eyewearText)) return null;
+  if (
+    OPTICAL_NEED_EYEWEAR.test(eyewearText) &&
+    !(OPTICAL_NEED_SURGERY.test(t) || OPTICAL_NEED_BILLING.test(t) || OPTICAL_NEED_RESULTS.test(t) ||
+      OPTICAL_NEED_MEDICATION.test(t) || OPTICAL_NEED_RECORDS.test(t))
+  ) {
+    return null;
+  }
   const note = 'Request taken on the optical line and routed by its need.';
   if (OPTICAL_NEED_SURGERY.test(t)) {
     return { departmentId: SURGERY, departmentName: 'Surgery Coordination', requestTypeId: 65, requestReasonId: 535, requestReason: 'Other - See Description', note };
