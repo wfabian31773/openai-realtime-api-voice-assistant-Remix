@@ -511,3 +511,40 @@ describe('v313 (VA-96098): a records destination given after filing is never "no
     expect(res).toMatchObject({ success: true, ticketNumber: 'VA-91313', addition: 'not_confirmed' });
   });
 });
+
+/**
+ * v313 (Support Desk, Dec 9): the setup-failure floor's surgery ticket stays a
+ * Surgery "Other" with the unassigned exit; it is never refiled as an HVA
+ * Appointment Request (VA-95996, VA-95998, VA-96004, VA-96008).
+ */
+describe('v313: surgeonTie "skip"', () => {
+  const SETUP_SURGERY = {
+    ...OPTICAL_OTHER,
+    departmentId: 2,
+    requestTypeId: 65,
+    requestReasonId: 535,
+    description: 'Call dropped by our phone system before the caller spoke; call back to find out what is needed',
+    priority: 'high' as const,
+    routingAskExhausted: true as const,
+    callData: { agentUsed: 'surgery', callSid: 'CA00000000000000000000000000000002' },
+    idempotencyKey: 'call-CA00000000000000000000000000000002-setup-failure',
+  };
+
+  it('without skip, a no-surgeon Surgery payload with the ask spent refiles to HVA 9/32 (the v309 behavior)', async () => {
+    createTicket.mockResolvedValue({ success: true, ticketNumber: 'VA-1' });
+    await createTicketDurable({ ...SETUP_SURGERY, description: 'I need a cataract consult' });
+    expect(createTicket.mock.calls[0][0]).toMatchObject({ departmentId: 9, requestTypeId: 32 });
+  });
+
+  it('with skip, it files as sent: Surgery 2/65/535 with the unassigned exit', async () => {
+    createTicket.mockResolvedValue({ success: true, ticketNumber: 'VA-2' });
+    await createTicketDurable(SETUP_SURGERY, { surgeonTie: 'skip' });
+    expect(createTicket.mock.calls[0][0]).toMatchObject({ departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true });
+  });
+
+  it('with skip, a surgeon refusal is not refiled to HVA', async () => {
+    createTicket.mockResolvedValue({ success: false, statusCode: 400, error: 'Missing required information: surgeon.' });
+    await createTicketDurable({ ...SETUP_SURGERY, routingAskExhausted: undefined }, { surgeonTie: 'skip' });
+    expect(createTicket).toHaveBeenCalledTimes(1);
+  });
+});

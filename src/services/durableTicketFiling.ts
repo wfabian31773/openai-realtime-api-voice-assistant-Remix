@@ -358,6 +358,12 @@ export interface DurableFilingOptions {
    * so a payload refused on its replay after an outage still files (v205).
    */
   refusalFallbackDescription?: string;
+  /**
+   * v313: "skip" leaves a department-2 payload as sent — no guard refile and
+   * no refile after a surgeon refusal. Only the setup-failure floor sets it:
+   * nobody was heard, so there is no other need to file by (VA-95996).
+   */
+  surgeonTie?: 'skip';
   /** Tests only: the ticketing app's provider-specialty answer (surgeonTie.ts). */
   specialtyLookup?: ProviderSpecialtyLookup;
   /**
@@ -380,6 +386,7 @@ export async function createTicketDurable(
   requested: CreateTicketParams,
   options: DurableFilingOptions = {},
 ): Promise<DurableCreateResult> {
+  if (options.surgeonTie === 'skip') return fileOnce(requested, options);
   const tied = await guardSurgeonTie(requested, { lookup: options.specialtyLookup });
   const res = await fileOnce(tied.params, options);
   if (res.success || !res.terminal) return res;

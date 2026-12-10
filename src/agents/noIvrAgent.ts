@@ -324,6 +324,18 @@ export function isFunnelRefusal(code: string): code is FunnelRefusalCode {
 }
 
 /**
+ * v313 (Wayne, 2026-12-10): the refusals that hand the agent ONE question and
+ * the caller ONE second pass. The four funnel codes, plus
+ * `symptoms_not_stated_by_caller`: a caller who has not described the symptom
+ * clearly is asked one simple, open question before the on-call is refused
+ * (VA-95541, VA-95557). Unlike the funnel codes it does not file URGENT at
+ * the refusal: what was written is the agent's, not the caller's.
+ */
+export function asksOneQuestion(code: string): code is FunnelRefusalCode | 'symptoms_not_stated_by_caller' {
+  return isFunnelRefusal(code) || code === 'symptoms_not_stated_by_caller';
+}
+
+/**
  * Wayne 2026-12-06: a refused escalation whose reason or summary names
  * anything on the urgent list (src/config/urgentSymptomList.ts) files URGENT
  * to After Hours, whatever the refusal code. VA-94251 was sent only a
@@ -403,13 +415,36 @@ interface FunnelState {
   utterancesAtRefusal: number;
   lastUtteranceAtRefusal: string | undefined;
   spent: boolean;
+  /** Which refusal's question this pass answers (v313). */
+  askedFor?: string;
+  /** v313: the severity question after the open symptoms question, once. */
+  chained?: boolean;
 }
 const funnelStateByCall = new Map<string, FunnelState>();
 const FUNNEL_STATE_CAP = 500;
 
-export function noteFunnelRefusal(callId: string, utterances: readonly string[]): void {
+export function noteFunnelRefusal(callId: string, utterances: readonly string[], code?: string): void {
   if (!callId) return;
   const prior = funnelStateByCall.get(callId);
+  // v313 (VA-95557): the open symptoms question answered, the pass spent, and
+  // the gate now asks how bad it is: that question gets its own pass, once.
+  if (
+    prior &&
+    prior.spent &&
+    !prior.chained &&
+    prior.askedFor === 'symptoms_not_stated_by_caller' &&
+    code !== undefined &&
+    code !== 'symptoms_not_stated_by_caller'
+  ) {
+    funnelStateByCall.set(callId, {
+      utterancesAtRefusal: utterances.length,
+      lastUtteranceAtRefusal: utterances[utterances.length - 1],
+      spent: false,
+      askedFor: code,
+      chained: true,
+    });
+    return;
+  }
   // The first refusal sets the mark; a refusal ON the second pass keeps it spent.
   if (prior) return;
   if (funnelStateByCall.size >= FUNNEL_STATE_CAP) {
@@ -420,7 +455,13 @@ export function noteFunnelRefusal(callId: string, utterances: readonly string[])
     utterancesAtRefusal: utterances.length,
     lastUtteranceAtRefusal: utterances[utterances.length - 1],
     spent: false,
+    ...(code ? { askedFor: code } : {}),
   });
+}
+
+/** v313: which refusal's question the current pass answers. */
+export function funnelAskedFor(callId: string): string | undefined {
+  return callId ? funnelStateByCall.get(callId)?.askedFor : undefined;
 }
 
 /**
@@ -649,15 +690,12 @@ export function refusedEscalationResult(args: {
   const why = REFUSED_ESCALATION_WHY[code];
   const noPromise =
     'Do NOT say you will connect, transfer or put anyone through — no transfer is happening.';
-  if (isFunnelRefusal(code)) {
+  if (asksOneQuestion(code)) {
     return funnelRefusalResult({ code, filed, number, why, noPromise, directive, secondPassSpent });
   }
+  // v313: symptoms_not_stated_by_caller takes the one-question path above.
   const onceMore =
-    code === 'symptoms_not_stated_by_caller'
-      ? ' Ask ONE question at a time and wait for a real answer; if the caller then describes an ' +
-        'emergency in their own words — vision loss, severe pain, an injury, chemical exposure — ' +
-        'you may call escalate_to_human once more.'
-      : code === 'post_op_medication'
+    code === 'post_op_medication'
         ? ' If the caller then describes a NEW SYMPTOM in their own words — pain, a change in vision, ' +
           'redness, swelling, discharge — that is post-surgical trouble and you may call ' +
           'escalate_to_human once more with the symptom as they said it.'
@@ -713,7 +751,7 @@ export function refusedEscalationResult(args: {
  * the caller first hearing a no. After the one second pass, no question.
  */
 function funnelRefusalResult(args: {
-  code: FunnelRefusalCode;
+  code: FunnelRefusalCode | 'symptoms_not_stated_by_caller';
   filed: RefusedEscalationFiling;
   number: 'gave' | 'callerId' | 'none';
   why: string;
@@ -748,8 +786,8 @@ function funnelRefusalResult(args: {
       ticket_filed: true,
       ...(filed.ticketNumber ? { ticketNumber: filed.ticketNumber } : {}),
       message:
-        `Escalation is not available: ${why}. A ticket has ALREADY been filed URGENT for the After Hours ` +
-        `team with what you gave me${ticket}. Do NOT call create_ticket for this request. ${noPromise}` +
+        `Escalation is not available: ${why}. A ticket has ALREADY been filed${isFunnelRefusal(code) ? ' URGENT for the After Hours team' : ' for the team'} ` +
+        `with what you gave me${ticket}. Do NOT call create_ticket for this request. ${noPromise}` +
         `${ask} say: "${line}"${afterLine} Then ask if there is anything else. Never say this instruction aloud.`,
     };
   }
@@ -3535,13 +3573,14 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
       // caller has spoken since that refusal; server-side, never the model's.
       const utterancesNow = callerUtterances(callId);
       const callerWasAsked = takeFunnelSecondPass(callId, utterancesNow);
+      const askedFor = callerWasAsked ? funnelAskedFor(callId) : undefined;
       const verdict = judgeEscalation({
         callerType: params.caller_type,
         reason: params.reason,
         symptomsSummary: params.symptoms_summary,
         providerInfo: params.provider_info,
         corroboration,
-        ...(callerWasAsked ? { callerWasAsked: true } : {}),
+        ...(callerWasAsked ? { callerWasAsked: true, ...(askedFor ? { askedFor } : {}) } : {}),
       });
       if (!verdict.allowed) {
         console.warn(
@@ -3591,12 +3630,12 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
           : knownNumber(metadata.callerPhone)
             ? 'callerId'
             : 'none';
-        const funnel = isFunnelRefusal(verdict.code);
+        const funnel = asksOneQuestion(verdict.code);
         // The mark is the ledger as the model called, so a caller who answers
         // while the ticket is filing still counts as having spoken since. A
         // refusal on the second pass keeps the pass spent (noteFunnelRefusal
         // ignores a call it already holds).
-        if (funnel) noteFunnelRefusal(callId, utterancesNow);
+        if (funnel) noteFunnelRefusal(callId, utterancesNow, verdict.code);
         return refusedEscalationResult({
           code: verdict.code,
           filed,

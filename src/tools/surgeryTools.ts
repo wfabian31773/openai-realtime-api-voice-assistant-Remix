@@ -40,7 +40,7 @@ import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedI
 import { spokenDobAnywhereFor } from './spokenDob';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
-import { NO_SURGEON_FILING, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
+import { NO_SURGEON_FILING, noSurgeonNeedIsScheduling, noSurgeonReason, refileWithoutSurgeon } from '../services/noSurgeonConsult';
 import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { isOptometrySpecialty, isSurgeonSpecialty } from '../services/surgeonTie';
 import type { SurgeonCandidate } from '../services/scheduleLookupService';
@@ -807,7 +807,10 @@ registerTool({
      * app derives on its own still files in Surgery on the first attempt, because
      * the first attempt is still sent to the app as department 2.
      */
-    const noSurgeonRefile = filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted;
+    // v313 (Wayne, 2026-12-10): a non-scheduling need (payment, post-op
+    // question) keeps its Surgery ticket and the unassigned exit; the table routes it.
+    const noSurgeonRefile = filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted &&
+      noSurgeonNeedIsScheduling(description, cls?.requestReasonId);
     if (noSurgeonRefile && !lookup.locationId && !cleanLocation) {
       // Rule 1: the consult is booked at an office. No office anywhere, so ask.
       return missing(['location'], 'Which of our offices would be easiest for you to come to?');

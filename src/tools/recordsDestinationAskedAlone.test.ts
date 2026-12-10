@@ -111,6 +111,9 @@ describe('replay: VA-96098 through v313', () => {
     const p = create.mock.calls[0][0] as unknown as Record<string, unknown>;
     expect(String(p.description)).not.toContain('Send to: NOT CAPTURED');
     expect(String(p.description)).toContain('Send to: by email to the address on my account');
+    // v313 (Support Desk): the delivery is confirmed only as the tool echoes it.
+    expect(s5.delivery_on_ticket).toBe('method_and_destination');
+    expect(String(s5.message)).toMatch(/The ticket says: by email to /);
   });
 
   it('the re-ask happens once: a second dates-only answer files with the gap noted', async () => {
@@ -125,6 +128,10 @@ describe('replay: VA-96098 through v313', () => {
     const r = await call({ date_range: 'everything' });
     expect(r.success).toBe(true);
     expect(String((create.mock.calls[0][0] as unknown as Record<string, unknown>).description)).toContain('Send to: NOT CAPTURED');
+    // v313 (VA-96098 shape): "by email" with no address is never confirmed to the caller.
+    expect(r.delivery_on_ticket).toBe('not_captured');
+    expect(String(r.message)).toMatch(/Do NOT tell the caller how or where the records/);
+    expect(String(r.message)).not.toMatch(/The ticket says/);
   });
 });
 

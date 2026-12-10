@@ -2611,6 +2611,17 @@ import { callEnvironment } from "./callRecord";
  *  - PCP (CA8d64, CAe9cf): a lookup that matches nobody files instead of asking
  *    for a record number; a second request asks who it is about before the
  *    title and the email.
+ * Plus Wayne's rulings of 2026-12-10 and Support Desk's Dec 9 evidence:
+ *  - After hours: an unclear symptom gets ONE open question before the
+ *    on-call is refused; "Sí, mucho" gets the severity question.
+ *  - Outage fallback: every lane files "Call dropped by our phone system before
+ *    the caller spoke; call back to find out what is needed" at high priority,
+ *    an unmatched caller under the stand-in, with no surgeon-tie refile to HVA;
+ *    the destination is SETUP_FAILURE_DEPARTMENT_ID (unset = the line's own).
+ *  - Surgery: a no-surgeon need that is not scheduling stays Surgery with the
+ *    unassigned exit; only a scheduling need refiles as an appointment request.
+ *  - Records (and PCP records): a delivery is confirmed to the caller only as
+ *    the tool echoes it from the filed ticket.
  * Above v309 (main); pending PRs hold v310 (#564), v311 (routing switchover)
  * and v312 (#570); renumbered at merge. No migration.
  */

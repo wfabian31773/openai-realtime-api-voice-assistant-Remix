@@ -81,6 +81,14 @@ export interface EscalationRequest {
    * Set by the agent from server-side state, never by the model.
    */
   callerWasAsked?: boolean;
+  /**
+   * v313 (Wayne, 2026-12-10): which refusal's question the caller answered on
+   * this pass. After the open "what is happening with your eye?" question of
+   * `symptoms_not_stated_by_caller`, the relay is trusted for WHAT the caller
+   * described, never for how bad it is: "Sí, mucho" to a pain question is not
+   * severity (VA-95557), so it gets the severity question, not the on-call.
+   */
+  askedFor?: string;
 }
 
 export type EscalationVerdict =
@@ -623,12 +631,16 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     return {
       allowed: false,
       code: 'symptoms_not_stated_by_caller',
+      // v313 (Wayne, 2026-12-10): ONE simple, open follow-up before the
+      // on-call is refused, in the caller's language (VA-95541, VA-95557).
       directive:
         `The caller never mentioned ${corr.unsupported.join(' or ')}. Do not report symptoms they did not ` +
-        'describe — the on-call provider acts on what you write. Ask ONE question at a time and wait for a ' +
-        'real answer: "Is there any pain?" then, separately, "Has your vision changed?" A single "yes" to a ' +
-        'two-part question answers neither. If the caller has not described an emergency, call create_ticket ' +
-        'with what they actually said and tell them the team will call them back.',
+        'describe — the on-call provider acts on what you write. Ask ONE simple, open question: "What is ' +
+        'happening with your eye right now?" (in Spanish: "¿Qué le está pasando con el ojo ahora mismo?"). ' +
+        'One question at a time, never a two-part question: a single "yes" to one answers neither part. If ' +
+        'they then describe the problem, call escalate_to_human once more with what they said, in their ' +
+        'words. If they still describe no emergency, call create_ticket with what they actually said and ' +
+        'tell them the team will call them back.',
     };
   }
 
@@ -733,9 +745,13 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   const floaters = FLOATERS.test(text);
   const minor = MINOR_SYMPTOM.test(text);
   const nauseaVomitHalo = NAUSEA_OR_HALOS.test(withoutDeniedSymptoms(text));
+  // v313: a relay is trusted for severity only after a question that asked
+  // about severity, or a yes/no funnel question; not after the open
+  // symptoms question (see `askedFor`).
+  const relayTrusted = Boolean(req.callerWasAsked) && req.askedFor !== 'symptoms_not_stated_by_caller';
   const severe =
     Boolean(corr?.severityStated) ||
-    (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || Boolean(req.callerWasAsked)));
+    (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || relayTrusted));
   // v287: plain blur rings only with severity or suddenness; tied to a
   // medication it needs the CALLER's own word for it, never the model's relay.
   const visionChange =
@@ -744,7 +760,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   // Listed severe pain, on the model's words, counts under the same rule as
   // `severe`: the caller's own word when we heard them.
   const severePainListed =
-    listed.severePain && (!corr?.haveSpeech || Boolean(req.callerWasAsked) || Boolean(corr?.severityStated));
+    listed.severePain && (!corr?.haveSpeech || relayTrusted || Boolean(corr?.severityStated));
   // The list's afterProcedure phrases are what Wayne named; the gate's wider
   // post-op combination beside them is unchanged.
   const afterProcedureListed =
@@ -878,7 +894,7 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
       directive:
         'This symptom rings the on-call provider only when the caller calls it severe or says it came on ' +
         'suddenly; otherwise it files URGENT for the After Hours team. Ask ONE question: "Would you call ' +
-        'it mild, moderate or severe?" If they say severe, or that it came on suddenly, call ' +
+        'it mild, moderate or severe?" (in Spanish: "¿Diría que es leve, moderado o fuerte?") If they say severe, or that it came on suddenly, call ' +
         'escalate_to_human once more with what they said, in their words. If not, take the message.',
     };
   }

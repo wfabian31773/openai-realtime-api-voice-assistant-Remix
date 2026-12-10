@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { SWEPT_TICKET_DESCRIPTION } from "./requestSweep";
+import { SETUP_FAILURE_DESCRIPTION, SETUP_FAILURE_UNMATCHED_NOTE, setupFailureDepartment } from "./setupFailureFloor";
 import type { VoiceCallRecord } from "./mediaStreamBridge";
 import { NUMBER_RECORD_NOTE } from "./requestSweep";
 import {
@@ -131,7 +132,7 @@ describe("runSetupFailureFloor", () => {
       patientFirstName: "Dana",
       patientLastName: "Whitfield",
       patientPhone: "+15551234567",
-      description: SWEPT_TICKET_DESCRIPTION,
+      description: SETUP_FAILURE_DESCRIPTION,
       priority: "high",
       slug: "optical",
       callSid: "CA000000000000000000000000000091b0",
@@ -206,44 +207,59 @@ describe("runSetupFailureFloor", () => {
  * (optical 3, surgery 1, after hours 1); each of those now files nothing
  * unless its number belongs to one patient. Records keeps the stand-in.
  */
-describe("no name, no ticket (2026-12-04)", () => {
+describe("v313: an unmatched outage caller still gets a ticket (Wayne, 2026-12-10)", () => {
   it.each(["optical", "surgery", "tech", "pcp", "no-ivr"])(
-    "%s: a number that matches nobody (or several people) files nothing",
+    "%s: a number that matches nobody files under the stand-in, with no follow-up promise",
     async (slug) => {
-      const filer = vi.fn(async () => ({ success: true, ticketNumber: "VA-1" }));
+      const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
       const out = await runSetupFailureFloor(record({ slug }), {}, filer, async () => null);
-      expect(out).toEqual({ filed: false, reason: "no-name" });
-      expect(filer).not.toHaveBeenCalled();
+      expect(out).toEqual({ filed: true, ticketNumber: "VA-1" });
+      const sent = filer.mock.calls[0][0];
+      expect(sent.description).toBe(SETUP_FAILURE_DESCRIPTION);
+      expect(sent.staffNote).toBe(SETUP_FAILURE_UNMATCHED_NOTE);
+      expect(sent.priority).toBe("high");
+      expect(JSON.stringify(sent)).not.toMatch(/will follow up|follow up with you/i);
     },
   );
 
-  it("a lookup that fails files nothing, and does not throw", async () => {
+  it("a lookup that fails still files under the stand-in, and does not throw", async () => {
     const filer = vi.fn(async () => ({ success: true, ticketNumber: "VA-1" }));
     const out = await runSetupFailureFloor(record(), {}, filer, async () => {
       throw new Error("patient base down");
     });
-    expect(out).toEqual({ filed: false, reason: "no-name" });
-    expect(filer).not.toHaveBeenCalled();
+    expect(out).toEqual({ filed: true, ticketNumber: "VA-1" });
   });
 
-  it("never files the stand-in name on a lane the ruling covers", async () => {
+  it("a matched number still files under the patient's name", async () => {
     const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
     await runSetupFailureFloor(record({ slug: "tech" }), {}, filer, ONE_PATIENT);
     expect(filer.mock.calls[0][0]).toMatchObject({ patientFirstName: "Dana", patientLastName: "Whitfield" });
     expect(filer.mock.calls[0][0].staffNote).toContain(NUMBER_RECORD_NOTE);
-    expect(JSON.stringify(filer.mock.calls[0][0])).not.toMatch(/Unnamed/);
   });
 
-  it("records files nothing even when the number belongs to one patient: the number never names the patient there (2026-12-04)", async () => {
+  it("records never reads the number for a name, and files under the stand-in", async () => {
     const filer = vi.fn(async (_t: Record<string, unknown>) => ({ success: true, ticketNumber: "VA-1" }));
     const lookup = vi.fn(ONE_PATIENT);
     const out = await runSetupFailureFloor(record({ slug: "records" }), {}, filer, lookup);
-    expect(out).toEqual({ filed: false, reason: "no-name" });
+    expect(out).toMatchObject({ filed: true });
     expect(lookup).not.toHaveBeenCalled();
-    expect(filer).not.toHaveBeenCalled();
+    expect(filer.mock.calls[0][0]).toMatchObject({ departmentId: 16, description: SETUP_FAILURE_DESCRIPTION });
   });
 
+  it("the old sweep promise is gone from the fallback", () => {
+    expect(SETUP_FAILURE_DESCRIPTION).not.toBe(SWEPT_TICKET_DESCRIPTION);
+    expect(SETUP_FAILURE_DESCRIPTION).not.toMatch(/follow up/i);
+  });
 
+  it("the destination is configuration: the line by default, one department when set", () => {
+    expect(setupFailureDepartment("surgery", {})).toBe(2);
+    expect(setupFailureDepartment("surgery", { SETUP_FAILURE_DEPARTMENT_ID: "line" })).toBe(2);
+    expect(setupFailureDepartment("surgery", { SETUP_FAILURE_DEPARTMENT_ID: "8" })).toBe(8);
+    expect(setupFailureDepartment("pcp", { SETUP_FAILURE_DEPARTMENT_ID: "8" })).toBe(8);
+    // An id with no "Other" row falls back to the line rather than misfiling.
+    expect(setupFailureDepartment("surgery", { SETUP_FAILURE_DEPARTMENT_ID: "999" })).toBe(2);
+    expect(setupFailureDepartment("answering-service", {})).toBeUndefined();
+  });
 
   // v303 (Wayne 2026-12-08, no ticket without a date of birth on the four lines): the floor is the
   // one filer left alone. The session never started, so nobody was asked for a date and nobody

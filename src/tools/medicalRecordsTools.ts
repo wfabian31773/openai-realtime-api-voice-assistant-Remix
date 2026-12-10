@@ -413,6 +413,11 @@ export function recoveryAfterRefusalNote(r: {
     .join('\n');
 }
 
+/** v313: said when the filed ticket carries no complete delivery (VA-96098). */
+export const RECORDS_DELIVERY_NOT_ON_TICKET_LINE =
+  ' The ticket has no complete delivery destination. Do NOT tell the caller how or where the records ' +
+  'will be sent; say the records team will contact them to confirm delivery.';
+
 /** The HVA Hub, where `recordsLineRedirect` sends scheduling (and unknown) requests. */
 const HVA_HUB_DEPARTMENT_ID = 9;
 
@@ -1867,9 +1872,25 @@ registerTool({
         ? `If the caller has not yet heard how to sign the authorization, tell them: ${WEBSITE_DIRECTIONS}.`
         : undefined;
 
+    /**
+     * v313 (Support Desk, Dec 9: VA-96098 "by email" with no address): the
+     * agent confirms a delivery only after this tool echoes it from what was
+     * filed. Not on a link (the form collects it), a redirect or non-access
+     * work, where no destination applies.
+     */
+    const echoApplies = !redirect && !notAccess && !routedAway && !sendForm && !spokenDirections;
+    const methodOnTicket = deliveryMethod && deliveryMethod !== 'unspecified' ? deliveryMethod : undefined;
+    const deliveryEcho = !echoApplies
+      ? undefined
+      : methodOnTicket && deliverTo
+        ? { delivery_on_ticket: 'method_and_destination',
+            line: ` The ticket says: by ${methodOnTicket} to ${oneLine(deliverTo)}. You may confirm exactly that, nothing more.` }
+        : { delivery_on_ticket: 'not_captured', line: RECORDS_DELIVERY_NOT_ON_TICKET_LINE };
+
     return {
       success: true,
       ticket_number: res.ticketNumber,
+      ...(deliveryEcho ? { delivery_on_ticket: deliveryEcho.delivery_on_ticket } : {}),
       ...(sendForm || spokenDirections
         ? { form_channel: spokenDirections ? 'verbal' : formChannel, form_sent: formSent }
         : {}),
@@ -1918,7 +1939,7 @@ registerTool({
       message: routedAway && !urgentRoute
         ? `Filed as ${res.ticketNumber} with our ${routedAway.departmentName} team. Read the ticket number back and say that team will follow up.`
         : formMessage ??
-          `Filed as ${res.ticketNumber}. Read the ticket number back to the caller. Do not promise a date or say the records have been sent.`,
+          `Filed as ${res.ticketNumber}. Read the ticket number back to the caller. Do not promise a date or say the records have been sent.${deliveryEcho?.line ?? ''}`,
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res, repeatFormNote),
     };
