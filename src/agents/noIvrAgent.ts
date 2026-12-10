@@ -59,6 +59,7 @@ import {
   actOnTheAppointment,
   liveActionFor,
   liveActionDoneAny,
+  liveRequestIsHandled,
   liveAppointmentActionsAvailable,
   recordLiveAction,
   type LiveActionResult,
@@ -2599,7 +2600,7 @@ This does NOT affect the call - it's purely for internal tracking.`,
         day: params.appointment_date,
         time: params.appointment_time,
       });
-      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds);
+      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds, result.ok ? { handled: result.handled, otherLiveIds: result.otherLiveIds } : undefined);
       return liveActionReply(result);
     },
   });
@@ -3070,7 +3071,8 @@ The ticket will include schedule context (last appointment info) automatically.`
           ? appointmentAction : null;
       const liveKey = metadata.callSid ?? metadata.callId;
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
-        if (liveActionFor(liveKey, liveKind) === 'done') {
+        if (liveActionFor(liveKey, liveKind) === 'done' &&
+          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary })) {
           console.info(`[AFTER-HOURS ROUTE] ${liveKind} already done on the call — no ticket (R-030) on ${metadata.callSid}`);
           return {
             success: true,

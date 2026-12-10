@@ -67,7 +67,7 @@ const stubService = () => vi.stubGlobal('fetch', vi.fn(async (url: string, init:
   const reply = (result: unknown) => new Response(JSON.stringify({ tool: name, result }), { status: 200 });
   if (name === 'get_appointment_details') {
     const f = facts.rows.find((x) => x.appointment_id === body.appointmentId);
-    return reply(f ? { personId: PERSON, appointmentDate: `${f.appointment_date}T00:00:00`, isCancelled: false } : { notFound: true });
+    return reply(f ? { personId: PERSON, appointmentDate: `${f.appointment_date}T00:00:00`, beginTime: f.begin_time, isCancelled: false } : { notFound: true });
   }
   if (name === 'list_cancel_reasons') return reply({ reasons: [{ id: 'r-pt', name: 'Patient Cancelled Not Rescheduled' }] });
   if (name === 'cancel_appointment') return reply({ cancelled: true });

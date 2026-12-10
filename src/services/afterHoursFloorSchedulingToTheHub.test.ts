@@ -78,7 +78,7 @@ async function sweep(
     /** A records request the escalation noted on the call (v190). */
     records?: boolean;
     /** v300: what the agent did on the call with the on-call tools. */
-    live?: { action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done'; ids?: string[] } | Array<{ action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done'; ids?: string[] }>;
+    live?: { action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done'; ids?: string[]; detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLiveIds?: string[] } } | Array<{ action: 'cancel' | 'confirm'; outcome: 'done' | 'not_done'; ids?: string[]; detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLiveIds?: string[] } }>;
   } = {},
 ) {
   const n = ++serial;
@@ -86,7 +86,7 @@ async function sweep(
   const callId = `synthetic-floor-hub-${n}`;
   floor.registerAfterHoursFloor({ callId, callSid, callerPhone: '+12025550100', dialedNumber: '+12025550199' }, 'no-ivr');
   if (opts.records) noteAfterHoursRecordsRequest(callSid);
-  for (const l of opts.live ? [opts.live].flat() : []) recordLiveAction(callSid, l.action, l.outcome, l.ids);
+  for (const l of opts.live ? [opts.live].flat() : []) recordLiveAction(callSid, l.action, l.outcome, l.ids, l.detail);
   if (opts.identity) h.verifiedIdentityFor.mockReturnValue({ ...opts.identity, certain: true });
   const askName = vi.fn(async () => opts.heard ?? null);
   const given = opts.request;
@@ -209,7 +209,7 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     ['confirm', 'I am calling to confirm my appointment for Thursday.', 'Wants to confirm an appointment on Thursday.'],
   ] as const)('%s done live -> nothing filed', async (action, line, sentence) => {
     at(EVENING);
-    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done' } });
+    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done', detail: { handled: [], otherLiveIds: [] } } });
     expect(payload).toBeUndefined();
   });
 
@@ -228,7 +228,7 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     at(EVENING);
     const { payload } = await sweep(say(line), {
       identity: ID, request: { request: sentence },
-      live: [{ action, outcome: 'done', ids: ['appt-1'] }, { action, outcome: 'not_done', ids: ['appt-2'] }],
+      live: [{ action, outcome: 'done', ids: ['appt-1'], detail: { handled: [], otherLiveIds: ['appt-9'] } }, { action, outcome: 'not_done', ids: ['appt-2'] }],
     });
     expect(payload).toMatchObject({ departmentId: HUB, suggestedRequestTypeId: 32, suggestedRequestReasonId: action === 'cancel' ? 148 : 149 });
   });
@@ -237,7 +237,25 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     at(EVENING);
     const { payload } = await sweep(say('I need to cancel my appointment next week.'), {
       identity: ID, request: { request: 'Wants to cancel an appointment next week.' },
-      live: [{ action: 'cancel', outcome: 'done', ids: ['appt-1'] }, { action: 'cancel', outcome: 'not_done', ids: ['appt-1'] }],
+      live: [{ action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [], otherLiveIds: [] } }, { action: 'cancel', outcome: 'not_done', ids: ['appt-1'] }],
+    });
+    expect(payload).toBeUndefined();
+  });
+
+  it('a cancel done live, then a request to cancel ANOTHER visit nobody tried: the floor files it', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment next week.'), {
+      identity: ID, request: { request: 'Wants to cancel an appointment next week.' },
+      live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLiveIds: ['appt-9'] } },
+    });
+    expect(payload).toMatchObject({ departmentId: HUB, suggestedRequestTypeId: 32, suggestedRequestReasonId: 148 });
+  });
+
+  it('a cancel done live, and the request names that visit\'s own time: nothing filed', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment at 9:00 AM.'), {
+      identity: ID, request: { request: 'Wants to cancel the 9:00 AM appointment.' },
+      live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLiveIds: ['appt-9'] } },
     });
     expect(payload).toBeUndefined();
   });

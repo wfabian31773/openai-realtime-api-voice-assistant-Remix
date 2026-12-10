@@ -12,7 +12,7 @@ import { confirmedClinicFor, verifiedIdentityFor } from '../tools/verifiedIdenti
 import { dobTheCallerGave, floorRequestType, officeTheCallerGave } from './afterHoursCallFacts';
 import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { answeredWithoutTicket } from './answeredCallDisposition';
-import { liveActionFor } from './afterHoursAppointmentActions';
+import { liveActionFor, liveRequestIsHandled } from './afterHoursAppointmentActions';
 import { nameOrStandIn, STAND_IN_NAME_NOTE } from './standInName';
 import { getAzulTimeline } from './toolTimeline';
 import { scheduleLookupService } from './scheduleLookupService';
@@ -347,8 +347,10 @@ export async function sweepAfterHoursUnfiledCall(
     // v300: a cancel or confirm the agent already did on the call (R-030) is
     // not a request left over. Only that one: anything else still files.
     const doneLive =
-      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done') ||
-      (hub?.requestReasonId === 149 && liveActionFor(metadata.callSid, 'confirm') === 'done');
+      (hub?.requestReasonId === 148 && liveActionFor(metadata.callSid, 'cancel') === 'done' &&
+        liveRequestIsHandled(metadata.callSid, 'cancel', { summary: sentence || callerText })) ||
+      (hub?.requestReasonId === 149 && liveActionFor(metadata.callSid, 'confirm') === 'done' &&
+        liveRequestIsHandled(metadata.callSid, 'confirm', { summary: sentence || callerText }));
     if (doneLive) {
       console.info(`[AFTER-HOURS FLOOR] ${metadata.callSid}: not filed — the ${hub?.requestReasonId === 148 ? 'cancel' : 'confirm'} was done on the call`);
       return;

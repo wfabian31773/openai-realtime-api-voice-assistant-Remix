@@ -75,7 +75,7 @@ function stubService() {
     const reply = (result: unknown) => new Response(JSON.stringify({ tool: name, result }), { status: 200 });
     if (name === 'get_appointment_details') {
       const f = h.facts.find((x) => x.appointment_id === body.appointmentId);
-      return reply(f ? { personId: h.service.owner || f.person_id, appointmentDate: `${f.appointment_date}T00:00:00`, isCancelled: false } : { notFound: true });
+      return reply(f ? { personId: h.service.owner || f.person_id, appointmentDate: `${f.appointment_date}T00:00:00`, beginTime: f.begin_time, isCancelled: false } : { notFound: true });
     }
     if (name === 'list_cancel_reasons') return reply({ reasons: [{ id: 'r-pt', name: 'Patient Cancelled Not Rescheduled' }] });
     if (name === 'cancel_appointment') { h.writes.push(`cancel:${body.appointmentId}`); return reply({ cancelled: true }); }

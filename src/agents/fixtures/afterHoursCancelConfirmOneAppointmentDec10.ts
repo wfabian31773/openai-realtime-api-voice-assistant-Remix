@@ -22,6 +22,10 @@ export interface OneAppointmentCase {
   }>;
   /** After the steps, the model files the same kind of request with create_ticket. */
   fileAfter?: 'cancel_appointment' | 'confirm_appointment';
+  /** The words the model files it with (default: no time named). */
+  fileSummary?: string;
+  /** NextGen has moved this appointment (its number) to another time today; the Console mirror still shows the old one. */
+  movedTo?: Record<number, string>;
   expect: {
     /** Writes made, as `cancel:N` / `confirm:N`, N the appointment's number. */
     writes: string[];
@@ -66,4 +70,21 @@ export const ONE_APPOINTMENT_CASES: OneAppointmentCase[] = [
     steps: [{ tool: 'cancel_appointment', time: '11:00 AM and 11:10 AM' }], fileAfter: 'cancel_appointment', expect: { writes: [], tickets: 1 } },
   { id: 'C15', title: 'two times named for two visits, confirm', appointments: [{ time: '9:00 AM' }, { time: '3:00 PM' }],
     steps: [{ tool: 'confirm_appointment', time: '9:00 AM and 3:00 PM' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
+  { id: 'C16', title: '"9:00 AM and noon" named for two visits, confirm', appointments: [{ time: '9:00 AM' }, { time: '12:00 PM' }],
+    steps: [{ tool: 'confirm_appointment', time: '9:00 AM and noon' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
+  { id: 'C17', title: 'a cancel worked; the caller then wants another visit cancelled that nobody tried (no time named): it files',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }],
+    steps: [{ tool: 'cancel_appointment', day: 1 }], fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the other appointment too.',
+    expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C18', title: 'a cancel worked; a ticket for that same visit (its own time) files nothing',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }],
+    steps: [{ tool: 'cancel_appointment', day: 1 }], fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 9:00 AM appointment.',
+    expect: { writes: ['cancel:1'], tickets: 0 } },
+  { id: 'C19', title: 'a cancel worked; a ticket naming the OTHER visit\'s time files',
+    appointments: [{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }],
+    steps: [{ tool: 'cancel_appointment', day: 1 }], fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 3:00 PM appointment.',
+    expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C20', title: 'the mirror shows a 9 AM visit that NextGen has moved to 2 PM: nothing is written, the ticket files',
+    appointments: [{ time: '9:00 AM' }], movedTo: { 1: '2:00 PM' },
+    steps: [{ tool: 'confirm_appointment', time: '9:00 AM' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
 ];

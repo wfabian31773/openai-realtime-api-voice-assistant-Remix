@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
   submitSimplifiedTicket: vi.fn(async (_p: Record<string, unknown>) => ({ success: true, ticketNumber: 'VA-TEST', message: 'VA-TEST' })),
   byNameAndDob: vi.fn(async (): Promise<any> => ({ patientFound: false, upcomingAppointments: [], pastAppointments: [], totalAppointmentsFound: 0 })),
   facts: [] as any[],
-  service: { status: 200 as number, owner: '', failWrites: new Set<string>() },
+  service: { status: 200 as number, owner: '', failWrites: new Set<string>(), begin: {} as Record<string, string> },
   writes: [] as string[],
 }));
 
@@ -74,7 +74,7 @@ function stubService() {
     const reply = (result: unknown) => new Response(JSON.stringify({ tool: name, result }), { status: 200 });
     if (name === 'get_appointment_details') {
       const f = h.facts.find((x) => x.appointment_id === body.appointmentId);
-      return reply(f ? { personId: h.service.owner || f.person_id, appointmentDate: `${f.appointment_date}T00:00:00`, isCancelled: false } : { notFound: true });
+      return reply(f ? { personId: h.service.owner || f.person_id, appointmentDate: `${f.appointment_date}T00:00:00`, beginTime: h.service.begin[f.appointment_id] ?? f.begin_time, isCancelled: false } : { notFound: true });
     }
     if (name === 'list_cancel_reasons') return reply({ reasons: [{ id: 'r-pt', name: 'Patient Cancelled Not Rescheduled' }] });
     if (name === 'cancel_appointment') {
@@ -135,7 +135,7 @@ beforeEach(() => {
   h.byNameAndDob.mockReset();
   h.byNameAndDob.mockResolvedValue(NOT_FOUND);
   h.facts = [];
-  h.service = { status: 200, owner: '', failWrites: new Set<string>() };
+  h.service = { status: 200, owner: '', failWrites: new Set<string>(), begin: {} };
   h.writes = [];
   process.env.EYECARE_AGENT_API_KEY = 'test-key';
   delete process.env.AFTER_HOURS_LIVE_APPOINTMENT_ACTIONS;
@@ -154,6 +154,7 @@ async function runCase(c: (typeof ONE_APPOINTMENT_CASES)[number]) {
   vi.setSystemTime(pacific('07:19'));
   h.submitSimplifiedTicket.mockClear();
   h.writes = [];
+  h.service.begin = Object.fromEntries(Object.entries(c.movedTo ?? {}).map(([n, t]) => [apptId(Number(n)), hhmm(t)]));
   h.service.failWrites = new Set((c.steps.map((s) => s.failAppointment).filter(Boolean) as number[]).map(apptId));
   onFileMany(c.appointments);
   const { agent } = await agentFor();
@@ -167,7 +168,7 @@ async function runCase(c: (typeof ONE_APPOINTMENT_CASES)[number]) {
   }
   let filed: any = null;
   if (c.fileAfter) {
-    const args = { ...TICKET, request_category: c.fileAfter, request_summary: 'Wants to do the appointment change by phone.' };
+    const args = { ...TICKET, request_category: c.fileAfter, request_summary: c.fileSummary ?? 'Wants to do the appointment change by phone.' };
     filed = await call(agent, 'create_ticket', args);
     // The safety net sends a first create_ticket back to the tool when none was tried; none of these cases skip the tool.
     if (filed.status === 'use_on_call_tool') filed = await call(agent, 'create_ticket', args);
@@ -205,7 +206,7 @@ describe('one appointment, a read time, and what the call did per appointment', 
     vi.setSystemTime(pacific('07:19'));
     const { recordLiveAction, liveActionFor } = await import('../services/afterHoursAppointmentActions');
     onFileMany([{ time: '9:00 AM', day: 1 }, { time: '3:00 PM', day: 2 }]);
-    h.service.failWrites = new Set([apptId(2)]);
+  h.service.failWrites = new Set([apptId(2)]);
     const { agent, callSid } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
     expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });

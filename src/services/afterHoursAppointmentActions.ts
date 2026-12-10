@@ -47,6 +47,7 @@ export type LiveActionRefusal =
   | 'appointment_not_found'
   | 'appointment_ambiguous'
   | 'time_unclear'
+  | 'appointment_moved'
   | 'several_on_that_day'
   | 'appointment_passed'
   | 'procedure_appointment'
@@ -58,7 +59,9 @@ export type LiveActionRefusal =
   | 'service_failed';
 
 export type LiveActionResult =
-  | { ok: true; action: LiveAppointmentAction; already: boolean; isoDate: string; startTimes: string[]; count: number; appointmentIds: string[] }
+  | { ok: true; action: LiveAppointmentAction; already: boolean; isoDate: string; startTimes: string[]; count: number; appointmentIds: string[];
+      /** Server-side only: which visits were handled, and the person's other live ones. */
+      handled: Array<{ isoDate: string; begin: string | null }>; otherLiveIds: string[] }
   | {
       ok: false;
       action: LiveAppointmentAction;
@@ -191,15 +194,27 @@ const spoken = (hhmm: string) => {
  * 4 cancels asked for "11:00 AM and 11:10 AM" style pairs). Same reading rules
  * as spokenTimeOf, taken left to right without overlap.
  */
-export function distinctTimesNamed(text: string | undefined): Set<number> {
-  const out = new Set<number>();
+export function timesNamedIn(text: string | undefined): Array<{ minutes: number; meridiemStated: boolean }> {
+  const out: Array<{ minutes: number; meridiemStated: boolean }> = [];
   const re = /\b(\d{1,2}):(\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?|\b(\d{1,2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)|\b(?:at|a las)\s+(\d{1,2})(?![\d/:])/gi;
   for (const m of (text ?? '').matchAll(re)) {
     const t = spokenTimeOf(m[0]);
-    if (t) out.add(t.meridiemStated ? t.minutes : t.minutes % 720);
+    if (t) out.push(t);
   }
   return out;
 }
+
+export function distinctTimesNamed(text: string | undefined): Set<number> {
+  return new Set(timesNamedIn(text).map((t) => (t.meridiemStated ? t.minutes : t.minutes % 720)));
+}
+
+/**
+ * Clock words the numeric reader cannot resolve. Beside a time it CAN read
+ * ("9:00 AM and noon") they mean a second time was named, so the pair is refused
+ * rather than served the first only (Codex P1 on #564, round 18).
+ */
+const UNRESOLVED_CLOCK_WORDS =
+  /\b(?:noon|midday|midnight|o['’]?\s?clock|half past|quarter (?:past|to|after|till)|mediod[ií]a|medianoche|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:a\.?\s?m|p\.?\s?m|o['’]?\s?clock|thirty|fifteen|forty[- ]?five|oh\s+\w+|ten|twenty))\b/i;
 
 /**
  * WHICH APPOINTMENT. Pure. Live ones only (not cancelled, moved or kept).
@@ -232,7 +247,8 @@ export function pickTheAppointments(
   let targets: ActionableAppointment[];
   if (input.time?.trim()) {
     // Two different times named is a request for two visits: this tool does one.
-    if (distinctTimesNamed(input.time).size > 1) return { refusal: 'appointment_ambiguous' };
+    const timesNamed = distinctTimesNamed(input.time);
+    if (timesNamed.size > 1 || (timesNamed.size === 1 && UNRESOLVED_CLOCK_WORDS.test(input.time))) return { refusal: 'appointment_ambiguous' };
     const said = spokenTimeOf(input.time);
     if (!said) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
@@ -303,6 +319,11 @@ export async function actOnTheAppointment(
     if (d.isPseudoPatient === true) return refuseThese('schedule_block');
     if (d.personId.toLowerCase() !== input.personId.toLowerCase()) return refuseThese('person_mismatch');
     if (String(d.appointmentDate ?? '').slice(0, 10) !== t.isoDate) return refuseThese('appointment_not_found');
+    // The Console mirror can lag NextGen: the visit read back must still start when the caller agreed to.
+    if (t.begin) {
+      const live = typeof d.beginTime === 'string' || typeof d.beginTime === 'number' ? String(d.beginTime).replace(/\D/g, '').padStart(4, '0') : '';
+      if (live !== t.begin) return refuseThese('appointment_moved');
+    }
     if (d.isCancelled === true) {
       if (action === 'confirm') return refuseThese('appointment_already_cancelled');
       continue;
@@ -346,6 +367,8 @@ export async function actOnTheAppointment(
     startTimes: targets.map((t) => (t.begin ? spoken(t.begin) : '')).filter(Boolean),
     count: targets.length,
     appointmentIds: ids,
+    handled: targets.map((t) => ({ isoDate: t.isoDate, begin: t.begin })),
+    otherLiveIds: facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today && !ids.includes(f.appointmentId)).map((f) => f.appointmentId),
   };
 }
 
@@ -358,6 +381,9 @@ export async function actOnTheAppointment(
  * of another one that fails is still owed a Hub ticket (Codex P1 on #564).
  */
 interface LiveRecord {
+  /** The visits that were done (day and start time), and the other live oness the person had left after the latest. */
+  handled: Array<{ isoDate: string; begin: string | null }>;
+  otherLiveIds: string[];
   doneIds: Set<string>;
   everDone: boolean;
   failedIds: Set<string>;
@@ -371,14 +397,17 @@ export function recordLiveAction(
   action: LiveAppointmentAction,
   outcome: 'done' | 'not_done',
   appointmentIds?: readonly string[],
+  detail?: { handled?: Array<{ isoDate: string; begin: string | null }>; otherLiveIds?: string[] },
 ): void {
   if (!callKey) return;
   if (done.size >= CAP && !done.has(callKey)) done.clear();
   const m = done.get(callKey) ?? new Map<LiveAppointmentAction, LiveRecord>();
-  const r = m.get(action) ?? { doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false };
+  const r = m.get(action) ?? { handled: [], otherLiveIds: ['unknown'], doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false };
   const ids = appointmentIds ?? [];
   if (outcome === 'done') {
     r.everDone = true;
+    if (detail?.handled) r.handled.push(...detail.handled);
+    r.otherLiveIds = detail?.otherLiveIds ?? ['unknown'];
     for (const id of ids) {
       r.doneIds.add(id);
       r.failedIds.delete(id);
@@ -406,6 +435,35 @@ export function liveActionFor(callKey: string | undefined, action: LiveAppointme
   if (!r) return undefined;
   if (r.failedIds.size > 0 || r.unknownFailure) return 'not_done';
   return r.everDone ? 'done' : 'not_done';
+}
+
+/**
+ * Is a request to file (the words of a ticket or of the caller's request) the
+ * one that was already done on the call? Only then is it not filed. Times it
+ * names must all be times of the visits done (and a day it names must be one of
+ * theirs); naming no time, it is the done one only when the person has no other
+ * live visit left. A later request for another visit files (Codex P1 on #564).
+ */
+export function liveRequestIsHandled(
+  callKey: string | undefined,
+  action: LiveAppointmentAction,
+  words: { time?: string; summary?: string },
+  now?: Date,
+): boolean {
+  const r = callKey ? done.get(callKey)?.get(action) : undefined;
+  if (!r || !r.everDone) return false;
+  const text = `${words.time ?? ''} ${words.summary ?? ''}`;
+  const times = timesNamedIn(text);
+  const todayIso = pacificNow(now).isoDate;
+  const day = appointmentDayOf(text, todayIso);
+  if (day && !r.handled.some((h) => h.isoDate === day)) {
+    // "today" and the like name the same day only when it is that day: a date that is not theirs is another visit.
+    return false;
+  }
+  // The mirror lags a write: the visits done on this call do not count as left.
+  if (times.length === 0) return r.otherLiveIds.every((id) => r.doneIds.has(id));
+  const doneTimes = r.handled.filter((h) => h.begin).map((h) => minutesOf(h.begin as string));
+  return times.every((t) => doneTimes.some((d) => (t.meridiemStated ? d === t.minutes : d % 720 === t.minutes % 720)));
 }
 
 /** True when at least one appointment of this kind was done on the call, whatever came after. */

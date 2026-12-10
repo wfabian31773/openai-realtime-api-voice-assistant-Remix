@@ -12,6 +12,7 @@ import {
   recordLiveAction,
   liveActionFor,
   liveActionDoneAny,
+  liveRequestIsHandled,
   type ActionableAppointment,
 } from './afterHoursAppointmentActions';
 
@@ -32,7 +33,7 @@ const fact = (over: Partial<ActionableAppointment> = {}): ActionableAppointment 
   ...over,
 });
 
-function service(opts: { owner?: string; date?: string; status?: number; cancelled?: boolean; confirmFails?: boolean } = {}) {
+function service(opts: { owner?: string; date?: string; begin?: string | null; status?: number; cancelled?: boolean; confirmFails?: boolean } = {}) {
   const calls: Array<{ name: string; body: any; headers: Record<string, string> }> = [];
   const fetchImpl = vi.fn(async (url: string, init: any) => {
     const name = decodeURIComponent(String(url).split('/api/tools/')[1]);
@@ -41,7 +42,7 @@ function service(opts: { owner?: string; date?: string; status?: number; cancell
     if (opts.status) return new Response('error', { status: opts.status });
     const reply = (result: unknown) => new Response(JSON.stringify({ tool: name, result }), { status: 200 });
     if (name === 'get_appointment_details') {
-      return reply({ personId: opts.owner ?? PERSON, appointmentDate: `${opts.date ?? '2026-10-06'}T00:00:00`, isCancelled: opts.cancelled === true });
+      return reply({ personId: opts.owner ?? PERSON, appointmentDate: `${opts.date ?? '2026-10-06'}T00:00:00`, ...(opts.begin === null ? {} : { beginTime: opts.begin ?? '1310' }), isCancelled: opts.cancelled === true });
     }
     if (name === 'list_cancel_reasons') return reply({ reasons: [{ id: 'r-other', name: 'Office Cancelled' }, { id: 'r-pt', name: 'Patient Cancelled Not Rescheduled' }] });
     if (name === 'cancel_appointment') return reply({ cancelled: true });
@@ -109,6 +110,17 @@ describe('pickTheAppointments', () => {
     expect(distinctTimesNamed('10:20 AM and 11:10 AM').size).toBe(2);
     expect(distinctTimesNamed('2026-11-17 2:45 PM').size).toBe(1);
     expect(distinctTimesNamed('noon').size).toBe(0);
+  });
+  it('a readable time beside one the reader cannot resolve ("9:00 AM and noon") is refused, never the first only', () => {
+    const nine = fact({ appointmentId: 'nine', begin: '0900' });
+    const noon = fact({ appointmentId: 'noon', begin: '1200' });
+    const now = new Date('2026-10-06T10:00:00Z');
+    for (const time of ['9:00 AM and noon', 'noon and 9:00 AM', '9 AM or at ten o\'clock', '9:00 AM, half past one']) {
+      for (const action of ['cancel', 'confirm'] as const) {
+        expect(pickTheAppointments(action, [nine, noon], { day: 'today', time, now }), `${action} ${time}`).toEqual({ refusal: 'appointment_ambiguous' });
+      }
+    }
+    expect(pickTheAppointments('confirm', [nine, noon], { day: 'today', time: '9:00 AM', now })).toEqual({ targets: [nine] });
   });
   it('a time that cannot be read is never "no time"', () => {
     const noon = fact({ appointmentId: 'x', begin: '1500' });
@@ -216,6 +228,46 @@ describe('a surgery, laser, injection or pre-surgical visit is the surgery team\
     const svc = service();
     const r = await actOnTheAppointment({ action: 'confirm', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: svc.fetchImpl, load: async () => [fact({ eventName })] });
     expect(r.ok).toBe(true);
+  });
+});
+
+describe('the read-back must still start when the caller agreed to', () => {
+  const load = async () => [fact({ begin: '0900' })];
+  it('NextGen moved the visit to 2 PM under the same id: nothing written, refused as moved', async () => {
+    const svc = service({ begin: '1400' });
+    const r = await actOnTheAppointment({ action: 'confirm', personId: PERSON, day: 'today', time: '9:00 AM', now: new Date('2026-10-06T10:00:00Z') }, { env: ENV, fetchImpl: svc.fetchImpl, load });
+    expect(r).toMatchObject({ ok: false, reason: 'appointment_moved' });
+    expect(svc.calls.map((c) => c.name)).toEqual(['get_appointment_details']);
+  });
+  it('a read-back with no start time at all is refused too; a matching one (any padding) goes through', async () => {
+    const none = service({ begin: null });
+    expect(await actOnTheAppointment({ action: 'cancel', personId: PERSON, day: 'today', now: new Date('2026-10-06T10:00:00Z') }, { env: ENV, fetchImpl: none.fetchImpl, load }))
+      .toMatchObject({ ok: false, reason: 'appointment_moved' });
+    const ok = service({ begin: '900' });
+    expect(await actOnTheAppointment({ action: 'cancel', personId: PERSON, day: 'today', now: new Date('2026-10-06T10:00:00Z') }, { env: ENV, fetchImpl: ok.fetchImpl, load }))
+      .toMatchObject({ ok: true });
+  });
+});
+
+describe('only the request that was done is not filed', () => {
+  const handled = [{ isoDate: '2026-10-06', begin: '0900' }];
+  it('a time it names must be a done visit\'s; a time it does not name needs no other live visit left', () => {
+    recordLiveAction('CA-h1', 'cancel', 'done', ['a'], { handled, otherLiveIds: ['b'] });
+    const asked = (words: { time?: string; summary?: string }) => liveRequestIsHandled('CA-h1', 'cancel', words, MORNING);
+    expect(asked({ summary: 'Wants to cancel the 9:00 AM appointment.' })).toBe(true);
+    expect(asked({ time: '9 AM', summary: 'cancel it' })).toBe(true);
+    expect(asked({ summary: 'Wants to cancel the 3:00 PM appointment.' })).toBe(false);
+    expect(asked({ summary: 'Wants to cancel the 9:00 AM and the 3:00 PM appointments.' })).toBe(false);
+    expect(asked({ summary: 'Wants to cancel the 9:00 PM appointment.' })).toBe(false);
+    expect(asked({ summary: 'Wants to cancel her appointment on October 20.' })).toBe(false);
+    expect(asked({ summary: 'Wants to cancel the other appointment too.' })).toBe(false); // another live visit is left
+    recordLiveAction('CA-h1', 'cancel', 'done', ['b'], { handled: [{ isoDate: '2026-10-20', begin: '1500' }], otherLiveIds: ['a'] });
+    expect(asked({ summary: 'Wants to cancel the other appointment too.' })).toBe(true); // none left now (the mirror lags: a is done)
+    expect(liveRequestIsHandled('CA-nope', 'cancel', { summary: 'x' }, MORNING)).toBe(false);
+  });
+  it('a success that recorded no detail never suppresses a request that names nothing', () => {
+    recordLiveAction('CA-h2', 'confirm', 'done');
+    expect(liveRequestIsHandled('CA-h2', 'confirm', { summary: 'confirm my appointment' }, MORNING)).toBe(false);
   });
 });
 
