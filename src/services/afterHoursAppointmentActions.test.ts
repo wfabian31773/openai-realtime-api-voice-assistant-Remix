@@ -537,3 +537,17 @@ describe('what the call did', () => {
     expect(liveActionFor('CA-y', 'cancel')).toBe('done');
   });
 });
+
+describe('mentionsAnotherRequest reads added tasks, not only a keyword list (Codex #564)', () => {
+  it.each([
+    'Cancel my 9 AM appointment and update my mailing address.',
+    'Wants to cancel today and also change her phone number.',
+    'Confirm the visit; one more thing, she needs a new login.',
+    'Cancel the visit and send me the new patient forms.',
+    'Cancel and move my daughter to Friday.',
+  ])('%s', (t) => expect(mentionsAnotherRequest(t)).toBe(true));
+  it.each([
+    'Patient confirms her appointment today at 1:10 PM with an optometrist at the Example office. She is frustrated about receiving repeated confirmation texts.',
+    'Patient needs to cancel her follow-up appointment today at 8:25 AM with an optometrist at the Example office. She cannot attend. No eye symptoms reported.',
+  ])('the real plain cancel or confirm stays plain: %s', (t) => expect(mentionsAnotherRequest(t)).toBe(false));
+});

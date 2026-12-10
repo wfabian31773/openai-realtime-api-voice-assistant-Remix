@@ -367,7 +367,13 @@ function partOfDayHalf(text: string): 'am' | 'pm' | 'both' | undefined {
  * never covers those, so a ticket for them is never suppressed (Codex P1 on #564, round 25).
  */
 export function mentionsAnotherRequest(text: string | undefined): boolean {
-  return /\b(?:refill|prescription|medication|medicine|eye ?drops?|drops|bill|billing|balance|payment|insurance|copay|records?|results?|glasses|contacts?|frames?|lenses|optical|referral|pain|hurts?|red eye|flashes|floaters|blurr?y|vision|surgery|operation|forms?|letter|callback|call me back|call back)\b/i.test(text ?? '');
+  const t = text ?? '';
+  if (/\b(?:refill|prescription|medication|medicine|eye ?drops?|drops|bill|billing|balance|payment|insurance|copay|records?|results?|glasses|contacts?|frames?|lenses|optical|referral|pain|hurts?|red eye|flashes|floaters|blurr?y|vision|surgery|operation|forms?|letter|callback|call me back|call back)\b/i.test(t)) return true;
+  // Another request in other words ("and update my mailing address", "also ...", "one more thing"): the keyword list can
+  // never be complete, so an added task or an "also" files the ticket too (a duplicate is safer than a dropped request).
+  if (/\b(?:also|as well|in addition|additionally|another|second|one more|while (?:i|she|he|they)\b|plus|besides|by the way|on top of)\b/i.test(t)) return true;
+  if (/\band\s+(?:to\s+|then\s+|please\s+|she\s+|he\s+|they\s+|i\s+)?(?:wants?\s+|needs?\s+|would like\s+|asks?\s+|requests?\s+)?(?:to\s+)?(?:update|change|correct|fix|add|remove|renew|order|send|mail|email|text|schedule|book|rebook|reschedule|move|transfer|switch|set\s?up|make|get|have|ask|know|check|find|look|verify|reset)\b/i.test(t)) return true;
+  return /\b(?:address|zip ?code|phone number|e-?mail address|portal|password|username|account|pharmacy|doctor'?s note|work note|school note|name change|last name)\b/i.test(t);
 }
 
 /**
