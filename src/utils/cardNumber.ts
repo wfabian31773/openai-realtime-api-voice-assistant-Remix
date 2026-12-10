@@ -201,6 +201,11 @@ const DIGIT_WORDS: Record<string, string> = {
 const DIGIT_WORD = '(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|cero|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve)';
 // Two or more digit words in a row (or a digit word beside a digit). "oh" and
 // Spanish "o" count only inside such a run.
+// A single digit word right beside a digit ("… 1111 111 one"), either side.
+const WORD_BESIDE_DIGIT = new RegExp(
+  `(?<=\\d[\\s,\\-]{1,3})${DIGIT_WORD}(?![\\p{L}])|(?<![\\p{L}])${DIGIT_WORD}(?=[\\s,\\-]{1,3}\\d)`,
+  'giu',
+);
 const WORD_RUN = new RegExp(`(?<![\\p{L}])${DIGIT_WORD}(?:[\\s,\\-]+${DIGIT_WORD})+(?![\\p{L}])`, 'giu');
 
 /**
@@ -214,7 +219,7 @@ export function spokenDigitsToDigits(text: string): string {
     // A lone run of "o"/"oh" ("oh, oh") is not a number.
     if (words.every((w) => /^(?:o|oh)$/i.test(w))) return run;
     return words.map((w) => DIGIT_WORDS[w.toLowerCase()]).join(' ');
-  });
+  }).replace(WORD_BESIDE_DIGIT, (w) => DIGIT_WORDS[w.toLowerCase()]);
 }
 
 export function removeCardNumbers(text: string, replacement = CARD_REMOVED): string {

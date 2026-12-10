@@ -135,6 +135,11 @@ describe('v312 fix 1: every way a card can be written', () => {
     // 4000 0000 0000 0002 is a Luhn-valid test number read with "oh".
     expect(removeCardNumbers('four oh oh oh oh oh oh oh oh oh oh oh oh oh oh two')).toBe(CARD_REMOVED);
   });
+  it('digits with a single digit word beside them are read as one card (Codex, v312)', () => {
+    expect(removeCardNumbers('4111 1111 1111 111 one')).toBe(CARD_REMOVED);
+    expect(removeCardNumbers('one 111 1111 1111 1111'.replace(/^one/, 'four'))).toBe(CARD_REMOVED);
+    expect(removeCardNumbers('call 555 0100, one more thing')).toBe('call 555 0100, one more thing');
+  });
   it('a card dictated as Spanish words is removed', () => {
     const out = removeCardNumbers('CALLER: cuatro uno uno uno uno uno uno uno uno uno uno uno uno uno uno uno');
     expect(out).toContain(CARD_REMOVED);
