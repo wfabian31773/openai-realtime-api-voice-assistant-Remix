@@ -128,8 +128,11 @@ describe('pickTheAppointments', () => {
   it('a time said in the day field ("today at 10 AM") is checked like a time field', () => {
     const am = fact({ appointmentId: 'am', begin: '0900' });
     const now = new Date('2026-10-06T10:00:00Z');
-    expect(pickTheAppointments('cancel', [am], { day: 'today at 10 AM', now })).toEqual({ refusal: 'appointment_not_found' });
-    expect(pickTheAppointments('cancel', [am], { day: 'today at 9 AM', now })).toEqual({ targets: [am] });
+    expect(pickTheAppointments('cancel', [am], { day: 'today at 10 AM', time: '10 AM', now })).toEqual({ refusal: 'appointment_not_found' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today at 9 AM', time: '9 AM', now })).toEqual({ targets: [am] });
+    // A clock only inside the day field never authorizes a write: the start time is its own read-back field (Codex #564).
+    expect(pickTheAppointments('cancel', [am], { day: 'today at 9 AM', now })).toMatchObject({ refusal: 'time_unclear' });
+    expect(pickTheAppointments('cancel', [am], { day: 'today at 10 AM', time: '9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
   });
   it('an unresolved clock in the day field ("today at noon") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '1500' });

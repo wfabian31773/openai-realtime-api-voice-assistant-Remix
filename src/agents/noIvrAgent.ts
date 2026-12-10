@@ -3109,6 +3109,7 @@ The ticket will include schedule context (last appointment info) automatically.`
         }
         if (liveActionFor(liveKey, liveKind) === undefined && verifiedPersonId && ticketPersonId === verifiedPersonId && liveAppointmentActionsAvailable() &&
           !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
+          !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
           !LIVE_ACTION_NUDGED.has(liveKey ?? '')) {
           if (LIVE_ACTION_NUDGED.size >= LIVE_ACTION_NUDGED_CAP) LIVE_ACTION_NUDGED.clear();
           if (liveKey) LIVE_ACTION_NUDGED.add(liveKey);

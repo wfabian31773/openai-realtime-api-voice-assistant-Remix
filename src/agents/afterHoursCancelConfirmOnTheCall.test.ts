@@ -276,6 +276,15 @@ describe('the agent does it on the call rather than filing', () => {
     expect(submitted()[0]).toMatchObject({ departmentId: 9, suggestedRequestReasonId: 148 });
   });
 
+  it('a cancel ticket that also holds another request is not sent back to the tool: it files at once (Codex #564)', async () => {
+    onFile('8:25 AM');
+    const { agent } = await agentFor();
+    await call(agent, 'lookup_schedule', ID);
+    const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: "Wants to cancel today's appointment and also needs a new referral.", appointment_today: true });
+    expect(t.ticketCreated).toBe(true);
+    expect(submitted()).toHaveLength(1);
+  });
+
   it('no yes from the caller: nothing written, read it back first', async () => {
     onFile('8:25 AM');
     const { agent } = await agentFor();
