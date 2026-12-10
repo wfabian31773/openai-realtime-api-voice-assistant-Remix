@@ -342,18 +342,21 @@ describe('the on-clock gate asks once and then files with the gap written on the
     const create = vi.spyOn(api, 'createTicket');
     const r = (await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: freshSid() })) as Out;
     expect(r.success).toBe(false);
-    expect(r.missingFields).toEqual(['deliver_to', 'date_range']);
-    expect(r.message).toMatch(/where should these be sent/i);
+    expect(r.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
+    expect(r.message).toMatch(/what mailing address should we send them to/i); // v313: the destination alone, in the words of the method
     expect(String(r.fix)).toMatch(/once/i);
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('files on the second invocation with both gaps marked NOT CAPTURED — five requests died here', async () => {
+  it('files after one destination ask and one dates ask, both gaps marked NOT CAPTURED — five requests died here', async () => {
     const api = await client();
     const create = vi.spyOn(api, 'createTicket').mockResolvedValueOnce(ok('VA-ONCLOCK-1'));
     const sid = freshSid();
 
-    await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: sid });
+    const a1 = (await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: sid })) as Out;
+    expect(a1.missingFields).toEqual(['deliver_to']);
+    const a2 = (await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: sid })) as Out;
+    expect(a2.missingFields).toEqual(['date_range']);
     const r = (await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: sid })) as Out;
 
     expect(r.success).toBe(true);
@@ -371,6 +374,9 @@ describe('the on-clock gate asks once and then files with the gap written on the
     const sid = freshSid();
 
     await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: sid });
+    // v313: the destination arrives, and the dates are then asked on their own.
+    const a2 = (await runTool('file_records_ticket', { ...NAMED_BARE, deliver_to: 'to me', call_sid: sid })) as Out;
+    expect(a2.missingFields).toEqual(['date_range']);
     const r = (await runTool('file_records_ticket', {
       ...NAMED_BARE,
       deliver_to: 'to me',
@@ -406,7 +412,7 @@ describe('the on-clock gate asks once and then files with the gap written on the
     // all since 2026-12-04, so the name arrives here).
     const r2 = (await runTool('file_records_ticket', { ...NAMED_BARE, call_sid: sid })) as Out;
     expect(r2.success).toBe(false);
-    expect(r2.missingFields).toEqual(['deliver_to', 'date_range']);
+    expect(r2.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
     expect(create).not.toHaveBeenCalled();
   });
 });

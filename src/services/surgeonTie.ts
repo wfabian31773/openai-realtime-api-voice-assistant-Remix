@@ -26,7 +26,7 @@
  * Urgent filings never reach department 2 and are left alone.
  */
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
-import { NO_SURGEON_FILING, refileWithoutSurgeon } from './noSurgeonConsult';
+import { NO_SURGEON_FILING, noSurgeonNeedIsScheduling, refileWithoutSurgeon } from './noSurgeonConsult';
 
 export const SURGERY_DEPARTMENT_ID = 2;
 
@@ -105,7 +105,9 @@ export async function guardSurgeonTie(
     outcome = 'optometrist_removed';
     console.warn('[surgeon tie] department 2 provider is an optometrist - removed; the app derives the surgeon or refuses');
   }
-  if (!p.providerId && p.routingAskExhausted) {
+  // v313: only a scheduling need refiles (noSurgeonNeedIsScheduling); any
+  // other no-surgeon need stays Surgery with the unassigned exit.
+  if (!p.providerId && p.routingAskExhausted && noSurgeonNeedIsScheduling(options.requestText ?? p.description, p.requestReasonId)) {
     console.warn(
       `[surgeon tie] no surgeon after the ask - filing to the ${NO_SURGEON_FILING.departmentName} as an appointment request`,
     );

@@ -65,7 +65,7 @@
  */
 
 import { otherReasonFor } from "../tools/otherReason";
-import { FILES_WITHOUT_A_NAME, NUMBER_RECORD_NOTE, THE_NUMBER_NAMES_NOBODY_ON, SWEPT_TICKET_DESCRIPTION, TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from "./requestSweep";
+import { NUMBER_RECORD_NOTE, THE_NUMBER_NAMES_NOBODY_ON, TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS } from "./requestSweep";
 import type { NumberLookup } from "./sweepRunner";
 import type { VoiceCallRecord } from "./mediaStreamBridge";
 import { DEFAULT_FIRST_EVENT_TIMEOUT_MS } from "./providerConnect";
@@ -84,6 +84,39 @@ const DEPARTMENT_BY_SLUG: Record<string, number> = {
 // "Unknown Caller".
 const STAND_IN_FIRST = STAND_IN_FIRST_NAME;
 const STAND_IN_LAST = STAND_IN_LAST_NAME;
+
+/**
+ * v313 (Support Desk, Dec 9 evidence; Wayne 2026-12-10): THE FALLBACK TICKET
+ * SAYS WHAT HAPPENED AND PROMISES NOTHING. It used to carry the sweep's
+ * "A team member will follow up with you" and to be classified as whatever
+ * the line's own taxonomy guessed; on the surgery line the surgeon tie then
+ * refiled it as an HVA Appointment Request (VA-95996, VA-95998, VA-96004,
+ * VA-96008). Now every lane files this sentence at high priority, under its
+ * department's "Other - See Description", and the surgeon tie is skipped.
+ */
+export const SETUP_FAILURE_DESCRIPTION =
+  "Call dropped by our phone system before the caller spoke; call back to find out what is needed";
+
+/**
+ * WHERE THE FALLBACK FILES. Wayne has not picked the destination yet, so it
+ * is configuration: `SETUP_FAILURE_DEPARTMENT_ID` unset (today) files into
+ * the line's own department (DEPARTMENT_BY_SLUG); set to a department id
+ * that has an "Other - See Description" row, every lane files there.
+ */
+export function setupFailureDepartment(slug: string, env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const line = DEPARTMENT_BY_SLUG[slug];
+  if (line === undefined) return undefined;
+  const raw = (env.SETUP_FAILURE_DEPARTMENT_ID ?? "").trim();
+  if (!raw || raw === "line") return line;
+  const id = Number(raw);
+  return Number.isInteger(id) && otherReasonFor(id) ? id : line;
+}
+
+/** Staff note for a caller the number does not name (v313, Wayne 2026-12-10). */
+export const SETUP_FAILURE_UNMATCHED_NOTE =
+  "PROVIDER SETUP FAILED — the realtime session never started and the caller was never heard. " +
+  "The calling number matches no single patient, so the name on this ticket is a stand-in; " +
+  "caller ID is the number to ring.";
 
 export const SETUP_FAILURE_STAFF_NOTE =
   "PROVIDER SETUP FAILED — the realtime session never started. " +
@@ -177,8 +210,10 @@ const defaultNumberLookup: NumberLookup = async (phone) =>
   (await import("./sweepRunner")).lookUpTheCallingNumber(phone);
 
 const defaultFiler: SetupFailureFiler = async (ticket) => {
-  const { createTeardownTicket } = await import("../services/teardownTicketFiling");
-  const res = await createTeardownTicket({
+  // v313: straight to the durable filer with the surgeon tie skipped — no
+  // HVA appointment-request refile for a call nobody heard.
+  const { createTicketDurable } = await import("../services/durableTicketFiling");
+  const res = await createTicketDurable({
     departmentId: ticket.departmentId,
     requestTypeId: ticket.requestTypeId,
     requestReasonId: ticket.requestReasonId,
@@ -195,7 +230,7 @@ const defaultFiler: SetupFailureFiler = async (ticket) => {
     },
     idempotencyKey: ticket.idempotencyKey,
     ...(ticket.routingAskExhausted ? { routingAskExhausted: true } : {}),
-  });
+  }, { surgeonTie: "skip" });
   const queued = (res as { queued?: boolean }).queued === true;
   return {
     success: Boolean((res.success && res.ticketNumber) || queued),
@@ -225,22 +260,20 @@ export async function runSetupFailureFloor(
       console.log(`[SETUP FLOOR] ${record.slug} ${record.callSid}: skipped (${skip})`);
       return { filed: false, reason: skip };
     }
-    const departmentId = DEPARTMENT_BY_SLUG[record.slug]!;
+    const departmentId = setupFailureDepartment(record.slug)!;
     const other = otherReasonFor(departmentId);
     if (!other) {
       console.warn(`[SETUP FLOOR] ${record.slug}: no Other reason for department ${departmentId}`);
       return { filed: false, reason: "no-other-reason" };
     }
-    // NO NAME, NO TICKET — see the module doc. Every lane, records too.
+    // v313 (Wayne, 2026-12-10): an outage-dropped caller the number does not
+    // match still gets a ticket, under the stand-in, with no follow-up
+    // promise in it. Replaces the 2026-12-04 no-name skip for THIS floor
+    // only (8 callers on 2026-12-09 got nothing). Records never reads the
+    // number for a name (THE_NUMBER_NAMES_NOBODY_ON).
     let name = { firstName: STAND_IN_FIRST, lastName: STAND_IN_LAST };
     let fromNumber = false;
-    if (!FILES_WITHOUT_A_NAME.has(record.slug)) {
-      // Records: the calling number never names the patient (see
-      // THE_NUMBER_NAMES_NOBODY_ON). A setup failure heard nobody, so nothing.
-      if (THE_NUMBER_NAMES_NOBODY_ON.has(record.slug)) {
-        console.log(`[SETUP FLOOR] ${record.slug} ${record.callSid}: skipped (no-name)`);
-        return { filed: false, reason: "no-name" };
-      }
+    if (!THE_NUMBER_NAMES_NOBODY_ON.has(record.slug)) {
       let owner: { firstName: string; lastName: string } | null = null;
       try {
         owner = await numberLookup(record.callerPhone);
@@ -248,12 +281,10 @@ export async function runSetupFailureFloor(
         const message = error instanceof Error ? error.message : String(error);
         console.warn(`[SETUP FLOOR] ${record.slug} ${record.callSid}: number lookup failed (${message})`);
       }
-      if (!owner) {
-        console.log(`[SETUP FLOOR] ${record.slug} ${record.callSid}: skipped (no-name)`);
-        return { filed: false, reason: "no-name" };
+      if (owner) {
+        name = owner;
+        fromNumber = true;
       }
-      name = owner;
-      fromNumber = true;
     }
     const ticket = {
       departmentId,
@@ -262,17 +293,20 @@ export async function runSetupFailureFloor(
       patientFirstName: name.firstName,
       patientLastName: name.lastName,
       patientPhone: record.callerPhone,
-      description: SWEPT_TICKET_DESCRIPTION,
+      description: SETUP_FAILURE_DESCRIPTION,
       priority: "high" as const,
       slug: record.slug,
       callSid: record.callSid,
-      staffNote: fromNumber ? SETUP_FAILURE_NUMBER_NOTE : SETUP_FAILURE_STAFF_NOTE,
+      staffNote: fromNumber ? SETUP_FAILURE_NUMBER_NOTE : SETUP_FAILURE_UNMATCHED_NOTE,
       idempotencyKey: setupFailureIdempotencyKey(record.callSid),
       // The same teardown rule as the sweep, from the same set: a session
       // that never started asked nobody anything, so on optical and surgery
       // the app's unassigned exit is the only way this ticket files at all.
       // 2026-10-08: the floor's one optical filing was refused for "office".
-      ...(TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS.has(departmentId)
+      // v313: Surgery takes the exit here too. Nobody was heard, so there is no
+      // surgeon to ask for and no other need to refile by; the surgeon tie is
+      // skipped (defaultFiler) and the app's unassigned exit files it in Surgery.
+      ...(TEARDOWN_UNASSIGNED_EXIT_DEPARTMENTS.has(departmentId) || departmentId === 2
         ? { routingAskExhausted: true as const }
         : {}),
     };

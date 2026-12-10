@@ -234,7 +234,7 @@ describe('on the clock', () => {
     expect(first.missingFields).toEqual(['delivery_method']);
     laterTurn();
     const second = (await runTool('file_records_ticket', { ...PATIENT_NO_LINK, delivery_method: 'mail', call_sid: sid })) as Out;
-    expect(second.missingFields).toEqual(['deliver_to', 'date_range']);
+    expect(second.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
     expect(create).not.toHaveBeenCalled();
   });
 

@@ -13,6 +13,8 @@ import { validatedPatientFor } from './ticketIdentity';
  * why routing by queue makes the prompt small — nothing here has to decide
  * whether the call is optical.
  */
+import { homeFiledMessage } from './filedTeam';
+import { heldAppointmentAnswered } from './heldAppointmentAsk';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 // lookup_patient, resolve_location and check_open_tickets are registered by the
@@ -30,6 +32,7 @@ import { spokenDobAnywhereFor } from './spokenDob';
 import { OPTICAL_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 import { filingLanguageFor } from '../services/callLanguage';
 import { opticalLineNeedRedirect } from './opticalLineNeed';
 
@@ -231,6 +234,9 @@ registerTool({
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine.status === 'clarify') return onsetClarifyResult(OPTICAL_FILE_TOOL, onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
+    // v313 (VA-95375): a question about a visit the agent can read is answered, not filed.
+    const answeredHere = heldAppointmentAnswered(callSid, description, urgentSymptom);
+    if (answeredHere) return answeredHere;
 
     const { OPTICAL_DEPARTMENT_ID, classificationByReasonId, classifyOptical } = await import(
       './opticalTaxonomy'
@@ -765,6 +771,14 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_optical_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
+    // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
+    const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
+
     const res = await createTicketDurable({
       ...(validated ? { validatedPatient: filedDepartmentId === OPTICAL_DEPARTMENT_ID ? { ...validated,
         confirmedClinic: cleanLocation || officeFromRecord || validated.confirmedClinic } : validated } : {}),
@@ -781,7 +795,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -861,8 +875,8 @@ registerTool({
         agentUsed: 'optical',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null].filter(Boolean).join('\n') }
+        ...(dobStaffNote || filedExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, filedExtension ? `Callback extension: ${filedExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never
@@ -934,7 +948,9 @@ registerTool({
         : {}),
       message: redirect
         ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+        : urgentSymptom
+          ? `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`
+          : homeFiledMessage(res.ticketNumber),
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res),
     };

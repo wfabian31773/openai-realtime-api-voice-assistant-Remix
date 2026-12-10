@@ -27,6 +27,7 @@ import { ticketIdentityFields } from './ticketIdentity';
  *
  * NO HANDOFF. Operator ruling 2026-08-12: only PCP and Scheduling transfer.
  */
+import { homeFiledMessage } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -41,6 +42,7 @@ import { TECH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { callValue, noteCallValue } from './gateAttempts';
+import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 
 /** Reason 155, Glaucoma Medication Refill: the one reason that files high. */
 const GLAUCOMA_REFILL_REASON = 155;
@@ -475,6 +477,14 @@ registerTool({
       );
     }
 
+    // v313: the callback number is read back before the ticket files, and a
+    // number the caller stated beats the caller ID (callbackConfirm.ts).
+    const callback = decideCallback('file_tech_ticket', callSid, callbackBase);
+    if (callback.kind === 'ask') return callback.result;
+    const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
+    // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
+    const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
+
     const res = await createTicketDurable({
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
       departmentId: filedDepartmentId,
@@ -490,7 +500,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: normalizePhone(callbackBase),
+      patientPhone: filedCallback,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -516,8 +526,8 @@ registerTool({
         agentUsed: 'tech',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || callbackExtension
-          ? { transcript: [dobStaffNote, callbackExtension ? `Callback extension: ${callbackExtension}` : null].filter(Boolean).join('\n') }
+        ...(dobStaffNote || filedExtension || callbackAlternateLine(callback)
+          ? { transcript: [dobStaffNote, filedExtension ? `Callback extension: ${filedExtension}` : null, callbackAlternateLine(callback)].filter(Boolean).join('\n') }
           : {}),
       },
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never
@@ -586,7 +596,9 @@ registerTool({
         : {}),
       message: redirect
         ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+        : urgentSymptom
+          ? `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`
+          : homeFiledMessage(res.ticketNumber),
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res, urgencyFix),
     };

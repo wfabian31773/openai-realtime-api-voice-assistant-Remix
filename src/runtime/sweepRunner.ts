@@ -69,6 +69,8 @@ const noReadingNote: SweepReadingNote = () => undefined;
  * access request logged, and a swept records request opens a case (v203).
  */
 export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech", "billing", "research"]);
+/** v313: lanes where a written request the call already answered files nothing (see the sweep below). */
+export const WRITTEN_ANSWER_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "records"]);
 
 /**
  * The revert lever, read at teardown so it needs no deploy: set to `1`,
@@ -80,8 +82,17 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
   return /^(1|true|on)$/i.test((env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] ?? "").trim());
 }
 import { draftedRequestFor } from "../tools/draftedRequest";
+import { recordsWorkToLog, recordsAskKind, withoutRecordsSubjects } from "../tools/recordsAsk";
+import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
+import {
+  agentReadAHeldAppointment, asksForAChange, asksOnlyAboutHeldAppointment, callerWillCallTheOffice, heldAppointmentsFor, heldVisitFitsTheAsk, visitsTheAskCanMean,
+  namedDatesAreHeld,
+} from "../tools/heldAppointmentAsk";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
+import { missingIntake, sweepRequiresComplete } from "./sweepCompleteness";
+import { readCallback, wasRejected } from "../tools/spokenCallback";
+import { CALLBACK_NOTE_PREFIX, PHONE_NOT_PROVIDED, REJECTED_NUMBER_NOTE } from "../tools/callbackConfirm";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX, isSideEffectReport } from "../tools/researchTaxonomy";
 import { callValue } from "../tools/gateAttempts";
@@ -203,7 +214,7 @@ export const lookUpTheCallingNumber: NumberLookup = async (phone) => {
 export interface SweepOutcome {
   filed: boolean;
   /** Present when nothing was filed — why, in the decision's own words. */
-  reason?: SweepSkipReason | "no-dob" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
+  reason?: SweepSkipReason | "no-dob" | "incomplete-intake" | "no-request-read" | "answered-on-the-call" | "create-failed" | "threw";
   ticketNumber?: string;
 }
 
@@ -524,6 +535,69 @@ export async function runRequestSweep(
     }
 
     /**
+     * v313: THE AGENT WROTE A REQUEST DOWN, AND THE CALL STILL ANSWERED IT.
+     * v290 (and v313 for records) skip an answered question only when nothing
+     * was written down; the reader never runs once a classify or filing tool
+     * carried the model's words, so these filed. Wayne, 2026-12-10: "when the
+     * agent read the appointment, the caller was satisfied and nothing is left
+     * to do, don't file." Two shapes, on optical, surgery and records:
+     *   - the written request asks only about a visit on this call's schedule,
+     *     every date it names is on it, and the agent said that visit's date
+     *     out loud (VA-95375 shape, where the filing tool now declines);
+     *   - the filing tool could not file, the agent gave the caller the
+     *     office's own number, and the caller said they would call it
+     *     (VA-79561, resolved by Wayne as handled on the call). Never for a
+     *     change or a document (a cancellation the caller will "call back"
+     *     to finish still files: VA-95022 shape).
+     * Either way the reader must ALSO say answered, literally true, so a
+     * caller who wanted anything more files. Never urgent, never with a ticket
+     * filed (`decision.file` already says none was), and on records never
+     * records work (CAP SOP, v203). The lever puts back the old rule.
+     */
+    const written = input.draftedRequest?.trim();
+    if (written && WRITTEN_ANSWER_LANES.has(record.slug) && !sweepFilesWithoutARequest() &&
+        !(record.slug === "records" && recordsWorkToLog(written)) &&
+        buildSweptTicket(input, decision).priority !== "urgent") {
+      const held = heldAppointmentsFor(record.callSid);
+      const appointmentRead = asksOnlyAboutHeldAppointment(written) && namedDatesAreHeld(written, held) &&
+        heldVisitFitsTheAsk(written, held) && agentReadAHeldAppointment(record.transcript, visitsTheAskCanMean(written, held));
+      // Only after a filing tool tried and failed: a classify tool alone also
+      // writes a request down (Codex P2 on #580).
+      const filingFailed = (input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name) && !e.succeeded);
+      // The hand-off skip is the records line's only (Wayne, 2026-12-10).
+      const handedToTheOffice = record.slug === "records" && !appointmentRead && filingFailed && !asksForAChange(written) &&
+        callerWillCallTheOffice(record.transcript);
+      if (appointmentRead || handedToTheOffice) {
+        const names = [decision.firstName, decision.lastName, identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName]
+          .filter((n): n is string => typeof n === "string" && n.trim().length > 0);
+        const reading: RequestReading = await readTheRequest(record.transcript, askRequest, names, record.callSid);
+        // Codex P1 on #580: the reader's own sentence can name an urgent
+        // symptom the written request left out; that call always files, urgent,
+        // with the reader's words beside the written request. And a records ask
+        // only the reader saw (P2) always files too.
+        // An urgent symptom always wins over a records ask in the same
+        // sentence (Wayne, 2026-12-10); on the records line only the condition
+        // the records name as their subject is set aside (withoutRecordsSubjects).
+        const readUrgent = reading.kind === "request" && !!reading.sentence &&
+          assessUrgentSymptom({ texts: [record.slug === "records" ? withoutRecordsSubjects(reading.sentence) : reading.sentence] }).status === "urgent";
+        const readRecords = reading.kind === "request" && !!reading.sentence &&
+          (recordsAskKind(reading.sentence) !== null || (record.slug === "records" && recordsWorkToLog(reading.sentence)));
+        // Either way the reader's words go on the ticket beside the written request.
+        if ((readUrgent || readRecords) && reading.kind === "request") {
+          input = { ...input, ...(readUrgent ? { urgentFromRecording: true } : {}),
+            draftedRequest: `${written} ${reading.sentence}`.replace(/\s+/g, " ").trim() };
+        }
+        if (reading.kind === "request" && reading.answeredOnTheCall === true && !readUrgent && !readRecords) {
+          noteReading(record, { verdict: "answered", filed: false });
+          console.info(
+            `[REQUEST SWEEP] ${record.slug}: not filed — ${appointmentRead ? "the agent read the appointment asked about" : "the caller will call the office"} ` +
+              `and the reader says nothing is left (${record.callSid})`,
+          );
+          return { filed: false, reason: "answered-on-the-call" };
+        }
+      }
+    }
+    /**
      * v201: NOTHING WAS WRITTEN DOWN, SO READ WHAT THE CALLER ASKED FOR.
      * Operator, 2026-11-11: a ticket that says "reason not captured" leaves
      * staff calling back just to find out what the call was about. Only when
@@ -560,6 +634,19 @@ export async function runRequestSweep(
        * literal true counts, so a reader that is unsure files as before.
        */
       const answered = reading.kind === "request" && reading.answeredOnTheCall === true;
+      const fileToolCalled = (input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name));
+      // v313 (VA-79561): the filing tool could not file, the agent gave the
+      // caller the office's number and the caller said they would call it.
+      // A tool that tried is no longer proof something is left then; the
+      // reader's literal true still decides, and a change or a document
+      // always files.
+      // Records line only (Wayne, 2026-12-10): not tech, optical or surgery.
+      // Codex P1 on #580 (9a7e8b6): an urgent symptom only the reader heard
+      // always files, urgent (Wayne, 2026-12-10: urgent wins, from any source).
+      const readerUrgent = !!asked &&
+        assessUrgentSymptom({ texts: [record.slug === "records" ? withoutRecordsSubjects(asked) : asked] }).status === "urgent";
+      if (readerUrgent) input = { ...input, urgentFromRecording: true };
+      const handedOff = record.slug === "records" && fileToolCalled && !asksForAChange(asked) && callerWillCallTheOffice(record.transcript);
       // A reason a tool captured on the call still files; a keyword label the
       // sweep derives from the caller's words afterwards ("surgery", "office")
       // does not outweigh the reader, or every answered surgery-time question
@@ -570,12 +657,41 @@ export async function runRequestSweep(
         (answered
           ? // Codex P2 on #552: a filing tool the agent called on the call
             // says there was a request; the sweep is its fallback, so it files.
-            !reasonCapturedOnTheCall(input) && !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name))
+            (!reasonCapturedOnTheCall(input) || handedOff) && (!fileToolCalled || handedOff)
           : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION) &&
         // An urgent symptom in the caller's words is always filed (ai-bridge #124).
         // The reader's own sentence counts here too: a side effect only the
         // reader recognised is urgent, answered on the call or not (v312).
+        !readerUrgent &&
         buildSweptTicket(asked ? { ...input, requestFromRecording: asked } : input, decision).priority !== "urgent";
+      /**
+       * v313 (VA-96102, CAca8eb9d6a1edb543d2a27cf0f077eb77): THE RECORDS LINE
+       * TOO, FOR A QUESTION THAT IS NOT RECORDS WORK. The caller asked when
+       * his next appointment was, the agent read it to him, he said "that'll
+       * be all", and this sweep filed a high-priority callback the app sent to
+       * the HVA Hub. v290 skipped answered questions on optical, surgery and
+       * tech only, because the Medical Records CAP SOP logs every access
+       * request (v203). That stands: a records ask, a correction or a
+       * withdrawal still files, answered or not (`recordsWorkToLog`). Only an
+       * answered question that is not records work (an appointment time, an
+       * office's address or phone, the records fax number) files nothing.
+       * Measured, swept records-line tickets 2026-11-10..12-10: 21 of 200
+       * were questions answered on the call.
+       */
+      const recordsAnswered =
+        record.slug === "records" &&
+        answered &&
+        !sweepFilesWithoutARequest() &&
+        !recordsWorkToLog(asked) &&
+        (!reasonCapturedOnTheCall(input) || handedOff) &&
+        (!fileToolCalled || handedOff) &&
+        !readerUrgent &&
+        buildSweptTicket(asked ? { ...input, requestFromRecording: asked } : input, decision).priority !== "urgent";
+      if (recordsAnswered) {
+        noteReading(record, { verdict: "answered", filed: false });
+        console.info(`[REQUEST SWEEP] records: not filed — an answered question that is not records work (${record.callSid})`);
+        return { filed: false, reason: "answered-on-the-call" };
+      }
       noteReading(record, { verdict: answered ? "answered" : reading.kind, filed: !skip });
       if (skip) {
         console.info(
@@ -672,6 +788,30 @@ export async function runRequestSweep(
       carryCallerClinic = acceptsFacility('optical', verifiedHit.facilityKind);
     }
     if (callerClinic && carryCallerClinic) Object.assign(ticket, { locationOfLastVisit: callerClinic, locationSource: 'caller' });
+    // Wayne, 2026-12-10 (Codex P1 on #577): a number the caller rejected on a
+    // read-back is never filed as patientPhone, by the sweep either. It still files.
+    if (ticket.patientPhone && wasRejected(readCallback(record.transcript.split("\n")), ticket.patientPhone)) {
+      ticket.patientPhone = PHONE_NOT_PROVIDED;
+      ticket.staffNote = `${ticket.staffNote ? `${ticket.staffNote}\n` : ""}${CALLBACK_NOTE_PREFIX}${REJECTED_NUMBER_NOTE}`;
+    }
+    // v314: the completeness counter and lever (sweepCompleteness.ts). It runs BEFORE
+    // the v303 no-DOB drop so a call missing both is counted too (Codex P2 on #577).
+    // Report by default; the no-DOB drop below is v303's, already live.
+    const lacking = missingIntake(ticket);
+    // v305 (#570): a Research patient or participant keeps the in-call DOB rule.
+    const researchPatient =
+      record.slug === "research" && /^(?:patient|participant)$/.test(callValue(record.callSid, RESEARCH_ROLE_VALUE) ?? "");
+    const droppedByV303 =
+      (SWEEP_FILES_WITHOUT_DOB[record.slug] === false || researchPatient) && !ticket.patientBirthYear && ticket.priority !== "urgent";
+    if (lacking.length) {
+      const enforce = sweepRequiresComplete();
+      const dropped = enforce || droppedByV303;
+      console.info(
+        `[SWEEP INCOMPLETE] ${record.slug}: missing=${lacking.join("+")} mode=${enforce ? "enforce" : "report"} ` +
+          `${dropped ? "dropped" : "filed"} (${record.callSid})`,
+      );
+      if (enforce && !droppedByV303) return { filed: false, reason: "incomplete-intake" };
+    }
     /**
      * v303: NO DATE OF BIRTH, NO TICKET, ON THE FOUR QUEUE LINES. Wayne,
      * 2026-12-07 (Rule 1) and 2026-12-08 ("tighten the tech, optical and records
@@ -685,9 +825,7 @@ export async function runRequestSweep(
     // v305: Research files without a date of birth at teardown (a sponsor or
     // monitor has none to give) unless the caller said they are a patient or
     // participant on the call, in which case the in-call rule holds.
-    const researchPatient =
-      record.slug === "research" && /^(?:patient|participant)$/.test(callValue(record.callSid, RESEARCH_ROLE_VALUE) ?? "");
-    if ((SWEEP_FILES_WITHOUT_DOB[record.slug] === false || researchPatient) && !ticket.patientBirthYear && ticket.priority !== "urgent") {
+    if (droppedByV303) {
       console.info(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );

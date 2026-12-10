@@ -153,12 +153,12 @@ describe("the setup-failure floor", () => {
     expect(p?.routingAskExhausted).toBe(true);
   });
 
-  it("sends surgery to the app as it is, with NO unassigned exit", async () => {
+  it("v313: sends surgery WITH the unassigned exit (nobody was heard; no surgeon can be asked and nothing refiles)", async () => {
     const out = await runSetupFailureFloor(silentSetup("surgery"));
     expect(out.filed).toBe(true);
     const p = lastPayload();
     expect(p?.departmentId).toBe(2);
-    expect(p).not.toHaveProperty("routingAskExhausted");
+    expect(p).toMatchObject({ routingAskExhausted: true });
   });
 
   it.each(["tech", "pcp", "no-ivr"])(
@@ -171,10 +171,10 @@ describe("the setup-failure floor", () => {
     },
   );
 
-  it("files nothing on records: a setup failure heard no name, and the number never names one there (2026-12-04)", async () => {
+  it("v313 (Wayne 2026-12-10): records files under the stand-in, without reading the number for a name", async () => {
     const out = await runSetupFailureFloor(silentSetup("records"));
-    expect(out).toEqual({ filed: false, reason: "no-name" });
-    expect(lastPayload()).toBeUndefined();
+    expect(out.filed).toBe(true);
+    expect(lastPayload()).toMatchObject({ departmentId: 16 });
   });
 
   it("files nothing for a caller who hung up inside the first-event wait", async () => {
@@ -245,13 +245,13 @@ describe("a swept surgery request the app refuses for want of a surgeon", () => 
     resetCallLanguagesForTests();
   });
 
-  it("the setup-failure floor does the same", async () => {
-    createTicketDurable.mockResolvedValueOnce(refusal as never);
+  it("v313 (Support Desk, Dec 9): the setup-failure floor does NOT refile to HVA; it sends Surgery with the tie skipped", async () => {
     const out = await runSetupFailureFloor(silentSetup("surgery"));
     expect(out.filed).toBe(true);
-    const second = createTicketDurable.mock.calls[1][0] as Record<string, any>;
-    expect(second.departmentId).toBe(9);
-    expect(second.requestTypeId).toBe(32);
+    expect(createTicketDurable).toHaveBeenCalledTimes(1);
+    const [sent, options] = createTicketDurable.mock.calls[0] as unknown as [Record<string, any>, Record<string, unknown>];
+    expect(sent.departmentId).toBe(2);
+    expect(options).toMatchObject({ surgeonTie: "skip" });
   });
 
   it("a refusal for another field, or an outage, is not refiled", async () => {

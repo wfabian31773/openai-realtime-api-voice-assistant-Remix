@@ -37,3 +37,50 @@ describe('the no-surgeon destination: one filing; the language rule moves Spanis
     expect(out.callData.transcript).toMatch(/NO SURGEON/);
   });
 });
+
+/**
+ * v313 (Wayne, 2026-12-10): a surgery-line call with no surgeon that is not
+ * about scheduling stays a Surgery ticket with the unassigned exit; only a
+ * scheduling need refiles as an appointment request. Synthetic wording only;
+ * the Dec 9 shapes are VA-95684 (status follow-up, 534) and VA-95640 (arrival
+ * time, 532).
+ */
+describe('v313: only a scheduling need refiles', async () => {
+  const { noSurgeonNeedIsScheduling } = await import('./noSurgeonConsult');
+  const { guardSurgeonTie } = await import('./surgeonTie');
+
+  it.each([
+    ['I have a question about my surgery payment', 535, false],
+    ['calling about the balance on my deposit', 533, false],
+    ['question about my eye drops after surgery', 535, false],
+    ['New patient referred for cataract surgery, wants to find out about options', 535, true],
+    ['checking on the status of my paperwork', 534, false],
+    ['what time do I arrive and who drives me', 532, false],
+    ['quiero saber sobre el pago de la cirugia', 535, false],
+    ['I need to schedule a consult for cataract surgery', 535, true],
+    ['I want to book an appointment', 535, true],
+    ['I need to reschedule my surgery', 531, true],
+    ['new cataract consult', 42, true],
+    ['necesito una cita', 535, true],
+    ['I need to pay my consultation deposit', 535, false],
+  ] as const)('%s (reason %s) -> scheduling %s', (text, reason, expected) => {
+    expect(noSurgeonNeedIsScheduling(text, reason)).toBe(expected);
+  });
+
+  const base = {
+    departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true,
+    callData: { agentUsed: 'surgery', callSid: SID }, callSid: SID,
+  } as any;
+
+  it('guard: a payment question with no surgeon stays Surgery with the unassigned exit', async () => {
+    const out = await guardSurgeonTie({ ...base, description: 'question about my surgery payment' });
+    expect(out.outcome).toBe('kept');
+    expect(out.params).toMatchObject({ departmentId: 2, routingAskExhausted: true });
+  });
+
+  it('guard: a consult request with no surgeon still refiles as an appointment request', async () => {
+    const out = await guardSurgeonTie({ ...base, description: 'I need a cataract consult appointment' });
+    expect(out.outcome).toBe('no_surgeon_refiled');
+    expect(out.params).toMatchObject({ departmentId: 9, requestTypeId: 32 });
+  });
+});

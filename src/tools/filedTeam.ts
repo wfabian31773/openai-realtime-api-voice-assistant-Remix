@@ -1,0 +1,25 @@
+/**
+ * v313 — NAME THE TEAM IT WAS FILED WITH, OR NO TEAM.
+ *
+ * VA-95120 (2026-12-08): the optical line filed a medical records request and
+ * the agent told the caller "the optical team will follow up". The prompt
+ * hardcoded the line's own team, and a ticket that stayed on its line came back
+ * with no team named, so the line's team was the only name the agent had. The
+ * ticket's call summary is written from the call, so it repeated the wrong
+ * team, and it is the first thing staff read on the ticket.
+ *
+ * A redirected ticket's result names the team it went to (`routed_to`). A
+ * ticket that stays on its line names no team: where it finally lands is not
+ * always this line's queue (a Spanish appointment moves to the OCS Hub at the
+ * filing point, and the ticketing app re-reads records-line tickets), so a
+ * name here would be a guess. "Our team will follow up" is never wrong.
+ */
+export const NO_TEAM_FOLLOW_UP = 'our team will follow up';
+
+/** The message for a ticket filed on the line that took the call. */
+export function homeFiledMessage(ticketNumber: string | undefined): string {
+  return (
+    `Filed as ${ticketNumber}. Read the ticket number back to the caller. ` +
+    `Do not name a team: say "${NO_TEAM_FOLLOW_UP}".`
+  );
+}

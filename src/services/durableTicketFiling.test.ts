@@ -482,3 +482,69 @@ describe('a fresh row reports what its row recorded, not what this call wrote (g
     expect(res.filedPriority).toBeUndefined();
   });
 });
+
+describe('v313 (VA-96098): a records destination given after filing is never "nothing new"', () => {
+  const SID = 'CA0000000000000000000000000000d313';
+  const base = {
+    departmentId: 16, requestTypeId: 44, requestReasonId: 120, patientFirstName: 'Testcaller', patientLastName: 'Records',
+    patientPhone: '5555550147', priority: 'medium' as const, callData: { callSid: SID }, idempotencyKey: `call-${SID}`,
+  };
+  const first = { ...base, description: 'Records request.\nSend to: NOT CAPTURED\nDates needed: everything' };
+  const later = { ...base, description: 'Records request.\nSend to: by email\nDates needed: everything' };
+
+  function appAnswersCachedNothingAdded() {
+    writeToOutbox.mockResolvedValueOnce({ outboxId: 'ob-first', alreadyExists: true, status: 'sent', ticketNumber: 'VA-91313' });
+    storedFiling.mockResolvedValueOnce({ params: first, priority: 'medium' });
+    writeToOutbox.mockResolvedValueOnce({ outboxId: 'ob-add', alreadyExists: false });
+    attemptSend.mockResolvedValueOnce({ success: true, ticketNumber: 'VA-91313', cached: true, detailsAdded: false, outboxId: 'ob-add' });
+  }
+
+  it('v309 behaviour, kept for every other repeat: cached with nothing added is nothing_new', async () => {
+    appAnswersCachedNothingAdded();
+    const res = await createTicketDurable(later as never);
+    expect(res).toMatchObject({ success: true, ticketNumber: 'VA-91313', addition: 'nothing_new' });
+  });
+
+  it('with addsDestination the model hears not_confirmed, not "already filed"', async () => {
+    appAnswersCachedNothingAdded();
+    const res = await createTicketDurable(later as never, { addsDestination: true });
+    expect(res).toMatchObject({ success: true, ticketNumber: 'VA-91313', addition: 'not_confirmed' });
+  });
+});
+
+/**
+ * v313 (Support Desk, Dec 9): the setup-failure floor's surgery ticket stays a
+ * Surgery "Other" with the unassigned exit; it is never refiled as an HVA
+ * Appointment Request (VA-95996, VA-95998, VA-96004, VA-96008).
+ */
+describe('v313: surgeonTie "skip"', () => {
+  const SETUP_SURGERY = {
+    ...OPTICAL_OTHER,
+    departmentId: 2,
+    requestTypeId: 65,
+    requestReasonId: 535,
+    description: 'Call dropped by our phone system before the caller spoke; call back to find out what is needed',
+    priority: 'high' as const,
+    routingAskExhausted: true as const,
+    callData: { agentUsed: 'surgery', callSid: 'CA00000000000000000000000000000002' },
+    idempotencyKey: 'call-CA00000000000000000000000000000002-setup-failure',
+  };
+
+  it('without skip, a no-surgeon Surgery payload with the ask spent refiles to HVA 9/32 (the v309 behavior)', async () => {
+    createTicket.mockResolvedValue({ success: true, ticketNumber: 'VA-1' });
+    await createTicketDurable({ ...SETUP_SURGERY, description: 'I need a cataract consult' });
+    expect(createTicket.mock.calls[0][0]).toMatchObject({ departmentId: 9, requestTypeId: 32 });
+  });
+
+  it('with skip, it files as sent: Surgery 2/65/535 with the unassigned exit', async () => {
+    createTicket.mockResolvedValue({ success: true, ticketNumber: 'VA-2' });
+    await createTicketDurable(SETUP_SURGERY, { surgeonTie: 'skip' });
+    expect(createTicket.mock.calls[0][0]).toMatchObject({ departmentId: 2, requestTypeId: 65, requestReasonId: 535, routingAskExhausted: true });
+  });
+
+  it('with skip, a surgeon refusal is not refiled to HVA', async () => {
+    createTicket.mockResolvedValue({ success: false, statusCode: 400, error: 'Missing required information: surgeon.' });
+    await createTicketDurable({ ...SETUP_SURGERY, routingAskExhausted: undefined }, { surgeonTie: 'skip' });
+    expect(createTicket).toHaveBeenCalledTimes(1);
+  });
+});

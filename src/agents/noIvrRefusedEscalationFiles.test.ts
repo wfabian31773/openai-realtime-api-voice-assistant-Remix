@@ -409,8 +409,9 @@ describe('what does not change', () => {
 describe('the result, as a pure function', () => {
   it('the symptoms arm keeps the door open for an emergency the caller then describes', () => {
     const r = refusedEscalationResult({ code: 'symptoms_not_stated_by_caller', filed: { ok: true, ticketNumber: 'VA-1' }, number: 'callerId' });
-    expect(r.message).toMatch(/you may call escalate_to_human once more/);
-    expect(r.message).toMatch(/ONE question at a time/);
+    // v313: the symptoms arm now takes the one-question funnel path (Wayne, 2026-12-10).
+    expect(r.message).toMatch(/escalate_to_human once more/);
+    expect(r.message).toMatch(/ONE/);
     const routine = refusedEscalationResult({ code: 'administrative_request', filed: { ok: true }, number: 'callerId' });
     expect(routine.message).not.toMatch(/once more/);
   });
