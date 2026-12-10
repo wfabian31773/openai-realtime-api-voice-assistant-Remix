@@ -57,6 +57,12 @@ const FILE_IT = 'file it with create_pcp_task';
  * down, because nothing has been (v204). One copy, read by the refusals
  * below and by the done-intake guidance (`intakeNextStep.ts`, v215).
  */
+/** v310: the "about one patient?" read, model-facing only and never read out (whoIsTheRequestAbout.ts). */
+export const ABOUT_A_PATIENT_STEP =
+  'First call record_pcp_intake with requestIsAboutAPatient: true if what they need concerns one specific patient '
+  + '(a medication, prescription, pre-op clearance or order, report, referral, results), otherwise false. '
+  + 'If it returns a question, ask it before filing.';
+
 export const NO_TRANSFER_ASK_LINE =
   "I'm not able to put you through from this line, but I can take a message for the team. What can I help you with today?";
 

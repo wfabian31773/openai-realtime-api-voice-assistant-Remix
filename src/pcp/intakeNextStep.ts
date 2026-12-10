@@ -44,8 +44,9 @@
  * follow and never read out.
  */
 import { getPcpCallPurpose } from './policy';
-import { NO_TRANSFER_ASK_LINE } from './refusals';
+import { ABOUT_A_PATIENT_STEP, NO_TRANSFER_ASK_LINE } from './refusals';
 import type { PcpConversationState, PcpDirectorDecision } from './director';
+import { aboutAPatientUnread } from './whoIsTheRequestAbout';
 
 /** A short code for the timeline: which next step the reply named. No caller data. */
 export type PcpIntakeNextStep = 'connect_answer_or_file' | 'file';
@@ -118,11 +119,18 @@ export function nextStepWhenIntakeIsDone(
     `Otherwise say "${FILING_LINE}" and call create_pcp_task.`,
   ].filter(Boolean);
 
+  const unread = aboutAPatientUnread(state);
   return {
     nextStep: 'connect_answer_or_file',
     guidance:
-      'The intake has nothing more to ask before this request is handled. ' +
+      // v310: an office's request is read for "about one patient?" before it
+      // files (whoIsTheRequestAbout.ts); a true read hands back the patient's
+      // name, so "nothing more to ask" is not said while the read is missing.
+      (unread
+        ? 'The intake needs one more thing from you before this request is handled. '
+        : 'The intake has nothing more to ask before this request is handled. ') +
       'Do not ask for their title, role or email address now: create_pcp_task hands you those questions after the request is filed. ' +
+      (unread ? `${ABOUT_A_PATIENT_STEP} If it returns no question: ` : '') +
       `Do one of these on this turn. ${steps.join(' ')}`,
   };
 }
