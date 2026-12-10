@@ -1,5 +1,7 @@
+import { heldAppointmentAnswered } from './heldAppointmentAsk';
 import { ticketIdentityFields } from './ticketIdentity';
 import { filedTeam } from './filedTeam';
+import { recordsLineDestination, withoutRecordsSubjects } from './recordsAsk';
 import {
   recordsLinePurpose, recordsRequestText, recordsLineRedirect, recordsWorkNotAccess, type RecordsWorkNotAccess,
 } from '../../shared/records-request-intent';
@@ -55,7 +57,7 @@ import { verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
 import { spokenDobAnywhereFor } from './spokenDob';
 import { recordsDeliveryHeard } from './spokenRecordsDelivery';
 import { RECORDS_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
-import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
+import { assessUrgentSymptom, onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { RECORDS_REQUEST } from '../services/afterHoursEscalationGate';
 import type { QueueRedirect } from './queueRouting';
@@ -515,7 +517,8 @@ registerTool({
       './medicalRecordsTaxonomy'
     );
     const description = requestDescription(input);
-    const redirect = recordsLineRedirect(description);
+    // v313: a records ask stays in Medical Records (recordsAsk.ts).
+    const redirect = recordsLineDestination(description);
     if (redirect) return {
       success: true, classified: recordsLinePurpose(description) !== 'unknown', is_records_request: false,
       department_id: redirect.departmentId, request_type_id: redirect.requestTypeId,
@@ -734,7 +737,7 @@ registerTool({
      * NOT a schema field (like `patient_scope`), so no model can send it, and
      * the urgent route below is untouched.
      */
-    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineRedirect(description);
+    const lineRedirect = input.pcp_classified_records === true ? null : recordsLineDestination(description);
     // v225: a correction, or withdrawing a request, on the same words. Never a
     // redirect (`recordsLineRedirect` is null for both), and never access: see
     // NOT_ACCESS_HEADER for everything below that stands down for it.
@@ -835,6 +838,18 @@ registerTool({
         "That's more digits than one phone number — can you give me just the callback number, without a second number?",
       );
     }
+    /**
+     * AN OUTSIDE OFFICE'S CALLBACK IS NOT THE PATIENT'S PHONE. The app texts
+     * the patient welcome SMS to a dialable `patientPhone`, so filing the
+     * office's number there texted the office a message meant for the
+     * patient: 110 of 112 PCP professional records tickets in 31 days carried
+     * the caller ID as `patientPhone`. Set only by pcpAgent's
+     * `fileToMedicalRecords` on its professional route; NOT a schema field
+     * (like `pcp_classified_records`), so no model can send it. The number
+     * still has to pass the checks above: staff need a real callback, and it
+     * reaches them on the staff-only note, never the description.
+     */
+    const callbackReachesOffice = input.callback_reaches_office === true;
 
     /**
      * ai-bridge #124 (VA-94247): this line cannot transfer, so an urgent
@@ -845,8 +860,20 @@ registerTool({
      * the after-hours gate's RECORDS_REQUEST).
      */
     const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
-    const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
+    // v313 (Wayne, 2026-12-10): an urgent symptom beside a records ask still
+    // wins. Read with the records' own subject taken out, from the request and
+    // the caller's own lines; on a records ask only 'urgent' counts (no
+    // clarifying question for a condition the records merely name).
+    const urgentBesideRecords = asksForRecords &&
+      assessUrgentSymptom({ texts: [description, ...callerUtterances(callSid)].map(withoutRecordsSubjects) }).status === 'urgent';
+    const onLine = asksForRecords
+      ? (urgentBesideRecords ? { status: 'urgent' as const, categories: [] } : null)
+      : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket', onLine.ask);
+    // v313 (VA-96102): a question about a visit the agent can read is answered,
+    // not filed. Never a records ask: those always log (CAP SOP, v203).
+    const answeredHere = asksForRecords ? undefined : heldAppointmentAnswered(callSid, description, onLine?.status === 'urgent');
+    if (answeredHere) return answeredHere;
     const urgentRoute: QueueRedirect | null = onLine?.status === 'urgent'
       ? {
           departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
@@ -1024,8 +1051,12 @@ registerTool({
       }
     }
 
+    // Never a link for an outside office's filing. PCP cannot reach one today:
+    // it never sends `form_channel` and always sets `on_clock_ask_exhausted`,
+    // so the defaulted 'sms' above is not taken. Guarded anyway, because the
+    // link goes to the patient's phone and this filing has none.
     let formChannel: 'sms' | 'email' | undefined =
-      cap.onClock && (formChannelRaw === 'sms' || formChannelRaw === 'email')
+      cap.onClock && !callbackReachesOffice && (formChannelRaw === 'sms' || formChannelRaw === 'email')
         ? (formChannelRaw as 'sms' | 'email')
         : undefined;
     // Neither the email question nor the spoken directions belong on a request
@@ -1564,6 +1595,14 @@ registerTool({
     const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
     // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
     const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
+    // An outside office's number is never the patient's phone (see `callbackReachesOffice`): file
+    // "not provided" (the ticketing app's non-dialable value, no welcome SMS) and carry the number the
+    // office can be reached at on the staff-only note.
+    const filedPatientPhone = callbackReachesOffice ? PHONE_NOT_PROVIDED : filedCallback;
+    const requesterCallbackNote = callbackReachesOffice && filedCallback !== PHONE_NOT_PROVIDED
+      ? `Requester callback: ${filedCallback} reaches the requesting office, not the patient ` +
+        `(${input.callback_source === 'given' || callback.reason === 'stated_confirmed' || callback.reason === 'stated_unconfirmed' ? 'given by the caller' : 'caller ID, unverified'})`
+      : undefined;
 
     // ONE ENDPOINT, ALWAYS. create-ticket, with the department stated.
     // Never submit-ticket: it re-derives the DEPARTMENT server-side and
@@ -1585,7 +1624,7 @@ registerTool({
       // days (their schema caps patientPhone at 20 chars, the raw string has
       // no upper bound). Safe format-wise: their own sendSMS() normalizer
       // strips non-digits and re-derives this same string before dialing out.
-      patientPhone: filedCallback,
+      patientPhone: filedPatientPhone,
       patientEmail: str(input.email) || undefined,
       preferredContactMethod: 'phone',
       // Omitted entirely when the escape was taken. create-ticket takes these
@@ -1676,12 +1715,13 @@ registerTool({
         agentUsed: 'records',
         ...(callSid ? { callSid } : {}),
         // Staff-only. Never the description — that is an SMS body.
-        ...(dobStaffNote || filedExtension || destinationAfterFiling || callbackAlternateLine(callback)
+        ...(dobStaffNote || filedExtension || destinationAfterFiling || callbackAlternateLine(callback) || requesterCallbackNote
           ? {
               transcript: [
                 dobStaffNote,
                 filedExtension ? `Callback extension: ${filedExtension}` : null,
                 callbackAlternateLine(callback),
+                requesterCallbackNote,
                 destinationAfterFiling ? `${DESTINATION_AFTER_FILING_PREFIX}${oneLine(deliverTo)}` : null,
               ]
                 .filter(Boolean)
@@ -1743,7 +1783,7 @@ registerTool({
           && known.lastName.trim().toLowerCase() === last.trim().toLowerCase()
           ? { patientFirstName: known.firstName, patientLastName: known.lastName }
           : {}),
-        patientPhone: filedCallback,
+        patientPhone: filedPatientPhone,
         preferredContactMethod: 'phone',
         description: recoveryDescription,
         priority: 'high',
@@ -1763,6 +1803,7 @@ registerTool({
               dobStaffNote,
               filedExtension ? `Callback extension: ${filedExtension}` : undefined,
               callbackAlternateLine(callback) ?? undefined,
+              requesterCallbackNote,
             ],
             office: cleanLocation || undefined,
             provider: cleanProvider || undefined,

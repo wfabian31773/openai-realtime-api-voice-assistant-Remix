@@ -27,7 +27,7 @@ import { ticketIdentityFields } from './ticketIdentity';
  *
  * NO HANDOFF. Operator ruling 2026-08-12: only PCP and Scheduling transfer.
  */
-import { filedTeam } from './filedTeam';
+import { filedTeam, homeFiledMessage } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -598,7 +598,9 @@ registerTool({
         : {}),
       message: filedTo
         ? `Filed as ${res.ticketNumber} with our ${filedTo.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+        : urgentSymptom
+          ? `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`
+          : homeFiledMessage(res.ticketNumber),
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res, urgencyFix),
     };

@@ -27,7 +27,8 @@ import { ticketIdentityFields, validatedPatientFor } from './ticketIdentity';
  * resolve_location, check_open_tickets — come from `sharedPatientTools`, one
  * definition each, made queue-aware rather than forked.
  */
-import { filedTeam } from './filedTeam';
+import { heldAppointmentAnswered } from './heldAppointmentAsk';
+import { filedTeam, homeFiledMessage } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -278,6 +279,9 @@ registerTool({
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine.status === 'clarify') return onsetClarifyResult(SURGERY_FILE_TOOL, onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
+    // v313 (VA-95375): a question about a visit the agent can read is answered, not filed.
+    const answeredHere = heldAppointmentAnswered(callSid, description, urgentSymptom);
+    if (answeredHere) return answeredHere;
 
     const { SURGERY_DEPARTMENT_ID, surgeryReasonById, classifySurgeryRequest, classifySurgeryLogistics, isSurgeryPostOpSymptom } =
       await import('./surgeryTaxonomy');
@@ -1062,7 +1066,9 @@ registerTool({
         : {}),
       message: filedTo
         ? `Filed as ${res.ticketNumber} with our ${filedTo.departmentName} team. Read the ticket number back and say that team will follow up.`
-        : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
+        : urgentSymptom
+          ? `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`
+          : homeFiledMessage(res.ticketNumber),
       ...(noSurgeonRefile
         ? {
             // For the model, never read aloud. VA-95049 (2026-12-08): the agent told a caller "we
