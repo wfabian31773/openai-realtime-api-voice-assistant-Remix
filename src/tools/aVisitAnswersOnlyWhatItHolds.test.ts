@@ -40,3 +40,10 @@ describe('a written year means that year (Codex P1 on #580, d026630)', () => {
     expect(visitsTheAskCanMean('Can you confirm my December 18, 2026 appointment?', thisYear, now)).toHaveLength(1);
   });
 });
+
+describe('a spoken date is not read, so the call files (Codex P2 on #580, 1b96aa5)', () => {
+  const held: HeldAppointment[] = [{ date: '2026-12-18', time: '9:30 AM', office: 'Main office' }];
+  it.each(['Can you confirm my appointment on December twentieth?', 'Can you confirm my December the eighteenth appointment?'])('%s files', (t) => {
+    expect(visitsTheAskCanMean(t, held, now)).toEqual([]);
+  });
+});

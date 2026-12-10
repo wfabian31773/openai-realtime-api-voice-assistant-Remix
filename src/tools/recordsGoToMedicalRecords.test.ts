@@ -341,3 +341,13 @@ describe('Codex P1 on #580 (246c2ac): a symptom joined on after a records subjec
     expect(assessUrgentSymptom({ texts: [withoutRecordsSubjects(text)] }).status === 'urgent').toBe(false);
   });
 });
+
+describe('Codex P1 on #580 (1b96aa5): a colon, dash or line break ends the records subject', () => {
+  it.each([
+    'I need records from last year: I see a curtain over my vision',
+    'records for my cataract surgery - I see a curtain over my vision',
+    'records for my cataract surgery\nI see a curtain over my vision',
+  ])('stays urgent: %s', (text) => {
+    expect(assessUrgentSymptom({ texts: [withoutRecordsSubjects(text)] }).status === 'urgent').toBe(true);
+  });
+});

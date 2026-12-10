@@ -192,7 +192,7 @@ export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment
  * none, the call files. Any other question can mean any held visit.
  */
 const UNREAD_DAY =
-  /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\bnext\s+week\b|\bthis\s+week\b/;
+  /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\bnext\s+week\b|\bthis\s+week\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twent\w*|thirt\w*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/;
 const ASKS_THE_TIME = /\bwhat\s+time\b|\btime\s+(?:of|is|for)\b|\bthe\s+time\b|\bque\s+hora\b|\ba\s+que\s+hora\b/;
 const ASKS_THE_OFFICE = /\bwhich\s+(?:office|location|clinic)\b|\bwhere\s+(?:is|will|do|should)\b|\bwhat\s+(?:office|location|address)\b|\bdonde\b/;
 /** Years a date names in full ("12/18/2026", "12/18/26", "December 18, 2027"); a visit in another year does not answer it (Codex P2 on #580, aa99774). */
@@ -208,7 +208,8 @@ export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment
   // A request that names a day means the visits on that day only (Codex P1 on
   // #580, 6dbf5d3): reading another held visit's date does not answer it.
   const named = askedAbout(text, held, now);
-  // A day named another way (a weekday, a numeric or ISO date) is not read
+  // A day named another way (a weekday, a numeric or ISO date, a spoken date
+  // such as "December twentieth", Codex P2 on #580, 1b96aa5) is not read
   // here, so nothing on the schedule can be said to answer it (Codex P1 on
   // #580, b8aa3bd): the call files.
   if (!monthDaysNamed(text).length && UNREAD_DAY.test(fold(text))) return [];
