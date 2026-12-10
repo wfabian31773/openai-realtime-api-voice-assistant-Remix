@@ -147,7 +147,7 @@ function monthDayOn(todayIso: string, month: number, day: number, y?: number): s
   return mk(year) >= todayIso ? mk(year) : mk(year + 1);
 }
 
-const NAMED_DAY = new RegExp(`\\b(${MONTHS.join('|')}|${MONTHS.map((m) => m.slice(0, 3)).join('|')})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?`, 'g');
+const NAMED_DAY = new RegExp(`\\b(${MONTHS.join('|')}|${MONTHS.map((m) => m.slice(0, 3)).join('|')})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+((?:19|20)\\d{2})(?![\\d:]))?`, 'g');
 
 /**
  * EVERY different day named in the words: "today and tomorrow" names two. The
@@ -290,6 +290,13 @@ export function timesNamedIn(text: string | undefined): Array<{ minutes: number;
   return out;
 }
 
+/** Clock-looking tokens the reader cannot resolve ("00:30", "25:10"): a time that was named and not read. */
+export function unreadClockTokens(text: string | undefined): number {
+  const src = text ?? '';
+  const re = /\b(\d{1,2}):(\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?|\b(\d{1,2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)|\b(?:at|a las)\s+(\d{1,2})(?![\d/:])/gi;
+  return [...src.matchAll(re)].filter((m) => !readClockTime(m[0])).length;
+}
+
 export function distinctTimesNamed(text: string | undefined): Set<number> {
   return new Set(timesNamedIn(text).map((t) => (t.meridiemStated ? t.minutes : t.minutes % 720)));
 }
@@ -311,7 +318,7 @@ const COMPACT_TIME = {
   test(text: string): boolean {
     // Dates are not times: take "October 6, 2026", "2026-10-06" and "10/6/2026" out first.
     const bare = text
-      .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s*(?:\d{4})?/gi, ' ')
+      .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+(?:19|20)\d{2}(?![\d:]))?/gi, ' ')
       .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
       .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ');
     return COMPACT_TIME_RE.test(bare);
@@ -369,7 +376,7 @@ export function pickTheAppointments(
   if (input.time?.trim()) {
     // Two different times named is a request for two visits: this tool does one.
     const timesNamed = distinctTimesNamed(input.time);
-    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time)))) return { refusal: 'appointment_ambiguous' };
+    if (timesNamed.size > 1 || (timesNamed.size === 1 && (UNRESOLVED_CLOCK_WORDS.test(input.time) || COMPACT_TIME.test(input.time) || unreadClockTokens(input.time) > 0))) return { refusal: 'appointment_ambiguous' };
     // "9 AM in the afternoon": the words contradict themselves, so nothing is written.
     const half = partOfDayHalf(input.time);
     if (half === 'both' || (half && timesNamedIn(input.time).some((t) => t.meridiemStated && (half === 'am') !== (t.minutes < 720)))) return { refusal: 'appointment_ambiguous' };
@@ -587,6 +594,7 @@ export function liveRequestIsHandled(
   if (UNRESOLVED_CLOCK_WORDS.test(text)) return false;
   // A compact time anywhere in the words ("9 AM and 1430") is a time that was not checked.
   if (COMPACT_TIME.test(text)) return false;
+  if (unreadClockTokens(text) > 0) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;
   // A date before today (a date of birth said in the same words) is not a day asked about.
