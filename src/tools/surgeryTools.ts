@@ -1002,8 +1002,12 @@ registerTool({
           pair: redirect ?? cls,
           text: cleanDescription.value,
           urgent: urgentSymptom,
-          // No surgeon id: the lookup is not specialty-checked (Codex P1 on
-          // #576); the table looks the surgeon up from the record (G6).
+          // The surgeon only when the tool's own specialty check kept it (the
+          // caller's named provider is dropped if an optometrist, record
+          // candidates must pass the same check). Codex P1 on #576.
+          ...(lookup.providerId && surgeonSource !== 'none'
+            ? { surgeonProviderId: lookup.providerId, surgeonSource: surgeonSource === 'caller' ? 'asked' as const : 'record_last_visit' as const }
+            : {}),
           ...(lookup.locationId ? { homeLocationId: lookup.locationId } : {}),
         }),
     );

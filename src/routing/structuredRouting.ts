@@ -81,6 +81,8 @@ export interface StructuredFiling {
   /** Ticketing-app ids resolved by /api/voice-agent/lookup on this call. */
   surgeonProviderId?: number;
   homeLocationId?: number;
+  /** P26. How the surgeon id was found; defaults to 'asked'. */
+  surgeonSource?: TablePayload['surgeon_source'];
   /** P07. Leave unset when the tool does not know who is calling. */
   callerType?: TablePayload['caller_type'];
 }
@@ -146,7 +148,7 @@ export function tablePayloadFor(params: CreateTicketParams, filing: StructuredFi
   }
   if (filing.surgeonProviderId) {
     payload.surgeon_provider_id = filing.surgeonProviderId;
-    payload.surgeon_source = 'asked';
+    payload.surgeon_source = filing.surgeonSource ?? 'asked';
   }
   return payload;
 }

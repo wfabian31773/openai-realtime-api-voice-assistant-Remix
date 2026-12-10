@@ -151,6 +151,8 @@ describe('wire body', () => {
   it('a tech contact-lens question that fell to the optical catch-all stays contact_lens (Codex P2 on #576)', () => {
     expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('contact_lens');
     expect(intakeFor({ line: 'optical', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('glasses_order');
+    expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: "picking up glasses, I'm wearing contact lenses until they're ready", urgent: false }).request_type).toBe('glasses_order');
+    expect(intakeFor({ line: 'tech', pair: { requestReasonId: 1 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('glasses_order');
   });
   it('tech 218 (referral coordination) stays medication, documented', () => {
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 218 }, text: 'x', urgent: false }).request_type).toBe('medication');
@@ -162,6 +164,10 @@ describe('wire body', () => {
   it('an impossible birth date is left out instead of sent', () => {
     const p = { ...base(), patientBirthMonth: '2', patientBirthDay: '30' } as CreateTicketParams;
     expect(tablePayloadFor(p, { line: 'tech', pair: {}, text: 'x', urgent: false })).not.toHaveProperty('patient_dob');
+  });
+  it('a surgeon the tool kept goes out with its source (Codex P1 on #576)', () => {
+    const t = tablePayloadFor(base(), { line: 'surgery', pair: {}, text: 'x', urgent: false, surgeonProviderId: 34, surgeonSource: 'record_last_visit' });
+    expect(t).toMatchObject({ surgeon_provider_id: 34, surgeon_source: 'record_last_visit' });
   });
   it('ids the tool resolved go out as table ids', () => {
     const t = tablePayloadFor(base(), { line: 'optical', pair: { requestReasonId: 1 }, text: 'x', urgent: false, homeLocationId: 12, surgeonProviderId: 34 });

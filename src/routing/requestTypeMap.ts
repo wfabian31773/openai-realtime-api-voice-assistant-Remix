@@ -160,6 +160,9 @@ export interface Intake {
  * The classifier's pair and the caller's words -> the table's intake fields.
  * `urgent` is the urgent-symptom filing (R-035): it never changes here.
  */
+/** The catch-all pair only, and the words must make contact lenses the ask ("wearing contacts until my glasses are ready" is not). */
+const CONTACT_LENS_ASK = /(?:question|about|order|renew\w*|refill|prescription|rx|trial|supply|reorder|need|want)\b[^.?!]{0,40}\bcontact\s+lens|\bcontact\s+lens(?:es)?\s+(?:order|renewal|prescription|rx|question|trial|supply)|\bcontactos\b|\blentes\s+de\s+contacto/i;
+
 export function intakeFor(input: {
   line: EntryLine;
   pair: { requestTypeId?: number | null; requestReasonId?: number | null };
@@ -170,7 +173,7 @@ export function intakeFor(input: {
   let requestType = requestTypeFromPair(input.pair, input.line);
   // The optical catch-all pair (66/536) is also what the tech contact-lens
   // fallback files (Codex P2 on #576): the words keep the lens intent.
-  if (requestType === 'glasses_order' && input.line === 'tech' && /contact\s+lens|contactos|lentes\s+de\s+contacto/i.test(input.text)) {
+  if (requestType === 'glasses_order' && input.line === 'tech' && input.pair.requestReasonId === 536 && CONTACT_LENS_ASK.test(input.text)) {
     requestType = 'contact_lens';
   }
   const status = surgeryStatusFrom(input.text);
