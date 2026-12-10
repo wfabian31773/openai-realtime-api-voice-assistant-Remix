@@ -69,11 +69,25 @@ describe("the production launcher passes SIGTERM on and waits for the drain (VF-
   }, 30_000);
 });
 
-describe("the launcher refuses to fall back to npx (VF-19)", () => {
-  it("exits non-zero with a message when the local tsx binary is missing", async () => {
+describe("the launcher finds a tsx it can signal (VF-19)", () => {
+  it("with no local install it resolves the pinned tsx binary rather than running through npx", async () => {
     const dir = mkdtempSync(join(tmpdir(), "launcher-empty-"));
     const script = join(process.cwd(), "scripts/run-production.sh");
-    const child = spawn("bash", [script], { cwd: dir, env: { ...process.env, LAUNCH_API_CMD: "", LAUNCH_VOICE_CMD: "" } });
+    const child = spawn("bash", [script], { cwd: dir, env: { ...process.env, LAUNCH_RESOLVE_ONLY: "1" } });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once("exit", (c) => resolve(c)));
+    expect(code).toBe(0);
+    expect(err).toMatch(/using \/.*node_modules\/\.bin\/tsx/);
+  }, 60_000);
+
+  it("fails loudly, not silently through npx, when no tsx can be found", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "launcher-none-"));
+    const script = join(process.cwd(), "scripts/run-production.sh");
+    const child = spawn("bash", [script], {
+      cwd: dir,
+      env: { ...process.env, LAUNCH_RESOLVE_ONLY: "1", PATH: "/usr/bin:/bin" }, // no npx on PATH
+    });
     let err = "";
     child.stderr.on("data", (d) => (err += d.toString()));
     const code = await new Promise<number | null>((resolve) => child.once("exit", (c) => resolve(c)));

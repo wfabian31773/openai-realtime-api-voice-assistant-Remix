@@ -19,13 +19,21 @@
 # without passing it to the server underneath (measured: the server never ran
 # its handler), while tsx itself relays the signal to the server it runs.
 TSX=./node_modules/.bin/tsx
-if [ -z "$LAUNCH_API_CMD" ] || [ -z "$LAUNCH_VOICE_CMD" ]; then
+if [ -z "$LAUNCH_API_CMD" ] || [ -z "$LAUNCH_VOICE_CMD" ] || [ -n "$LAUNCH_RESOLVE_ONLY" ]; then
   if [ ! -x "$TSX" ]; then
-    # Refuse rather than fall back to npx: that would start fine and silently
-    # lose the drain, which is worse than a loud failed start.
-    echo "run-production: $TSX is missing; run npm ci first (npx tsx does not relay SIGTERM)" >&2
+    # No local install (the deployment build may not install the root
+    # packages). Fetch the pinned tsx the way npx would, but run its binary
+    # directly so the signal still reaches the server.
+    TSX=$(npx --yes -p tsx@4.21.0 -c 'command -v tsx' 2>/dev/null | tail -1)
+  fi
+  if [ -z "$TSX" ] || [ ! -x "$TSX" ]; then
+    # Refuse rather than fall back to plain `npx tsx`: that would start fine
+    # and silently lose the drain.
+    echo "run-production: no tsx binary found; run npm ci first (npx tsx does not relay SIGTERM)" >&2
     exit 1
   fi
+  echo "run-production: using $TSX" >&2
+  [ -n "$LAUNCH_RESOLVE_ONLY" ] && exit 0
 fi
 API_CMD=${LAUNCH_API_CMD:-"$TSX server/index.ts"}
 VOICE_CMD=${LAUNCH_VOICE_CMD:-"$TSX src/server.ts"}
