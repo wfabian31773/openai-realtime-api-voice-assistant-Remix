@@ -216,6 +216,11 @@ export function markAfterHoursTicketFiled(callId: string): void {
   if (call) call.ticketFiled = true;
 }
 
+/** True while any reservation (a ticket filing or a live write) is still running. */
+export function afterHoursFilingIsPending(callId: string): boolean {
+  return calls.get(callId)?.pendingFiling !== undefined;
+}
+
 /** Reserve before handoff can trigger teardown; settle even when filing fails. */
 export function reserveAfterHoursTicketFiling(callId: string): (filed: boolean) => void {
   const call = calls.get(callId);
@@ -231,8 +236,8 @@ export function reserveAfterHoursTicketFiling(callId: string): (filed: boolean) 
     // captured call rather than looking it up again by id.
     if (filed) call.ticketFiled = true;
     release();
-    if (call.pendingFiling === all) call.pendingFiling = undefined;
-    else void all.then(() => { if (call.pendingFiling === all) call.pendingFiling = undefined; });
+    // Cleared only when EVERY reservation up to this one has settled, never while an earlier one is running.
+    void all.then(() => { if (call.pendingFiling === all) call.pendingFiling = undefined; });
   };
 }
 
