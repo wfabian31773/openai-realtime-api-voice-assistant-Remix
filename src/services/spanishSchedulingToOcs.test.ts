@@ -8,7 +8,7 @@
  * table (ticketing-app #478, merged 5a346b6, lib/routing/crosswalk.ts):
  *   R-028  appointment_new / reschedule, caller_language 'es'  -> ocs_hub (15), type 57
  *   R-038  consult, by_language: spanish -> ocs_hub (15), type 57; else hva_hub (9), type 32
- *   R-030  cancel / confirm -> by language too when it files (v315; the live gate is untouched).
+ *   R-030  cancel / confirm -> by language too when it files (v314; the live gate is untouched).
  *   R-008  records -> Medical Records whoever calls: untouched.
  *   R-035  an urgent follow-up -> After Hours (8), type 34: urgent wins over language.
  */
@@ -66,7 +66,7 @@ describe('spanishSchedulingRule: which filings move (R-028, R-038)', () => {
     expect(spanishSchedulingRule({ departmentId: 9, requestTypeId: 32 }, 'es')).toBe('R-028');
   });
 
-  it('v315: cancel (148) and confirm (149) that file move under R-030 (VA-96114, VA-95702, VA-95898)', () => {
+  it('v314: cancel (148) and confirm (149) that file move under R-030 (VA-96114, VA-95702, VA-95898)', () => {
     expect(spanishSchedulingRule(hva(148), 'es')).toBe('R-030');
     expect(spanishSchedulingRule(hva(149), 'es')).toBe('R-030');
     expect(spanishSchedulingRule(hva(149), 'en')).toBeNull();
@@ -182,7 +182,7 @@ describe('spanishSubmitRoute: the /submit-ticket shape (after-hours line)', () =
     expect(spanishSubmitRoute({ callSid: SID, departmentId: 9 }).params.departmentId).toBe(15);
   });
 
-  it('urgent, no department (the app decides) and English all stay; a cancel hint moves (R-030, v315)', () => {
+  it('urgent, no department (the app decides) and English all stay; a cancel hint moves (R-030, v314)', () => {
     noteCallLanguage(SID, 'es');
     expect(spanishSubmitRoute({ callSid: SID, departmentId: 9, suggestedRequestTypeId: 32, suggestedRequestReasonId: 148 }).rule).toBe('R-030');
     expect(spanishSubmitRoute({ callSid: SID, departmentId: 9, priority: 'urgent' }).rule).toBeNull();

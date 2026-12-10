@@ -1533,7 +1533,7 @@ export function schedulingRedirectForStatedIntent(
 }
 
 /**
- * v315 (provisional): THE OPTICAL LINE FILES ONLY OPTICAL WORK.
+ * v314: THE OPTICAL LINE FILES ONLY OPTICAL WORK.
  *
  * Wayne's rule (2026-12-10): the optical line files real optical work
  * (glasses, contacts, lab and vendor jobs, Rx copies) and everything else

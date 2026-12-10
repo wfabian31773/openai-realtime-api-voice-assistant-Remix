@@ -65,6 +65,7 @@ export type AfterHoursRoute =
   | { kind: 'optical'; departmentId: number }
   | { kind: 'medical_records'; departmentId: number }
   | { kind: 'scheduling'; departmentId: number }
+  | { kind: 'existing_appointment'; departmentId: number }
   | { kind: 'billing'; departmentId: number }
   | { kind: 'default' };
 
@@ -415,6 +416,18 @@ export function routeAfterHoursTicket(input: {
    * `billing_question` category alone never routes: a price question is one.
    */
   billingQuestion?: boolean;
+  /**
+   * v300: the request is a cancel, confirm or reschedule of an EXISTING
+   * appointment (`existingAppointmentAction`). Files to the HVA Hub even when
+   * it is about today (master routing table R-005, R-030, R-037).
+   */
+  existingAppointmentAction?: ExistingAppointmentAction | null;
+  /**
+   * v300: the request names a symptom on the signed-off urgent list
+   * (`urgentRefusalFiling`, #556/#557). Keeps an existing-appointment request
+   * on today's routing: urgent stays in After Hours.
+   */
+  urgentListed?: boolean;
   now?: Date;
 }): AfterHoursRoute {
   const now = input.now ?? new Date();
@@ -438,6 +451,28 @@ export function routeAfterHoursTicket(input: {
   // A bill for today's visit is still Billing's work, not a same-day ticket.
   if (input.billingQuestion === true) {
     return { kind: 'billing', departmentId: BILLING };
+  }
+  /**
+   * v300 — A CANCEL, CONFIRM OR RESCHEDULE GOES TO THE HVA HUB, TODAY TOO.
+   *
+   * The same-day branch below (operator, 2026-10-02) ran first, and the line
+   * runs 5 PM–8 AM, so every call from midnight to 8 AM about today's visit
+   * filed to After Hours and stayed there: 10 on the morning of 2026-12-08
+   * (VA-94991..VA-95010, Support Desk audit). The master routing table
+   * (ticketing-app #478) supersedes the ruling for these: after hours changes
+   * nothing, only urgent goes to After Hours (R-037); a reschedule is the
+   * Hub's, type 32 / 147 (R-005); a cancel or confirm that was not done live
+   * is the Hub's, type 32 / 148 or 149 (R-030). Urgent (the taxonomy's
+   * reading or a listed symptom) and a named operation keep today's routing.
+   * Running late or standing outside is not one of these and stays same-day.
+   */
+  if (
+    input.existingAppointmentAction &&
+    input.urgent !== true &&
+    input.urgentListed !== true &&
+    !namesAProcedure(input.text)
+  ) {
+    return { kind: 'existing_appointment', departmentId: HUB_DEPARTMENT_ID };
   }
   if (pacificNow(now).minutes < OFFICE_DAY_ENDS_AT) {
     // The record says WHEN the caller is due, never WHAT they are calling about:
@@ -477,6 +512,11 @@ export function routeAfterHoursTicket(input: {
   if (
     input.appointmentIntent === true &&
     input.urgent !== true &&
+    // v300: a cancel, confirm or reschedule with a listed urgent symptom does
+    // not reach the Hub through this fallback either (Codex P2 round 5 on
+    // #564); it keeps the app's routing. A NEW booking is unchanged from main:
+    // the 23-day replay found one (VA-88341) and staff kept it in the Hub.
+    !(input.urgentListed === true && input.existingAppointmentAction) &&
     !namesAProcedure(input.text)
   ) {
     return { kind: 'scheduling', departmentId: HUB_DEPARTMENT_ID };
@@ -512,6 +552,25 @@ export function schedulingHintFor(
   const pair = reasonId === undefined ? null : hubReasonById(reasonId);
   if (!pair || pair.requestTypeId !== 32) return null;
   return { requestTypeId: pair.requestTypeId, requestReasonId: pair.requestReasonId, requestReason: pair.requestReason };
+}
+
+/** v300: what a request does to an appointment the patient already has. */
+export type ExistingAppointmentAction = 'reschedule' | 'cancel' | 'confirm';
+const EXISTING_ACTION_BY_REASON: Partial<Record<number, ExistingAppointmentAction>> = {
+  147: 'reschedule',
+  148: 'cancel',
+  149: 'confirm',
+};
+
+/**
+ * The request's action on an existing appointment, read the way its type-32
+ * hint is (`schedulingHintFor`): the model's category, or for the legacy
+ * `appointment_request` the shared SCHEDULING cues. A new appointment (146),
+ * any other category, or no cue is null.
+ */
+export function existingAppointmentAction(category: string | undefined, text: string): ExistingAppointmentAction | null {
+  const hint = schedulingHintFor(category, text);
+  return hint ? EXISTING_ACTION_BY_REASON[hint.requestReasonId] ?? null : null;
 }
 
 /**
@@ -596,6 +655,8 @@ export function afterHoursRouteNote(kind: AfterHoursRoute['kind']): string | nul
       return 'MEDICAL RECORDS: an after-hours records request. Filed to Medical Records; records requests never ring the on-call (operator ruling 2026-11-09).';
     case 'scheduling':
       return 'SCHEDULING: an appointment request that is not about today. Filed to the HVA Hub, who schedule.';
+    case 'existing_appointment':
+      return 'SCHEDULING: a cancel, confirm or reschedule of an existing appointment (today included). Filed to the HVA Hub, who schedule (routing table R-005 / R-030; after hours changes nothing, R-037).';
     case 'billing':
       return 'BILLING: a question about a bill, charge, balance, statement, refund or claim that already happened. Filed to Billing.';
     default:

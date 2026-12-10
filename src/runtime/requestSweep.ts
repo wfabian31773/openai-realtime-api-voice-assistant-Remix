@@ -661,7 +661,7 @@ export const TEARDOWN_SURGEON_REFILE_DEPARTMENT = 2;
  * is mirrored by the ticketing app and is not widened. None of the 5 corpus
  * tickets matches either, so this costs no rescue.
  */
-// (`describesASymptom` lives in tools/symptomRead.ts since v315, shared with the live filing tool.)
+// (`describesASymptom` lives in tools/symptomRead.ts since v314, shared with the live filing tool.)
 
 /**
  * v254: AND THE CALLER'S OWN WORDS ARE READ TOO (the safety-direction P1 on
@@ -691,7 +691,7 @@ export function sweptTechRequestForOptical(
 }
 
 /**
- * v315 (provisional): AN OPTICAL-LINE REQUEST THAT IS NOT OPTICAL WORK FILES
+ * v314: AN OPTICAL-LINE REQUEST THAT IS NOT OPTICAL WORK FILES
  * BY ITS NEED at teardown too, as `file_optical_ticket` now does
  * (`opticalLineNeedFor`). Measured: 3 of the 25 non-optical tickets of the
  * 2026-12-10 Support Desk sweep (VA-95042, VA-95884, VA-96015) were filed

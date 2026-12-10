@@ -139,7 +139,9 @@ describe('the teardown floor (the 70150 shape)', () => {
   });
 
   it('takes department 8\'s catch-all when no cue matches, so the ticket is never type-less (70157 shape)', async () => {
-    const c = await call('AGENT: How may I assist you?\nCALLER: Please cancel my appointment for next week, I have a conflict.');
+    // v300: a cancel now files to the HVA Hub (32/148, routing table R-030),
+    // so the catch-all is shown on a request no cue matches.
+    const c = await call('AGENT: How may I assist you?\nCALLER: I have a question about a letter I got in the mail.');
     await c.finish();
     const sent = h.submitSimplifiedTicket.mock.calls[0][0];
     expect(sent.departmentId).toBe(8);
@@ -149,7 +151,7 @@ describe('the teardown floor (the 70150 shape)', () => {
   });
 
   it('carries the department-8 pair the caller\'s words match: "call me back" is 36/174', async () => {
-    const c = await call('AGENT: How may I assist you?\nCALLER: Please cancel my appointment and call me back.');
+    const c = await call('AGENT: How may I assist you?\nCALLER: I have a question about a letter I got, please call me back.');
     await c.finish();
     const sent = h.submitSimplifiedTicket.mock.calls[0][0];
     expect(sent.departmentId).toBe(8);

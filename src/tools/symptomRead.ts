@@ -3,7 +3,7 @@ import { CALLER_SYMPTOM } from '../services/symptomCorroboration';
 
 /**
  * The symptom test the optical-line need reader and the teardown sweep
- * share. Moved out of requestSweep.ts (v315) so the live filing tool reads
+ * share. Moved out of requestSweep.ts (v314) so the live filing tool reads
  * the same words as the sweep (Codex on #579: the live fallback had no
  * symptom guard).
  *

@@ -102,7 +102,7 @@ describe('every candidate filing in the window', () => {
     expect({ calls: corpus.calls.length, spanish: spanish.length, moved: moved.length, perLine }).toEqual({
       calls: 70,
       spanish: 26,
-      // v315: +1 no-ivr Spanish cancel/confirm that filed (R-030).
+      // v314: +1 no-ivr Spanish cancel/confirm that filed (R-030).
       moved: 18,
       perLine: { 'optical:9->15': 11, 'surgery:9->15': 2, 'surgery:2->15': 2, 'no-ivr:9->15': 3 },
     });

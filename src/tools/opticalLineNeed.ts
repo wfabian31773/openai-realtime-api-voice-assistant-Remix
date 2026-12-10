@@ -9,7 +9,7 @@ import {
 } from '../services/spanishSchedulingToOcs';
 
 /**
- * v315 (provisional): where an optical-line request the optical classifier
+ * v314: where an optical-line request the optical classifier
  * could not place goes, by its need (`opticalLineNeedFor`), with a Spanish
  * caller's appointment talk sent to the OCS Hub.
  *

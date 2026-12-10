@@ -1293,7 +1293,7 @@ export class VoiceCallBridge {
         // HEARD — for the rest of the call, whatever happens next. This is the
         // latch the operator's 2026-09-26 ruling turns on; see the field.
         if (text.trim()) {
-          // v315: the caller's own Spanish, for filing routes (callLanguage.ts).
+          // v314: the caller's own Spanish, for filing routes (callLanguage.ts).
           noteCallerLine(this.deps.context.callSid, text);
           this.callerEverHeard = true;
           // v183: the caller spoke, so the silence a filed call ends on is over.

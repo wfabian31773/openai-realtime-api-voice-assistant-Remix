@@ -265,7 +265,7 @@ registerTool({
     // An urgent filing is never redirected (its note would go in the SMS body)
     // and, off department 1, the office gate below does not apply to it.
     const crossQueue = urgentSymptom ? null : detectCrossQueue(description, OPTICAL_DEPARTMENT_ID);
-    // v315: the optical line files only optical work. A request the optical
+    // v314: the optical line files only optical work. A request the optical
     // classifier did not place, and the cross-queue reader did not move, goes
     // by its need (scheduling, results, billing, records, surgery) instead of
     // Optical "Other". A classified optical request never reaches this.

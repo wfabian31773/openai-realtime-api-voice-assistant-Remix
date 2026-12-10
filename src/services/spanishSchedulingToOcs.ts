@@ -26,7 +26,7 @@
  *   - Urgent. An urgent filing (priority 'urgent', or After Hours type 34 —
  *     `URGENT_NON_TRANSFER_FILING`, #556/#557) is the R-035 follow-up and stays
  *     in After Hours whatever the language. Urgent wins over language.
- *   - (v315: cancel 148 and confirm 149 now move too, under R-030, when they
+ *   - (v314: cancel 148 and confirm 149 now move too, under R-030, when they
  *     file; the live cancel/confirm gate that decides whether they file is
  *     not touched. See R030_REASONS.)
  *   - Records (R-008 comes first in ROUTE_ORDER), optical, tech, billing and
@@ -75,7 +75,7 @@ const R028_REASONS: ReadonlySet<number> = new Set([
 ]);
 /** Type-32 reasons that are a consult (R-038). */
 /**
- * v315 (provisional): type-32 cancel and confirm (R-030). The table files a
+ * v314: type-32 cancel and confirm (R-030). The table files a
  * Spanish caller's cancel or confirm to the OCS Hub whenever it files one
  * (`voice-table-contract.md` §3, R-030 "es -> OCS Hub (type 57)"); the live
  * cancel/confirm gate decides whether it files at all, and that gate is not

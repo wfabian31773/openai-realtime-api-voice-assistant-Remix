@@ -61,7 +61,7 @@ export function callLanguageFor(callSid: string, now = Date.now()): string | und
 }
 
 /**
- * v315 (provisional): THE CALLER'S OWN SPANISH, FOR ROUTING.
+ * v314: THE CALLER'S OWN SPANISH, FOR ROUTING.
  *
  * The switch above is recorded only when the agent calls
  * `set_spoken_language`, and an agent can answer a Spanish caller in Spanish
