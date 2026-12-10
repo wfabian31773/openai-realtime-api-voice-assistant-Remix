@@ -53,7 +53,10 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
   const heard = spokenCallbackFor(callSid);
   if (!heard || digits.length !== 10) return { kind: 'file', digits, reason: 'not_read' };
 
-  const stated = heard.stated && heard.stated !== digits ? heard.stated : undefined;
+  // A stated number the caller then rejected on its read-back is not theirs to
+  // be reached at any more (Codex P1 on #577).
+  const statedUsable = heard.stated && !wasRejected(heard, heard.stated) ? heard.stated : undefined;
+  const stated = statedUsable && statedUsable !== digits ? statedUsable : undefined;
   if (stated && wasConfirmed(heard, stated)) {
     return { kind: 'file', digits: stated, alternate: digits, reason: 'stated_confirmed' };
   }
@@ -67,7 +70,10 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
   // Codex P1 on #577: the caller said this number is wrong and gave no other.
   // It is never filed as if confirmed: ask for their number once, and if none
   // comes, file with the rejection on the staff note.
-  if (!stated && wasRejected(heard, digits)) {
+  // The number sent was rejected, or the only number the caller stated was.
+  const rejectedStated = heard.stated && !statedUsable ? heard.stated : undefined;
+  if (!stated && (wasRejected(heard, digits) || (rejectedStated && !wasConfirmed(heard, digits)))) {
+    const rejectedNumber = wasRejected(heard, digits) ? digits : rejectedStated!;
     const n = gateRefusalsSoFar(callSid, CALLBACK_GATE_TOOL, CALLBACK_NUMBER_ASK);
     const a = gateRefusalAgeMs(callSid, CALLBACK_GATE_TOOL, CALLBACK_NUMBER_ASK);
     if (n === 0 || (a !== undefined && a < SIBLING_WINDOW_MS)) {
@@ -77,12 +83,12 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
         result: missing(
           ['callback_number'],
           "What's the best number to reach you?",
-          `The caller said ${spoken(digits)} is not the right number. Ask exactly that and wait. Read the number they give ` +
-            `back to them, then call ${tool} with it. Do not file with ${spoken(digits)} unless they confirm it.`,
+          `The caller said ${spoken(rejectedNumber)} is not the right number. Ask exactly that and wait. Read the number they give ` +
+            `back to them, then call ${tool} with it. Do not file with ${spoken(rejectedNumber)} unless they confirm it.`,
         ),
       };
     }
-    return { kind: 'file', digits, reason: 'rejected_no_other' };
+    return { kind: 'file', digits, alternate: rejectedNumber === digits ? undefined : rejectedNumber, reason: 'rejected_no_other' };
   }
 
   const asked = gateRefusalsSoFar(callSid, CALLBACK_GATE_TOOL, CALLBACK_ASK);
@@ -122,7 +128,7 @@ export function decideCallback(tool: string, callSid: string | undefined, given:
 export const CALLBACK_NOTE_PREFIX = 'Callback note: ';
 export function callbackAlternateLine(decision: CallbackDecision): string | null {
   if (decision.kind === 'file' && decision.reason === 'rejected_no_other') {
-    return `${CALLBACK_NOTE_PREFIX}the caller said ${spoken(decision.digits)} is not the right number and gave no other; confirm before using it`;
+    return `${CALLBACK_NOTE_PREFIX}the caller said ${spoken(decision.alternate ?? decision.digits)} is not the right number and gave no other; confirm the number before using it`;
   }
   if (decision.kind !== 'file' || !decision.alternate) return null;
   return decision.reason === 'stated_unconfirmed'

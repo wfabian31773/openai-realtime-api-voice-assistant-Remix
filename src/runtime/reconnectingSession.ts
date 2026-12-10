@@ -577,6 +577,7 @@ export class ReconnectingSession implements BridgeSession {
       onError: (err) => {
         if (this.closing) return;
         if (this.pending?.generation === generation) {
+          if (this.retryEarlyErrorOnReplacement(err)) return;
           this.failReconnect("connect_failed");
           return;
         }
@@ -631,6 +632,34 @@ export class ReconnectingSession implements BridgeSession {
     } catch {
       /* the provider's side may already be gone */
     }
+    return true;
+  }
+
+  /**
+   * The same early upstream error on a replacement that has not configured
+   * yet (Codex P2 on #577): inside the window and the retry budget, the
+   * replacement is dropped and another opened under the same gap, so the
+   * gap's budget timer still bounds the whole recovery.
+   */
+  private retryEarlyErrorOnReplacement(err: unknown): boolean {
+    const gap = this.gap;
+    const pending = this.pending;
+    if (!gap || !pending || !isRetryableProviderError(err)) return false;
+    if (this.earlyErrorRetries >= MAX_EARLY_ERROR_RETRIES) return false;
+    if (gap.msIntoCall === null || gap.msIntoCall > EARLY_PROVIDER_ERROR_WINDOW_MS) return false;
+    this.earlyErrorRetries += 1;
+    this.log(
+      `[RECONNECT] ${this.deps.slug} ${this.deps.callSid}: the replacement reported an upstream connection failure ` +
+        `before it was configured; retrying on a fresh socket (early retry ${this.earlyErrorRetries}/${MAX_EARLY_ERROR_RETRIES})`,
+    );
+    this.pending = null;
+    this.abandonedGeneration = pending.generation;
+    try {
+      pending.session.close();
+    } catch {
+      /* already closed */
+    }
+    this.connectReplacement(gap);
     return true;
   }
 
@@ -722,6 +751,11 @@ export class ReconnectingSession implements BridgeSession {
     gap.timer = this.setTimer(() => {
       if (this.gap === gap) this.failReconnect("budget_spent");
     }, this.budgetMs);
+    this.connectReplacement(gap);
+  }
+
+  /** Open a replacement socket for this gap; the gap's budget timer bounds it. */
+  private connectReplacement(gap: NonNullable<ReconnectingSession["gap"]>): void {
     this.deps
       .connect()
       .then((transport) => {

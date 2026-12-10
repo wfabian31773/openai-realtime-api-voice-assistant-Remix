@@ -282,3 +282,34 @@ describe('Codex review of #577, round 2', () => {
     expect(String(p.callData?.transcript ?? '')).not.toContain('Callback extension');
   });
 });
+
+describe('Codex review of #577, round 3', () => {
+  it('P1: rejecting a suffix read-back removes an earlier full confirmation of that number', () => {
+    const heard = readCallback([
+      'AGENT: Is 909-555-0100 the best number to reach you?',
+      'CALLER: Yes.',
+      'AGENT: And just to confirm, the number ending in 0100 is correct?',
+      'CALLER: No, wait, that is not right.',
+    ]);
+    expect(wasConfirmed(heard, CALLER_ID)).toBe(false);
+  });
+
+  it('P1: a stated number the caller rejected on read-back is never filed as the callback', async () => {
+    const create = await createSpy();
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: What is the best number to reach you?',
+      'CALLER: 909 555 0188.',
+      'AGENT: Just to confirm, the best number to reach you is 909-555-0188?',
+      'CALLER: No, that is not it.',
+    ]);
+    const ask = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
+    expect(ask.missingFields).toEqual(['callback_number']);
+    laterTurn();
+    const r = (await runTool('file_tech_ticket', intake(sid))) as Record<string, unknown>;
+    expect(r.success).toBe(true);
+    const p = create.mock.calls[0][0] as unknown as { patientPhone: string; callData?: { transcript?: string } };
+    expect(p.patientPhone).not.toBe(STATED);
+    expect(String(p.callData?.transcript)).toMatch(/909-555-0188 is not the right number/);
+  });
+});

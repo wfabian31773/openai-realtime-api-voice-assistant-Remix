@@ -103,6 +103,17 @@ function parse(lines: readonly string[]): Line[] {
   return out;
 }
 
+/** Whether two entries (10 digits or `tail:dddd`) can be the same number. */
+function sameNumber(a: string, b: string): boolean {
+  if (a === b) return true;
+  const last = (x: string) => (x.startsWith('tail:') ? x.slice(5) : x.slice(-4));
+  return (a.startsWith('tail:') || b.startsWith('tail:')) && last(a) === last(b);
+}
+
+function dropMatching(list: string[], n: string): void {
+  for (let k = list.length - 1; k >= 0; k -= 1) if (sameNumber(list[k], n)) list.splice(k, 1);
+}
+
 /** What the record says. Pure; exported for tests and the replay. */
 export function readCallback(lines: readonly string[]): HeardCallback {
   const turns = parse(lines);
@@ -127,18 +138,17 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       // An answer that itself gives a number is a correction, not a yes.
       if (phoneNumbersIn(answer.text).length) continue;
       if (TAKES_IT_BACK.test(answer.text)) {
+        // Every confirmation of that number goes, full or suffix (Codex P1 on #577).
         for (const n of readBack) {
           rejected.push(n);
-          const at = confirmed.indexOf(n);
-          if (at >= 0) confirmed.splice(at, 1);
+          dropMatching(confirmed, n);
         }
         continue;
       }
       if (!YES.test(answer.text)) continue;
       for (const n of readBack) {
         confirmed.push(n);
-        const at = rejected.indexOf(n);
-        if (at >= 0) rejected.splice(at, 1);
+        dropMatching(rejected, n);
       }
       continue;
     }

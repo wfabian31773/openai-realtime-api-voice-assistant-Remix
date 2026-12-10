@@ -1561,6 +1561,23 @@ describe("an upstream connection failure early in the call is retried (v313, 202
     expect(h.named("onError")).toHaveLength(1);
   });
 
+  it("retries an early failure on a replacement that has not configured yet (Codex P2 on #577)", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.advance(1_000);
+    h.first.emit(upstream);
+    await settle();
+    expect(h.state.connectCalls).toBe(1);
+    // The replacement fails the same way before session.updated.
+    h.next[0].emit(upstream);
+    await settle();
+    expect(h.named("onClosed")).toHaveLength(0);
+    expect(h.named("onError")).toHaveLength(0);
+    expect(h.state.connectCalls).toBe(2);
+    h.next[1].emit({ type: "session.updated" });
+    expect(h.events[h.events.length - 1]).toMatchObject({ result: "reconnected" });
+  });
+
   it("stays fatal past the early window", async () => {
     const h = harness();
     h.configureFirst();
