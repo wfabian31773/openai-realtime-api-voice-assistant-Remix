@@ -2751,7 +2751,7 @@ import { callEnvironment } from "./callRecord";
  * this rule runs first inside detectCrossQueue, same department.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v317-office-callback-is-not-patient-phone-20261210";
+  "voice-runtime-v318-records-cues-whole-words-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
