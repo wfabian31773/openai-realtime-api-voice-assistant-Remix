@@ -385,7 +385,11 @@ export class TicketOutboxService {
            */
           const declined = existing[0].status === 'sent' && !existing[0].ticketNumber
             && !!(existing[0].payload as { notFiled?: unknown } | null)?.notFiled;
-          if (declined) {
+          const sameRequest = declined && (() => {
+            const { notFiled: _gone, ...before } = (existing[0].payload ?? {}) as Record<string, unknown>;
+            try { return JSON.stringify(before) === JSON.stringify(params); } catch { return false; }
+          })();
+          if (declined && !sameRequest) {
             const reopenedAt = new Date();
             const reopened = await db
               .update(ticketOutbox)

@@ -1077,6 +1077,15 @@ describe('v311: a declined row does not swallow the next need on the call (Codex
     expect(res).toMatchObject({ outboxId: 'ob-1', status: 'pending', reopened: true });
     expect(setPayloads[0]).toMatchObject({ status: 'pending', sentAt: null });
   });
+  it('an identical repeat of a declined request keeps the stored decision and sends nothing', async () => {
+    insertResults.push([]);
+    const same = wrapCreateTicketPayload(OPTICAL_OTHER);
+    selectResults.push([{ id: 'ob-1', ticketNumber: null, status: 'sent', payload: { ...same, notFiled: { reasonCode: 'DF-06', script: 'Fake script.' } } }]);
+    const res = await TicketOutboxService.writeToOutbox(same, 'CA0001');
+    expect(res).toMatchObject({ outboxId: 'ob-1', status: 'sent' });
+    expect(res).not.toHaveProperty('reopened');
+    expect(setPayloads).toHaveLength(0);
+  });
   it('leaves a sent row with a ticket alone', async () => {
     insertResults.push([]);
     selectResults.push([{ id: 'ob-1', ticketNumber: 'VA-1', status: 'sent', payload: {} }]);

@@ -152,6 +152,8 @@ describe('wire body', () => {
     expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('contact_lens');
     expect(intakeFor({ line: 'optical', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('glasses_order');
     expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: "picking up glasses, I'm wearing contact lenses until they're ready", urgent: false }).request_type).toBe('glasses_order');
+    expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: 'I have a question about my contacts', urgent: false }).request_type).toBe('contact_lens');
+    expect(intakeFor({ line: 'tech', pair: { requestTypeId: 66, requestReasonId: 536 }, text: "I'm wearing contacts until my glasses are ready", urgent: false }).request_type).toBe('glasses_order');
     expect(intakeFor({ line: 'tech', pair: { requestReasonId: 1 }, text: 'a question about my contact lenses', urgent: false }).request_type).toBe('glasses_order');
   });
   it('tech 218 (referral coordination) stays medication, documented', () => {

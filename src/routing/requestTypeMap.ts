@@ -161,7 +161,7 @@ export interface Intake {
  * `urgent` is the urgent-symptom filing (R-035): it never changes here.
  */
 /** The catch-all pair only, and the words must make contact lenses the ask ("wearing contacts until my glasses are ready" is not). */
-const CONTACT_LENS_ASK = /(?:question|about|order|renew\w*|refill|prescription|rx|trial|supply|reorder|need|want)\b[^.?!]{0,40}\bcontact\s+lens|\bcontact\s+lens(?:es)?\s+(?:order|renewal|prescription|rx|question|trial|supply)|\bcontactos\b|\blentes\s+de\s+contacto/i;
+const CONTACT_LENS_ASK = /(?:question|about|order|renew\w*|refill|prescription|rx|trial|supply|reorder|need|want)\b[^.?!]{0,40}\bcontact(?:s|\s+lens(?:es)?)\b|\bcontact(?:s|\s+lens(?:es)?)\s+(?:order|renewal|prescription|rx|question|trial|supply)|\bcontactos\b|\blentes\s+de\s+contacto/i;
 
 export function intakeFor(input: {
   line: EntryLine;
