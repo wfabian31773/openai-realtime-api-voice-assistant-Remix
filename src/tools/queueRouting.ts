@@ -1573,6 +1573,19 @@ const OPTICAL_NEED_RECORDS =
 const OPTICAL_NEED_APPOINTMENT =
   /\b(?:appointments?|appts?|visits?|scheduling|schedule[ds]?|reschedul\w*|exam|examen|eye\s+test|eyes\s+test|seen|citas?|consulta)\b/;
 
+/**
+ * A visit named as already done ("had an eye exam yesterday and wants a
+ * callback") is history, not a booking, unless the text also asks to book,
+ * move, cancel or confirm one (Codex P2 on #579).
+ */
+const VISIT_DONE =
+  /\b(?:had|has\s+had|have\s+had|was\s+seen|were\s+seen|got\s+seen|came\s+in|went\s+in|been\s+in|last\s+(?:visit|exam|appointment)|(?:exam|visit|appointment|appt)\s+(?:was\s+)?(?:yesterday|last\s+\w+|on\s+\w+day)|after\s+(?:her|his|their|my|the)\s+(?:eye\s+)?(?:exam|visit|appointment))\b/;
+const VISIT_STILL_ASKED =
+  /\b(?:cancel\w*|reschedul\w*|re-?book\w*|confirm\w*|chang\w*|postpon\w*|schedule|book|new\s+(?:appointment|appt|visit)|another\s+(?:appointment|appt|visit)|next\s+(?:appointment|visit)|wants?\s+(?:an?\s+)?(?:appointment|appt|visit|exam))\b/;
+function visitIsHistory(t: string): boolean {
+  return VISIT_DONE.test(t) && !VISIT_STILL_ASKED.test(t);
+}
+
 export function opticalLineNeedFor(text: string): QueueRedirect | null {
   // A denial ("this is not about surgery") is not a surgery ask (Codex P2 on #579).
   const t = fold(text).replace(SURGERY_DENIAL, ' ');
@@ -1601,7 +1614,7 @@ export function opticalLineNeedFor(text: string): QueueRedirect | null {
   if (OPTICAL_NEED_RECORDS.test(t)) {
     return { departmentId: MEDICAL_RECORDS, departmentName: 'Medical Records', requestTypeId: 58, requestReasonId: 504, requestReason: 'Other Records Request', note };
   }
-  if (OPTICAL_NEED_APPOINTMENT.test(t) && !(OPTICAL_NEED_HOURS.test(t) && !/\b(?:appointments?|appts?|citas?)\b/.test(t))) {
+  if (OPTICAL_NEED_APPOINTMENT.test(t) && !visitIsHistory(t) && !(OPTICAL_NEED_HOURS.test(t) && !/\b(?:appointments?|appts?|citas?)\b/.test(t))) {
     // The office cancelling her visit is a rebook, not a caller cancellation.
     const officeCancelled = /\b(?:clinic|office|practice|doctor|dr|staff|they|you|we|ustedes|clinica|consultorio)\s+(?:has\s+|have\s+|had\s+)?(?:cancel\w*|cancelaron)\b/.test(t);
     const pair = officeCancelled ? [147, 'Reschedule Existing Appointment']

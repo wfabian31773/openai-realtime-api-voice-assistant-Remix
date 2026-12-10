@@ -712,7 +712,10 @@ export function sweptOpticalLineNeed(
   if (classifyOptical(request)) return null;
   if (describesASymptom(request)) return null;
   if (callerSaid && describesASymptom(callerSaid)) return null;
-  return opticalLineNeedRedirect(request, language);
+  const need = opticalLineNeedRedirect(request, language);
+  // The sweep has no surgeon to give, and Surgery refuses a ticket without one
+  // where Optical "Other" files unassigned (Codex P1 on #579): it stays home.
+  return need && need.departmentId === 2 ? null : need;
 }
 
 export const SWEPT_BY_NEED_NOTE =

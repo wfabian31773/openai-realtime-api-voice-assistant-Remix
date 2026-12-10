@@ -120,6 +120,14 @@ describe('an office cancellation is a rebook, not a caller cancel (Codex P2 on #
   });
 });
 
+describe('a visit already done is not a booking (Codex P2 on #579)', () => {
+  it('"had an eye exam yesterday and wants a callback" stays; a real ask still files', () => {
+    expect(opticalLineNeedFor('She had an eye exam yesterday and wants a callback')).toBeNull();
+    expect(opticalLineNeedFor('She had an eye exam yesterday and wants to schedule a follow-up appointment')?.departmentId).toBe(9);
+    expect(opticalLineNeedFor('Wants to confirm her appointment')?.requestReasonId).toBe(149);
+  });
+});
+
 describe('a denied surgery is not a surgery ask (Codex P2 on #579)', () => {
   it('"not about surgery" + a visit confirm -> HVA; "surgery" alone -> Surgery', () => {
     expect(opticalLineNeedFor('This is not about surgery. She wants to confirm her appointment')?.departmentId).toBe(9);
@@ -178,5 +186,9 @@ describe('sweptOpticalLineNeed: the teardown sweep on the optical lane', () => {
     expect(sweptOpticalLineNeed('tech', 'Wants to confirm her appointment', undefined, 536, undefined)).toBeNull();
     expect(sweptOpticalLineNeed('optical', 'Appointment request, her eye is red and painful', undefined, 536, undefined)).toBeNull();
     expect(sweptOpticalLineNeed('optical', 'Glasses ready for pickup', undefined, 536, undefined)).toBeNull();
+  });
+  it('never sweeps to Surgery: there is no surgeon to give (Codex P1 on #579)', () => {
+    expect(sweptOpticalLineNeed('optical', 'Question about her surgery', undefined, 536, undefined)).toBeNull();
+    expect(sweptOpticalLineNeed('optical', 'Wants her results', undefined, 536, undefined)?.departmentId).toBe(3);
   });
 });
