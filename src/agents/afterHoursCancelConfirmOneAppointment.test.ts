@@ -243,6 +243,17 @@ describe('one appointment, a read time, and what the call did per appointment', 
     expect(t.ticketCreated).toBe(true);
   });
 
+  it('a cancel done, then a ticket about yesterday\'s visit at the same time: create_ticket files it', async () => {
+    vi.setSystemTime(pacific('07:19'));
+    onFileMany([{ time: '9:00 AM', day: 1 }]);
+    const { agent } = await agentFor();
+    await call(agent, 'lookup_schedule', ID);
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    const yesterday = new Date(pacific('07:19').getTime() - 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: `Wants to cancel the 9:00 AM appointment on ${yesterday}.` });
+    expect(t.ticketCreated).toBe(true);
+  });
+
   it('a failed second cancel is still filed at the end-of-call floor, a first one that worked is not', async () => {
     vi.setSystemTime(pacific('07:19'));
     const { recordLiveAction, liveActionFor } = await import('../services/afterHoursAppointmentActions');

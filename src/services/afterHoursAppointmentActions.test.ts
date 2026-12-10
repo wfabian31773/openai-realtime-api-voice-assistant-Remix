@@ -116,13 +116,6 @@ describe('pickTheAppointments', () => {
     const unknown = fact({ appointmentId: 'u', begin: null });
     expect(pickTheAppointments('cancel', [am, unknown], { day: 'today', time: '9 AM', now })).toEqual({ refusal: 'appointment_ambiguous' });
   });
-  it('a done visit belongs to one person: a ticket for another family member is not it', () => {
-    recordLiveAction('CA-fam', 'cancel', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
-    const asked = (personId?: string) => liveRequestIsHandled('CA-fam', 'cancel', { summary: 'Wants to cancel the 9:00 AM appointment.', personId }, MORNING);
-    expect(asked('p1')).toBe(true);
-    expect(asked('p2')).toBe(false);
-    expect(asked(undefined)).toBe(false);
-  });
   it('the same minutes read two ways ("9:00 or 9:00 AM") is refused', () => {
     const pm = fact({ appointmentId: 'pm', begin: '2100' });
     const now = new Date('2026-10-06T10:00:00Z');
@@ -350,8 +343,8 @@ describe('the read-back must still start when the caller agreed to', () => {
 describe('only the request that was done is not filed', () => {
   const handled = [{ isoDate: '2026-10-06', begin: '0900' }];
   it('a time it names must be a done visit\'s; a time it does not name needs no other live visit left', () => {
-    recordLiveAction('CA-h1', 'cancel', 'done', ['a'], { handled, otherLive: [{ id: 'b', isoDate: '2026-10-20', begin: '1500' }] });
-    const asked = (words: { time?: string; summary?: string }) => liveRequestIsHandled('CA-h1', 'cancel', words, MORNING);
+    recordLiveAction('CA-h1', 'cancel', 'done', ['a'], { handled, otherLive: [{ id: 'b', isoDate: '2026-10-20', begin: '1500' }], personId: 'p1' });
+    const asked = (words: { time?: string; summary?: string }) => liveRequestIsHandled('CA-h1', 'cancel', { ...words, personId: 'p1' }, MORNING);
     expect(asked({ summary: 'Wants to cancel the 9:00 AM appointment.' })).toBe(true);
     expect(asked({ time: '9 AM', summary: 'cancel it' })).toBe(true);
     expect(asked({ summary: 'Wants to cancel the 3:00 PM appointment.' })).toBe(false);
@@ -360,23 +353,45 @@ describe('only the request that was done is not filed', () => {
     expect(asked({ summary: 'Wants to cancel her appointment on October 20.' })).toBe(false);
     expect(asked({ summary: 'Wants to cancel the other appointment too.' })).toBe(false); // another live visit is left
     recordLiveAction('CA-h1', 'cancel', 'done', ['b'], { handled: [{ isoDate: '2026-10-20', begin: '1500' }], otherLive: [{ id: 'a', isoDate: '2026-10-06', begin: '0900' }] });
-    expect(asked({ summary: 'Wants to cancel the other appointment too.' })).toBe(false); // "other" names a visit not checked: files
-    expect(asked({ summary: 'Wants to cancel her appointment.' })).toBe(true); // none left now (the mirror lags: a is done)
+    // Two visits done on the call: the strict rule files whatever comes after.
+    expect(asked({ summary: 'Wants to cancel the 9:00 AM appointment.' })).toBe(false);
+    expect(asked({ summary: 'Wants to cancel her appointment.' })).toBe(false);
     expect(liveRequestIsHandled('CA-nope', 'cancel', { summary: 'x' }, MORNING)).toBe(false);
   });
-  it('the day and the time must belong to the same done visit (Monday 9 AM and Tuesday 10 AM done, not "Monday at 10 AM")', () => {
-    recordLiveAction('CA-h3', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] });
-    recordLiveAction('CA-h3', 'cancel', 'done', ['tue'], { handled: [{ isoDate: '2026-10-07', begin: '1000' }], otherLive: [] });
-    const asked = (summary: string) => liveRequestIsHandled('CA-h3', 'cancel', { summary }, MORNING);
-    expect(asked('Wants to cancel the appointment on October 6 at 9:00 AM.')).toBe(true);
-    expect(asked('Wants to cancel the appointment on October 7 at 10:00 AM.')).toBe(true);
+  it('two visits done on the call (Monday 9 AM and Tuesday 10 AM): the strict rule files every later ticket', () => {
+    recordLiveAction('CA-h3', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
+    recordLiveAction('CA-h3', 'cancel', 'done', ['tue'], { handled: [{ isoDate: '2026-10-07', begin: '1000' }], otherLive: [], personId: 'p1' });
+    const asked = (summary: string) => liveRequestIsHandled('CA-h3', 'cancel', { summary, personId: 'p1' }, MORNING);
+    expect(asked('Wants to cancel the appointment on October 6 at 9:00 AM.')).toBe(false);
+    expect(asked('Wants to cancel the appointment on October 7 at 10:00 AM.')).toBe(false);
     expect(asked('Wants to cancel the appointment on October 6 at 10:00 AM.')).toBe(false);
-    expect(asked('Wants to cancel the appointment on October 7 at 9:00 AM.')).toBe(false);
     expect(liveActionHandledWords('CA-h3', 'cancel')).toBe('2026-10-06 at 9:00 AM; 2026-10-07 at 10:00 AM');
   });
+  it('a family on one call: a visit done for one patient never covers a ticket for another, nor a call with two patients', () => {
+    recordLiveAction('CA-fam', 'cancel', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
+    const asked = (personId?: string) => liveRequestIsHandled('CA-fam', 'cancel', { summary: 'Wants to cancel the 9:00 AM appointment.', personId }, MORNING);
+    expect(asked('p1')).toBe(true);
+    expect(asked('p2')).toBe(false);
+    expect(asked(undefined)).toBe(false);
+    recordLiveAction('CA-fam', 'cancel', 'done', ['b'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p2' });
+    expect(asked('p1')).toBe(false);
+    expect(asked('p2')).toBe(false);
+  });
+  it('a past date: yesterday\'s visit named is a day asked about; only a long-past date (a date of birth) is ignored', () => {
+    recordLiveAction('CA-past', 'confirm', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
+    const asked = (summary: string) => liveRequestIsHandled('CA-past', 'confirm', { summary, personId: 'p1' }, MORNING);
+    expect(asked('Wants to confirm the 9:00 AM appointment today.')).toBe(true);
+    expect(asked('Wants to confirm the appointment on October 5 at 9:00 AM.')).toBe(false); // yesterday
+    expect(asked('Wants to confirm the appointment on 10/5/2026 at 9:00 AM.')).toBe(false);
+    expect(asked('Born March 19, 2004. Wants to confirm the 9:00 AM appointment today.')).toBe(true);
+  });
+  it('a call with a patient the agent never named (no person id) is never suppressed', () => {
+    recordLiveAction('CA-noperson', 'cancel', 'done', ['a'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] });
+    expect(liveRequestIsHandled('CA-noperson', 'cancel', { summary: 'Wants to cancel the 9:00 AM appointment.', personId: 'p1' }, MORNING)).toBe(false);
+  });
   it('a day or time it cannot resolve, or a time that is unknown for another live visit, is never handled', () => {
-    recordLiveAction('CA-h5', 'cancel', 'done', ['thu'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] });
-    const asked = (words: { time?: string; summary?: string }) => liveRequestIsHandled('CA-h5', 'cancel', words, MORNING);
+    recordLiveAction('CA-h5', 'cancel', 'done', ['thu'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [], personId: 'p1' });
+    const asked = (words: { time?: string; summary?: string }) => liveRequestIsHandled('CA-h5', 'cancel', { ...words, personId: 'p1' }, MORNING);
     expect(asked({ summary: 'Wants to cancel her appointment.' })).toBe(true);
     for (const summary of ['Wants to cancel my Friday appointment.', 'Wants to cancel the appointment next week.', 'Wants to cancel both appointments.', 'Wants to cancel this afternoon.', 'Wants to cancel today and Friday.']) {
       expect(asked({ summary }), summary).toBe(false);
@@ -393,12 +408,12 @@ describe('only the request that was done is not filed', () => {
     expect(asked({ summary: 'Wants to cancel the morning appointment, 9 AM.' })).toBe(true);
     expect(asked({ summary: 'Wants to cancel the morning and afternoon appointments, 9 AM.' })).toBe(false);
     expect(asked({ time: '9:00 AM', summary: 'Wants to cancel the appointment.' })).toBe(true);
-    recordLiveAction('CA-h6', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: null }] });
-    expect(liveRequestIsHandled('CA-h6', 'cancel', { summary: 'Wants to cancel the 9 AM appointment.' }, MORNING)).toBe(false);
+    recordLiveAction('CA-h6', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: null }], personId: 'p1' });
+    expect(liveRequestIsHandled('CA-h6', 'cancel', { summary: 'Wants to cancel the 9 AM appointment.', personId: 'p1' }, MORNING)).toBe(false);
   });
   it('a part of day beside a time with no a.m./p.m. is not handled; a date of birth said in the words is not a day asked about', () => {
-    recordLiveAction('CA-h7', 'cancel', 'done', ['pm'], { handled: [{ isoDate: '2026-10-06', begin: '1500' }], otherLive: [] });
-    const asked = (summary: string) => liveRequestIsHandled('CA-h7', 'cancel', { summary }, MORNING);
+    recordLiveAction('CA-h7', 'cancel', 'done', ['pm'], { handled: [{ isoDate: '2026-10-06', begin: '1500' }], otherLive: [], personId: 'p1' });
+    const asked = (summary: string) => liveRequestIsHandled('CA-h7', 'cancel', { summary, personId: 'p1' }, MORNING);
     expect(asked('Wants to cancel today at 3 in the morning.')).toBe(false);
     expect(asked('Wants to cancel today at 3:00 PM.')).toBe(true);
     expect(asked('Wants to cancel today at 3:00 PM and next week.')).toBe(false); // a relative day beside a resolved one
@@ -406,8 +421,8 @@ describe('only the request that was done is not filed', () => {
     expect(asked('My date of birth is January 15, 1980 and I want to cancel the 3:00 PM appointment.')).toBe(true);
   });
   it('a time with no day is not handled while another live visit shares it; unresolved clock words are never handled', () => {
-    recordLiveAction('CA-h4', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: '0900' }] });
-    const asked = (summary: string) => liveRequestIsHandled('CA-h4', 'cancel', { summary }, MORNING);
+    recordLiveAction('CA-h4', 'cancel', 'done', ['mon'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [{ id: 'tue', isoDate: '2026-10-07', begin: '0900' }], personId: 'p1' });
+    const asked = (summary: string) => liveRequestIsHandled('CA-h4', 'cancel', { summary, personId: 'p1' }, MORNING);
     expect(asked('Wants to cancel the 9 AM appointment.')).toBe(false); // the other 9 AM visit is still booked
     expect(asked('Wants to cancel the appointment on October 6 at 9 AM.')).toBe(true);
     expect(asked('Wants to cancel the appointment on October 6 at 9 AM and noon.')).toBe(false);

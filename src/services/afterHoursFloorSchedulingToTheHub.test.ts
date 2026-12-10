@@ -74,7 +74,7 @@ async function sweep(
     /** The patient's name as the model read it from the recording (v239). */
     heard?: HeardName;
     /** A certain identity the call held. */
-    identity?: { firstName: string; lastName: string; dateOfBirth?: string };
+    identity?: { firstName: string; lastName: string; dateOfBirth?: string; personId?: string };
     /** A records request the escalation noted on the call (v190). */
     records?: boolean;
     /** v300: what the agent did on the call with the on-call tools. */
@@ -86,7 +86,7 @@ async function sweep(
   const callId = `synthetic-floor-hub-${n}`;
   floor.registerAfterHoursFloor({ callId, callSid, callerPhone: '+12025550100', dialedNumber: '+12025550199' }, 'no-ivr');
   if (opts.records) noteAfterHoursRecordsRequest(callSid);
-  for (const l of opts.live ? [opts.live].flat() : []) recordLiveAction(callSid, l.action, l.outcome, l.ids, l.detail);
+  for (const l of opts.live ? [opts.live].flat() : []) recordLiveAction(callSid, l.action, l.outcome, l.ids, l.outcome === 'done' ? { ...l.detail, personId: 'p1' } : l.detail);
   if (opts.identity) h.verifiedIdentityFor.mockReturnValue({ ...opts.identity, certain: true });
   const askName = vi.fn(async () => opts.heard ?? null);
   const given = opts.request;
@@ -117,7 +117,7 @@ const HUB = 9;
 const MORNING = new Date('2026-10-06T14:52:00Z');
 const EVENING = new Date('2026-10-07T03:30:00Z'); // 20:30 Pacific
 
-const ID = { firstName: 'Synthetic', lastName: 'Caller', dateOfBirth: '01/01/1950' };
+const ID = { firstName: 'Synthetic', lastName: 'Caller', dateOfBirth: '01/01/1950', personId: 'p1' };
 const say = (...lines: string[]) => [GREETING, ...lines.flatMap((l) => [`CALLER: ${l}`, 'AGENT: Okay.'])].join('\n');
 const at = (now: Date) => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now); };
 
@@ -209,7 +209,7 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     ['confirm', 'I am calling to confirm my appointment today.', 'Wants to confirm an appointment today.'],
   ] as const)('%s done live -> nothing filed', async (action, line, sentence) => {
     at(EVENING);
-    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done', detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } } });
+    const { payload } = await sweep(say(line), { identity: ID, request: { request: sentence }, live: { action, outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } } });
     expect(payload).toBeUndefined();
   });
 
@@ -258,6 +258,24 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
       live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
     });
     expect(payload).toBeDefined(); // filed (a same-day request keeps its After Hours route); not swallowed by the done 9 AM cancel
+  });
+
+  it('a cancel done for one family member, then the same request for another patient: the floor files it', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment today at 9:00 AM.'), {
+      identity: { ...ID, personId: 'p2' }, request: { request: 'Wants to cancel the 9:00 AM appointment today.' },
+      live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
+    });
+    expect(payload).toBeDefined();
+  });
+
+  it('a cancel done live for the 9 AM visit today, then a request about yesterday\'s 9 AM visit: the floor files it', async () => {
+    at(EVENING);
+    const { payload } = await sweep(say('I need to cancel my appointment on October 5 at 9:00 AM.'), {
+      identity: ID, request: { request: 'Wants to cancel the 9:00 AM appointment on October 5.' },
+      live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
+    });
+    expect(payload).toBeDefined();
   });
 
   it('a cancel done live, then a refill asked for: the floor files it', async () => {

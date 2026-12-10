@@ -611,8 +611,12 @@ export function liveRequestIsHandled(
 ): boolean {
   const r = callKey ? done.get(callKey)?.get(action) : undefined;
   if (!r || !r.everDone) return false;
-  // The done visit is one person's: a ticket for another family member (or one whose id is not known) is not it.
-  if (r.persons.size > 0 && (!words.personId || !r.persons.has(words.personId))) return false;
+  // THE STRICT RULE (Wayne, Dec 10: "Option A"). A ticket is dropped only when the call
+  // had exactly ONE patient (and the ticket is for that patient), exactly ONE visit done,
+  // nothing of that kind left failed, and the words name no other date or time.
+  // Anything else files: a duplicate for staff to close costs less than a dropped request.
+  if (r.persons.size !== 1 || !words.personId || !r.persons.has(words.personId)) return false;
+  if (r.doneIds.size !== 1 || r.handled.length !== 1 || r.failedIds.size > 0 || r.unknownFailure) return false;
   const text = `${words.time ?? ''} ${words.summary ?? ''}`;
   const todayIso = pacificNow(now).isoDate;
   // A clock word the reader cannot resolve ("9 AM and noon") names a time that
@@ -624,8 +628,9 @@ export function liveRequestIsHandled(
   if (words.time && strayNumberInTime(words.time)) return false;
   // An explicit time that does not parse ("1430", "after lunch") was not checked.
   if (words.time?.trim() && (timesNamedIn(words.time).length === 0 || COMPACT_TIME.test(words.time))) return false;
-  // A date before today (a date of birth said in the same words) is not a day asked about.
-  const days = new Set([...daysNamedIn(text, todayIso)].filter((d) => d >= todayIso));
+  // Only a date long past (a date of birth) is not a day asked about; yesterday's visit is (Codex P1, round 31).
+  const longPast = addDays(todayIso, -60);
+  const days = new Set([...daysNamedIn(text, todayIso)].filter((d) => d >= longPast));
   if (days.size > 1) return false;
   const day = [...days][0];
   // A day or a visit named in words the reader cannot resolve ("Friday", "next
