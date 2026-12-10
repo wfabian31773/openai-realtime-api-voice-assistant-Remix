@@ -2280,6 +2280,8 @@ is not an identity. Confirm the name and date of birth, then call again with the
 
         const held = validatedPatientFor(metadata.callSid, params.first_name, params.last_name, params.date_of_birth);
         let confirmedByGreeting = false;
+        // Looking up someone the held identity does not match: the last patient's id is not this caller's any more.
+        if (!held) verifiedPersonId = undefined;
         // v175: the yes the start-of-call context cannot confirm (the book has
         // no rows for the number, or several people on it) is asked of the
         // person base, narrowed by the affirmed first name, as on the queue lanes.
@@ -3078,11 +3080,13 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
         // The model's own requires_callback flag does not keep the ticket: it follows the category default and is
         // true on a plain confirm (VA-94996). A caller who ASKED to be called, or who named another request, does.
+        // Whose ticket this is: the held identity, and only when the ticket's own name and birth date agree with it.
+        const ticketPersonId = validatedPatientFor(metadata.callSid, params.first_name, params.last_name, params.date_of_birth)?.personId;
         if (liveActionFor(liveKey, liveKind) === 'done' &&
           !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
           !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
-          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary, personId: verifiedPersonId }) &&
-          (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId), personId: verifiedPersonId }))) {
+          liveRequestIsHandled(liveKey, liveKind, { time: params.appointment_time, summary: params.request_summary, personId: ticketPersonId }) &&
+          (!callerSaid(metadata.callId).trim() || liveRequestIsHandled(liveKey, liveKind, { summary: callerSaid(metadata.callId), personId: ticketPersonId }))) {
           console.info(`[AFTER-HOURS ROUTE] ${liveKind} already done on the call — no ticket (R-030) on ${metadata.callSid}`);
           return {
             success: true,

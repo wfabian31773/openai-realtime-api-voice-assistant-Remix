@@ -266,6 +266,17 @@ describe('one appointment, a read time, and what the call did per appointment', 
     expect(t.ticketCreated).toBe(true);
   });
 
+  it('a cancel done for the verified patient, then a ticket under another family member\'s name: create_ticket does not treat it as done', async () => {
+    vi.setSystemTime(pacific('07:19'));
+    onFileMany([{ time: '9:00 AM', day: 1 }]);
+    const { agent } = await agentFor();
+    await call(agent, 'lookup_schedule', ID);
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    const t = await call(agent, 'create_ticket', { ...TICKET, first_name: 'Someone', last_name: 'Else', request_category: 'cancel_appointment', request_summary: 'Wants to cancel the 9:00 AM appointment.' });
+    expect(t.disposition).not.toBe('DF-04');
+    expect(t.ticketCreated).not.toBe(false);
+  });
+
   it('a failed second cancel is still filed at the end-of-call floor, a first one that worked is not', async () => {
     vi.setSystemTime(pacific('07:19'));
     const { recordLiveAction, liveActionFor } = await import('../services/afterHoursAppointmentActions');
