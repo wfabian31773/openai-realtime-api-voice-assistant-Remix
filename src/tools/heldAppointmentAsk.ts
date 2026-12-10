@@ -195,9 +195,14 @@ const UNREAD_DAY =
   /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\bnext\s+week\b|\bthis\s+week\b/;
 const ASKS_THE_TIME = /\bwhat\s+time\b|\btime\s+(?:of|is|for)\b|\bthe\s+time\b|\bque\s+hora\b|\ba\s+que\s+hora\b/;
 const ASKS_THE_OFFICE = /\bwhich\s+(?:office|location|clinic)\b|\bwhere\s+(?:is|will|do|should)\b|\bwhat\s+(?:office|location|address)\b|\bdonde\b/;
-/** Years a slash date names in full ("12/18/2026", "12/18/26"); a visit in another year does not answer it (Codex P2 on #580, aa99774). */
+/** Years a date names in full ("12/18/2026", "12/18/26", "December 18, 2027"); a visit in another year does not answer it (Codex P2 on #580, aa99774). */
 function yearsNamed(text: string): string[] {
-  return [...fold(text).matchAll(/\b\d{1,2}\/\d{1,2}\/(\d{2}|\d{4})\b/g)].map((m) => (m[1].length === 2 ? `20${m[1]}` : m[1]));
+  const f = fold(text);
+  const slash = [...f.matchAll(/\b\d{1,2}\/\d{1,2}\/(\d{2}|\d{4})\b/g)].map((m) => (m[1].length === 2 ? `20${m[1]}` : m[1]));
+  // "December 18, 2027", "Dec 18th 2027": a written year is the year asked
+  // about (Codex P1 on #580, d026630).
+  const written = [...f.matchAll(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(20\d{2})\b/g)].map((m) => m[1]);
+  return [...slash, ...written];
 }
 export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment[], now: Date = new Date()): HeldAppointment[] {
   // A request that names a day means the visits on that day only (Codex P1 on

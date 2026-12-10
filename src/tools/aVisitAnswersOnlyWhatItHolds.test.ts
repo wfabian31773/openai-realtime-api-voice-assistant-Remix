@@ -30,3 +30,13 @@ describe('a slash date with a year means that year (Codex P2 on #580, aa99774)',
     expect(visitsTheAskCanMean(t, nextYear, now)).toEqual([]);
   });
 });
+
+describe('a written year means that year (Codex P1 on #580, d026630)', () => {
+  const thisYear: HeldAppointment[] = [{ date: '2026-12-18', time: '9:30 AM', office: 'Main office' }];
+  it.each(['Can you confirm my December 18, 2027 appointment?', 'Can you confirm my appointment on Dec 18th 2027?'])('%s with only a 2026 visit files', (t) => {
+    expect(visitsTheAskCanMean(t, thisYear, now)).toEqual([]);
+  });
+  it('the same year is still answered', () => {
+    expect(visitsTheAskCanMean('Can you confirm my December 18, 2026 appointment?', thisYear, now)).toHaveLength(1);
+  });
+});
