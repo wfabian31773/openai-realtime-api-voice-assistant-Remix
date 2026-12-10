@@ -549,6 +549,8 @@ describe('mentionsAnotherRequest reads added tasks, not only a keyword list (Cod
     'Cancel my appointment. Please send me directions to the clinic.',
     'Confirm the visit. Where do I park?',
     'Cancel it. Send directions to the clinic.',
+    'If you cancel my appointment, will I lose my deposit?',
+    'Cancel my appointment. Could you also tell me the hours?',
   ])('%s', (t) => expect(mentionsAnotherRequest(t)).toBe(true));
   it.each([
     'Patient confirms her appointment today at 1:10 PM with an optometrist at the Example office. She is frustrated about receiving repeated confirmation texts.',

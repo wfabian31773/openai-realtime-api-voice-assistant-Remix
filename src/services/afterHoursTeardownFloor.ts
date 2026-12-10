@@ -272,7 +272,9 @@ export async function sweepAfterHoursUnfiledCall(
     // A cancel or confirm done on the call suppresses its OWN ticket with a "no ticket needed" reply; that reply must not
     // stand for the whole call: a later request (a refill) hung up on before another tool ran is read from the transcript.
     const doneOnTheCall = liveActionDoneAny(metadata.callSid, 'cancel') || liveActionDoneAny(metadata.callSid, 'confirm');
-    if (!doneOnTheCall && answeredWithoutTicket({ events })) return;
+    // An answered question the agent recorded itself (record_answered_question) after it is still honoured.
+    const answeredOnItsOwn = events.some((e) => e.tool === 'record_answered_question');
+    if ((!doneOnTheCall || answeredOnItsOwn) && answeredWithoutTicket({ events })) return;
     if (events.some(({ tool, outcome }) =>
       outcome.ticket_number || outcome.ticketNumber || outcome.filed_pending === true ||
       (tool === 'create_ticket' && outcome.success === true && outcome.ticketCreated !== false),
