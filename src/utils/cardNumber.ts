@@ -112,7 +112,10 @@ function moneyOrDate(line: string, start: number, end: number, piece: string): b
   if (/\b(?:ext|extension|extensi[oó]n|x)\.?\s*$/i.test(line.slice(Math.max(0, start - 12), start))) return true;
   if (/^\s*(?:dollars?|cents?|bucks|d[oó]lares|pesos|centavos)\b/i.test(after)) return true;
   if (/^\d{1,3}(?:,\d{3})*\.\d{2}$/.test(piece)) return true;
-  if (/^\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}$/.test(piece)) return true;
+  // A date stays out of a card only when the line says it is a birth date; a
+  // "2-2-4" grouping alone may be the second half of a card (Codex, v312). A
+  // date-of-birth question between the turns already ends the group.
+  if (/^\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}$/.test(piece) && /\b(?:birth|born|dob|birthday|nacimiento|naci[oó]?|cumplea)/i.test(line)) return true;
   return false;
 }
 

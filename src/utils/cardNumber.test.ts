@@ -170,6 +170,13 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'CALLER: 4155550123\nAGENT: Okay.\nCALLER: extension 101';
     expect(removeCardNumbers(t)).toBe(t);
   });
+  it('a second half grouped 2-2-4 like a date is still part of the card (Codex, v312)', () => {
+    expect(removeCardNumbers('CALLER: 4111 1111\nAGENT: Go on.\nCALLER: 11-11-1111')).not.toMatch(/1111/);
+  });
+  it('a birth date said after a phone number is left alone', () => {
+    const t = 'CALLER: 212-555-0100\nAGENT: Thanks.\nCALLER: born 03-17-1973';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);
