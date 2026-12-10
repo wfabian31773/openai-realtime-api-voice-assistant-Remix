@@ -1,0 +1,95 @@
+{
+ "_about": "v312 card-number fixtures. Synthetic: the 4111… number is the public test card, not a real card. expectRedacted=true means no 13-19 digit run should survive.",
+ "cases": [
+  {
+   "id": "c00",
+   "form": "ascii-plain",
+   "text": "card 4111111111111111",
+   "expectRedacted": true
+  },
+  {
+   "id": "c01",
+   "form": "fullwidth",
+   "text": "card ４１１１１１１１１１１１１１１１",
+   "expectRedacted": true
+  },
+  {
+   "id": "c02",
+   "form": "arabic-indic",
+   "text": "card ٤١١١١١١١١١١١١١١١",
+   "expectRedacted": true
+  },
+  {
+   "id": "c03",
+   "form": "devanagari",
+   "text": "card ४१११११११११११११११",
+   "expectRedacted": true
+  },
+  {
+   "id": "c04",
+   "form": "spaces",
+   "text": "4111 1111 1111 1111",
+   "expectRedacted": true
+  },
+  {
+   "id": "c05",
+   "form": "dashes",
+   "text": "4111-1111-1111-1111",
+   "expectRedacted": true
+  },
+  {
+   "id": "c06",
+   "form": "dots",
+   "text": "4111.1111.1111.1111",
+   "expectRedacted": true
+  },
+  {
+   "id": "c07",
+   "form": "en-dashes",
+   "text": "4111–1111–1111–1111",
+   "expectRedacted": true
+  },
+  {
+   "id": "c08",
+   "form": "line-breaks",
+   "text": "4111\n1111\n1111\n1111",
+   "expectRedacted": true
+  },
+  {
+   "id": "c09",
+   "form": "fullwidth-spaced",
+   "text": "４１１１ １１１１ １１１１ １１１１",
+   "expectRedacted": true
+  },
+  {
+   "id": "c10",
+   "form": "two-chunks-one-line",
+   "text": "4111 1111 and then 1111 1111",
+   "expectRedacted": false
+  },
+  {
+   "id": "c11",
+   "form": "phone",
+   "text": "call me at 555-555-0100",
+   "expectRedacted": false
+  },
+  {
+   "id": "c12",
+   "form": "dob",
+   "text": "born 04/12/1960",
+   "expectRedacted": false
+  },
+  {
+   "id": "c13",
+   "form": "twelve-digit-reference",
+   "text": "reference 123456789012",
+   "expectRedacted": false
+  },
+  {
+   "id": "c14",
+   "form": "invalid-luhn",
+   "text": "4111 1111 1111 1112",
+   "expectRedacted": false
+  }
+ ]
+}
