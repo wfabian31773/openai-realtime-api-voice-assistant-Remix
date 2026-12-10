@@ -79,7 +79,7 @@ export const CARD_REMOVED = '[card number removed]';
 
 // A run of digits with up to a few separator characters between them (spaces,
 // tabs, line breaks, dashes, dots, commas). Applied to normalised text.
-const CANDIDATE = /(?<![\d])(?:\d[\s\-.,\u2010-\u2015/]{0,6}){12,}\d(?!\d)/g;
+const CANDIDATE = /(?<![\d])(?:\d[\s\-.,\u2010-\u2015/()\[\]_*:;'"]{0,6}){12,}\d(?!\d)/g;
 
 function inline(text: string, replacement: string): string {
   return text.replace(CANDIDATE, (m) => (containsACard(m.replace(/\D/g, '')) ? replacement : m));
@@ -119,7 +119,7 @@ function moneyOrDate(line: string, start: number, end: number, piece: string): b
   return false;
 }
 
-const PIECE = /(?:\d[\s\-.,\u2010-\u2015/]{0,6})*\d/g;
+const PIECE = /(?:\d[\s\-.,\u2010-\u2015/()\[\]_*:;'"]{0,6})*\d/g;
 
 /**
  * Cross-turn pass (v312, Wayne 2026-12-10): pieces of digits in one speaker's
@@ -128,6 +128,10 @@ const PIECE = /(?:\d[\s\-.,\u2010-\u2015/]{0,6})*\d/g;
  * valid. Only those pieces are removed; money and dates never join, so a
  * callback number followed by a dollar amount survives.
  */
+/** A question that moves on to a different item, so the next number is a new answer. */
+const ASKS_FOR_SOMETHING_ELSE =
+  /birth|dob|born|nacimiento|phone|tel[eé]fono|call ?back|name|nombre|address|direcci|spell|deletre|zip|e-?mail|correo|balance|amount|monto|account|cuenta|insurance|seguro|appointment|cita|statement|invoice|factura|visit|visita/i;
+
 function acrossTurns(text: string, replacement: string): string {
   const lines = text.split('\n');
   if (lines.length < 2) return text;
@@ -185,7 +189,10 @@ function acrossTurns(text: string, replacement: string): string {
         // A statement of any length does not end the group ("Please stop reading
         // those numbers, we cannot take payment"); a question does, unless it
         // only asks for the number again. Joining still needs a plausible card.
-        const quiet = between.every((l) => ASKS_FOR_MORE.test(l) || !l.includes('?'));
+        // A question ends the group only when it asks for something else (a birth
+        // date, a phone number, a name, an address...); any other question, such
+        // as "Could you stop there?", leaves the group open.
+        const quiet = between.every((l) => ASKS_FOR_MORE.test(l) || !l.includes('?') || !ASKS_FOR_SOMETHING_ELSE.test(l));
         if (group.length && (i - lastAt > GAP + 1 || !quiet)) flush();
         group.push(i);
         lastAt = i;

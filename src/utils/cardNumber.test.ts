@@ -190,6 +190,17 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'CALLER: 4111 1111\nAGENT: Please stop reading those numbers because we cannot accept payment over the phone, sorry.\nCALLER: 1111 1111';
     expect(removeCardNumbers(t)).not.toMatch(/1111/);
   });
+  it('parentheses and other punctuation between groups do not hide a card (Codex, v312)', () => {
+    expect(removeCardNumbers('card 4111 (1111) 1111 1111 ok')).toBe('card [card number removed] ok');
+    expect(removeCardNumbers('card (4111) [1111] 1111_1111')).not.toMatch(/1111/);
+  });
+  it('a question that does not ask for something else keeps the group open (Codex, v312)', () => {
+    expect(removeCardNumbers('CALLER: 4111 1111\nAGENT: Could you stop there?\nCALLER: 1111 1111')).not.toMatch(/1111/);
+  });
+  it('a question that asks for a birth date still ends the group', () => {
+    const t = 'CALLER: 212-555-0100\nAGENT: And your date of birth?\nCALLER: 03 17 1973';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);
