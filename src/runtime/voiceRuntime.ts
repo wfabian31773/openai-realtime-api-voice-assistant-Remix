@@ -1825,7 +1825,7 @@ export function mountVoiceRuntime(
           // conflict. So whether the row landed before the deadline, after
           // it, or never, the call is recorded as the hangup it was rather
           // than swept as stale.
-          void persistCall({
+          void trackSetupWrite(persistCall({
             callSid: entry.callSid,
             streamSid,
             slug: entry.slug,
@@ -1838,7 +1838,7 @@ export function mountVoiceRuntime(
             interruptions: 0,
             startedAtMs,
             endedAtMs: Date.now(),
-          }).catch(() => {
+          })).catch(() => {
             // Losing the record must never break the hangup path.
           });
           // And what the caller's audio did, on an exit that never built a

@@ -794,6 +794,44 @@ describe("one whole call, end to end, offline", () => {
     await waitFor(() => streamDrain.count() === 0, "the count to end once setup has settled", 6_000);
   });
 
+  it("a hang-up during setup keeps the call counted until its final record has written (VF-19, Codex P1 #578 round 4)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    let letRow: () => void = () => undefined;
+    const rowGate = new Promise<void>((resolve) => (letRow = resolve));
+    let letWrite: () => void = () => undefined;
+    const writeGate = new Promise<void>((resolve) => (letWrite = resolve));
+    const written: Array<{ callSid: string; outcome: string }> = [];
+    const h = await harness({
+      streamDrain,
+      openCallRow: async () => {
+        await rowGate;
+        return "row-1";
+      },
+      callRowDeadlineMs: 5_000,
+      persistCall: async (record) => {
+        await writeGate;
+        written.push({
+          callSid: (record as { callSid: string }).callSid,
+          outcome: (record as { outcome: string }).outcome,
+        });
+        return true;
+      },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain6", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain6", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1, "the stream to be claimed");
+    ws.close(); // hangs up while the call row is still being opened
+    await settle(6);
+    letRow(); // the setup carries on, sees the hang-up, and starts the final write
+    await settle(12);
+    expect(written).toHaveLength(0);
+    expect(streamDrain.count()).toBe(1); // the final record is still pending
+
+    letWrite();
+    await waitFor(() => streamDrain.count() === 0, "the count to end once the final record has written");
+    expect(written).toEqual([{ callSid: "CAdrain6", outcome: "caller_hangup" }]);
+  });
+
   it("at the drain cap a call still being set up has its socket closed, not forgotten (VF-19, Codex P1 #578)", async () => {
     const streamDrain = new StreamDrain({ log: () => undefined });
     const h = await harness({ streamDrain, stallFirstEvent: true, firstEventTimeoutMs: 1_000, connectRetries: 0 });
