@@ -185,7 +185,10 @@ registerTool({
 
     // The shipped urgent-symptom guard: an urgent eye symptom files to After Hours.
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
-    if (onLine.status === 'clarify') return onsetClarifyResult('file_research_ticket', onLine.ask);
+    // A recognised side-effect report files NOW, urgent with the After Hours
+    // alert, and is never held for an onset or severity question: a caller who
+    // hangs up on the question would leave nothing but the teardown (v312).
+    if (onLine.status === 'clarify' && !earlySideEffect) return onsetClarifyResult('file_research_ticket', onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
 
     const named = Number(input.request_reason_id);

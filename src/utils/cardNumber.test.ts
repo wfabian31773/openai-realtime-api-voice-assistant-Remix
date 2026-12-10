@@ -177,6 +177,15 @@ describe('v312 fix 1: every way a card can be written', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Thanks.\nCALLER: born 03-17-1973';
     expect(removeCardNumbers(t)).toBe(t);
   });
+  it('the last digit spoken as a word in its own turn is still part of the card (Codex, v312)', () => {
+    const out = removeCardNumbers('CALLER: 4111 1111 1111 111\nAGENT: And the last digit?\nCALLER: one');
+    expect(out).not.toMatch(/4111/);
+    expect(out).toContain(CARD_REMOVED);
+  });
+  it('a lone "one" turn is left alone when there is no card', () => {
+    const t = 'AGENT: How many patients?\nCALLER: one';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
   it('a callback number followed by a dollar amount survives in the transcript (Wayne, v312)', () => {
     const t = 'CALLER: 212-555-0100\nAGENT: Got it.\nCALLER: The charge was $17.00';
     expect(removeCardNumbers(t)).toBe(t);

@@ -361,6 +361,15 @@ describe('v312 fix 3: a side effect is never left only in the unstaffed Research
     expect(filed()[1].description).toMatch(/CALLBACK NUMBER UNAVAILABLE/);
     expect(res.callback_unavailable).toBe(true);
   });
+  it('a side effect that mentions blood in the eye is filed at once, never held for a severity question (Codex, v312)', async () => {
+    const res = await research(sid(), {
+      request_description: 'Since the study injection there is blood in my eye.',
+      callback_confirmed: true,
+    });
+    expect(res.success).toBe(true);
+    expect(filed()).toHaveLength(2);
+    expect(filed().map((t: any) => t.departmentId).sort((a: number, b: number) => a - b)).toEqual([8, 11]);
+  });
   it('an ordinary research message files once, in Research only', async () => {
     await research(sid());
     expect(filed()).toHaveLength(1);

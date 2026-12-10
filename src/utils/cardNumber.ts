@@ -102,7 +102,7 @@ function digitIsh(body: string): boolean {
  */
 /** A question that only asks for the same number again or for its rest ("could you repeat that?"). */
 const ASKS_FOR_MORE =
-  /\b(?:repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits|four)|more digits|continue|sorry|pardon|card)\b|tarjeta|repet|repit|otra vez|de nuevo|escuch|entend|perd[oó]n|disculp|contin[uú]|adelante|el resto|siguiente|despacio/i;
+  /\b(?:repeat|again|come again|catch|didn'?t (?:get|hear|catch)|say that|slow(?:er|ly)?|go ahead|the rest|remaining|next|last (?:few|digits?|four|part|one|number)|final digit|more digits|continue|sorry|pardon|card)\b|tarjeta|repet|repit|otra vez|de nuevo|escuch|entend|perd[oó]n|disculp|contin[uú]|adelante|el resto|siguiente|despacio/i;
 
 /** A digit piece that is money or a date: never part of a card read across turns. */
 function moneyOrDate(line: string, start: number, end: number, piece: string): boolean {
@@ -239,9 +239,13 @@ export function spokenDigitsToDigits(text: string): string {
   }).replace(WORD_BESIDE_DIGIT, (w) => DIGIT_WORDS[w.toLowerCase()]);
 }
 
+// A turn that is only one digit word ("CALLER: one"): the last digit of a card
+// read in pieces. Converted only when a card is then found.
+const LONE_DIGIT_WORD = new RegExp(`^((?:CALLER|AGENT):\\s*)(${DIGIT_WORD})[.,!]?\\s*$`, 'gimu');
+
 export function removeCardNumbers(text: string, replacement = CARD_REMOVED): string {
   if (!text) return text;
-  const normal = spokenDigitsToDigits(normaliseDigits(text));
+  const normal = spokenDigitsToDigits(normaliseDigits(text)).replace(LONE_DIGIT_WORD, (_m, p, w) => `${p}${DIGIT_WORDS[w.toLowerCase()]}`);
   if (digitCount(normal) < 13) return text;
   const once = acrossTurns(inline(normal, replacement), replacement);
   return once.includes(replacement) ? once : text;
