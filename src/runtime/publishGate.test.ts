@@ -103,4 +103,33 @@ describe("the pre-publish gate", () => {
     const out = await waitForIdle(r.opts);
     expect(out.verdict).toBe("idle");
   });
+
+  it("an idle reading that lands after the deadline is not a go (Codex P2 #578)", async () => {
+    let t = 0;
+    const out = await waitForIdle({
+      readHealth: async () => {
+        t += 70_000; // the read itself takes longer than the whole wait
+        return { activeStreams: 0 };
+      },
+      sleep: async (ms) => {
+        t += ms;
+      },
+      now: () => t,
+      pollMs: 5_000,
+      idlePolls: 1,
+      maxWaitMs: 60_000,
+    });
+    expect(out.verdict).not.toBe("idle");
+  });
+
+  it("a health read that hangs is cut off at the deadline, not waited on forever", async () => {
+    const out = await waitForIdle({
+      readHealth: () => new Promise<HealthReading>(() => undefined),
+      sleep: async () => undefined,
+      pollMs: 10,
+      idlePolls: 1,
+      maxWaitMs: 50,
+    });
+    expect(out.verdict).toBe("unreadable");
+  });
 });

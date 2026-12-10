@@ -101,7 +101,19 @@ export async function waitForIdle(opts: GateOptions): Promise<GateResult> {
     polls += 1;
     let reading: { n: number; source: "activeStreams" | "activeCalls" } | null = null;
     try {
-      const got = countOf(await opts.readHealth(), opts.allowLegacy ?? false);
+      // Bounded by the time left, so one hung read cannot outlive the wait.
+      const remaining = Math.max(1, maxWaitMs - (now() - startedAt));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("health read timed out")), remaining);
+      });
+      let body: HealthReading;
+      try {
+        body = await Promise.race([opts.readHealth(), timedOut]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      const got = countOf(body, opts.allowLegacy ?? false);
       if ("unreadable" in got) lastReason = got.unreadable;
       else reading = got;
     } catch (err) {
@@ -118,6 +130,8 @@ export async function waitForIdle(opts: GateOptions): Promise<GateResult> {
       unreadable = 0;
       last = reading;
       idleRun = reading.n === 0 ? idleRun + 1 : 0;
+      // A reading that landed after the deadline is not a verdict to publish on.
+      if (now() - startedAt > maxWaitMs) idleRun = 0;
       log(`poll ${polls}: ${reading.n} (${reading.source}); idle run ${idleRun}/${need}`);
       if (idleRun >= need) {
         return { verdict: "idle", polls, waitedMs: now() - startedAt, source: reading.source };
