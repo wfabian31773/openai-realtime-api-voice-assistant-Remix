@@ -13,6 +13,8 @@ const { buildOpticalPrompt } = await import('../agents/opticalAgent');
 const { buildSurgeryPrompt } = await import('../agents/surgeryAgent');
 const { buildTechPrompt } = await import('../agents/techAgent');
 const { buildRecordsPrompt } = await import('../agents/recordsAgent');
+const { buildBillingPrompt } = await import('../agents/billingAgent');
+const { buildResearchPrompt } = await import('../agents/researchAgent');
 
 /**
  * v157 — THE PROMPT DESCRIBES THE GREETING THE CALLER HEARD.
@@ -59,6 +61,8 @@ const builders: Array<[string, (m: { precontext?: unknown; callerPhone?: string 
   ['surgery', buildSurgeryPrompt as never],
   ['tech', buildTechPrompt as never],
   ['records', buildRecordsPrompt as never],
+  ['billing', buildBillingPrompt as never],
+  ['research', buildResearchPrompt as never],
 ];
 
 /** What the runtime speaks: the same two functions voiceRuntime calls. */

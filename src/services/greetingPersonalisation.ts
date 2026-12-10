@@ -100,6 +100,8 @@ const GREETING_STYLES: Readonly<Record<string, GreetingStyle>> = {
   surgery: 'append',
   tech: 'append',
   records: 'append',
+  billing: 'append',
+  research: 'append',
   'azul-scheduling': 'replace',
 };
 

@@ -33,6 +33,8 @@ import './opticalTools';
 import './surgeryTools';
 import './techTools';
 import './medicalRecordsTools';
+import './billingTools';
+import './researchTools';
 import './generalServiceTools';
 import './languageTools';
 import './outboundTools';

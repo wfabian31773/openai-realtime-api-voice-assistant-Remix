@@ -32,6 +32,7 @@ import {
   chooseGreeting,
   type RuntimeTransport,
 } from "./voiceRuntime";
+import { StreamDrain } from "./streamDrain";
 import type { OutboundStore } from "./outbound/store";
 import { FakeOutboundStore } from "./outbound/store.testkit";
 import { answerUrl } from "./outbound/dialer";
@@ -307,6 +308,8 @@ async function harness(
     /** The outbound layer's store (src/runtime/outbound/). */
     outboundStore?: OutboundStore;
     liveCalls?: LiveCallRegistry;
+    /** Counts the streams served, for the SIGTERM drain (streamDrain.ts). */
+    streamDrain?: StreamDrain;
     /** The after-hours on-call chain (src/runtime/onCall/). */
     onCall?: OnCallWiring;
     /** Mount on an app another harness already mounted on (a second mount, round 15). */
@@ -374,6 +377,7 @@ async function harness(
     resolveGreeting: over.resolveGreeting,
     outboundStore: over.outboundStore,
     liveCalls: over.liveCalls,
+    streamDrain: over.streamDrain,
     onCall: over.onCall,
     openCallRow:
       over.openCallRow ??
@@ -701,6 +705,149 @@ describe("one whole call, end to end, offline", () => {
     await settle(8);
     expect(h.stamped).toHaveLength(1);
   });
+
+  it("counts the stream it serves, so a publish can wait for it (VF-19)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain });
+    const health = async () =>
+      (await (await fetch(`${h.base}/voice/health`)).json()) as { activeStreams: number; draining: boolean };
+    expect(await health()).toMatchObject({ activeStreams: 0, draining: false });
+
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain1", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain1", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1, "the stream to be counted");
+    expect(await health()).toMatchObject({ activeStreams: 1, draining: false });
+
+    ws.close();
+    await waitFor(() => streamDrain.count() === 0, "the stream to be released");
+    expect(await health()).toMatchObject({ activeStreams: 0 });
+  });
+
+  it("a refused stream is never counted (VF-19)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain });
+    const { ws } = await openStream(h, "CAunknown", "wrong-token");
+    await settle();
+    expect(streamDrain.count()).toBe(0);
+    ws.close();
+  });
+
+  it("at the drain cap a call still up ends through its teardown and is persisted (VF-19)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain2", From: "+15551234567", To: "+15559876543" });
+    openStream(h, "CAdrain2", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length === 1, "the call to be up");
+    const grok = h.transports[0];
+    grok.emit({ type: "session.created" } as GrokServerEvent);
+    grok.emit({ type: "session.updated" } as GrokServerEvent);
+    expect(h.persisted).toHaveLength(0);
+
+    const out = await streamDrain.drain({ maxMs: 50, graceMs: 50 });
+
+    expect(out).toMatchObject({ result: "cap", startedWith: 1, forcedEnd: 1 });
+    await waitFor(() => h.persisted.length === 1, "the forced teardown to persist the call");
+    expect(h.persisted[0]).toMatchObject({ callSid: "CAdrain2" });
+    expect(streamDrain.count()).toBe(0);
+  });
+
+  it("a hung-up call stays counted until its teardown has written, so a publish just after cannot cut the filing (VF-19, Codex P1 #578)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    let letWrite: () => void = () => undefined;
+    const writeGate = new Promise<void>((resolve) => (letWrite = resolve));
+    const written: string[] = [];
+    const h = await harness({
+      streamDrain,
+      persistBeforeSweepMs: 5_000,
+      persistCall: async (record) => {
+        await writeGate;
+        written.push((record as { callSid: string }).callSid);
+        return true;
+      },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain4", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain4", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length === 1, "the call to be up");
+    const grok = h.transports[0];
+    grok.emit({ type: "session.created" } as GrokServerEvent);
+    grok.emit({ type: "session.updated" } as GrokServerEvent);
+
+    ws.close(); // the caller hangs up; the teardown's write is still pending
+    await settle(12);
+    expect(written).toHaveLength(0);
+    expect(streamDrain.count()).toBe(1); // still counted: a SIGTERM now would wait for it
+
+    letWrite();
+    await waitFor(() => streamDrain.count() === 0, "the count to end once the teardown has written");
+    expect(written).toEqual(["CAdrain4"]);
+  });
+
+  it("a call hung up while still in setup stays counted until the setup has settled (VF-19, Codex P1 #578 round 3)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain, stallFirstEvent: true, firstEventTimeoutMs: 1_000, connectRetries: 0 });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain5", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain5", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length >= 1, "the call to be in setup");
+    ws.close();
+    await settle(12);
+    expect(streamDrain.count()).toBe(1); // setup is still waiting on the provider's first event
+    await waitFor(() => streamDrain.count() === 0, "the count to end once setup has settled", 6_000);
+  });
+
+  it("a hang-up during setup keeps the call counted until its final record has written (VF-19, Codex P1 #578 round 4)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    let letRow: () => void = () => undefined;
+    const rowGate = new Promise<void>((resolve) => (letRow = resolve));
+    let letWrite: () => void = () => undefined;
+    const writeGate = new Promise<void>((resolve) => (letWrite = resolve));
+    const written: Array<{ callSid: string; outcome: string }> = [];
+    const h = await harness({
+      streamDrain,
+      openCallRow: async () => {
+        await rowGate;
+        return "row-1";
+      },
+      callRowDeadlineMs: 5_000,
+      persistCall: async (record) => {
+        await writeGate;
+        written.push({
+          callSid: (record as { callSid: string }).callSid,
+          outcome: (record as { outcome: string }).outcome,
+        });
+        return true;
+      },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain6", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain6", tokenFrom(answered.text));
+    await waitFor(() => streamDrain.count() === 1, "the stream to be claimed");
+    ws.close(); // hangs up while the call row is still being opened
+    await settle(6);
+    letRow(); // the setup carries on, sees the hang-up, and starts the final write
+    await settle(12);
+    expect(written).toHaveLength(0);
+    expect(streamDrain.count()).toBe(1); // the final record is still pending
+
+    letWrite();
+    await waitFor(() => streamDrain.count() === 0, "the count to end once the final record has written");
+    expect(written).toEqual([{ callSid: "CAdrain6", outcome: "caller_hangup" }]);
+  });
+
+  it("at the drain cap a call still being set up has its socket closed, not forgotten (VF-19, Codex P1 #578)", async () => {
+    const streamDrain = new StreamDrain({ log: () => undefined });
+    const h = await harness({ streamDrain, stallFirstEvent: true, firstEventTimeoutMs: 1_000, connectRetries: 0 });
+    const answered = await post(h, "/voice/optical", { CallSid: "CAdrain3", From: "+15551234567", To: "+15559876543" });
+    const { ws } = await openStream(h, "CAdrain3", tokenFrom(answered.text));
+    const closed = new Promise<void>((resolve) => ws.once("close", () => resolve()));
+    await waitFor(() => streamDrain.count() === 1 && h.transports.length >= 1, "the call to be set up but not yet bridged");
+    expect(h.persisted).toHaveLength(0);
+
+    const out = await streamDrain.drain({ maxMs: 50, graceMs: 50 });
+
+    expect(out).toMatchObject({ result: "cap", forcedEnd: 1 });
+    await closed;
+    // Counted until the setup it interrupted has settled and written.
+    await waitFor(() => streamDrain.count() === 0, "the interrupted setup to settle", 6_000);
+  }, 15_000);
 
   it("/voice/health names the build SHA beside the marker (v111)", async () => {
     const h = await harness();
