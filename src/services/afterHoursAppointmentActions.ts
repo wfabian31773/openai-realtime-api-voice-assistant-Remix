@@ -374,6 +374,9 @@ export function mentionsAnotherRequest(text: string | undefined): boolean {
   if (/\b(?:also|as well|in addition|additionally|another|second|one more|while (?:i|she|he|they)\b|plus|besides|by the way|on top of)\b/i.test(t)) return true;
   // "and <anything but a plain continuation>": "and tell me ...", "and update ..." is a second task, whatever the verb.
   if (/\b(?:and|then)\s+(?!(?:the|a|an|my|his|her|their|our|its|this|that|your|today|tomorrow|cancel|cancels|cancelled|confirm|confirms|confirmed|appointment|visit)\b)[a-z]/i.test(t)) return true;
+  // A question, a polite ask, or a sentence that opens with a command is a request of its own ("Please send me directions").
+  if (/\?|\b(?:please|can you|could you|would you|will you|let (?:me|us) know|i (?:need|want|would like|'d like)(?! to (?:cancel|confirm))|i'd like(?! to (?:cancel|confirm))|needs? to know|wants? to know|wants? me to|asks? (?:for|about|if|whether|that))\b/i.test(t)) return true;
+  if (/(?:^|[.;!:]\s*)(?:send|tell|give|call|email|mail|show|help|explain|ask|let|find|look|check|add|update|change|move|book|schedule|make|get|set|put|take|bring|share|provide)\b/i.test(t)) return true;
   return /\b(?:address|zip ?code|phone number|e-?mail address|portal|password|username|account|pharmacy|doctor'?s note|work note|school note|name change|last name)\b/i.test(t);
 }
 
