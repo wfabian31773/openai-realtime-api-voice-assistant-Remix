@@ -372,7 +372,8 @@ export function mentionsAnotherRequest(text: string | undefined): boolean {
   // Another request in other words ("and update my mailing address", "also ...", "one more thing"): the keyword list can
   // never be complete, so an added task or an "also" files the ticket too (a duplicate is safer than a dropped request).
   if (/\b(?:also|as well|in addition|additionally|another|second|one more|while (?:i|she|he|they)\b|plus|besides|by the way|on top of)\b/i.test(t)) return true;
-  if (/\band\s+(?:to\s+|then\s+|please\s+|she\s+|he\s+|they\s+|i\s+)?(?:wants?\s+|needs?\s+|would like\s+|asks?\s+|requests?\s+)?(?:to\s+)?(?:update|change|correct|fix|add|remove|renew|order|send|mail|email|text|schedule|book|rebook|reschedule|move|transfer|switch|set\s?up|make|get|have|ask|know|check|find|look|verify|reset)\b/i.test(t)) return true;
+  // "and <anything but a plain continuation>": "and tell me ...", "and update ..." is a second task, whatever the verb.
+  if (/\b(?:and|then)\s+(?!(?:the|a|an|my|his|her|their|our|its|this|that|your|today|tomorrow|cancel|cancels|cancelled|confirm|confirms|confirmed|appointment|visit)\b)[a-z]/i.test(t)) return true;
   return /\b(?:address|zip ?code|phone number|e-?mail address|portal|password|username|account|pharmacy|doctor'?s note|work note|school note|name change|last name)\b/i.test(t);
 }
 
