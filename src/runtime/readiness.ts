@@ -2627,8 +2627,21 @@ import { callEnvironment } from "./callRecord";
  * roster. Agents rows: scripts/seed-billing-research-agents.ts, once, with
  * Wayne's yes. No migration.
  */
+/*
+ * v312 publish-drain (2026-12-10, VF-19): a publish no longer cuts a call that
+ * is still talking, as far as the platform allows. The public server counts
+ * the Twilio media streams it serves (streamDrain.ts); on SIGTERM it serves
+ * them out for up to RUNTIME_DRAIN_MAX_MS (45 s; 0 = the old immediate exit),
+ * then ends any still up through the teardown a closed socket runs, so the
+ * record, the request sweep and the ticket floor are not lost. /voice/health
+ * reports activeStreams and draining. scripts/wait-for-idle.ts is the
+ * pre-publish gate: publish only when it exits 0. Measured, 2026-11-10..12-10:
+ * 59 calls ended with no outcome and no call_events, 45 inside a publish
+ * window (v308 and v309 cut 4 on 2026-12-09). Numbered at merge, above v311
+ * (#570); #564 and #577 renumber above it. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v311-billing-research-lines-20261210";
+  "voice-runtime-v312-publish-drain-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

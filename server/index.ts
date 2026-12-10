@@ -11,6 +11,7 @@ import http from "http";
 // healthcheck failures at startup.
 import { validateEnv, API_SERVER_REQUIRED } from "../src/lib/env";
 import { createHealthState, registerHealthEndpoints } from "./health";
+import { installSigtermDrain } from "../src/runtime/streamDrain";
 import { getEnvironmentConfig } from "../src/config/environment";
 
 const envConfig = getEnvironmentConfig();
@@ -26,6 +27,12 @@ process.on('unhandledRejection', (reason: any, promise: Promise<any>) => {
 });
 
 validateEnv(API_SERVER_REQUIRED);
+
+// A publish sends SIGTERM. Without a handler this process died at once and cut
+// every call still talking; with one it serves them out, up to
+// RUNTIME_DRAIN_MAX_MS, then ends the stragglers through their teardown so the
+// record and the ticket floor are not lost (src/runtime/streamDrain.ts).
+installSigtermDrain();
 
 const app = express();
 const PORT = Number(process.env.API_PORT) || 5000;
