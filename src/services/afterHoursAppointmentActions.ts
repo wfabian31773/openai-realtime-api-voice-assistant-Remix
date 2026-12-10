@@ -171,6 +171,35 @@ export function daysNamedIn(words: string | undefined, todayIso: string): Set<st
   return out;
 }
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const WEEKDAY_WORDS = /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues?|wed|thu(?:rs?)?|fri|sat|domingo|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado)\b/gi;
+const SPANISH = { domingo: 0, lunes: 1, martes: 2, 'miércoles': 3, miercoles: 3, jueves: 4, viernes: 5, 'sábado': 6, sabado: 6 } as Record<string, number>;
+
+/** Every weekday named (0 = Sunday). */
+export function weekdaysNamedIn(words: string | undefined): Set<number> {
+  const out = new Set<number>();
+  for (const m of (words ?? '').toLowerCase().matchAll(WEEKDAY_WORDS)) {
+    const w = m[1];
+    if (w in SPANISH) out.add(SPANISH[w]);
+    else out.add(WEEKDAYS.findIndex((d) => d.startsWith(w.slice(0, 3))));
+  }
+  return out;
+}
+
+/** The weekday (0 = Sunday) of an ISO date. */
+export const weekdayOf = (iso: string): number => new Date(`${iso}T12:00:00Z`).getUTCDay();
+
+/** Weekdays named that are not the weekday of the one day resolved: "today and Friday". */
+function weekdayContradicts(words: string | undefined, day: string | undefined): boolean {
+  const named = weekdaysNamedIn(words);
+  if (named.size === 0) return false;
+  if (!day) return true;
+  return [...named].some((w) => w !== weekdayOf(day));
+}
+
+/** Parts of the day, which name a half the clock reading does not carry. */
+const PART_OF_DAY = /\b(?:morning|afternoon|evening|tonight|night|ma[nñ]ana por la|por la (?:ma[nñ]ana|tarde|noche))\b/i;
+
 /**
  * The day the caller confirmed, as the agent passes it: the record's ISO date
  * (what lookup_schedule returns), "today", "tomorrow", "December 9", "12/9".
@@ -284,6 +313,8 @@ export function pickTheAppointments(
   if (daysNamedIn(input.day, today).size > 1) return { refusal: 'appointment_ambiguous' };
   const named = appointmentDayOf(input.day, today);
   if (input.day?.trim() && !named) return { refusal: 'appointment_ambiguous' };
+  // "today and Friday": a weekday that is not the day resolved names a second visit.
+  if (input.day?.trim() && weekdayContradicts(input.day, named)) return { refusal: 'appointment_ambiguous' };
   const days = [...new Set(live.map((f) => f.isoDate))];
   const day = named ?? (days.length === 1 ? days[0] : undefined);
   if (!day) return { refusal: 'appointment_ambiguous' };
@@ -514,7 +545,10 @@ export function liveRequestIsHandled(
   // A day or a visit named in words the reader cannot resolve ("Friday", "next
   // week", "the other one") is not the done one unless a date says so.
   if (!day && UNRESOLVED_DAY_WORDS.test(text)) return false;
+  if (weekdayContradicts(text, day)) return false;
   if (OTHER_VISIT_WORDS.test(text)) return false;
+  // "this afternoon" names a half of the day no clock reading carries: only a time can match it.
+  if (PART_OF_DAY.test(text) && timesNamedIn(text).length === 0) return false;
   const times = timesNamedIn(text);
   // The day and the time must belong to the SAME done visit: Monday 9 AM and
   // Tuesday 10 AM done does not cover "Monday at 10 AM".

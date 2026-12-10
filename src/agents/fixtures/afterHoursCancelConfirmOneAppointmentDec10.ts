@@ -111,4 +111,10 @@ export const ONE_APPOINTMENT_CASES: OneAppointmentCase[] = [
   { id: 'C26', title: 'a 9 AM cancel worked; the only visit left has no start time in the mirror; a ticket for "9 AM" files',
     appointments: [{ time: '9:00 AM', day: 1 }, { time: '', day: 2 }], steps: [{ tool: 'cancel_appointment', day: 1, time: '9:00 AM' }],
     fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel the 9 AM appointment.', expect: { writes: ['cancel:1'], tickets: 1 } },
+  { id: 'C27', title: '"today and Friday" with a visit today only, confirm: refused, never today\'s only',
+    appointments: [{ time: '9:00 AM', day: 1 }], steps: [{ tool: 'confirm_appointment', dayWords: 'today and Friday' }],
+    fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
+  { id: 'C28', title: 'a 9 AM cancel worked; a ticket for "this afternoon" files',
+    appointments: [{ time: '9:00 AM', day: 1 }], steps: [{ tool: 'cancel_appointment', day: 1 }],
+    fileAfter: 'cancel_appointment', fileSummary: 'Wants to cancel this afternoon.', expect: { writes: ['cancel:1'], tickets: 1 } },
 ];

@@ -10,6 +10,7 @@ import {
   pickTheAppointments,
   distinctTimesNamed,
   daysNamedIn,
+  weekdaysNamedIn,
   readClockTime,
   recordLiveAction,
   liveActionFor,
@@ -119,6 +120,15 @@ describe('pickTheAppointments', () => {
     }
     expect(pickTheAppointments('cancel', [today, tomorrow], { day: 'today, October 6', now: MORNING })).toEqual({ targets: [today] });
     expect([...daysNamedIn('Tuesday, October 6, 2026 at 9:00 AM', '2026-10-06')]).toEqual(['2026-10-06']);
+  });
+  it('"today and Friday": a weekday that is not the resolved day names a second visit', () => {
+    const thu = fact({ appointmentId: 'thu', isoDate: '2026-10-08', begin: '0900' });
+    const now = new Date('2026-10-08T14:15:00Z'); // Thursday morning, Pacific
+    for (const day of ['today and Friday', 'Friday and 2026-10-08', 'Thursday and Friday']) {
+      expect(pickTheAppointments('cancel', [thu], { day, now }), day).toEqual({ refusal: 'appointment_ambiguous' });
+    }
+    expect(pickTheAppointments('cancel', [thu], { day: 'Thursday, 2026-10-08', now })).toEqual({ targets: [thu] });
+    expect([...weekdaysNamedIn('Tues and Fri, jueves')].sort()).toEqual([2, 4, 5]);
   });
   it('two different times named is a request for two visits: refused, never the first only', () => {
     const a = fact({ appointmentId: 'a', begin: '1100' });
@@ -303,7 +313,7 @@ describe('only the request that was done is not filed', () => {
     recordLiveAction('CA-h5', 'cancel', 'done', ['thu'], { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] });
     const asked = (words: { time?: string; summary?: string }) => liveRequestIsHandled('CA-h5', 'cancel', words, MORNING);
     expect(asked({ summary: 'Wants to cancel her appointment.' })).toBe(true);
-    for (const summary of ['Wants to cancel my Friday appointment.', 'Wants to cancel the appointment next week.', 'Wants to cancel both appointments.']) {
+    for (const summary of ['Wants to cancel my Friday appointment.', 'Wants to cancel the appointment next week.', 'Wants to cancel both appointments.', 'Wants to cancel this afternoon.', 'Wants to cancel today and Friday.']) {
       expect(asked({ summary }), summary).toBe(false);
     }
     expect(asked({ summary: 'Tuesday, October 6: cancel the appointment.' })).toBe(true); // a date resolves the weekday
