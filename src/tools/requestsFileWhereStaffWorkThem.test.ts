@@ -210,22 +210,26 @@ describe('A3 — eyewear goes to Optical', () => {
   });
 });
 
-describe('A4 — records requests are NOT redirected into Medical Records (residue, a policy question)', () => {
-  // A rule would have re-routed 6 in the window and staff moved 5 to Medical
-  // Records; it reverses this file's documented "Medical Records is never a
-  // destination" on the department under a Corrective Action Plan, where a
-  // ticket opens a records case. Left for the operator.
-  const RESIDUE: Array<[string, string, string, number]> = [
-    ['CA5ee43e4f09dfe28b002cd6937fc465d7', 'VA-83229', 'Patient requesting test results from last year.', TECH],
+describe('A4 — v313: records requests ARE redirected into Medical Records (operator, 2026-12-10, VA-95120)', () => {
+  // This residue was left for the operator as a policy question ("Medical
+  // Records is never a destination"). The operator answered on 2026-12-10:
+  // every records request lands in Medical Records, from every line. Staff
+  // moved VA-83620, VA-83496 and VA-83578 there by hand.
+  const TO_RECORDS: Array<[string, string, string, number]> = [
     ['CAea58e4e702dc9bba90d5e9f0e69eaa21', 'VA-83620', 'Caller asked the doctor to send medical records here for her husband and wants to know if they were received.', TECH],
     ['CA6baee981928e67b3b6be69d4cc73f407', 'VA-83496', 'Send past medical records to another eye clinic.', SURGERY],
     ['CAfdf79a1e395901fd76c4d3df92c3a108', 'VA-83578', "Calling from a doctor's office requesting a visit note for a patient.", TECH],
   ];
-  for (const [sid, ticket, words, home] of RESIDUE) {
-    it(`${ticket} (${sid}) stays on its line`, () => {
-      expect(filedIn(words, home)).toBe(home);
+  for (const [sid, ticket, words, home] of TO_RECORDS) {
+    it(`${ticket} (${sid}) files to Medical Records`, () => {
+      expect(filedIn(words, home)).toBe(16);
     });
   }
+  // Test results are not decided by v313 (staff send them to Medical Records,
+  // Technicians and the Hub alike): open question for the operator.
+  it('VA-83229 (CA5ee43e4f09dfe28b002cd6937fc465d7) test results stay on their line', () => {
+    expect(filedIn('Patient requesting test results from last year.', TECH)).toBe(TECH);
+  });
 });
 
 describe('controls', () => {

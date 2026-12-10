@@ -736,7 +736,10 @@ describe('the name the caller gave reaches the payload, whichever invocation it 
 });
 
 describe('the hold overrides only the records line\'s HVA Hub decision (merging #381)', () => {
-  it('a third party\'s exam report the router sends to Surgery files in Surgery, not held', async () => {
+  // v313 (VA-95120): an exam REPORT is a records ask, so the records line keeps
+  // it in Medical Records whatever the shared reader says (recordsAsk.ts). The
+  // shared reader alone still reads Surgery.
+  it('a third party\'s exam report the shared reader sends to Surgery stays in Medical Records (v313)', async () => {
     const words = 'requesting the most recent eye exam report before her cataract surgery';
     // The hold's own predicate would fire on these words; only the router's
     // target keeps it from overriding #381's decision.
@@ -752,7 +755,7 @@ describe('the hold overrides only the records line\'s HVA Hub decision (merging 
       request_description: words,
     })) as Out;
     expect(r.success, JSON.stringify(r)).toBe(true);
-    expect(app.lastParams().departmentId).toBe(2);
+    expect(app.lastParams().departmentId).toBe(16);
   });
 });
 
@@ -761,7 +764,7 @@ describe('the source: one decision, before the channel ask', () => {
     const src = readFileSync(join(__dirname, 'medicalRecordsTools.ts'), 'utf8');
     // R-008 (v296): a PCP call already classified as records skips the
     // reading entirely; it is still decided once, in one place.
-    const decided = 'const lineRedirect = input.pcp_classified_records === true ? null : recordsLineRedirect(description)';
+    const decided = 'const lineRedirect = input.pcp_classified_records === true ? null : recordsLineDestination(description)';
     expect(src.split(decided).length - 1).toBe(1);
     // An urgent symptom's After Hours route (ai-bridge #124) comes first; the hold is unchanged.
     expect(src.split('const redirect = urgentRoute ?? (thirdPartyRecordsHold ? null : lineRedirect)').length - 1).toBe(1);

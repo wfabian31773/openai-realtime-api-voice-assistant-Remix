@@ -62,6 +62,7 @@ import { describesASymptom } from "../tools/symptomRead";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
 import { RECORDS_REQUEST } from "../services/afterHoursEscalationGate";
+import { withoutRecordsSubjects } from "../tools/recordsAsk";
 import { billingLineElsewhere, billingReasonById, classifyBillingRequest, redactCardNumbers } from "../tools/billingTaxonomy";
 import { classifyResearchRequest, isSideEffectReport, researchReasonById } from "../tools/researchTaxonomy";
 
@@ -161,6 +162,8 @@ export interface SweepInput {
    * staff note; it never feeds a request reason.
    */
   requestFromRecording?: string;
+  /** The recording reader's sentence names an urgent symptom (v313): files urgent. */
+  urgentFromRecording?: boolean;
   /**
    * v237: THE DATE OF BIRTH THE CALLER GAVE ON THIS CALL, `YYYY-MM-DD`, as the
    * spoken-DOB reader reads it (`spokenDob.ts`: the caller's answer to a
@@ -755,10 +758,15 @@ export const SWEPT_URGENT_SYMPTOM_NOTE =
  * On the records lane a records request is never judged urgent, as in
  * file_records_ticket (operator ruling 2026-11-09).
  */
-export function sweptUrgentSymptom(input: Pick<SweepInput, "slug" | "transcript">): boolean {
+export function sweptUrgentSymptom(input: Pick<SweepInput, "slug" | "transcript"> & { urgentFromRecording?: boolean }): boolean {
+  // Codex P1 on #580: the recording reader heard an urgent symptom in the call
+  // that the caller lines do not carry; it files urgent (sweepRunner sets it).
+  if (input.urgentFromRecording) return true;
   const said = callerLines(input.transcript);
+  // v313 (Wayne, 2026-12-10): on a records ask an urgent symptom still wins;
+  // only the condition the records name as their subject is set aside.
   if (input.slug === "records" && RECORDS_REQUEST.test(` ${said.join(". ").toLowerCase().replace(/[’‘]/g, "'")} `)) {
-    return false;
+    return assessUrgentSymptom({ texts: said.map(withoutRecordsSubjects) }).status === "urgent";
   }
   return assessUrgentSymptom({ texts: said }).status === "urgent";
 }

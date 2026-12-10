@@ -40,8 +40,10 @@ const HUB = 9;
 const departmentFor = (text: string, home: number) => detectCrossQueue(text, home)?.departmentId ?? home;
 
 describe('1. a visit named only as a document\'s source stays on the surgery line', () => {
-  it('CAdec68c02dd191c1a5387288ba30d2371: the report from her last eye visit (v202 sent it to the Hub)', () => {
-    expect(departmentFor('Patient cannot sign the form online to get her report from her last eye visit.', SURGERY)).toBe(SURGERY);
+  // v313 (VA-95120): a records ask now files to Medical Records (16) from the
+  // surgery line, not to Surgery; it still never goes to the Hub.
+  it('CAdec68c02dd191c1a5387288ba30d2371: the report from her last eye visit (v202 sent it to the Hub; v313 files it to Medical Records)', () => {
+    expect(departmentFor('Patient cannot sign the form online to get her report from her last eye visit.', SURGERY)).toBe(16);
   });
 
   it.each([
@@ -51,9 +53,9 @@ describe('1. a visit named only as a document\'s source stays on the surgery lin
     'Patient wants the notes from her last appointment.',
     'Patient needs the office visit notes sent to her primary doctor.',
     'Her visit appointment notes were never sent to her doctor.',
-  ])('stays home: %s', (text) => {
+  ])('v313 files to Medical Records: %s', (text) => {
     expect(asksAboutARoutineVisit(text)).toBe(false);
-    expect(departmentFor(text, SURGERY)).toBe(SURGERY);
+    expect(departmentFor(text, SURGERY)).toBe(16);
   });
 
   it('a document and an ask for a visit still reach the Hub', () => {

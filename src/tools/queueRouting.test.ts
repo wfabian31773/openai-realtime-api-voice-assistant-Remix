@@ -163,13 +163,21 @@ describe('a records request stays on the records line', () => {
     expect(detectCrossQueue('while I have you, I need to reschedule my appointment', RECORDS)?.departmentId).toBe(HVA);
   });
 
-  it('does not route anything INTO Medical Records', () => {
-    // Nothing here returns department 16. A records team is not a place to send
-    // a call on a keyword — the optician can pass a records question along.
+  it('v313: a records ask routes INTO Medical Records from every queue line (VA-95120)', () => {
+    // Retired rule: "nothing redirects into Medical Records". A records ask on
+    // the optical, surgery or tech line, or at the Hub, now files there.
     for (const home of [OPTICAL, SURGERY, TECH, HVA]) {
       const r = detectCrossQueue('can I get a copy of my medical records', home);
-      expect(r?.departmentId ?? null, `from department ${home}`).not.toBe(16);
+      expect(r?.departmentId ?? null, `from department ${home}`).toBe(16);
+      expect(r?.departmentName).toBe('Medical Records');
     }
+  });
+
+  it('v313: PCP Support and the records line are not redirected into Medical Records here', () => {
+    // PCP files records on its own path (fileToMedicalRecords, R-008); the
+    // records line is home.
+    expect(detectCrossQueue('can I get a copy of my medical records', 18)?.departmentId ?? null).not.toBe(16);
+    expect(detectCrossQueue('can I get a copy of my medical records', RECORDS)).toBeNull();
   });
 });
 
