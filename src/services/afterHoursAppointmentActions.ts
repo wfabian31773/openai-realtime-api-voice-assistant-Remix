@@ -320,7 +320,7 @@ export function distinctTimesNamed(text: string | undefined): Set<number> {
  * rather than served the first only (Codex P1 on #564, round 18).
  */
 const UNRESOLVED_CLOCK_WORDS =
-  /\b(?:noon|midday|midnight|o['’]?\s?clock|half past|quarter (?:past|to|after|till)|mediod[ií]a|medianoche|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:a\.?\s?m|p\.?\s?m|o['’]?\s?clock|thirty|fifteen|forty[- ]?five|oh\s+\w+|ten|twenty))\b/i;
+  /\b(?:(?:at|a las|around|about|by|before|after|until|till)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce)|noon|midday|midnight|o['’]?\s?clock|half past|quarter (?:past|to|after|till)|mediod[ií]a|medianoche|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:a\.?\s?m|p\.?\s?m|o['’]?\s?clock|thirty|fifteen|forty[- ]?five|oh\s+\w+|ten|twenty))\b/i;
 
 /**
  * A compact clock time ("1430", "930") the reader does not resolve. Beside a time
