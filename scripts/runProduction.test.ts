@@ -40,4 +40,31 @@ describe("the production launcher passes SIGTERM on and waits for the drain (VF-
     expect(out).toContain("api drained"); // the slower server was waited for, not abandoned
     expect(Date.now() - sentAt).toBeGreaterThanOrEqual(550);
   }, 15_000);
+
+  it("through the real tsx binary the server underneath hears SIGTERM too (npx did not relay it)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "launcher-ts-"));
+    const file = join(dir, "srv.ts");
+    writeFileSync(
+      file,
+      `process.stdout.write("ts up\\n");
+       process.on("SIGTERM", () => { setTimeout(() => { process.stdout.write("ts drained\\n"); process.exit(0); }, 300); });
+       setInterval(() => {}, 1000);`,
+    );
+    const child = spawn("bash", ["scripts/run-production.sh"], {
+      env: { ...process.env, LAUNCH_API_CMD: `./node_modules/.bin/tsx ${file}`, LAUNCH_VOICE_CMD: fakeServer(dir, "voice", 50) },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d.toString()));
+    await new Promise<void>((resolve) => {
+      const t = setInterval(() => {
+        if (out.includes("ts up") && out.includes("voice up")) {
+          clearInterval(t);
+          resolve();
+        }
+      }, 20);
+    });
+    child.kill("SIGTERM");
+    await new Promise<number | null>((resolve) => child.once("exit", (c) => resolve(c)));
+    expect(out).toContain("ts drained");
+  }, 30_000);
 });

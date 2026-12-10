@@ -15,8 +15,13 @@
 #
 # LAUNCH_API_CMD / LAUNCH_VOICE_CMD override the two commands for the test.
 
-API_CMD=${LAUNCH_API_CMD:-"npx tsx server/index.ts"}
-VOICE_CMD=${LAUNCH_VOICE_CMD:-"npx tsx src/server.ts"}
+# The local tsx binary, not `npx tsx`: npx is a wrapper that dies on SIGTERM
+# without passing it to the server underneath (measured: the server never ran
+# its handler), while tsx itself relays the signal to the server it runs.
+TSX=./node_modules/.bin/tsx
+[ -x "$TSX" ] || TSX="npx tsx"
+API_CMD=${LAUNCH_API_CMD:-"$TSX server/index.ts"}
+VOICE_CMD=${LAUNCH_VOICE_CMD:-"$TSX src/server.ts"}
 
 $API_CMD &
 API_PID=$!
