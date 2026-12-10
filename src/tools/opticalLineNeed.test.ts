@@ -202,6 +202,6 @@ describe('the live optical fallback never files to Surgery (no surgeon ask; Code
 
 describe('a weekday is not a past visit (Codex P2 on #579)', () => {
   it('"her appointment on Monday" is still an appointment ask', () => {
-    expect(opticalLineNeedFor('She needs the time of her appointment on Monday')?.departmentId).toBe(9);
+    expect(opticalLineNeedFor('She needs the time of her appointment on Monday')).toMatchObject({ departmentId: 9, requestReasonId: 149 });
   });
 });

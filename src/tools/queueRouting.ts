@@ -1620,7 +1620,7 @@ export function opticalLineNeedFor(text: string): QueueRedirect | null {
     const pair = officeCancelled ? [147, 'Reschedule Existing Appointment']
       : /\b(?:cancel\w*|cancelar)\b/.test(t) ? [148, 'Cancel Appointment']
       : /\b(?:reschedul\w*|re-?book\w*|chang\w*|mov(?:e|ed|ing)|postpon\w*|cambiar|mover|reprogramar)\b/.test(t) ? [147, 'Reschedule Existing Appointment']
-      : /\b(?:confirm\w*|verify\w*|verif\w*|details|running\s+late|late\s+for|check(?:ing)?\s+(?:on|if)|confirmar)\b/.test(t) ? [149, 'Appointment Confirmation Call']
+      : /\b(?:confirm\w*|verify\w*|verif\w*|details|time\s+of|what\s+time|when\s+is|running\s+late|late\s+for|check(?:ing)?\s+(?:on|if)|confirmar)\b/.test(t) ? [149, 'Appointment Confirmation Call']
       : [146, 'New Appointment Request'];
     return { departmentId: HVA_HUB, departmentName: 'HVA Hub', requestTypeId: 32, requestReasonId: pair[0] as number, requestReason: pair[1] as string,
       note: 'Scheduling request — taken on another line and routed here.' };
