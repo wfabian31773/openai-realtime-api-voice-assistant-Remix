@@ -1052,6 +1052,27 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
             `[PCP] ${callId}: appointment lookup matched by ${context.matchedBy ?? 'unknown'}` +
               `${context.identity?.unique === false ? ', several people' : ''} — withheld, not name and date of birth`,
           );
+          // v313 (Codex P2 on #577): a name-only fallback is a miss too; the
+          // second one files instead of offering the same step again.
+          const withheldMisses = pcpDirector.noteLookupMiss(callId);
+          if (withheldMisses >= 2) {
+            const fileNow =
+              'Do NOT read, confirm or deny any appointment. The patient still cannot be matched on their name AND date of birth. ' +
+              'Do not ask anything more about who the patient is: no record number, MRN, account number, address or ID. ' +
+              'File the request now with create_pcp_task, saying the patient was not matched on the call; the team will match the chart. ' +
+              'Then tell the caller it is logged.';
+            return {
+              success: true,
+              patientFound: false,
+              identityConfirmed: false,
+              suppressed: 'not_name_and_dob',
+              upcomingAppointments: [],
+              pastAppointments: [],
+              guidance: fileNow,
+              appointment_instruction: fileNow,
+              next_step: 'file',
+            };
+          }
           return {
             success: true,
             patientFound: false,

@@ -313,3 +313,14 @@ describe('Codex review of #577, round 3', () => {
     expect(String(p.callData?.transcript)).toMatch(/909-555-0188 is not the right number/);
   });
 });
+
+describe('Codex review of #577, round 4', () => {
+  it('P1: "no, call my office at …" still rejects the read-back number', () => {
+    const heard = readCallback([
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: No, call my office at 619 555 0123.',
+    ]);
+    expect(heard.rejected).toEqual(['tail:0100']);
+    expect(heard.stated, 'an office number is still not filed as theirs').toBeUndefined();
+  });
+});

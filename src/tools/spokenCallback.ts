@@ -135,8 +135,9 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       const answer = turns.slice(i + 1).find((t) => t.role === 'caller' || t.role === 'agent');
       if (!answer || answer.role !== 'caller') continue;
       const readBack = full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : [];
-      // An answer that itself gives a number is a correction, not a yes.
-      if (phoneNumbersIn(answer.text).length) continue;
+      // A "no" rejects the read-back number even when the reply gives another,
+      // and even when that other is not one we would file ("no, call my
+      // office at …"; Codex P1 on #577).
       if (TAKES_IT_BACK.test(answer.text)) {
         // Every confirmation of that number goes, full or suffix (Codex P1 on #577).
         for (const n of readBack) {
@@ -145,6 +146,8 @@ export function readCallback(lines: readonly string[]): HeardCallback {
         }
         continue;
       }
+      // An answer that itself gives a number is a correction, not a yes.
+      if (phoneNumbersIn(answer.text).length) continue;
       if (!YES.test(answer.text)) continue;
       for (const n of readBack) {
         confirmed.push(n);

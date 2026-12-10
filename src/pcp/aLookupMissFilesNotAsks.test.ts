@@ -96,3 +96,20 @@ describe('what this must not move', () => {
     expect(told).not.toMatch(INVENTED_ID);
   });
 });
+
+describe('Codex review of #577: a name-only fallback is a miss too', () => {
+  it('the second withheld name-only match files instead of offering the same step again', async () => {
+    lookupPatient.mockResolvedValue({
+      patientFound: true, matchedBy: 'name_only', identity: { unique: true, candidateCount: 1, candidates: [] },
+      upcomingAppointments: [], pastAppointments: [], totalAppointmentsFound: 0, scheduleReadStatus: 'available',
+    });
+    const id = freshCall(); const agent = build(id); await ready(id);
+    const first = await call(agent, 'lookup_patient_appointments', PATIENT);
+    expect(first.suppressed).toBe('not_name_and_dob');
+    expect(first.next_step).toBeUndefined();
+    const second = await call(agent, 'lookup_patient_appointments', PATIENT);
+    expect(second.suppressed).toBe('not_name_and_dob');
+    expect(second.next_step).toBe('file');
+    expect(second.upcomingAppointments).toEqual([]);
+  });
+});
