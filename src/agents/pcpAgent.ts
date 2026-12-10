@@ -40,7 +40,8 @@ import {
   type PcpVerificationStatus,
 } from '../pcp/policy';
 import type { StatedSchedulingIntent } from '../tools/queueRouting';
-import { refusePcp } from '../pcp/refusals';
+import { refusePcp, ABOUT_A_PATIENT_STEP_AFTER_DECLINE } from '../pcp/refusals';
+import { aboutAPatientUnread } from '../pcp/whoIsTheRequestAbout';
 import { asksForAPerson } from '../pcp/explicitAsk';
 import { preTransferGaps, preTransferQuestion } from '../pcp/preTransferIntake';
 import { QUEUE_CHOICE_WARNING, readQueueChoice, choseTheQueue } from '../pcp/queueChoice';
@@ -1842,7 +1843,12 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         // `caller_declined_queue` on the ticket the model files next.
         pcpDirector.markCallerDeclinedTheQueue(callId);
         console.info(`[PCP] the caller chose to have it taken here rather than hold for the queue (${callId})`);
-        return refusePcp('queue_choice_declined');
+        const declined = refusePcp('queue_choice_declined');
+        // An office that skipped the read to reach the transfer is read now,
+        // before filing (Codex P2 on #575).
+        return aboutAPatientUnread(pcpDirector.get(callId))
+          ? { ...declined, guidance: `${declined.guidance} ${ABOUT_A_PATIENT_STEP_AFTER_DECLINE}` }
+          : declined;
       }
       /**
        * ONE ROUND OF INTAKE, THEN THE DIAL — WHATEVER THEY SAID.
