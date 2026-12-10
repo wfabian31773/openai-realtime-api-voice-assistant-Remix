@@ -83,6 +83,23 @@ describe('createTicketDurable (optical, surgery, tech, records)', () => {
     expect(h.createTicket.mock.calls[0][0]).toMatchObject({ departmentId: 15, requestTypeId: 57, requestReasonId: 299 });
   });
 
+  it('reports the department it filed to, so the tool names that team (Dec 10 triage)', async () => {
+    noteCallLanguage(SID, 'es');
+    expect(await createTicketDurable({ ...HVA_RESCHEDULE, idempotencyKey: `call-${SID}` })).toMatchObject({ filedDepartmentId: 15 });
+    expect(await createTicketDurable(HVA_RESCHEDULE)).toMatchObject({ filedDepartmentId: 15 });
+  });
+
+  it('an English call reports the department the tool asked for', async () => {
+    expect(await createTicketDurable(HVA_RESCHEDULE)).toMatchObject({ filedDepartmentId: 9 });
+  });
+
+  it('a repeat answered with the existing ticket reports no department', async () => {
+    noteCallLanguage(SID, 'es');
+    h.writeToOutbox.mockResolvedValue({ outboxId: 'o1', alreadyExists: true, status: 'sent', ticketNumber: 'VA-9' });
+    const r = await createTicketDurable({ ...HVA_RESCHEDULE, idempotencyKey: `call-${SID}` });
+    expect(r.filedDepartmentId).toBeUndefined();
+  });
+
   it('an English call posts exactly what the tool built', async () => {
     await createTicketDurable(HVA_RESCHEDULE);
     expect(h.createTicket.mock.calls[0][0]).toEqual(HVA_RESCHEDULE);

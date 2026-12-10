@@ -27,6 +27,7 @@ import { ticketIdentityFields } from './ticketIdentity';
  *
  * NO HANDOFF. Operator ruling 2026-08-12: only PCP and Scheduling transfer.
  */
+import { filedTeam } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -567,6 +568,7 @@ registerTool({
       ? 'This request is filed at high priority. You may tell the caller it is marked urgent.'
       : 'This request is not confirmed as high priority. Do not tell the caller it is urgent or marked urgent, and do not say what priority it has.';
 
+    const filedTo = redirect ? filedTeam(res, redirect) : null;
     return {
       success: true,
       ticket_number: res.ticketNumber,
@@ -590,11 +592,12 @@ registerTool({
       // glasses request routed to Optical does not need a prescriber, and the
       // live curl on 2026-08-13 returned that note on exactly that.
       ...(cleanProvider || redirect ? {} : { note: 'No prescriber captured — ask who prescribed it if there is still time.' }),
-      ...(redirect
-        ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
+      // The team it was FILED to (filedTeam.ts): a Spanish appointment ask moves to the OCS Hub.
+      ...(filedTo
+        ? { routed_to: filedTo.departmentName, routed_department_id: filedTo.departmentId }
         : {}),
-      message: redirect
-        ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: filedTo
+        ? `Filed as ${res.ticketNumber} with our ${filedTo.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res, urgencyFix),

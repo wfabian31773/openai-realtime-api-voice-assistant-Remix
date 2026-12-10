@@ -69,6 +69,15 @@ export interface DurableCreateResult extends CreateTicketResponse {
    * add this payload to.
    */
   filedPriority?: TicketPriority;
+  /**
+   * The department this filing was sent to, after the rules applied here
+   * (the Spanish-to-OCS move). A tool names the team from this, never from the
+   * department it asked for: a Spanish caller was told "the HVA Hub will follow
+   * up" while the ticket filed to the OCS Hub (VA-95897, VA-95946, VA-96056,
+   * VA-96067, VA-96085). Undefined on a repeat that answers with a ticket that
+   * already exists, whose department this filing did not choose.
+   */
+  filedDepartmentId?: number;
 }
 
 function sentPriority(p: CreateTicketParams | undefined): TicketPriority | undefined {
@@ -402,13 +411,24 @@ async function fileOnce(
   requested: CreateTicketParams,
   options: DurableFilingOptions,
 ): Promise<DurableCreateResult> {
+  const params = routeSpanishSchedulingToOcs(requested).params;
+  const res = await fileRouted(params, options);
+  return res.success && res.ticketNumber && !res.alreadyFiled
+    ? { ...res, filedDepartmentId: params.departmentId }
+    : res;
+}
+
+async function fileRouted(
+  params: CreateTicketParams,
+  options: DurableFilingOptions,
+): Promise<DurableCreateResult> {
   /**
    * v297: a Spanish-speaking caller's appointment or consult files to the OCS
    * Hub (ticketing-app routing table R-028 / R-038), whichever line took it.
    * Here, before the outbox write, so a replay carries the same department.
    * Urgent filings and English calls come back unchanged (spanishSchedulingToOcs.ts).
+   * Applied in `fileOnce`, which reports the department it chose.
    */
-  const params = routeSpanishSchedulingToOcs(requested).params;
   /**
    * v279: every first filing carries the routing exit. `wrapCreateTicketPayload`
    * keeps it only on an Optical or Surgery payload that has not taken the exit

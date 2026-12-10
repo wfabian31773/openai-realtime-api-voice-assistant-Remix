@@ -1,4 +1,5 @@
 import { ticketIdentityFields } from './ticketIdentity';
+import { filedTeam } from './filedTeam';
 import {
   recordsLinePurpose, recordsRequestText, recordsLineRedirect, recordsWorkNotAccess, type RecordsWorkNotAccess,
 } from '../../shared/records-request-intent';
@@ -1894,6 +1895,7 @@ registerTool({
             line: ` The ticket says: by ${methodOnTicket} to ${oneLine(deliverTo)}. You may confirm exactly that, nothing more.` }
         : { delivery_on_ticket: 'not_captured', line: RECORDS_DELIVERY_NOT_ON_TICKET_LINE };
 
+    const filedTo = routedAway ? filedTeam(res, routedAway) : null;
     return {
       success: true,
       ticket_number: res.ticketNumber,
@@ -1926,25 +1928,26 @@ registerTool({
       // v225: closed set, no PHI, on the timeline allow-list: how many
       // records-line filings were a correction or a cancellation is a count.
       ...(notAccess ? { records_work: notAccess } : {}),
-      ...(routedAway
+      ...(routedAway && filedTo
         ? {
-            routed_to: routedAway.departmentName,
-            routed_department_id: routedAway.departmentId,
+            // The team it was FILED to (filedTeam.ts): a Spanish appointment ask moves to the OCS Hub.
+            routed_to: filedTo.departmentName,
+            routed_department_id: filedTo.departmentId,
             form_applies: false,
             // The model channel, not `message` (v43). The link may already
             // have been offered on the prompt's say-so before this answer.
             fix:
-              `This request was routed to the ${routedAway.departmentName} team, not Medical Records, so no ` +
+              `This request was routed to the ${filedTo.departmentName} team, not Medical Records, so no ` +
               `signing form applies to it. Do not offer a link, do not ask text or email, and do not call ` +
               `send_records_form. If you already offered a link, tell the caller no form is needed for this ` +
-              `request and that the ${routedAway.departmentName} team will follow up.`,
+              `request and that the ${filedTo.departmentName} team will follow up.`,
           }
         : notAccess
           ? { form_applies: false, fix: notAccessFix(notAccess, true) }
           : {}),
       // An urgent filing says nothing new to the caller: the plain line below.
-      message: routedAway && !urgentRoute
-        ? `Filed as ${res.ticketNumber} with our ${routedAway.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: filedTo && !urgentRoute
+        ? `Filed as ${res.ticketNumber} with our ${filedTo.departmentName} team. Read the ticket number back and say that team will follow up.`
         : formMessage ??
           `Filed as ${res.ticketNumber}. Read the ticket number back to the caller. Do not promise a date or say the records have been sent.${deliveryEcho?.line ?? ''}`,
       // A repeat filing on this call answers for the ticket that exists, last.

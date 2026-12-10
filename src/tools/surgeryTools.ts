@@ -27,6 +27,7 @@ import { ticketIdentityFields, validatedPatientFor } from './ticketIdentity';
  * resolve_location, check_open_tickets — come from `sharedPatientTools`, one
  * definition each, made queue-aware rather than forked.
  */
+import { filedTeam } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -1026,6 +1027,7 @@ registerTool({
       return postFailureToolResult(res, 'file_surgery_ticket');
     }
 
+    const filedTo = redirect || noSurgeonRefile ? filedTeam(res, redirect ?? noSurgeonDest) : null;
     return {
       success: true,
       ticket_number: res.ticketNumber,
@@ -1054,14 +1056,12 @@ registerTool({
       // them" apart from "we read it off the chart" without guessing.
       surgeon_source: filedOnSurgeryQueue && !noSurgeonRefile ? surgeonSource : 'none',
       // Say the number back. Callers ask for it, and staff quote it.
-      ...(redirect || noSurgeonRefile
-        ? {
-            routed_to: redirect ? redirect.departmentName : noSurgeonDest.departmentName,
-            routed_department_id: redirect ? redirect.departmentId : noSurgeonDest.departmentId,
-          }
+      // The team it was FILED to (filedTeam.ts): a Spanish appointment ask moves to the OCS Hub.
+      ...(filedTo
+        ? { routed_to: filedTo.departmentName, routed_department_id: filedTo.departmentId }
         : {}),
-      message: redirect || noSurgeonRefile
-        ? `Filed as ${res.ticketNumber} with our ${redirect ? redirect.departmentName : noSurgeonDest.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: filedTo
+        ? `Filed as ${res.ticketNumber} with our ${filedTo.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       ...(noSurgeonRefile
         ? {

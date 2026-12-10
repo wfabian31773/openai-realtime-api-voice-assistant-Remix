@@ -13,6 +13,7 @@ import { validatedPatientFor } from './ticketIdentity';
  * why routing by queue makes the prompt small — nothing here has to decide
  * whether the call is optical.
  */
+import { filedTeam } from './filedTeam';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 // lookup_patient, resolve_location and check_open_tickets are registered by the
@@ -925,6 +926,7 @@ registerTool({
       return postFailureToolResult(res, 'file_optical_ticket');
     }
 
+    const filedTo = redirect ? filedTeam(res, redirect) : null;
     return {
       success: true,
       ticket_number: res.ticketNumber,
@@ -938,11 +940,12 @@ registerTool({
       // from a ticket that merely mentions an office in its text.
       location_id: lookup.locationId,
       // Say the number back. Callers ask for it, and staff quote it.
-      ...(redirect
-        ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
+      // The team it was FILED to (filedTeam.ts): a Spanish appointment ask moves to the OCS Hub.
+      ...(filedTo
+        ? { routed_to: filedTo.departmentName, routed_department_id: filedTo.departmentId }
         : {}),
-      message: redirect
-        ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
+      message: filedTo
+        ? `Filed as ${res.ticketNumber} with our ${filedTo.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.
       ...repeatFilingFields(res),
