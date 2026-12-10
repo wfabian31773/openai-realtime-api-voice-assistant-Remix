@@ -2628,7 +2628,20 @@ import { callEnvironment } from "./callRecord";
  * Wayne's yes. No migration.
  */
 /*
- * (v311 above is on main.) v314 intake bundle (2026-12-10; was v313, renumbered because v310-v313 are taken), four fixes from the Dec 9 Daybook that
+ * v312 publish-drain (2026-12-10, VF-19): a publish no longer cuts a call that
+ * is still talking, as far as the platform allows. The public server counts
+ * the Twilio media streams it serves (streamDrain.ts); on SIGTERM it serves
+ * them out for up to RUNTIME_DRAIN_MAX_MS (45 s; 0 = the old immediate exit),
+ * then ends any still up through the teardown a closed socket runs, so the
+ * record, the request sweep and the ticket floor are not lost. /voice/health
+ * reports activeStreams and draining. scripts/wait-for-idle.ts is the
+ * pre-publish gate: publish only when it exits 0. Measured, 2026-11-10..12-10:
+ * 59 calls ended with no outcome and no call_events, 45 inside a publish
+ * window (v308 and v309 cut 4 on 2026-12-09). Numbered at merge, above v311
+ * (#570); #564 and #577 renumber above it. No migration.
+ */
+/*
+ * (v311 and v312 above are on main.) v314 intake bundle (2026-12-10; was v313, renumbered because v310-v313 are taken), four fixes from the Dec 9 Daybook that
  * need no product ruling:
  *  - Callback (VA-95600, VA-95912): a number the caller stated beats caller ID;
  *    the tech, optical, surgery and records tools file only a number read back

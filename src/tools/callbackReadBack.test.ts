@@ -543,3 +543,22 @@ describe('Codex review of #577 (19b25d0b)', () => {
   });
 });
 
+describe('Codex review of #577 (e008c5fc)', () => {
+  it('P1: a read-back "for this ticket" still records the no', () => {
+    const heard = readCallback([
+      'AGENT: Is the number ending in 1234 the best one to reach you for this ticket?',
+      'CALLER: No.',
+    ]);
+    expect(heard.rejected).toEqual(['tail:1234']);
+  });
+
+  it('P2: "No, 212-555-6789" keeps the replacement as the stated number', () => {
+    const heard = readCallback([
+      'AGENT: Is the number ending in 0100 the best one to reach you?',
+      'CALLER: No, 212-555-6789.',
+    ]);
+    expect(heard.stated).toBe('2125556789');
+    expect(heard.rejected).toEqual(['tail:0100']);
+  });
+});
+

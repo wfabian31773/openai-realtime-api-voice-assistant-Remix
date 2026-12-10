@@ -155,7 +155,10 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       if (!full.length && !(tail && tail.length === 4)) continue;
       // Only a read-back OF THE CALLBACK confirms one: "our office number is
       // …" answered "okay" confirms nothing (Codex P2 on #577).
-      if (!READ_BACK_CUE.test(turn.text) || NOT_THE_CALLERS.test(turn.text)) continue;
+      // "…to reach you for this ticket?" is still a read-back of the callback
+      // (Codex P1 on #577, e008c5fc): what the call is about is not whose number it is.
+      const cueText = turn.text.replace(/\b(?:for|on|about|regarding) (?:this|your|the) (?:ticket|request|case|order|claim)\b/g, ' ');
+      if (!READ_BACK_CUE.test(cueText) || NOT_THE_CALLERS.test(cueText)) continue;
       const answer = turns.slice(i + 1).find((t) => t.role === 'caller' || t.role === 'agent');
       if (!answer || answer.role !== 'caller') continue;
       const readBack = full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : [];
@@ -179,6 +182,12 @@ export function readCallback(lines: readonly string[]): HeardCallback {
           }
           rejected.push(n);
           dropMatching(confirmed, n);
+        }
+        // "No, 212-555-6789": the number given with the no is the caller's
+        // replacement, unless it is plainly someone else's (Codex P2 on #577, e008c5fc).
+        if (replacing.length && !NOT_THE_CALLERS.test(answer.text)) {
+          stated = replacing[replacing.length - 1];
+          for (let k = confirmed.length - 1; k >= 0; k -= 1) if (confirmed[k] !== stated) confirmed.splice(k, 1);
         }
         continue;
       }
