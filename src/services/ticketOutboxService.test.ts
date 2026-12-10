@@ -1092,10 +1092,21 @@ describe('v311: a declined row does not swallow the next need on the call (Codex
     const flip = (v: unknown): unknown => Array.isArray(v) ? v.map(flip)
       : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).reverse().map(([k, x]) => [k, flip(x)])) : v;
     const reordered = flip(JSON.parse(JSON.stringify(same)));
-    selectResults.push([{ id: 'ob-1', ticketNumber: null, status: 'sent', payload: { ...reordered, notFiled: { reasonCode: 'DF-06' } } }]);
+    selectResults.push([{ id: 'ob-1', ticketNumber: null, status: 'sent', payload: { ...(reordered as object), notFiled: { reasonCode: 'DF-06' } } }]);
     const res = await TicketOutboxService.writeToOutbox(same, 'CA0001');
     expect(res).not.toHaveProperty('reopened');
     expect(setPayloads).toHaveLength(0);
+  });
+  it('when another filing reopened the row first, a different need gets its own row (Codex P1 on #576)', async () => {
+    insertResults.push([], [{ id: 'ob-2' }]);
+    selectResults.push(
+      [{ id: 'ob-1', ticketNumber: null, status: 'sent', payload: { ...wrapCreateTicketPayload(OPTICAL_OTHER), notFiled: { reasonCode: 'DF-06' } } }],
+      [{ payload: { ...wrapCreateTicketPayload({ ...OPTICAL_OTHER, description: 'A third, different need.' }) } }],
+    );
+    updateResults.push([]); // the reopen lost the race
+    const res = await TicketOutboxService.writeToOutbox(wrapCreateTicketPayload({ ...OPTICAL_OTHER, description: 'A different need.' }), 'CA0001');
+    expect(res).toMatchObject({ outboxId: 'ob-2', alreadyExists: false });
+    expect(res.idempotencyKey).toMatch(/^call-CA0001-alt-[0-9a-f]{16}$/);
   });
   it('leaves a sent row with a ticket alone', async () => {
     insertResults.push([]);

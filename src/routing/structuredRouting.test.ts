@@ -64,6 +64,12 @@ describe('intakeFor: classifier reading -> request_type', () => {
   it('a dated surgery with no past-tense cue reads as before', () => {
     expect(surgeryStatusFrom('drops for surgery on December 15')).toBe('before');
   });
+  it('month and weekday words that are not dates do not read as before (Codex P2 on #576)', () => {
+    expect(surgeryStatusFrom('I need a refill. Surgery on May be postponed')).toBeUndefined();
+    expect(surgeryStatusFrom('drops, surgery on the market street office')).toBeUndefined();
+    expect(surgeryStatusFrom('drops for surgery on May 3')).toBe('before');
+    expect(surgeryStatusFrom('drops for surgery on Mar. 12')).toBe('before');
+  });
   it('"following surgery on <date>" is not read as before (Codex P2 on #576)', () => {
     expect(surgeryStatusFrom('I need more drops following surgery on December 1')).toBe('after');
     expect(surgeryStatusFrom('drops following surgery on Monday')).toBe('after');

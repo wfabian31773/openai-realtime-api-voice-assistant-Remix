@@ -1,6 +1,7 @@
 import { db } from '../../server/db';
 import { refileWithoutSurgeon } from './noSurgeonConsult';
 import { callLogs, ticketOutbox } from '../../shared/schema';
+import { createHash } from 'node:crypto';
 import { eq, and, lte, or, isNull, sql, inArray } from 'drizzle-orm';
 import { ticketingApiClient } from '../../server/services/ticketingApiClient';
 import { loggableTicketingError, loggableLookupError } from './loggableTicketingError';
@@ -408,6 +409,21 @@ export class TicketOutboxService {
             if (reopened.length > 0) {
               console.info(`[TICKET OUTBOX] ↻ Reopened declined row ${existing[0].id} for a new filing (${idempotencyKey})`);
               return { outboxId: existing[0].id, idempotencyKey, alreadyExists: true, status: 'pending', reopened: true };
+            }
+            // Another filing reopened the row first (Codex P1 on #576). Re-read it:
+            // the same request shares it; a different need gets its own row under
+            // a key of its own, so neither is lost or answered with the other's result.
+            const [now] = await db
+              .select({ payload: ticketOutbox.payload })
+              .from(ticketOutbox)
+              .where(eq(ticketOutbox.id, existing[0].id))
+              .limit(1);
+            const { notFiled: _n, ...current } = (now?.payload ?? {}) as Record<string, unknown>;
+            let same = false;
+            try { same = canonicalJson(current) === canonicalJson(params); } catch { /* treat as different */ }
+            if (!same) {
+              const alt = createHash('sha256').update(canonicalJson(params)).digest('hex').slice(0, 16);
+              return this.writeToOutbox(params, callSid, callLogId, { idempotencyKey: `${idempotencyKey}-alt-${alt}` });
             }
           }
 

@@ -127,7 +127,7 @@ const BEFORE_SURGERY = new RegExp(
  * "drops following surgery on Monday" is post-op (Codex P2 on #576).
  */
 const DATED_SURGERY = new RegExp(
-  String.raw`\b${SURGERY_NOUN}\s+(?:is\s+)?(?:on|for)\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b`,
+  String.raw`\b${SURGERY_NOUN}\s+(?:is\s+)?(?:on|for)\s+(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(?:the\s+)?\d{1,2}\b)`,
   'i',
 );
 /** A past qualifier anywhere in the words ("surgery on Monday last week") keeps the dated fallback from reading ahead (Codex P2 on #576). */
