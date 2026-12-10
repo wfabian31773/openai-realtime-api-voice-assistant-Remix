@@ -83,7 +83,7 @@ import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
-import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX } from "../tools/researchTaxonomy";
+import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX, isSideEffectReport } from "../tools/researchTaxonomy";
 import { callValue } from "../tools/gateAttempts";
 
 const CALLER_LINE = "CALLER: ";
@@ -479,6 +479,19 @@ export async function runRequestSweep(
               `patient name the caller said, read from the recording (${record.callSid})`,
           );
         }
+      }
+    }
+    /**
+     * v312: AN ANONYMOUS RESEARCH CALLER WHO REPORTED A SIDE EFFECT IS NEVER
+     * DROPPED FOR WANT OF A NAME. When the transcript's own words miss the
+     * keyword rules, the request reader (the model reading the recording) may
+     * still call it a side effect; if so the sweep files it (Codex, v312).
+     */
+    if (!decision.file && decision.reason === "no-name" && record.slug === "research" && !input.draftedRequest?.trim()) {
+      const reading: RequestReading = await readTheRequest(record.transcript, askRequest, [], record.callSid);
+      if (reading.kind === "request" && reading.sentence && isSideEffectReport(reading.sentence)) {
+        input = { ...input, requestFromRecording: reading.sentence };
+        decision = decideSweep(input);
       }
     }
     if (!decision.file) {

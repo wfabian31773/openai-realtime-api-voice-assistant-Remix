@@ -126,6 +126,18 @@ describe('v312 fix 1: the billing call record', () => {
     expect(JSON.stringify(out.turns)).not.toMatch(/1111/);
     expect(out.turns[1].text).toBe('Okay, go on.');
   });
+  it('a card split across two timed turns is scrubbed from the turns even when a turn holds a line break', async () => {
+    const { cardFreeTranscript } = await import('../runtime/mediaStreamBridge');
+    const turns = [
+      { role: 'caller', text: 'my card is\n4111 1111', atMs: 1 },
+      { role: 'agent', text: 'Go on.', atMs: 2 },
+      { role: 'caller', text: '1111 1111', atMs: 3 },
+    ] as never[];
+    const out = cardFreeTranscript('billing', 'CALLER: my card is 4111 1111\nAGENT: Go on.\nCALLER: 1111 1111', turns);
+    expect(JSON.stringify(out.turns)).not.toMatch(/1111/);
+    expect(out.transcript).not.toMatch(/1111/);
+    expect(out.turns[1].text).toBe('Go on.');
+  });
   it('every other line is returned as recorded', async () => {
     const { cardFreeTranscript } = await import('../runtime/mediaStreamBridge');
     const t = 'CALLER: 4111111111111111';

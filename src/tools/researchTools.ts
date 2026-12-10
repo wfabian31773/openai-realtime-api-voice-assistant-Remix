@@ -292,7 +292,7 @@ registerTool({
       marked_urgent: urgentSymptom || sideEffect,
       callback_confirmed: callbackConfirmed,
       ...(callbackUnavailable ? { callback_unavailable: true } : {}),
-      ...(sideEffect && !urgentSymptom ? { alerted_after_hours: true, ...(alertNumber ? { after_hours_ticket: alertNumber } : {}) } : {}),
+      ...(sideEffect && !urgentSymptom ? { alerted_after_hours: !!alertNumber, ...(alertNumber ? { after_hours_ticket: alertNumber } : { after_hours_alert_pending: true }) } : {}),
       spanish_marked: spanish,
       ...(urgentSymptom ? { routed_to: 'After Hours', routed_department_id: departmentId } : {}),
       message: urgentSymptom || sideEffect

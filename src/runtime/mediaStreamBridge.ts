@@ -3882,10 +3882,18 @@ export function cardFreeTranscript(
 ): { transcript: string; turns: TranscriptTurn[] } {
   if (slug !== "billing") return { transcript, turns };
   const clean = removeCardNumbers(transcript);
-  if (clean === transcript) return { transcript, turns };
-  const lines = clean.split("\n");
-  const rebuilt = lines.length === turns.length
-    ? turns.map((t, i) => ({ ...t, text: lines[i].replace(/^(?:CALLER|AGENT): ?/, "") }))
-    : turns.map((t) => ({ ...t, text: removeCardNumbers(t.text) }));
+  // The timed turns are scrubbed as their own conversation, one line per turn
+  // (a newline inside a turn is folded to a space first), so a card split across
+  // two turns is found even when neither half is a card alone.
+  const prefix = (t: TranscriptTurn) => (t.role === "caller" ? "CALLER: " : "AGENT: ");
+  const asLines = turns.map((t) => `${prefix(t)}${t.text.replace(/\s*\n\s*/g, " ")}`);
+  const scrubbed = removeCardNumbers(asLines.join("\n")).split("\n");
+  const rebuilt =
+    scrubbed.length === turns.length
+      ? turns.map((t, i) => {
+          const now = scrubbed[i].slice(prefix(t).length);
+          return now === asLines[i].slice(prefix(t).length) ? t : { ...t, text: now };
+        })
+      : turns.map((t) => ({ ...t, text: removeCardNumbers(t.text) }));
   return { transcript: clean, turns: rebuilt };
 }
