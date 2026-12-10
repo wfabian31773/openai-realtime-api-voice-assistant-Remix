@@ -191,10 +191,14 @@ export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment
  * so the date the agent read out answers it only if it is that surgery's; with
  * none, the call files. Any other question can mean any held visit.
  */
-export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment[]): HeldAppointment[] {
-  if (!NAMES_AN_OPERATION.test(fold(text))) return [...held];
+export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment[], now: Date = new Date()): HeldAppointment[] {
+  // A request that names a day means the visits on that day only (Codex P1 on
+  // #580, 6dbf5d3): reading another held visit's date does not answer it.
+  const named = askedAbout(text, held, now);
+  const onTheDay = monthDaysNamed(text).length || /\b(?:today|tomorrow)\b/.test(fold(text)) ? named : [...held];
+  if (!NAMES_AN_OPERATION.test(fold(text))) return onTheDay;
   const isOperation = (a: HeldAppointment) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' '));
-  return held.filter((a) => isOperation(a) && held.every((b) => b.date !== a.date || isOperation(b)));
+  return onTheDay.filter((a) => isOperation(a) && held.every((b) => b.date !== a.date || isOperation(b)));
 }
 
 const pacificDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(d);

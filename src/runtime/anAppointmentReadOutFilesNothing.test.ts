@@ -403,6 +403,18 @@ describe("Wayne's decisions on #580 (2026-12-10)", () => {
       expect(out.filed).toBe(true);
     });
 
+    it('a request naming one day is not answered by reading another held visit (Codex P1 on #580, 6dbf5d3)', async () => {
+      rows([row('2026-12-08', 'Exam'), row('2026-12-15', 'Exam')]);
+      const { out } = await sweep(SID_95375, 'optical', CONFIRM_CALL, 'Patient wants to confirm her appointment on December 15th.', said);
+      expect(out.filed).toBe(true);
+    });
+
+    it('the day named and read out: not filed', async () => {
+      rows([row('2026-12-08', 'Exam'), row('2026-12-15', 'Exam')]);
+      const { out } = await sweep(SID_95375, 'optical', CONFIRM_CALL, 'Patient wants to confirm her appointment on December 8th.', said);
+      expect(out).toEqual({ filed: false, reason: 'answered-on-the-call' });
+    });
+
     it('the agent read the surgery\'s own date: not filed', async () => {
       rows([row('2026-12-08', 'Cataract Surgery'), row('2026-12-20', 'Exam')]);
       const { out } = await sweep(SID_95375, 'surgery', CONFIRM_CALL, ASK, said);
