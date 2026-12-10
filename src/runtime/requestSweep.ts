@@ -160,6 +160,8 @@ export interface SweepInput {
    * staff note; it never feeds a request reason.
    */
   requestFromRecording?: string;
+  /** The recording reader's sentence names an urgent symptom (v313): files urgent. */
+  urgentFromRecording?: boolean;
   /**
    * v237: THE DATE OF BIRTH THE CALLER GAVE ON THIS CALL, `YYYY-MM-DD`, as the
    * spoken-DOB reader reads it (`spokenDob.ts`: the caller's answer to a
@@ -727,7 +729,10 @@ export const SWEPT_URGENT_SYMPTOM_NOTE =
  * On the records lane a records request is never judged urgent, as in
  * file_records_ticket (operator ruling 2026-11-09).
  */
-export function sweptUrgentSymptom(input: Pick<SweepInput, "slug" | "transcript">): boolean {
+export function sweptUrgentSymptom(input: Pick<SweepInput, "slug" | "transcript"> & { urgentFromRecording?: boolean }): boolean {
+  // Codex P1 on #580: the recording reader heard an urgent symptom in the call
+  // that the caller lines do not carry; it files urgent (sweepRunner sets it).
+  if (input.urgentFromRecording) return true;
   const said = callerLines(input.transcript);
   if (input.slug === "records" && RECORDS_REQUEST.test(` ${said.join(". ").toLowerCase().replace(/[’‘]/g, "'")} `)) {
     return false;

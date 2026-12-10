@@ -174,7 +174,11 @@ const AROUND_THE_OPERATION = /\b(?:post|pre)[- ]?(?:op|operative|surg\w*)\b/gi;
 export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment[]): boolean {
   if (!NAMES_AN_OPERATION.test(fold(text))) return true;
   const named = monthDaysNamed(text);
-  return held.some((a) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' ')) && (!named.length || named.includes(a.date.slice(5))));
+  const isOperation = (a: HeldAppointment) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' '));
+  const onNamedDays = held.filter((a) => !named.length || named.includes(a.date.slice(5)));
+  // Codex P2 on #580 (2b8bfa8): a surgery and an exam on the same day are two
+  // visits; the agent may have read the exam, so the question is not answered.
+  return onNamedDays.some(isOperation) && (!named.length || onNamedDays.every(isOperation));
 }
 
 const pacificDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(d);

@@ -82,7 +82,8 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
   return /^(1|true|on)$/i.test((env[SWEEP_FILES_WITHOUT_A_REQUEST_ENV] ?? "").trim());
 }
 import { draftedRequestFor } from "../tools/draftedRequest";
-import { recordsWorkToLog } from "../tools/recordsAsk";
+import { recordsWorkToLog, recordsAskKind } from "../tools/recordsAsk";
+import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import {
   agentReadAHeldAppointment, asksForAChange, asksOnlyAboutHeldAppointment, callerWillCallTheOffice, heldAppointmentsFor, heldVisitFitsTheAsk,
   namedDatesAreHeld,
@@ -567,11 +568,19 @@ export async function runRequestSweep(
           .filter((n): n is string => typeof n === "string" && n.trim().length > 0);
         const reading: RequestReading = await readTheRequest(record.transcript, askRequest, names, record.callSid);
         // Codex P1 on #580: the reader's own sentence can name an urgent
-        // symptom the written request left out; that call always files.
-        const readUrgent = reading.kind === "request" && reading.sentence
-          ? buildSweptTicket({ ...input, draftedRequest: undefined, requestFromRecording: reading.sentence }, decision).priority === "urgent"
-          : false;
-        if (reading.kind === "request" && reading.answeredOnTheCall === true && !readUrgent) {
+        // symptom the written request left out; that call always files, urgent,
+        // with the reader's words beside the written request. And a records ask
+        // only the reader saw (P2) always files too.
+        const readUrgent = reading.kind === "request" && !!reading.sentence &&
+          assessUrgentSymptom({ texts: [reading.sentence] }).status === "urgent" &&
+          !(record.slug === "records" && recordsWorkToLog(reading.sentence));
+        const readRecords = reading.kind === "request" && !!reading.sentence &&
+          (recordsAskKind(reading.sentence) !== null || (record.slug === "records" && recordsWorkToLog(reading.sentence)));
+        if (readUrgent && reading.kind === "request") {
+          input = { ...input, urgentFromRecording: true,
+            draftedRequest: `${written} ${reading.sentence}`.replace(/\s+/g, " ").trim() };
+        }
+        if (reading.kind === "request" && reading.answeredOnTheCall === true && !readUrgent && !readRecords) {
           noteReading(record, { verdict: "answered", filed: false });
           console.info(
             `[REQUEST SWEEP] ${record.slug}: not filed — ${appointmentRead ? "the agent read the appointment asked about" : "the caller will call the office"} ` +

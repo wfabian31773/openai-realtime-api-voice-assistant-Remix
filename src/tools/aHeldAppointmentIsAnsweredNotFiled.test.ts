@@ -103,6 +103,17 @@ describe('the filing tools decline a question about a held visit, once', () => {
     expect(await runTool('file_surgery_ticket', { ...base, request_description: ask })).toMatchObject({ answered_on_the_call: true });
   });
 
+  it('a surgery and an exam on the same day are two visits: the surgery question files (Codex P2 on #580, 2b8bfa8)', async () => {
+    resetVerifiedIdentities();
+    const row = (appointmentType: string, startTime: string) => ({ date: '2026-12-15', isoDate: '2026-12-15', dayOfWeek: 'x', timeOfDay: startTime,
+      startTime, location: 'Sampleton', provider: 'Dr Sample', status: 'Scheduled', appointmentType });
+    rememberVerifiedIdentity(sid, { firstName: 'Testa', lastName: 'Lake', dateOfBirth: '1950-01-02', certain: true,
+      nextAppointment: { date: '2026-12-15', location: 'Sampleton' },
+      appointmentContext: { upcomingAppointments: [row('Cataract Surgery', '07:00'), row('Exam', '09:00')], pastAppointments: [] } as any });
+    const out = await runTool('file_surgery_ticket', { ...base, request_description: 'Patient wants to confirm her surgery on December 15th.' });
+    expect(out).not.toMatchObject({ answered_on_the_call: true });
+  });
+
   it('names the visit asked about, not just the first few (Codex P2 on #580)', async () => {
     resetVerifiedIdentities();
     const row = (isoDate: string) => ({ date: isoDate, isoDate, dayOfWeek: 'x', timeOfDay: '9:00 AM', startTime: '09:00',
