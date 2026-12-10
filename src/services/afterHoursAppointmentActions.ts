@@ -437,7 +437,8 @@ export function pickTheAppointments(
     const half = partOfDayHalf(timeWords);
     if (half === 'both' || (half && timesNamedIn(timeWords).some((t) => t.meridiemStated && (half === 'am') !== (t.minutes < 720)))) return { refusal: 'appointment_ambiguous' };
     const said = readClockTime(timeWords);
-    if (!said) {
+    // The read-back start time must be readable in the time field itself, not only in the day field.
+    if (!said || !readClockTime(input.time ?? '')) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
       return readBack();
     }
