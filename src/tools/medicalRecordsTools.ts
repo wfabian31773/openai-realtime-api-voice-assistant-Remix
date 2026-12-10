@@ -1,3 +1,4 @@
+import { heldAppointmentAnswered } from './heldAppointmentAsk';
 import { ticketIdentityFields } from './ticketIdentity';
 import { recordsLineDestination } from './recordsAsk';
 import {
@@ -810,6 +811,10 @@ registerTool({
     const asksForRecords = RECORDS_REQUEST.test(` ${description.toLowerCase().replace(/[’‘]/g, "'")} `);
     const onLine = asksForRecords ? null : urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine?.status === 'clarify') return onsetClarifyResult('file_records_ticket', onLine.ask);
+    // v313 (VA-96102): a question about a visit the agent can read is answered,
+    // not filed. Never a records ask: those always log (CAP SOP, v203).
+    const answeredHere = asksForRecords ? undefined : heldAppointmentAnswered(callSid, description, onLine?.status === 'urgent');
+    if (answeredHere) return answeredHere;
     const urgentRoute: QueueRedirect | null = onLine?.status === 'urgent'
       ? {
           departmentId: URGENT_NON_TRANSFER_FILING.departmentId,

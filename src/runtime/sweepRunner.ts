@@ -69,6 +69,8 @@ const noReadingNote: SweepReadingNote = () => undefined;
  * access request logged, and a swept records request opens a case (v203).
  */
 export const SWEEP_FILES_ONLY_A_REQUEST_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech"]);
+/** v313: lanes where a written request the call already answered files nothing (see the sweep below). */
+export const WRITTEN_ANSWER_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "records"]);
 
 /**
  * The revert lever, read at teardown so it needs no deploy: set to `1`,
@@ -81,6 +83,10 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
 }
 import { draftedRequestFor } from "../tools/draftedRequest";
 import { recordsWorkToLog } from "../tools/recordsAsk";
+import {
+  agentReadAHeldAppointment, asksForAChange, asksOnlyAboutHeldAppointment, callerWillCallTheOffice, heldAppointmentsFor, heldVisitFitsTheAsk,
+  namedDatesAreHeld,
+} from "../tools/heldAppointmentAsk";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
 
@@ -503,6 +509,48 @@ export async function runRequestSweep(
     }
 
     /**
+     * v313: THE AGENT WROTE A REQUEST DOWN, AND THE CALL STILL ANSWERED IT.
+     * v290 (and v313 for records) skip an answered question only when nothing
+     * was written down; the reader never runs once a classify or filing tool
+     * carried the model's words, so these filed. Wayne, 2026-12-10: "when the
+     * agent read the appointment, the caller was satisfied and nothing is left
+     * to do, don't file." Two shapes, on optical, surgery and records:
+     *   - the written request asks only about a visit on this call's schedule,
+     *     every date it names is on it, and the agent said that visit's date
+     *     out loud (VA-95375 shape, where the filing tool now declines);
+     *   - the filing tool could not file, the agent gave the caller the
+     *     office's own number, and the caller said they would call it
+     *     (VA-79561, resolved by Wayne as handled on the call). Never for a
+     *     change or a document (a cancellation the caller will "call back"
+     *     to finish still files: VA-95022 shape).
+     * Either way the reader must ALSO say answered, literally true, so a
+     * caller who wanted anything more files. Never urgent, never with a ticket
+     * filed (`decision.file` already says none was), and on records never
+     * records work (CAP SOP, v203). The lever puts back the old rule.
+     */
+    const written = input.draftedRequest?.trim();
+    if (written && WRITTEN_ANSWER_LANES.has(record.slug) && !sweepFilesWithoutARequest() &&
+        !(record.slug === "records" && recordsWorkToLog(written)) &&
+        buildSweptTicket(input, decision).priority !== "urgent") {
+      const held = heldAppointmentsFor(record.callSid);
+      const appointmentRead = asksOnlyAboutHeldAppointment(written) && namedDatesAreHeld(written, held) &&
+        heldVisitFitsTheAsk(written, held) && agentReadAHeldAppointment(record.transcript, held);
+      const handedToTheOffice = !appointmentRead && !asksForAChange(written) && callerWillCallTheOffice(record.transcript);
+      if (appointmentRead || handedToTheOffice) {
+        const names = [decision.firstName, decision.lastName, identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName]
+          .filter((n): n is string => typeof n === "string" && n.trim().length > 0);
+        const reading: RequestReading = await readTheRequest(record.transcript, askRequest, names, record.callSid);
+        if (reading.kind === "request" && reading.answeredOnTheCall === true) {
+          noteReading(record, { verdict: "answered", filed: false });
+          console.info(
+            `[REQUEST SWEEP] ${record.slug}: not filed — ${appointmentRead ? "the agent read the appointment asked about" : "the caller will call the office"} ` +
+              `and the reader says nothing is left (${record.callSid})`,
+          );
+          return { filed: false, reason: "answered-on-the-call" };
+        }
+      }
+    }
+    /**
      * v201: NOTHING WAS WRITTEN DOWN, SO READ WHAT THE CALLER ASKED FOR.
      * Operator, 2026-11-11: a ticket that says "reason not captured" leaves
      * staff calling back just to find out what the call was about. Only when
@@ -539,6 +587,13 @@ export async function runRequestSweep(
        * literal true counts, so a reader that is unsure files as before.
        */
       const answered = reading.kind === "request" && reading.answeredOnTheCall === true;
+      const fileToolCalled = (input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name));
+      // v313 (VA-79561): the filing tool could not file, the agent gave the
+      // caller the office's number and the caller said they would call it.
+      // A tool that tried is no longer proof something is left then; the
+      // reader's literal true still decides, and a change or a document
+      // always files.
+      const handedOff = fileToolCalled && !asksForAChange(asked) && callerWillCallTheOffice(record.transcript);
       // A reason a tool captured on the call still files; a keyword label the
       // sweep derives from the caller's words afterwards ("surgery", "office")
       // does not outweigh the reader, or every answered surgery-time question
@@ -549,7 +604,7 @@ export async function runRequestSweep(
         (answered
           ? // Codex P2 on #552: a filing tool the agent called on the call
             // says there was a request; the sweep is its fallback, so it files.
-            !reasonCapturedOnTheCall(input) && !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name))
+            (!reasonCapturedOnTheCall(input) || handedOff) && (!fileToolCalled || handedOff)
           : reading.kind === "none" && buildSweptTicket(input, decision).description === SWEPT_TICKET_DESCRIPTION) &&
         // An urgent symptom in the caller's words is always filed (ai-bridge #124).
         buildSweptTicket(input, decision).priority !== "urgent";
@@ -572,8 +627,8 @@ export async function runRequestSweep(
         answered &&
         !sweepFilesWithoutARequest() &&
         !recordsWorkToLog(asked) &&
-        !reasonCapturedOnTheCall(input) &&
-        !(input.toolEvents ?? []).some((e) => /^file_[a-z]+_ticket$/.test(e.name)) &&
+        (!reasonCapturedOnTheCall(input) || handedOff) &&
+        (!fileToolCalled || handedOff) &&
         buildSweptTicket(input, decision).priority !== "urgent";
       if (recordsAnswered) {
         noteReading(record, { verdict: "answered", filed: false });

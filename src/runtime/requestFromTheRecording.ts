@@ -111,6 +111,8 @@ export const REQUEST_INSTRUCTIONS =
   "It is false when the caller wants anything done, changed, sent or refilled, anything looked into that the agent did not finish on the call, or a call back; when the agent offered or promised a message, " +
   "a callback, a transfer or to pass anything on; when the caller hung up before the answer was complete; " +
   "when the agent line that holds the answer ends with [interrupted] or [cut by guardrail (the caller may not have heard it); or when you are not sure. " +
+  // v313 (VA-79561, resolved by Wayne as handled on the call).
+  "One exception: it is true when the agent could not take the request, gave the caller the office's own number, and the caller said they would call that office themselves. " +
   'Answer with JSON only: {"request": string or null, "answeredOnTheCall": true or false}.';
 
 let client: OpenAI | null = null;

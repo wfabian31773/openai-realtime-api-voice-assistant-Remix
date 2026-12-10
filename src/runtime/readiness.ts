@@ -2622,6 +2622,12 @@ import { callEnvironment } from "./callRecord";
  * VA-96102: the records-line teardown sweep files nothing for a question the
  * agent answered on the call that is not records work (an appointment time, an
  * address, the records fax number); records asks still always file.
+ * VA-95375 / VA-79561 (optical, records, surgery): the optical, surgery and
+ * records filing tools decline, once per call, a question about a visit on the
+ * caller's schedule that the request dates (heldAppointmentAsk.ts); the sweep
+ * files nothing when the written request was such a question the agent read
+ * out, or when the tool could not file and the caller said they would call the
+ * office, and the reader also says answered. Changes and documents always file.
  * Above v310 (main). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =

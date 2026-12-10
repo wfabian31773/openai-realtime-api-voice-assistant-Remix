@@ -14,6 +14,7 @@ import { validatedPatientFor } from './ticketIdentity';
  * whether the call is optical.
  */
 import { homeFiledMessage } from './filedTeam';
+import { heldAppointmentAnswered } from './heldAppointmentAsk';
 import { registerTool, missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 // lookup_patient, resolve_location and check_open_tickets are registered by the
@@ -230,6 +231,9 @@ registerTool({
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine.status === 'clarify') return onsetClarifyResult(OPTICAL_FILE_TOOL, onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
+    // v313 (VA-95375): a question about a visit the agent can read is answered, not filed.
+    const answeredHere = heldAppointmentAnswered(callSid, description, urgentSymptom);
+    if (answeredHere) return answeredHere;
 
     const { OPTICAL_DEPARTMENT_ID, classificationByReasonId, classifyOptical } = await import(
       './opticalTaxonomy'
