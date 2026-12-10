@@ -29,7 +29,10 @@
  * EVERY REFUSAL IS SAFE. Nothing is written, the tool says so, and the agent
  * files the HVA ticket instead. Several appointments on the day a caller
  * wants cancelled (an exam and its scan) is a refusal: staff cancel the visit
- * as a whole. A confirm marks every appointment on that day.
+ * as a whole. A confirm acts on ONE appointment too (Codex P1 on #564, round 17):
+ * the one whose start time the caller stated; several on the day with no time
+ * (or two at that time), or a time the reader cannot parse, is a refusal and
+ * the Hub ticket is filed.
  */
 import { eyecareServiceTool } from './outreachAzulCancel';
 import { pacificNow, spokenTimeOf } from './afterHoursRouting';
@@ -43,6 +46,7 @@ export type LiveActionRefusal =
   | 'schedule_unavailable'
   | 'appointment_not_found'
   | 'appointment_ambiguous'
+  | 'time_unclear'
   | 'several_on_that_day'
   | 'appointment_passed'
   | 'procedure_appointment'
@@ -54,8 +58,16 @@ export type LiveActionRefusal =
   | 'service_failed';
 
 export type LiveActionResult =
-  | { ok: true; action: LiveAppointmentAction; already: boolean; isoDate: string; startTimes: string[]; count: number }
-  | { ok: false; action: LiveAppointmentAction; reason: LiveActionRefusal };
+  | { ok: true; action: LiveAppointmentAction; already: boolean; isoDate: string; startTimes: string[]; count: number; appointmentIds: string[] }
+  | {
+      ok: false;
+      action: LiveAppointmentAction;
+      reason: LiveActionRefusal;
+      /** Server-side only: the appointment(s) this refusal was about, when known. Never shown to the model. */
+      appointmentIds?: string[];
+      /** time_unclear only: the one appointment's real start time, to read back to the caller. */
+      readBackTime?: string;
+    };
 
 /** A Console fact for one of the person's appointments, ids kept server-side. */
 export interface ActionableAppointment {
@@ -173,16 +185,40 @@ const spoken = (hhmm: string) => {
 };
 
 /**
+ * Every different clock time named in the words the agent passed: "10:20 AM and
+ * 11:10 AM" names two. A caller asking for two visits must not be served the
+ * first only and told it is done (replayed from the 23 days to 2026-12-08:
+ * 4 cancels asked for "11:00 AM and 11:10 AM" style pairs). Same reading rules
+ * as spokenTimeOf, taken left to right without overlap.
+ */
+export function distinctTimesNamed(text: string | undefined): Set<number> {
+  const out = new Set<number>();
+  const re = /\b(\d{1,2}):(\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)?|\b(\d{1,2})\s*(a\.?\s?m\.?|p\.?\s?m\.?)|\b(?:at|a las)\s+(\d{1,2})(?![\d/:])/gi;
+  for (const m of (text ?? '').matchAll(re)) {
+    const t = spokenTimeOf(m[0]);
+    if (t) out.add(t.meridiemStated ? t.minutes : t.minutes % 720);
+  }
+  return out;
+}
+
+/**
  * WHICH APPOINTMENT. Pure. Live ones only (not cancelled, moved or kept).
- * A named day picks that day; no day picks the only day there is. A stated
- * time must be one of that day's (a.m./p.m. unstated matches either half).
- * A cancel needs the day to hold exactly one appointment.
+ * A named day picks that day; no day picks the only day there is. The write
+ * is for ONE appointment, never the whole day:
+ *  - a time the reader can parse picks the appointment(s) at that time (a.m. /
+ *    p.m. unstated matches either half of the clock); none is not found and
+ *    more than one is ambiguous;
+ *  - a time that was given but cannot be read ("noon") is never "no time":
+ *    with several appointments that day it is ambiguous, and with exactly one
+ *    it is refused with that appointment's real time, to be read back to the
+ *    caller and acted on only when they confirm that time;
+ *  - no time at all needs the day to hold exactly one appointment.
  */
 export function pickTheAppointments(
   action: LiveAppointmentAction,
   facts: readonly ActionableAppointment[],
   input: { day?: string; time?: string; now?: Date },
-): { targets: ActionableAppointment[] } | { refusal: LiveActionRefusal } {
+): { targets: ActionableAppointment[] } | { refusal: LiveActionRefusal; readBackTime?: string } {
   const { isoDate: today, minutes: nowMinutes } = pacificNow(input.now);
   const live = facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today);
   if (live.length === 0) return { refusal: 'appointment_not_found' };
@@ -193,19 +229,30 @@ export function pickTheAppointments(
   if (!day) return { refusal: 'appointment_ambiguous' };
   const onDay = live.filter((f) => f.isoDate === day);
   if (onDay.length === 0) return { refusal: 'appointment_not_found' };
-  const said = spokenTimeOf(input.time);
-  if (said) {
-    const match = onDay.filter((f) => f.begin && (
+  let targets: ActionableAppointment[];
+  if (input.time?.trim()) {
+    // Two different times named is a request for two visits: this tool does one.
+    if (distinctTimesNamed(input.time).size > 1) return { refusal: 'appointment_ambiguous' };
+    const said = spokenTimeOf(input.time);
+    if (!said) {
+      if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
+      const only = onDay[0];
+      return only.begin ? { refusal: 'time_unclear', readBackTime: spoken(only.begin) } : { refusal: 'appointment_ambiguous' };
+    }
+    targets = onDay.filter((f) => f.begin && (
       said.meridiemStated ? minutesOf(f.begin) === said.minutes : minutesOf(f.begin) % 720 === said.minutes % 720
     ));
-    if (match.length === 0) return { refusal: 'appointment_not_found' };
+    if (targets.length === 0) return { refusal: 'appointment_not_found' };
+    if (targets.length > 1) return { refusal: 'appointment_ambiguous' };
+  } else {
+    if (onDay.length > 1) return { refusal: 'several_on_that_day' };
+    targets = onDay;
   }
-  if (action === 'cancel' && onDay.length > 1) return { refusal: 'several_on_that_day' };
   // Today's appointment whose time has already gone is not one we can act on.
-  if (day === today && onDay.every((f) => f.begin && minutesOf(f.begin) < nowMinutes)) {
+  if (day === today && targets.every((f) => f.begin && minutesOf(f.begin) < nowMinutes)) {
     return { refusal: 'appointment_passed' };
   }
-  return { targets: onDay };
+  return { targets };
 }
 
 export interface LiveActionDeps {
@@ -222,9 +269,9 @@ export async function actOnTheAppointment(
   const { action } = input;
   const env = deps.env ?? process.env;
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const refuse = (reason: LiveActionRefusal): LiveActionResult => {
+  const refuse = (reason: LiveActionRefusal, extra: { appointmentIds?: string[]; readBackTime?: string } = {}): LiveActionResult => {
     console.info(`[AFTER-HOURS LIVE] ${action} not done: ${reason}`);
-    return { ok: false, action, reason };
+    return { ok: false, action, reason, ...extra };
   };
   if (!liveAppointmentActionsOn(env)) return refuse('live_actions_off');
   if (!env.EYECARE_AGENT_API_KEY) return refuse('scheduling_not_configured');
@@ -238,22 +285,26 @@ export async function actOnTheAppointment(
     return refuse('schedule_unavailable');
   }
   const picked = pickTheAppointments(action, facts, input);
-  if ('refusal' in picked) return refuse(picked.refusal);
+  if ('refusal' in picked) return refuse(picked.refusal, picked.readBackTime ? { readBackTime: picked.readBackTime } : {});
   const { targets } = picked;
-  if (targets.some((t) => isProcedureVisit(t.eventName))) return refuse('procedure_appointment');
+  const ids = targets.map((t) => t.appointmentId);
+  // From here every refusal names the appointment it was about, so the call's
+  // record can tell a failed second cancel from a first one that worked.
+  const refuseThese = (reason: LiveActionRefusal) => refuse(reason, { appointmentIds: ids });
+  if (targets.some((t) => isProcedureVisit(t.eventName))) return refuseThese('procedure_appointment');
 
   // Read each back: still this person's, still that day, not a block.
   let alreadyAll = true;
   const open: ActionableAppointment[] = [];
   for (const t of targets) {
     const d = await eyecareServiceTool('get_appointment_details', { appointmentId: t.appointmentId }, env, fetchImpl, deadlineAt);
-    if (d === 'timeout') return refuse('service_timeout');
-    if (d === 'failed' || d.notFound === true || typeof d.personId !== 'string') return refuse('appointment_not_found');
-    if (d.isPseudoPatient === true) return refuse('schedule_block');
-    if (d.personId.toLowerCase() !== input.personId.toLowerCase()) return refuse('person_mismatch');
-    if (String(d.appointmentDate ?? '').slice(0, 10) !== t.isoDate) return refuse('appointment_not_found');
+    if (d === 'timeout') return refuseThese('service_timeout');
+    if (d === 'failed' || d.notFound === true || typeof d.personId !== 'string') return refuseThese('appointment_not_found');
+    if (d.isPseudoPatient === true) return refuseThese('schedule_block');
+    if (d.personId.toLowerCase() !== input.personId.toLowerCase()) return refuseThese('person_mismatch');
+    if (String(d.appointmentDate ?? '').slice(0, 10) !== t.isoDate) return refuseThese('appointment_not_found');
     if (d.isCancelled === true) {
-      if (action === 'confirm') return refuse('appointment_already_cancelled');
+      if (action === 'confirm') return refuseThese('appointment_already_cancelled');
       continue;
     }
     alreadyAll = false;
@@ -263,26 +314,26 @@ export async function actOnTheAppointment(
   if (action === 'cancel' && open.length > 0) {
     const reasonName = (env[CANCEL_REASON_ENV] ?? '').trim() || DEFAULT_CANCEL_REASON;
     const list = await eyecareServiceTool('list_cancel_reasons', {}, env, fetchImpl, deadlineAt);
-    if (list === 'timeout') return refuse('service_timeout');
+    if (list === 'timeout') return refuseThese('service_timeout');
     const reasons = list === 'failed' || !Array.isArray(list.reasons) ? [] : (list.reasons as Array<{ id?: unknown; name?: unknown }>);
     const reason = reasons.find((r) => String(r.name ?? '').trim().toLowerCase() === reasonName.toLowerCase());
-    if (!reason || typeof reason.id !== 'string') return refuse('cancel_reason_not_found');
+    if (!reason || typeof reason.id !== 'string') return refuseThese('cancel_reason_not_found');
     for (const t of open) {
       const res = await eyecareServiceTool(
         'cancel_appointment',
         { appointmentId: t.appointmentId, cancelReasonId: reason.id, comment: 'Patient called the after-hours line to cancel (AI voice agent).' },
         env, fetchImpl, deadlineAt,
       );
-      if (res === 'timeout') return refuse('service_timeout');
-      if (res === 'failed' || !(res.cancelled === true || res.alreadyCancelled === true)) return refuse('service_failed');
+      if (res === 'timeout') return refuseThese('service_timeout');
+      if (res === 'failed' || !(res.cancelled === true || res.alreadyCancelled === true)) return refuseThese('service_failed');
     }
   }
   if (action === 'confirm') {
     alreadyAll = true;
     for (const t of open) {
       const res = await eyecareServiceTool('confirm_appointment', { appointmentId: t.appointmentId, confirmed: true }, env, fetchImpl, deadlineAt);
-      if (res === 'timeout') return refuse('service_timeout');
-      if (res === 'failed' || res.confirmed !== true) return refuse('service_failed');
+      if (res === 'timeout') return refuseThese('service_timeout');
+      if (res === 'failed' || res.confirmed !== true) return refuseThese('service_failed');
       if (res.alreadyConfirmed !== true) alreadyAll = false;
     }
   }
@@ -294,25 +345,72 @@ export async function actOnTheAppointment(
     isoDate: targets[0].isoDate,
     startTimes: targets.map((t) => (t.begin ? spoken(t.begin) : '')).filter(Boolean),
     count: targets.length,
+    appointmentIds: ids,
   };
 }
 
 // ── what this call did, for create_ticket and the teardown floor ───────────
 
-const done = new Map<string, Map<LiveAppointmentAction, 'done' | 'not_done'>>();
+/**
+ * Per call and per kind: which appointments were done, and whether the latest
+ * attempt that was NOT done is still owed. A success stays a success, but it is
+ * only the answer for the appointments it was for: a later cancel (or confirm)
+ * of another one that fails is still owed a Hub ticket (Codex P1 on #564).
+ */
+interface LiveRecord {
+  doneIds: Set<string>;
+  everDone: boolean;
+  failedIds: Set<string>;
+  unknownFailure: boolean;
+}
+const done = new Map<string, Map<LiveAppointmentAction, LiveRecord>>();
 const CAP = 5000;
 
-export function recordLiveAction(callKey: string | undefined, action: LiveAppointmentAction, outcome: 'done' | 'not_done'): void {
+export function recordLiveAction(
+  callKey: string | undefined,
+  action: LiveAppointmentAction,
+  outcome: 'done' | 'not_done',
+  appointmentIds?: readonly string[],
+): void {
   if (!callKey) return;
   if (done.size >= CAP && !done.has(callKey)) done.clear();
-  const m = done.get(callKey) ?? new Map();
-  // A success stays a success: a later failed retry does not undo the write.
-  if (m.get(action) !== 'done') m.set(action, outcome);
+  const m = done.get(callKey) ?? new Map<LiveAppointmentAction, LiveRecord>();
+  const r = m.get(action) ?? { doneIds: new Set<string>(), everDone: false, failedIds: new Set<string>(), unknownFailure: false };
+  const ids = appointmentIds ?? [];
+  if (outcome === 'done') {
+    r.everDone = true;
+    for (const id of ids) {
+      r.doneIds.add(id);
+      r.failedIds.delete(id);
+    }
+    // A success with no id to name (callers that predate ids) answers what came before it.
+    if (ids.length === 0) r.failedIds.clear();
+    // A success after a refusal that named no appointment is the caller's retry.
+    r.unknownFailure = false;
+  } else if (ids.length === 0) {
+    r.unknownFailure = true;
+  } else {
+    // A repeat failure about an appointment that was already done changes nothing.
+    for (const id of ids) if (!r.doneIds.has(id)) r.failedIds.add(id);
+  }
+  m.set(action, r);
   done.set(callKey, m);
 }
 
+/**
+ * 'done' when every attempt of this kind on the call was done; 'not_done' when
+ * one is still owed (even if another worked); undefined when none was tried.
+ */
 export function liveActionFor(callKey: string | undefined, action: LiveAppointmentAction): 'done' | 'not_done' | undefined {
-  return callKey ? done.get(callKey)?.get(action) : undefined;
+  const r = callKey ? done.get(callKey)?.get(action) : undefined;
+  if (!r) return undefined;
+  if (r.failedIds.size > 0 || r.unknownFailure) return 'not_done';
+  return r.everDone ? 'done' : 'not_done';
+}
+
+/** True when at least one appointment of this kind was done on the call, whatever came after. */
+export function liveActionDoneAny(callKey: string | undefined, action: LiveAppointmentAction): boolean {
+  return callKey ? done.get(callKey)?.get(action)?.everDone === true : false;
 }
 
 export function forgetLiveActions(callKey: string): void {

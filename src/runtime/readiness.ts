@@ -2608,7 +2608,12 @@ import { callEnvironment } from "./callRecord";
  * 148 or 149. Off switch AFTER_HOURS_LIVE_APPOINTMENT_ACTIONS=off. A
  * reschedule has no on-call tool here and files 32 / 147. The end-of-call teardown floor, which pinned dept 8 for every
  * request (VA-95009), files a scheduling request to the Hub with its type-32
- * pair the same way. Urgent and listed urgent symptoms keep After Hours
+ * pair the same way. A cancel or confirm acts on ONE appointment, the one at
+ * the time the caller stated: several at that time, several that day with no
+ * time, or a time that cannot be read ("noon") refuse and file the Hub ticket
+ * (a lone appointment is refused with its real time to read back first); what
+ * the call did is tracked per appointment, so a second cancel that fails still
+ * files, live and at the teardown floor. Urgent and listed urgent symptoms keep After Hours
  * (#556/#557). Above v309 (#574, on main) and everything before it on main,
  * all contained here. No migration. A Spanish
  * request goes to OCS (#563) before this route is read.

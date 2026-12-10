@@ -58,6 +58,7 @@ import {
 import {
   actOnTheAppointment,
   liveActionFor,
+  liveActionDoneAny,
   liveAppointmentActionsAvailable,
   recordLiveAction,
   type LiveActionResult,
@@ -366,6 +367,18 @@ export function liveActionReply(result: LiveActionResult): Record<string, unknow
       agent_instruction:
         'Nothing was changed. The caller is not verified on this call. Confirm their full name and date of birth ' +
         'with lookup_schedule, then try again. If they cannot be verified, file it with create_ticket.',
+    };
+  }
+  if (result.reason === 'time_unclear' && result.readBackTime) {
+    return {
+      success: false,
+      status: 'not_done',
+      reason: result.reason,
+      agent_instruction:
+        `Nothing was changed. The time given could not be matched to the appointment. Read the appointment's own time back ` +
+        `to the caller: ${result.readBackTime}. Only if they say yes to that exact time, call ${result.action}_appointment again ` +
+        `with appointment_time "${result.readBackTime}" and caller_said_yes true. If they do not, or you cannot, file it with ` +
+        `create_ticket (request_category ${result.action}_appointment). Never say it was ${verb} before the tool says so.`,
     };
   }
   return {
@@ -2586,7 +2599,7 @@ This does NOT affect the call - it's purely for internal tracking.`,
         day: params.appointment_date,
         time: params.appointment_time,
       });
-      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done');
+      if (result.ok || result.reason !== 'caller_not_verified') recordLiveAction(key, action, result.ok ? 'done' : 'not_done', result.appointmentIds);
       return liveActionReply(result);
     },
   });
@@ -3087,7 +3100,7 @@ The ticket will include schedule context (last appointment info) automatically.`
       // A cancel or confirm already done on the call that still files here
       // (another route: a surgery word, a records or billing request beside
       // it, an urgent symptom) tells staff it is done, so nobody redoes it.
-      const doneOnTheCall = (['cancel', 'confirm'] as const).filter((k) => liveActionFor(liveKey, k) === 'done');
+      const doneOnTheCall = (['cancel', 'confirm'] as const).filter((k) => liveActionDoneAny(liveKey, k));
       const doneOnTheCallNote = doneOnTheCall.length
         ? `DONE ON THE CALL: the agent ${doneOnTheCall.map((k) => (k === 'cancel' ? 'cancelled' : 'confirmed')).join(' and ')} the appointment in the schedule. Do not redo it.`
         : null;

@@ -8,8 +8,10 @@ import {
   actOnTheAppointment,
   appointmentDayOf,
   pickTheAppointments,
+  distinctTimesNamed,
   recordLiveAction,
   liveActionFor,
+  liveActionDoneAny,
   type ActionableAppointment,
 } from './afterHoursAppointmentActions';
 
@@ -78,15 +80,56 @@ describe('pickTheAppointments', () => {
     expect(pickTheAppointments('confirm', [fact()], { day: 'today', time: '1:10 PM', now: MORNING })).toHaveProperty('targets');
     expect(pickTheAppointments('confirm', [fact()], { day: 'today', time: '3:30 PM', now: MORNING })).toEqual({ refusal: 'appointment_not_found' });
   });
+  it('a stated time picks only the appointment at that time, never the whole day (9 AM and 3 PM double-booking)', () => {
+    const nine = fact({ appointmentId: 'nine', begin: '0900' });
+    const three = fact({ appointmentId: 'three', begin: '1500' });
+    for (const action of ['confirm', 'cancel'] as const) {
+      expect(pickTheAppointments(action, [nine, three], { day: '2026-10-06', time: '9:00 AM', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ targets: [nine] });
+      expect(pickTheAppointments(action, [nine, three], { day: '2026-10-06', time: '3 PM', now: MORNING })).toEqual({ targets: [three] });
+    }
+  });
+  it('two appointments at the stated time, or an unstated half of the clock that fits two, is ambiguous', () => {
+    const exam = fact({ appointmentId: 'exam', begin: '0900' });
+    const scan = fact({ appointmentId: 'scan', begin: '0900' });
+    expect(pickTheAppointments('confirm', [exam, scan], { day: '2026-10-06', time: '9:00 AM', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
+    const am = fact({ appointmentId: 'am', begin: '0900' });
+    const pm = fact({ appointmentId: 'pm', begin: '2100' });
+    expect(pickTheAppointments('confirm', [am, pm], { day: '2026-10-06', time: '9:00', now: new Date('2026-10-06T10:00:00Z') })).toEqual({ refusal: 'appointment_ambiguous' });
+  });
+  it('two different times named is a request for two visits: refused, never the first only', () => {
+    const a = fact({ appointmentId: 'a', begin: '1100' });
+    const b = fact({ appointmentId: 'b', begin: '1110' });
+    for (const time of ['11:00 AM and 11:10 AM', 'Friday, December 4, 2026, 10:20 AM and 11:10 AM', '9 AM and 3:15 PM']) {
+      for (const action of ['cancel', 'confirm'] as const) {
+        expect(pickTheAppointments(action, [a, b], { day: 'today', time, now: MORNING }), `${action} ${time}`).toEqual({ refusal: 'appointment_ambiguous' });
+      }
+    }
+    // one time said twice, or a date beside one time, is still one time
+    expect(pickTheAppointments('cancel', [a, b], { day: 'today', time: 'Tuesday, October 6, 2026 at 11:00 AM, the 11:00 AM one', now: MORNING })).toEqual({ targets: [a] });
+    expect(distinctTimesNamed('10:20 AM and 11:10 AM').size).toBe(2);
+    expect(distinctTimesNamed('2026-11-17 2:45 PM').size).toBe(1);
+    expect(distinctTimesNamed('noon').size).toBe(0);
+  });
+  it('a time that cannot be read is never "no time"', () => {
+    const noon = fact({ appointmentId: 'x', begin: '1500' });
+    const other = fact({ appointmentId: 'y', begin: '1700' });
+    // one appointment that day: refused, with its own time to read back
+    expect(pickTheAppointments('cancel', [noon], { day: 'today', time: 'noon', now: MORNING })).toEqual({ refusal: 'time_unclear', readBackTime: '3:00 PM' });
+    expect(pickTheAppointments('confirm', [noon], { day: 'today', time: 'after lunch', now: MORNING })).toEqual({ refusal: 'time_unclear', readBackTime: '3:00 PM' });
+    // several that day: ambiguous
+    expect(pickTheAppointments('confirm', [noon, other], { day: 'today', time: 'noon', now: MORNING })).toEqual({ refusal: 'appointment_ambiguous' });
+    // the read-back time, said back, then picks it
+    expect(pickTheAppointments('cancel', [noon], { day: 'today', time: '3:00 PM', now: MORNING })).toEqual({ targets: [noon] });
+  });
   it('cancelled, moved and kept appointments are not live', () => {
     for (const f of [fact({ cancelled: true }), fact({ rescheduled: true }), fact({ kept: true })]) {
       expect(pickTheAppointments('cancel', [f], { now: MORNING })).toEqual({ refusal: 'appointment_not_found' });
     }
   });
-  it('a cancel on a day with two appointments (an exam and its scan) is left to staff; a confirm marks both', () => {
+  it('a day with two appointments (an exam and its scan) and no time stated is left to staff, cancel and confirm alike', () => {
     const two = [fact(), fact({ appointmentId: 'scan', begin: '1250' })];
     expect(pickTheAppointments('cancel', two, { now: MORNING })).toEqual({ refusal: 'several_on_that_day' });
-    expect(pickTheAppointments('confirm', two, { now: MORNING })).toEqual({ targets: two });
+    expect(pickTheAppointments('confirm', two, { now: MORNING })).toEqual({ refusal: 'several_on_that_day' });
   });
   it('today\'s appointment whose time has passed is not acted on', () => {
     expect(pickTheAppointments('cancel', [fact({ begin: '0700' })], { now: MORNING })).toEqual({ refusal: 'appointment_passed' });
@@ -119,7 +162,7 @@ describe('actOnTheAppointment', () => {
   it('never writes for anyone but the verified person', async () => {
     const svc = service({ owner: OTHER });
     const r = await actOnTheAppointment({ action: 'cancel', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: svc.fetchImpl, load });
-    expect(r).toEqual({ ok: false, action: 'cancel', reason: 'person_mismatch' });
+    expect(r).toMatchObject({ ok: false, action: 'cancel', reason: 'person_mismatch' });
     expect(svc.calls.map((c) => c.name)).toEqual(['get_appointment_details']);
   });
 
@@ -142,13 +185,13 @@ describe('actOnTheAppointment', () => {
   it('a service error or a failed confirm is not_done, never done', async () => {
     const down = service({ status: 500 });
     expect(await actOnTheAppointment({ action: 'cancel', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: down.fetchImpl, load }))
-      .toEqual({ ok: false, action: 'cancel', reason: 'appointment_not_found' });
+      .toMatchObject({ ok: false, action: 'cancel', reason: 'appointment_not_found' });
     const timeout = service({ status: 504 });
     expect(await actOnTheAppointment({ action: 'confirm', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: timeout.fetchImpl, load }))
-      .toEqual({ ok: false, action: 'confirm', reason: 'service_timeout' });
+      .toMatchObject({ ok: false, action: 'confirm', reason: 'service_timeout' });
     const fails = service({ confirmFails: true });
     expect(await actOnTheAppointment({ action: 'confirm', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: fails.fetchImpl, load }))
-      .toEqual({ ok: false, action: 'confirm', reason: 'service_failed' });
+      .toMatchObject({ ok: false, action: 'confirm', reason: 'service_failed' });
   });
 
   it('a cancel of an appointment already cancelled is done (nothing to write); a confirm of one is refused', async () => {
@@ -158,7 +201,7 @@ describe('actOnTheAppointment', () => {
     expect(svc.calls.some((c) => c.name === 'cancel_appointment')).toBe(false);
     const svc2 = service({ cancelled: true });
     expect(await actOnTheAppointment({ action: 'confirm', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: svc2.fetchImpl, load }))
-      .toEqual({ ok: false, action: 'confirm', reason: 'appointment_already_cancelled' });
+      .toMatchObject({ ok: false, action: 'confirm', reason: 'appointment_already_cancelled' });
   });
 });
 
@@ -166,7 +209,7 @@ describe('a surgery, laser, injection or pre-surgical visit is the surgery team\
   it.each(['Surgery', 'Femto', 'YAG', 'Avastin Injection', 'Minor Procedure', 'H&P', 'AScan'])('%s: refused, nothing written', async (eventName) => {
     const svc = service();
     const r = await actOnTheAppointment({ action: 'cancel', personId: PERSON, now: MORNING }, { env: ENV, fetchImpl: svc.fetchImpl, load: async () => [fact({ eventName })] });
-    expect(r).toEqual({ ok: false, action: 'cancel', reason: 'procedure_appointment' });
+    expect(r).toMatchObject({ ok: false, action: 'cancel', reason: 'procedure_appointment' });
     expect(svc.calls).toHaveLength(0);
   });
   it.each(['Follow Up', '1 WK Post-Op', 'Dilated Exam', 'Visual Field', 'Cataract-Consult'])('%s: a visit, acted on', async (eventName) => {
@@ -177,10 +220,21 @@ describe('a surgery, laser, injection or pre-surgical visit is the surgery team\
 });
 
 describe('what the call did', () => {
-  it('a success stays a success after a later failed retry', () => {
+  it('a later failed attempt of the same kind is still owed, even after a success', () => {
     recordLiveAction('CA-x', 'cancel', 'done');
     recordLiveAction('CA-x', 'cancel', 'not_done');
-    expect(liveActionFor('CA-x', 'cancel')).toBe('done');
+    expect(liveActionFor('CA-x', 'cancel')).toBe('not_done');
+    expect(liveActionDoneAny('CA-x', 'cancel')).toBe(true);
     expect(liveActionFor('CA-x', 'confirm')).toBeUndefined();
+  });
+  it('a failure that names an appointment already done changes nothing; one that names another is still owed', () => {
+    recordLiveAction('CA-y', 'cancel', 'done', ['a']);
+    recordLiveAction('CA-y', 'cancel', 'not_done', ['a']);
+    expect(liveActionFor('CA-y', 'cancel')).toBe('done');
+    recordLiveAction('CA-y', 'cancel', 'not_done', ['b']);
+    expect(liveActionFor('CA-y', 'cancel')).toBe('not_done');
+    expect(liveActionDoneAny('CA-y', 'cancel')).toBe(true);
+    recordLiveAction('CA-y', 'cancel', 'done', ['b']);
+    expect(liveActionFor('CA-y', 'cancel')).toBe('done');
   });
 });
