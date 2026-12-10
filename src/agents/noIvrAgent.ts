@@ -389,8 +389,8 @@ export function liveActionReply(result: LiveActionResult): Record<string, unknow
     status: 'not_done',
     reason: result.reason,
     agent_instruction:
-      `Nothing was changed in the schedule. Never say the appointment was ${verb}. File it with create_ticket ` +
-      `(request_category ${result.action}_appointment) so the scheduling team can finish it, and only after ` +
+      `The schedule change could not be confirmed. Never say the appointment was ${verb}. File it with create_ticket ` +
+      `(request_category ${result.action}_appointment) so the scheduling team can check it and finish it, and only after ` +
       'create_ticket succeeds tell the caller their request was sent to the scheduling team.',
   };
 }
