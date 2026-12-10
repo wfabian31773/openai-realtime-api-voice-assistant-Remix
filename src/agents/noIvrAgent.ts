@@ -3073,6 +3073,10 @@ The ticket will include schedule context (last appointment info) automatically.`
       // yet, with a verified caller: sent back once to the on-call tool. Tried
       // and not done, or no verified caller: files to the Hub, 32 / 148 or 149.
       // Anything urgent keeps its routing (#556/#557).
+      // Whose ticket this is: the held identity, and only when the ticket's own name and birth date agree with it.
+      // A ticket for someone the held identity does not match drops the live-write identity until that person is verified.
+      const ticketPersonId = validatedPatientFor(metadata.callSid, params.first_name, params.last_name, params.date_of_birth)?.personId;
+      if (ticketPersonId !== verifiedPersonId) verifiedPersonId = undefined;
       const liveKind: LiveAppointmentAction | null =
         route.kind === 'existing_appointment' && (appointmentAction === 'cancel' || appointmentAction === 'confirm')
           ? appointmentAction : null;
@@ -3080,8 +3084,6 @@ The ticket will include schedule context (last appointment info) automatically.`
       if (liveKind && !urgentListed && !ahHint.classification.urgent) {
         // The model's own requires_callback flag does not keep the ticket: it follows the category default and is
         // true on a plain confirm (VA-94996). A caller who ASKED to be called, or who named another request, does.
-        // Whose ticket this is: the held identity, and only when the ticket's own name and birth date agree with it.
-        const ticketPersonId = validatedPatientFor(metadata.callSid, params.first_name, params.last_name, params.date_of_birth)?.personId;
         if (liveActionFor(liveKey, liveKind) === 'done' &&
           !mentionsAnotherRequest(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&
           !callerAskedToBeContacted(`${params.request_summary ?? ''} ${callerSaid(metadata.callId)}`) &&

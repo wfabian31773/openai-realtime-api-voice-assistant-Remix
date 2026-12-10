@@ -397,7 +397,8 @@ export function pickTheAppointments(
   const clockInDay = /\d{1,2}\s*:\s*\d{2}|\d\s*[ap]\.?\s?m|\b(?:at|a las)\s+\d|(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/i.test(input.day ?? '');
   // "today at noon" / "around 10" in the day field: a time named and not read.
   if (input.day && (UNRESOLVED_CLOCK_WORDS.test(input.day) || VAGUE_CLOCK.test(input.day))) return { refusal: 'appointment_ambiguous' };
-  const timeWords = [clockInDay ? input.day : '', input.time].filter((x): x is string => Boolean(x && x.trim())).join(' ');
+  const partInDay = partOfDayHalf(input.day ?? '') !== undefined;
+  const timeWords = [clockInDay || partInDay ? input.day : '', input.time].filter((x): x is string => Boolean(x && x.trim())).join(' ');
   if (timeWords.trim()) {
     // A visit whose start time is not known could be the one asked for: refuse rather than guess.
     if (onDay.length > 1 && onDay.some((f) => !f.begin)) return { refusal: 'appointment_ambiguous' };
