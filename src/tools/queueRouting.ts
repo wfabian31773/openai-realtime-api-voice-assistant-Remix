@@ -1579,7 +1579,7 @@ const OPTICAL_NEED_APPOINTMENT =
  * move, cancel or confirm one (Codex P2 on #579).
  */
 const VISIT_DONE =
-  /\b(?:had|has\s+had|have\s+had|was\s+seen|were\s+seen|got\s+seen|came\s+in|went\s+in|been\s+in|last\s+(?:visit|exam|appointment)|(?:exam|visit|appointment|appt)\s+(?:was\s+)?(?:yesterday|last\s+\w+|on\s+\w+day)|after\s+(?:her|his|their|my|the)\s+(?:eye\s+)?(?:exam|visit|appointment))\b/;
+  /\b(?:had|has\s+had|have\s+had|was\s+seen|were\s+seen|got\s+seen|came\s+in|went\s+in|been\s+in|last\s+(?:visit|exam|appointment)|(?:exam|visit|appointment|appt)\s+(?:was\s+)?(?:yesterday|last\s+\w+)|after\s+(?:her|his|their|my|the)\s+(?:eye\s+)?(?:exam|visit|appointment))\b/;
 const VISIT_STILL_ASKED =
   /\b(?:cancel\w*|reschedul\w*|re-?book\w*|confirm\w*|chang\w*|postpon\w*|schedule|book|new\s+(?:appointment|appt|visit)|another\s+(?:appointment|appt|visit)|next\s+(?:appointment|visit)|wants?\s+(?:an?\s+)?(?:appointment|appt|visit|exam))\b/;
 function visitIsHistory(t: string): boolean {
