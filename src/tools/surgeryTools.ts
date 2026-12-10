@@ -32,6 +32,7 @@ import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } f
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
 import { splitCallbackExtension } from '../utils/phone';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
+import { notFiledToolResult, structuredRoutingOn, withStructuredRouting } from '../routing/structuredRouting';
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
@@ -806,7 +807,11 @@ registerTool({
      * app derives on its own still files in Surgery on the first attempt, because
      * the first attempt is still sent to the app as department 2.
      */
-    const noSurgeonRefile = filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted;
+    // v311: on a structured line the table's G6 (R-031) decides what a
+    // request with no surgeon becomes: a consult (secondary_request_type,
+    // R-038) for a visit ask, otherwise DF-06. This refile does not run.
+    const structured = structuredRoutingOn('surgery');
+    const noSurgeonRefile = !structured && filedOnSurgeryQueue && !urgentSymptom && !lookup.providerId && surgeonAskExhausted;
     if (noSurgeonRefile && !lookup.locationId && !cleanLocation) {
       // Rule 1: the consult is booked at an office. No office anywhere, so ask.
       return missing(['location'], 'Which of our offices would be easiest for you to come to?');
@@ -991,9 +996,18 @@ registerTool({
     const res = await createTicketDurable(
       noSurgeonRefile
         ? refileWithoutSurgeon(ticketParams, description, { noteInDescription: true })
-        : ticketParams,
+        : withStructuredRouting(ticketParams, {
+          // v311: the classifier's reading as an intent; the table picks the department.
+          line: 'surgery',
+          pair: redirect ?? cls,
+          text: cleanDescription.value,
+          urgent: urgentSymptom,
+          ...(lookup.providerId ? { surgeonProviderId: lookup.providerId } : {}),
+          ...(lookup.locationId ? { homeLocationId: lookup.locationId } : {}),
+        }),
     );
 
+    if (res.filed === false) return notFiledToolResult(res, 'file_surgery_ticket');
     if (!res.success || !res.ticketNumber) {
       // The POST failed. createTicketDurable has already put the payload in the
       // outbox if it could; this only decides what the agent says about it.
@@ -1042,13 +1056,13 @@ registerTool({
       // them" apart from "we read it off the chart" without guessing.
       surgeon_source: filedOnSurgeryQueue && !noSurgeonRefile ? surgeonSource : 'none',
       // Say the number back. Callers ask for it, and staff quote it.
-      ...(redirect || noSurgeonRefile
+      ...((redirect && !structured) || noSurgeonRefile
         ? {
             routed_to: redirect ? redirect.departmentName : noSurgeonDest.departmentName,
             routed_department_id: redirect ? redirect.departmentId : noSurgeonDest.departmentId,
           }
         : {}),
-      message: redirect || noSurgeonRefile
+      message: (redirect && !structured) || noSurgeonRefile
         ? `Filed as ${res.ticketNumber} with our ${redirect ? redirect.departmentName : noSurgeonDest.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       ...(noSurgeonRefile

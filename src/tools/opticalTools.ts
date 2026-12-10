@@ -21,6 +21,7 @@ import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } f
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
 import { splitCallbackExtension } from '../utils/phone';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
+import { notFiledToolResult, structuredRoutingOn, withStructuredRouting } from '../routing/structuredRouting';
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
@@ -752,7 +753,7 @@ registerTool({
       );
     }
 
-    const res = await createTicketDurable({
+    const res = await createTicketDurable(withStructuredRouting({
       ...(validated ? { validatedPatient: filedDepartmentId === OPTICAL_DEPARTMENT_ID ? { ...validated,
         confirmedClinic: cleanLocation || officeFromRecord || validated.confirmedClinic } : validated } : {}),
       departmentId: filedDepartmentId,
@@ -855,8 +856,19 @@ registerTool({
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never
       // a real Twilio SID, when the retry lands on someone else's key.
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),
-    });
+    }, {
+      // v311: the classifier's reading (the cross-queue reader's when it
+      // fired, else the optical pair) as an intent; the table picks the
+      // department. Optical-line scheduling, first or third person, reads as
+      // a visit ask (Wayne, 2026-12-10: the HVA Hub, R-005).
+      line: 'optical',
+      pair: redirect ?? (await import('./queueRouting')).opticalLineVisitAskPair(description) ?? filing,
+      text: cleanDescription.value,
+      urgent: urgentSymptom,
+      ...(lookup.locationId ? { homeLocationId: lookup.locationId } : {}),
+    }));
 
+    if (res.filed === false) return notFiledToolResult(res, 'file_optical_ticket');
     if (!res.success || !res.ticketNumber) {
       // The POST failed. createTicketDurable has already put the payload in the
       // outbox if it could; this only decides what the agent says about it.
@@ -916,10 +928,11 @@ registerTool({
       // from a ticket that merely mentions an office in its text.
       location_id: lookup.locationId,
       // Say the number back. Callers ask for it, and staff quote it.
-      ...(redirect
+      // v311: on a structured line the table chose the team, so none is named.
+      ...(redirect && !structuredRoutingOn('optical')
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
-      message: redirect
+      message: redirect && !structuredRoutingOn('optical')
         ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.

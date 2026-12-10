@@ -2594,8 +2594,18 @@ import { callEnvironment } from "./callRecord";
  * closed days. Above v308 (#573, on main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
+/**
+ * v311 (provisional; #564 ships as v310, #570 as v312): STRUCTURED_ROUTING_MODE.
+ * The tech and optical lines file through the ticketing app's master routing
+ * table: the POST carries request_type, entry_line, caller_language and the
+ * other structured fields and no department; the table picks department,
+ * type, reason and assignee, and a don't-file answer (filed:false, DF-xx) is
+ * spoken and never replayed. Surgery is opt-in pending the DF-06 call; every
+ * other line files as before, logged. `STRUCTURED_ROUTING_MODE=off` restores
+ * v309 filing everywhere. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v309-practice-holiday-calendar-20261209";
+  "voice-runtime-v311-master-routing-table-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

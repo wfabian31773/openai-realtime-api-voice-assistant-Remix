@@ -33,6 +33,7 @@ import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
 import { splitCallbackExtension } from '../utils/phone';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
+import { notFiledToolResult, structuredRoutingOn, withStructuredRouting } from '../routing/structuredRouting';
 import { higherPriority, type TicketPriority } from '../services/ticketPriority';
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { verifiedDobFor } from './verifiedIdentity';
@@ -475,7 +476,7 @@ registerTool({
       );
     }
 
-    const res = await createTicketDurable({
+    const res = await createTicketDurable(withStructuredRouting({
       ...ticketIdentityFields(callSid, first, last, str(input.date_of_birth)),
       departmentId: filedDepartmentId,
       requestTypeId: filedTypeId,
@@ -523,8 +524,18 @@ registerTool({
       // Guarded: callSid can be a sentinel ("unknown", "latest", ...), never
       // a real Twilio SID, when the retry lands on someone else's key.
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),
-    });
+    }, {
+      // v311: the classifier's reading (the cross-queue reader's when it
+      // fired), as an intent; the table picks the department.
+      line: 'tech',
+      pair: redirect ?? cls,
+      text: cleanDescription.value,
+      urgent: urgentSymptom,
+      ...(lookup.providerId ? { surgeonProviderId: lookup.providerId } : {}),
+      ...(lookup.locationId ? { homeLocationId: lookup.locationId } : {}),
+    }));
 
+    if (res.filed === false) return notFiledToolResult(res, 'file_tech_ticket');
     if (!res.success || !res.ticketNumber) {
       return postFailureToolResult(res, 'file_tech_ticket');
     }
@@ -581,10 +592,11 @@ registerTool({
       // glasses request routed to Optical does not need a prescriber, and the
       // live curl on 2026-08-13 returned that note on exactly that.
       ...(cleanProvider || redirect ? {} : { note: 'No prescriber captured — ask who prescribed it if there is still time.' }),
-      ...(redirect
+      // v311: on a structured line the table chose the team, so none is named.
+      ...(redirect && !structuredRoutingOn('tech')
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
-      message: redirect
+      message: redirect && !structuredRoutingOn('tech')
         ? `Filed as ${res.ticketNumber} with our ${redirect.departmentName} team. Read the ticket number back and say that team will follow up.`
         : `Filed as ${res.ticketNumber}. Read the ticket number back to the caller.`,
       // A repeat filing on this call answers for the ticket that exists, last.

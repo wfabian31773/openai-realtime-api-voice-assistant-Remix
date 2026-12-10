@@ -10,6 +10,8 @@ import type { PcpTicketPayload, PcpTicketResponse, PcpWithdrawRequest, PcpWithdr
 import { noteTicketFiled } from './ticketFilingPulse';
 import { normalizeProviderNameForTicket } from '../../src/services/ticketFieldSanitizers';
 import { callbackExtensionFilings, syncWithCallbackExtensions } from '../../src/services/callbackExtensionNote';
+// Static: a dynamic import here adds a microtask hop before the request timer starts (ticketingApiClientBodyReadIsBounded).
+import { wireBodyFor } from '../../src/routing/structuredRouting';
 
 export interface CallData {
   callSid?: string;
@@ -115,9 +117,24 @@ export interface CreateTicketParams {
   priority?: "low" | "normal" | "medium" | "high" | "urgent";
   callData?: CallData;
   idempotencyKey?: string; // Undeclared here let a typo compile clean and send nothing — see PR #220.
+  /**
+   * v311: the master routing table's fields for this filing
+   * (src/routing/structuredRouting.ts). When its line is structured, the
+   * wire body carries these and no department; otherwise it is never sent.
+   */
+  tablePayload?: import('../../src/routing/tableContract').TablePayload;
 }
 
 export interface CreateTicketResponse {
+  /**
+   * v311, table path only: `false` means the table decided not to file
+   * (contract §4.2). No ticket exists; `script` is what the agent says.
+   */
+  filed?: boolean;
+  reasonCode?: import('../../src/routing/tableContract').DontFileCode;
+  ruleId?: string;
+  script?: string;
+  scriptLanguage?: 'en' | 'es';
   success: boolean;
   /** The call was appended to an existing ticket as a separate contact. */
   consolidated?: boolean;
@@ -899,8 +916,15 @@ export class TicketingApiClient {
       const response = await this.makeRequest<CreateTicketResponse>(
         "/api/voice-agent/create-ticket",
         "POST",
-        requestParams
+        wireBodyFor(requestParams as CreateTicketParams),
       );
+
+      // v311: the table chose not to file. No ticket, nothing to write back,
+      // and not a filing for the alarm's positive signal.
+      if (response.filed === false) {
+        console.info(`[TICKETING API] table did not file: ${response.reasonCode ?? 'no code'} (rule ${response.ruleId ?? 'none'})`);
+        return response;
+      }
 
       console.info(
         `[TICKETING API] ✓ Ticket created: ${response.ticketNumber} (ID: ${response.ticketId})`

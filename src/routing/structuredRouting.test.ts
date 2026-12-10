@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
+import { noteCallLanguage, resetCallLanguagesForTests } from '../services/callLanguage';
+import { intakeFor, surgeryStatusFrom } from './requestTypeMap';
+import {
+  READY_LINES,
+  isStructured,
+  notFiledToolResult,
+  structuredLines,
+  tablePayloadFor,
+  wireBodyFor,
+  withStructuredRouting,
+} from './structuredRouting';
+import { DEPARTMENT_KEYS, REQUEST_TYPES } from './tableContract';
+
+// Fake data only. No real patient, ticket or call.
+const SID = 'CA' + '0'.repeat(31) + '1';
+const base = (): CreateTicketParams =>
+  ({
+    departmentId: 3,
+    requestTypeId: 41,
+    requestReasonId: 154,
+    queue: 'department',
+    routingAskExhausted: true,
+    description: 'Test caller asks about eye drops.',
+    patientFirstName: 'Test',
+    patientLastName: 'Caller',
+    patientBirthYear: '1950',
+    patientBirthMonth: '1',
+    patientBirthDay: '2',
+    patientPhone: '5555550100',
+    callData: { callSid: SID },
+  }) as unknown as CreateTicketParams;
+
+describe('STRUCTURED_ROUTING_MODE', () => {
+  it('defaults to the ready lines: tech and optical, not surgery', () => {
+    expect(structuredLines({})).toEqual(READY_LINES);
+    expect(READY_LINES).toEqual(['tech', 'optical']);
+    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'on' })).toEqual(READY_LINES);
+  });
+  it('off turns every line back to legacy filing', () => {
+    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'off' })).toEqual([]);
+  });
+  it('a list picks exactly those lines and ignores unknown ones', () => {
+    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'surgery, pcp ,bogus' })).toEqual(['surgery']);
+  });
+  it('all never includes pcp (pcp-ticket is outside the table)', () => {
+    expect(structuredLines({ STRUCTURED_ROUTING_MODE: 'all' })).not.toContain('pcp');
+  });
+});
+
+describe('intakeFor: classifier reading -> request_type', () => {
+  it('maps a tech medication reason to medication, every mapping is a table enum', () => {
+    const i = intakeFor({ line: 'tech', pair: { requestTypeId: 41, requestReasonId: 154 }, text: 'refill question', urgent: false });
+    expect(i.request_type).toBe('medication');
+    expect(REQUEST_TYPES).toContain(i.request_type);
+  });
+  it('medication before a surgery becomes surgery_medication_pre (R-023)', () => {
+    const i = intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'drops for my upcoming cataract surgery', urgent: false });
+    expect(i.request_type).toBe('surgery_medication_pre');
+    expect(i.surgery_status).toBe('before');
+  });
+  it('a dated surgery with no past-tense cue reads as before', () => {
+    expect(surgeryStatusFrom('drops for surgery on December 15')).toBe('before');
+  });
+  it('after surgery stays medication with status after', () => {
+    const i = intakeFor({ line: 'tech', pair: { requestReasonId: 154 }, text: 'drops after surgery last week', urgent: false });
+    expect(i.request_type).toBe('medication');
+    expect(i.surgery_status).toBe('after');
+  });
+  it('an explicit pre-op drops reading is not demoted and sends no conflicting status', () => {
+    const i = intakeFor({ line: 'surgery', pair: { requestReasonId: 529 }, text: 'pre-op drops, I had surgery on my other eye', urgent: false });
+    expect(i.request_type).toBe('surgery_medication_pre');
+    expect(i.surgery_status).toBeUndefined();
+  });
+  it("each department's Other reason keeps its subject instead of falling to the line", () => {
+    expect(intakeFor({ line: 'tech', pair: { requestReasonId: 536 }, text: 'x', urgent: false }).request_type).toBe('glasses_order');
+    expect(intakeFor({ line: 'optical', pair: { requestReasonId: 542 }, text: 'x', urgent: false }).request_type).toBe('medication');
+    expect(intakeFor({ line: 'surgery', pair: { requestReasonId: 539 }, text: 'x', urgent: false }).request_type).toBe('appointment_new');
+  });
+  it('an urgent symptom is urgent_symptom whatever the line', () => {
+    expect(intakeFor({ line: 'optical', pair: { requestReasonId: 1 }, text: 'x', urgent: true }).request_type).toBe('urgent_symptom');
+  });
+  it('no pair falls back to the line base', () => {
+    expect(intakeFor({ line: 'optical', pair: {}, text: 'x', urgent: false }).request_type).toBe('glasses_order');
+  });
+});
+
+describe('wire body', () => {
+  const env = { STRUCTURED_ROUTING_MODE: 'tech' };
+  beforeEach(() => {
+    resetCallLanguagesForTests();
+    vi.stubEnv('STRUCTURED_ROUTING_MODE', 'tech');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('a structured filing carries the table fields and no department key', () => {
+    const p = withStructuredRouting(base(), { line: 'tech', pair: { requestReasonId: 154 }, text: 'refill', urgent: false });
+    expect(isStructured(p, env)).toBe(true);
+    const body = wireBodyFor(p, env);
+    for (const k of DEPARTMENT_KEYS) expect(body).not.toHaveProperty(k);
+    expect(body).not.toHaveProperty('routingAskExhausted');
+    expect(body).not.toHaveProperty('tablePayload');
+    expect(body).toMatchObject({ entry_line: 'tech', caller_language: 'en', request_type: 'medication', patient_dob: '1950-01-02', call_sid: SID });
+  });
+  it('entry_line, caller_language and request_type travel together or not at all', () => {
+    const p = withStructuredRouting(base(), { line: 'tech', pair: { requestReasonId: 154 }, text: 'refill', urgent: false });
+    const off = wireBodyFor(p, { STRUCTURED_ROUTING_MODE: 'off' });
+    expect(off).not.toHaveProperty('entry_line');
+    expect(off).not.toHaveProperty('caller_language');
+    expect(off).not.toHaveProperty('request_type');
+    expect(off).toMatchObject({ departmentId: 3, requestReasonId: 154 });
+  });
+  it('a line not switched on files exactly as before', () => {
+    const p = withStructuredRouting(base(), { line: 'surgery', pair: { requestReasonId: 534 }, text: 'x', urgent: false });
+    expect(p).not.toHaveProperty('tablePayload');
+    expect(wireBodyFor(p, env)).toEqual(base());
+  });
+  it('a Spanish call sends caller_language es', () => {
+    noteCallLanguage(SID, 'Spanish');
+    expect(tablePayloadFor(base(), { line: 'tech', pair: { requestReasonId: 154 }, text: 'x', urgent: false }).caller_language).toBe('es');
+  });
+  it('an impossible birth date is left out instead of sent', () => {
+    const p = { ...base(), patientBirthMonth: '2', patientBirthDay: '30' } as CreateTicketParams;
+    expect(tablePayloadFor(p, { line: 'tech', pair: {}, text: 'x', urgent: false })).not.toHaveProperty('patient_dob');
+  });
+  it('ids the tool resolved go out as table ids', () => {
+    const t = tablePayloadFor(base(), { line: 'optical', pair: { requestReasonId: 1 }, text: 'x', urgent: false, homeLocationId: 12, surgeonProviderId: 34 });
+    expect(t).toMatchObject({ home_location_id: 12, location_source: 'asked', surgeon_provider_id: 34, surgeon_source: 'asked' });
+  });
+});
+
+describe('notFiledToolResult (contract §4.2)', () => {
+  it('speaks the DF script exactly and forbids refiling', () => {
+    const r = notFiledToolResult({ success: true, filed: false, reasonCode: 'DF-06', ruleId: 'R-031', script: 'Fake script.' } as never, 'file_surgery_ticket');
+    expect(r).toMatchObject({ success: false, filed: false, retryable: false, reason_code: 'DF-06', say_exactly: 'Fake script.' });
+    expect(r.message).toMatch(/do not promise a callback/i);
+  });
+  it('DF-09 and DF-11 are instructions, never spoken', () => {
+    const r = notFiledToolResult({ success: true, filed: false, reasonCode: 'DF-11', script: 'Polite close; log only' } as never, 't');
+    expect(r).not.toHaveProperty('say_exactly');
+  });
+});

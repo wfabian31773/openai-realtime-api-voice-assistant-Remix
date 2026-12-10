@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../../server/db', () => ({ db: {} }));
 vi.mock('../../server/storage', () => ({ storage: { releaseTicketCreationLock: async () => {} } }));
@@ -23,7 +23,12 @@ const clinic = 'Synthetic Optical Clinic';
 const surgery = 'Synthetic Surgery Center';
 const virtual = 'Synthetic Virtual Visits';
 
+// These cases pin the legacy (STRUCTURED_ROUTING_MODE=off) department
+// choice at the HTTP boundary; the structured case is at the end.
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
+  vi.stubEnv('STRUCTURED_ROUTING_MODE', 'off');
   vi.restoreAllMocks();
   resetVerifiedIdentities();
   vi.spyOn(directory, 'isDirectoryConfigured').mockReturnValue(true);
@@ -124,4 +129,31 @@ it('Optical preserves the office the caller confirmed earlier instead of hydrati
     request_description: 'When will my glasses be ready?' })).toMatchObject({ success: true });
   expect(send.mock.lastCall?.[2]).toMatchObject({ departmentId: 1, locationOfLastVisit: surgery,
     locationId: 31, locationSource: 'caller' });
+});
+
+it('v311: on a structured line the same redirect sends the table fields and no department', async () => {
+  vi.stubEnv('STRUCTURED_ROUTING_MODE', 'tech');
+  rememberVerifiedIdentity(sid, { firstName: 'Alex', lastName: 'Synthetic', dateOfBirth: '1970-01-02', certain: true,
+    personId: '00000000-0000-4000-8000-000000000001', usualOffice: clinic });
+  const send = vi.spyOn(ticketingApiClient as any, 'makeRequest')
+    .mockResolvedValue({ success: true, ticketNumber: 'VA-SYNTHETIC' });
+  expect(await runTool('file_tech_ticket', { call_sid: sid, location: clinic,
+    first_name: 'Alex', last_name: 'Synthetic', date_of_birth: '1970-01-02', callback_number: '5555550100',
+    request_description: 'When will my glasses be ready for pickup?' })).toMatchObject({ success: true });
+  const body = send.mock.lastCall?.[2] as Record<string, unknown>;
+  expect(body).toMatchObject({ entry_line: 'tech', caller_language: 'en', request_type: 'glasses_order',
+    caller_type: 'patient', call_sid: sid, home_location_id: 31 });
+  for (const k of ['departmentId', 'requestTypeId', 'requestReasonId', 'queue']) expect(body).not.toHaveProperty(k);
+});
+
+it('v311: a don\'t-file answer is spoken exactly and nothing is queued', async () => {
+  vi.stubEnv('STRUCTURED_ROUTING_MODE', 'tech');
+  rememberVerifiedIdentity(sid, { firstName: 'Alex', lastName: 'Synthetic', dateOfBirth: '1970-01-02', certain: true,
+    personId: '00000000-0000-4000-8000-000000000001', usualOffice: clinic });
+  vi.spyOn(ticketingApiClient as any, 'makeRequest').mockResolvedValue({ success: true, filed: false,
+    reasonCode: 'DF-07', ruleId: 'R-032', script: 'Fake no-office script.', scriptLanguage: 'en' });
+  expect(await runTool('file_tech_ticket', { call_sid: sid, location: clinic,
+    first_name: 'Alex', last_name: 'Synthetic', date_of_birth: '1970-01-02', callback_number: '5555550100',
+    request_description: 'When will my glasses be ready for pickup?' })).toMatchObject({
+    success: false, filed: false, retryable: false, reason_code: 'DF-07', say_exactly: 'Fake no-office script.' });
 });

@@ -839,6 +839,16 @@ export function opticalLineAsksForAVisit(text: string): boolean {
   return true;
 }
 /**
+ * v311 structured routing: the optical line's visit ask as a type-32 pair,
+ * whoever the visit is for (first or third person). Only the INTENT is used:
+ * `requestTypeFromPair` turns it into the table's request_type and the
+ * table picks the department (R-005 / R-028). Null when the request is not a
+ * visit ask, or names eyewear, contacts, an operation or a clinical complaint.
+ */
+export function opticalLineVisitAskPair(text: string): { requestTypeId: number; requestReasonId: number; requestReason: string } | null {
+  return opticalLineAsksForAVisit(text) ? visitAskPair(fold(text)) : null;
+}
+/**
  * The department 9 type-32 reason for a third-person visit ask, read from the
  * ask itself ("wants to CONFIRM her appointment"), not the whole request, so
  * "no office could be confirmed" beside a new-patient ask is still a new

@@ -38,6 +38,7 @@ import { createHash } from 'node:crypto';
 import { bareReplay, higherPriority, type TicketPriority } from './ticketPriority';
 import type { CreateTicketParams, CreateTicketResponse } from '../../server/services/ticketingApiClient';
 import { routeSpanishSchedulingToOcs } from './spanishSchedulingToOcs';
+import { isStructured } from '../routing/structuredRouting';
 import { guardSurgeonTie, refileAfterSurgeonRefusal, type ProviderSpecialtyLookup } from './surgeonTie';
 
 export interface DurableCreateResult extends CreateTicketResponse {
@@ -363,6 +364,12 @@ export async function createTicketDurable(
   requested: CreateTicketParams,
   options: DurableFilingOptions = {},
 ): Promise<DurableCreateResult> {
+  // v311: on a structured line the routing table owns the surgeon rule (G6,
+  // R-031) and the department; the voice-side tie does not run.
+  if (isStructured(requested)) {
+    console.info(`[STRUCTURED ROUTING] table line=${requested.tablePayload?.entry_line} type=${requested.tablePayload?.request_type}`);
+    return fileOnce(requested, options);
+  }
   const tied = await guardSurgeonTie(requested, { lookup: options.specialtyLookup });
   const res = await fileOnce(tied.params, options);
   if (res.success || !res.terminal) return res;
@@ -380,7 +387,9 @@ async function fileOnce(
    * Here, before the outbox write, so a replay carries the same department.
    * Urgent filings and English calls come back unchanged (spanishSchedulingToOcs.ts).
    */
-  const params = routeSpanishSchedulingToOcs(requested).params;
+  // v311: a structured filing carries caller_language; the table's R-028 /
+  // R-038 do this, so the voice-side override does not run for it.
+  const params = isStructured(requested) ? requested : routeSpanishSchedulingToOcs(requested).params;
   /**
    * v279: every first filing carries the routing exit. `wrapCreateTicketPayload`
    * keeps it only on an Optical or Surgery payload that has not taken the exit
@@ -426,6 +435,8 @@ async function fileOnce(
     }
   }
   const res = await ticketingApiClient.createTicket(params);
+  // v311: the routing table declined to file. Nothing to capture or retry.
+  if (res.filed === false) return { ...res, queued: false, terminal: true };
   if (res.success && res.ticketNumber) {
     return { ...res, filedPriority: bareReplay(res) ? undefined : sentPriority(params) };
   }

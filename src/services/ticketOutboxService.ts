@@ -188,6 +188,8 @@ export interface CreateTicketOutboxPayload {
    * as they always have.
    */
   priorityUnconfirmed?: boolean;
+  /** v311: the routing table answered this row `filed:false` with this code. */
+  notFiled?: import('../routing/tableContract').DontFileCode;
 }
 
 /**
@@ -628,13 +630,20 @@ export class TicketOutboxService {
 
     if (claimed.length === 0) {
       const [existing] = await db
-        .select({ status: ticketOutbox.status, ticketNumber: ticketOutbox.ticketNumber })
+        .select({ status: ticketOutbox.status, ticketNumber: ticketOutbox.ticketNumber, payload: ticketOutbox.payload })
         .from(ticketOutbox)
         .where(eq(ticketOutbox.id, outboxId))
         .limit(1);
 
       if (!existing) {
         return { success: false, error: 'Outbox entry not found', outboxId };
+      }
+      // v311: a row the routing table already declined stays declined.
+      const notFiled = !existing.ticketNumber
+        ? (existing.payload as { notFiled?: CreateTicketResponse['reasonCode'] } | null)?.notFiled
+        : undefined;
+      if (existing.status === 'sent' && notFiled) {
+        return { success: true, filed: false, reasonCode: notFiled, outboxId, terminal: true };
       }
       if (existing.status === 'sent') {
         return { success: true, ticketNumber: existing.ticketNumber || undefined, outboxId };
@@ -739,6 +748,33 @@ export class TicketOutboxService {
         }
 
         return { ...response, outboxId };
+      }
+
+      /**
+       * v311: THE ROUTING TABLE DECIDED NOT TO FILE (contract §4.2).
+       *
+       * A structured filing can be answered `filed:false` with a don't-file
+       * code. No ticket exists and none will: the same body gets the same
+       * decision. The row is closed as sent with no ticket number (and the
+       * code kept on its payload, ids only), never retried and never
+       * dead-lettered, and the caller hears the table's script.
+       */
+      if (response.success && response.filed === false) {
+        const now = new Date();
+        await db
+          .update(ticketOutbox)
+          .set({
+            status: 'sent',
+            ticketNumber: null,
+            ...(isCreateTicketPayload(stored)
+              ? { payload: { ...stored, notFiled: response.reasonCode ?? 'DF-01' } }
+              : {}),
+            sentAt: now,
+            updatedAt: now,
+          })
+          .where(eq(ticketOutbox.id, outboxId));
+        console.info(`[TICKET OUTBOX] table did not file ${outboxId}: ${response.reasonCode ?? 'no code'}`);
+        return { ...response, outboxId, terminal: true };
       }
 
       const error = response.error || 'API returned success=false with no ticket number';
