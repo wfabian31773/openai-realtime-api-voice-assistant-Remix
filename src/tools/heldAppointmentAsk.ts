@@ -188,6 +188,16 @@ export function namesAHeldDate(text: string, held: readonly HeldAppointment[], n
   return /\btomorrow\b/.test(f) && onFile.has(pacificDay(new Date(now.getTime() + 24 * 3600 * 1000)));
 }
 
+/** The held visits on the days the text names (month-day, today, tomorrow). */
+function askedAbout(text: string, held: readonly HeldAppointment[], now: Date): HeldAppointment[] {
+  const f = fold(text);
+  const days = new Set(monthDaysNamed(text));
+  const today = pacificDay(now);
+  const tomorrow = pacificDay(new Date(now.getTime() + 24 * 3600 * 1000));
+  return held.filter((a) => days.has(a.date.slice(5)) || (/\btoday\b/.test(f) && a.date === today) ||
+    (/\btomorrow\b/.test(f) && a.date === tomorrow));
+}
+
 /**
  * The agent said a held visit's date out loud: its month and day, or "today"
  * or "tomorrow" relative to `now` in Pacific time, in an AGENT line not cut
@@ -282,7 +292,8 @@ export function heldAppointmentAnswered(
     missingFields: [],
     ticketCreated: false,
     answered_on_the_call: true,
-    upcoming_appointments: held.slice(0, 3),
+    // The visit(s) the request names, not just the first few (Codex P2 on #580).
+    upcoming_appointments: askedAbout(description, held, now),
     message: 'No ticket needed: the caller asked about an appointment that is on the schedule.',
     fix:
       'Do not file and do not give a ticket number. Read the appointment to the caller if you have not (date, time, office), ' +

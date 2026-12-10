@@ -120,6 +120,16 @@ describe('VA-95375 shape: a written confirmation, read out and accepted, files n
     expect(f.calls).toHaveLength(0);
   });
 
+  it('an urgent symptom the written request left out files it, answered or not (Codex P1 on #580)', async () => {
+    identify(SID_95375);
+    const lines = [...CONFIRM_CALL.slice(0, 3),
+      'CALLER: It is two days after my injection and my eyes are too irritated to open.', ...CONFIRM_CALL.slice(3)];
+    const { out, f } = await sweep(SID_95375, 'optical', lines, CONFIRM_WRITTEN,
+      answers({ request: 'Wants to confirm an appointment; eyes too irritated to open after an injection.', answeredOnTheCall: true }));
+    expect(out.filed).toBe(true);
+    expect(f.calls[0].priority).toBe('urgent');
+  });
+
   it('the reader saying the caller wanted more files it', async () => {
     identify(SID_95375);
     const { out } = await sweep(SID_95375, 'optical', CONFIRM_CALL, CONFIRM_WRITTEN,

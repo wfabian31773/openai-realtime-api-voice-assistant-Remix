@@ -254,3 +254,14 @@ describe('Codex P2s on #580: interpretation and a copy beside the fax number', (
     expect(recordsWorkToLog('Needs the fax number for medical records.')).toBe(false);
   });
 });
+
+describe('Codex P2 on #580 (5dc9ba4): an appointment named only as the purpose', () => {
+  it.each([
+    'Patient wants a copy of her chart to take to her next appointment.',
+    'Please send my medical records before I schedule an appointment.',
+  ])('is still a records ask: %s', (t) => expect(asksForRecords(t)).toBe(true));
+  it.each([
+    'Do not send my records and please reschedule my appointment.',
+    "Don't fax the chart, I just need to reschedule my appointment.",
+  ])('a copy refused is not one: %s', (t) => expect(asksForRecords(t)).toBe(false));
+});

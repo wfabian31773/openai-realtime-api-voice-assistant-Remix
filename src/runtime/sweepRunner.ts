@@ -566,7 +566,12 @@ export async function runRequestSweep(
         const names = [decision.firstName, decision.lastName, identity?.firstName, identity?.lastName, stated?.firstName, stated?.lastName]
           .filter((n): n is string => typeof n === "string" && n.trim().length > 0);
         const reading: RequestReading = await readTheRequest(record.transcript, askRequest, names, record.callSid);
-        if (reading.kind === "request" && reading.answeredOnTheCall === true) {
+        // Codex P1 on #580: the reader's own sentence can name an urgent
+        // symptom the written request left out; that call always files.
+        const readUrgent = reading.kind === "request" && reading.sentence
+          ? buildSweptTicket({ ...input, draftedRequest: undefined, requestFromRecording: reading.sentence }, decision).priority === "urgent"
+          : false;
+        if (reading.kind === "request" && reading.answeredOnTheCall === true && !readUrgent) {
           noteReading(record, { verdict: "answered", filed: false });
           console.info(
             `[REQUEST SWEEP] ${record.slug}: not filed — ${appointmentRead ? "the agent read the appointment asked about" : "the caller will call the office"} ` +

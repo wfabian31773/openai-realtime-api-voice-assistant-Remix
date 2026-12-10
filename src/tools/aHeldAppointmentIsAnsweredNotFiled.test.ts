@@ -103,6 +103,18 @@ describe('the filing tools decline a question about a held visit, once', () => {
     expect(await runTool('file_surgery_ticket', { ...base, request_description: ask })).toMatchObject({ answered_on_the_call: true });
   });
 
+  it('names the visit asked about, not just the first few (Codex P2 on #580)', async () => {
+    resetVerifiedIdentities();
+    const row = (isoDate: string) => ({ date: isoDate, isoDate, dayOfWeek: 'x', timeOfDay: '9:00 AM', startTime: '09:00',
+      location: 'Sampleton', provider: 'Dr Sample', status: 'Scheduled', appointmentType: 'Exam' });
+    rememberVerifiedIdentity(sid, { firstName: 'Testa', lastName: 'Lake', dateOfBirth: '1950-01-02', certain: true,
+      nextAppointment: { date: '2026-12-09', location: 'Sampleton' },
+      appointmentContext: { upcomingAppointments: ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-15'].map(row), pastAppointments: [] } as any });
+    const out = await runTool('file_optical_ticket', { ...base, request_description: 'Patient wants to confirm her appointment on December 15th.' });
+    expect(out).toMatchObject({ answered_on_the_call: true });
+    expect((out as unknown as { upcoming_appointments: Array<{ date: string }> }).upcoming_appointments.map((a) => a.date)).toEqual(['2026-12-15']);
+  });
+
   it('a records ask on the records tool is never declined', async () => {
     vi.spyOn(ticketingApiClient as any, 'makeRequest').mockResolvedValue({ success: true, ticketNumber: 'VA-SYNTHETIC' });
     const out = await runTool('file_records_ticket', { ...base,
