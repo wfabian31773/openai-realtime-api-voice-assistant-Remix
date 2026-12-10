@@ -430,3 +430,26 @@ describe('Codex review of #577, round 10 (94814369)', () => {
     expect(d.kind === 'file' && d.digits === '9095550100' && d.reason === 'confirmed').toBe(false);
   });
 });
+
+describe('Codex review of #577, round 11 (75ae1963)', () => {
+  it('P2: a read-back that says "caller ID" is a read-back of the callback, and a no rejects it', () => {
+    const heard = readCallback([
+      'AGENT: Is the number you are calling from, the caller ID 909-555-0100, the best number to reach you?',
+      'CALLER: No.',
+    ]);
+    expect(heard.rejected).toContain('9095550100');
+    expect(heard.confirmed).toEqual([]);
+  });
+
+  it('P2: "that is my old number" and "ese número está mal" take back an earlier confirmation', () => {
+    for (const reply of ["That's my old number.", 'Ese número está mal.']) {
+      const heard = readCallback([
+        'AGENT: Is 909-555-0100 the best number to reach you?',
+        'CALLER: Yes.',
+        'AGENT: Just to confirm, 909-555-0100 is the best number to call you back?',
+        `CALLER: ${reply}`,
+      ]);
+      expect(heard.confirmed, reply).toEqual([]);
+    }
+  });
+});

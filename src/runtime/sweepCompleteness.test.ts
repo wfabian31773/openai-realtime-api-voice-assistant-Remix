@@ -65,6 +65,16 @@ describe("the sweep: report by default, drop only on the lever", () => {
     expect(info.mock.calls.map((c: unknown[]) => String(c[0])).some((l: string) => /\[SWEEP INCOMPLETE\] records: missing=need mode=report filed/.test(l))).toBe(true);
   });
 
+  it("a call missing BOTH is counted before the v303 no-DOB drop (Codex P2 on #577)", async () => {
+    resetVerifiedIdentities();
+    rememberVerifiedIdentity(SID, { firstName: "Testpatient", lastName: "Example", dateOfBirth: "", certain: true });
+    const f = filer();
+    const out = await runRequestSweep(record(), f);
+    expect(out).toEqual({ filed: false, reason: "no-dob" });
+    expect(info.mock.calls.map((c: unknown[]) => String(c[0])).some((l: string) => /\[SWEEP INCOMPLETE\] records: missing=dob\+need mode=report dropped/.test(l)) ||
+      info.mock.calls.map((c: unknown[]) => String(c[0])).some((l: string) => /\[SWEEP INCOMPLETE\] records: missing=dob mode=report dropped/.test(l))).toBe(true);
+  });
+
   it("lever on: the same call is dropped as incomplete-intake", async () => {
     process.env.SWEEP_REQUIRE_COMPLETE = "on";
     const f = filer();

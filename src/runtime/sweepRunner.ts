@@ -649,6 +649,20 @@ export async function runRequestSweep(
       carryCallerClinic = acceptsFacility('optical', verifiedHit.facilityKind);
     }
     if (callerClinic && carryCallerClinic) Object.assign(ticket, { locationOfLastVisit: callerClinic, locationSource: 'caller' });
+    // v314: the completeness counter and lever (sweepCompleteness.ts). It runs BEFORE
+    // the v303 no-DOB drop so a call missing both is counted too (Codex P2 on #577).
+    // Report by default; the no-DOB drop below is v303's, already live.
+    const lacking = missingIntake(ticket);
+    const droppedByV303 = SWEEP_FILES_WITHOUT_DOB[record.slug] === false && !ticket.patientBirthYear && ticket.priority !== "urgent";
+    if (lacking.length) {
+      const enforce = sweepRequiresComplete();
+      const dropped = enforce || droppedByV303;
+      console.info(
+        `[SWEEP INCOMPLETE] ${record.slug}: missing=${lacking.join("+")} mode=${enforce ? "enforce" : "report"} ` +
+          `${dropped ? "dropped" : "filed"} (${record.callSid})`,
+      );
+      if (enforce && !droppedByV303) return { filed: false, reason: "incomplete-intake" };
+    }
     /**
      * v303: NO DATE OF BIRTH, NO TICKET, ON THE FOUR QUEUE LINES. Wayne,
      * 2026-12-07 (Rule 1) and 2026-12-08 ("tighten the tech, optical and records
@@ -664,16 +678,6 @@ export async function runRequestSweep(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );
       return { filed: false, reason: "no-dob" };
-    }
-    // v314: the completeness counter and lever (sweepCompleteness.ts). Report by default.
-    const lacking = missingIntake(ticket);
-    if (lacking.length) {
-      const enforce = sweepRequiresComplete();
-      console.info(
-        `[SWEEP INCOMPLETE] ${record.slug}: missing=${lacking.join("+")} mode=${enforce ? "enforce" : "report"} ` +
-          `${enforce ? "dropped" : "filed"} (${record.callSid})`,
-      );
-      if (enforce) return { filed: false, reason: "incomplete-intake" };
     }
     const res = await file(ticket);
     if (!res.success) {

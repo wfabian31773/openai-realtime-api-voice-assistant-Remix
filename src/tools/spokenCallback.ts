@@ -81,7 +81,7 @@ export function phoneNumbersIn(text: string): string[] {
 }
 
 /** Numbers that are not the caller's own: never read as a stated callback. */
-const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|office|oficina|doctor'?s?|clinic|clinica|hospital|insurance|seguro|member|policy|account|record number|mrn|chart|npi|confirmation|reference|order|tracking|claim|case|ticket|referencia|confirmacion|orden|authorization|auth|code|codigo|id|pin|serial|prescription|rx)\b/;
+const NOT_THE_CALLERS = /\b(fax|faxes|pharmacy|farmacia|walgreens|cvs|rite aid|office|oficina|doctor'?s?|clinic|clinica|hospital|insurance|seguro|member|policy|account|record number|mrn|chart|npi|confirmation|reference|order|tracking|claim|case|ticket|referencia|confirmacion|orden|authorization|auth|code|codigo|(?<!caller )id|pin|serial|prescription|rx)\b/;
 /** An agent line asking how to reach the caller. */
 // Callback-specific (Codex P2 on #577): a bare "number" ("your confirmation
 // number") is not an ask for the caller's phone.
@@ -91,7 +91,7 @@ const CALLER_SAYS_ITS_THEIRS = /\b(call me|reach me|text me|my (cell|cellphone|p
 /** An agent line that is reading back the CALLER's callback number. */
 const READ_BACK_CUE = /\b(reach you|call you|callback|call back|best number|your (phone|number|cell|callback)|confirm|correct|is that right|devolucion|comunicarnos|comunicarse|su (numero|telefono|celular)|llamarle|contactarle|confirmo|confirmar|mejor numero|correcto)\b/;
 const YES = /\b(yes|yeah|yep|yup|correct|right|that'?s it|that'?s me|sure|uh huh|mm hmm|si|correcto|exacto|eso es|asi es|claro|perfecto|ok|okay)\b/;
-const TAKES_IT_BACK = /\b(no|nope|not|wrong|incorrect|different|actually|other|wait|instead)\b/;
+const TAKES_IT_BACK = /\b(no|nope|not|wrong|incorrect|different|actually|other|wait|instead|old|outdated|mal|equivocado|equivocada|incorrecta|viejo|anterior)\b/;
 const ENDING_IN = /\b(?:ending in|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
 
 type Line = { role: 'agent' | 'caller'; text: string };
