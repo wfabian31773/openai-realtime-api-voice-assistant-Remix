@@ -246,9 +246,9 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
     });
     expect(payload).toBeDefined();
   });
-  it('a done cancel, then a separate question the agent recorded as answered: nothing filed (Codex P2 #564)', async () => {
+  it('a done cancel, then a separate question recorded as answered: the transcript is still read, so a refill after it is not lost (Codex P1 #564)', async () => {
     at(EVENING);
-    const { payload } = await sweep(say('I need to cancel my appointment today.', 'What time do you open tomorrow?'), {
+    const { payload } = await sweep(say('I need to cancel my appointment today.', 'What time do you open tomorrow?', 'And I need a refill of my drops.'), {
       identity: ID, request: { request: 'Wants to cancel an appointment today and asked the office hours.' },
       timeline: [
         { tool: 'create_ticket', result: { success: true, ticketCreated: false, callbackRequired: false, disposition: 'DF-04' } },
@@ -256,7 +256,7 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
       ],
       live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
     });
-    expect(payload).toBeUndefined();
+    expect(payload).toBeDefined();
   });
   it('a repeat failure about the appointment that already worked changes nothing: still nothing filed', async () => {
     at(EVENING);
