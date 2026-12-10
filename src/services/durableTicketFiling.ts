@@ -242,6 +242,11 @@ async function forwardRepeatFiling(
       // confirmed high addition is not reported as the first row's medium
       // (github-actions P2 on #504, head `07e615b6`).
       const added = await TicketOutboxService.storedFiling(write.outboxId);
+      // v311 (Codex P2 on #576): an addition the table already declined is a
+      // decision to repeat, not a duplicate to swallow.
+      if (added.notFiled?.reasonCode) {
+        return { addition: 'declined', filedPriority: firstPriority, declined: added.notFiled };
+      }
       return { addition: 'nothing_new', filedPriority: higherPriority(firstPriority, added.priority) };
     }
 

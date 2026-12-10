@@ -176,6 +176,14 @@ function withRoutingExit(params: CreateTicketParams, field: 'office' | 'surgeon'
   };
 }
 
+/** JSON with sorted keys, so jsonb's key reordering cannot make an identical payload look changed. */
+export function canonicalJson(v: unknown): string {
+  return JSON.stringify(v, (_k, val) =>
+    val && typeof val === 'object' && !Array.isArray(val)
+      ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : val);
+}
+
 export interface CreateTicketOutboxPayload {
   kind: typeof CREATE_TICKET_PAYLOAD_KIND;
   params: CreateTicketParams;
@@ -387,7 +395,7 @@ export class TicketOutboxService {
             && !!(existing[0].payload as { notFiled?: unknown } | null)?.notFiled;
           const sameRequest = declined && (() => {
             const { notFiled: _gone, ...before } = (existing[0].payload ?? {}) as Record<string, unknown>;
-            try { return JSON.stringify(before) === JSON.stringify(params); } catch { return false; }
+            try { return canonicalJson(before) === canonicalJson(params); } catch { return false; }
           })();
           if (declined && !sameRequest) {
             const reopenedAt = new Date();
@@ -482,7 +490,7 @@ export class TicketOutboxService {
    */
   static async storedFiling(
     outboxId: string,
-  ): Promise<{ params?: CreateTicketParams; priority?: TicketPriority }> {
+  ): Promise<{ params?: CreateTicketParams; priority?: TicketPriority; notFiled?: CreateTicketOutboxPayload['notFiled'] }> {
     const [row] = await db
       .select({ payload: ticketOutbox.payload })
       .from(ticketOutbox)
@@ -493,7 +501,7 @@ export class TicketOutboxService {
     // Only an explicit confirmation counts: a row sent before v256 carries no
     // flag, and its send may have been a bare replay (github-actions P2 on
     // #504, head `670eef2a`).
-    return { params, priority: priorityUnconfirmed === false ? params.priority : undefined };
+    return { params, priority: priorityUnconfirmed === false ? params.priority : undefined, notFiled: row.payload.notFiled };
   }
 
   /** The PCP filings held for a call and not yet sent, oldest first. */

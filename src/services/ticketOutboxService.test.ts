@@ -1086,6 +1086,17 @@ describe('v311: a declined row does not swallow the next need on the call (Codex
     expect(res).not.toHaveProperty('reopened');
     expect(setPayloads).toHaveLength(0);
   });
+  it('key order inside the stored jsonb does not make an identical request look changed', async () => {
+    insertResults.push([]);
+    const same = wrapCreateTicketPayload(OPTICAL_OTHER);
+    const flip = (v: unknown): unknown => Array.isArray(v) ? v.map(flip)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).reverse().map(([k, x]) => [k, flip(x)])) : v;
+    const reordered = flip(JSON.parse(JSON.stringify(same)));
+    selectResults.push([{ id: 'ob-1', ticketNumber: null, status: 'sent', payload: { ...reordered, notFiled: { reasonCode: 'DF-06' } } }]);
+    const res = await TicketOutboxService.writeToOutbox(same, 'CA0001');
+    expect(res).not.toHaveProperty('reopened');
+    expect(setPayloads).toHaveLength(0);
+  });
   it('leaves a sent row with a ticket alone', async () => {
     insertResults.push([]);
     selectResults.push([{ id: 'ob-1', ticketNumber: 'VA-1', status: 'sent', payload: {} }]);
