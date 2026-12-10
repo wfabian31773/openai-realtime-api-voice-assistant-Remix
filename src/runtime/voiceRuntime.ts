@@ -298,6 +298,7 @@ import {
   DEFAULT_QUICK_REDROP_MS,
 } from "./reconnectingSession";
 import type { ProviderCloseDiagnostics } from "./grokSession";
+import { streamDrain as processStreamDrain, TEARDOWN_HOLD_MS, type StreamDrain } from "./streamDrain";
 import { CallerAudioMeter, type CallerAudioCounts } from "./callerAudioEnergy";
 import { withGreetingAlreadyPlayed } from "./greetingAlreadyPlayed";
 import { withNewOrExistingAsk } from "./newOrExistingAsk";
@@ -503,6 +504,8 @@ export interface VoiceRuntimeOptions {
    */
   outboundStore?: OutboundStore;
   liveCalls?: LiveCallRegistry;
+  /** Counts the Twilio streams this process serves, for the SIGTERM drain (streamDrain.ts). Injected for tests. */
+  streamDrain?: StreamDrain;
   operatorInboundStore?: PluginStore;
   operatorInboundNotifier?: OperatorInboundNotifier;
   /** Places outbound calls. Injected for tests; production wraps the Twilio
@@ -736,6 +739,7 @@ export function mountVoiceRuntime(
   const env = options.env ?? process.env;
   const registry = options.registry ?? new CallSessionRegistry();
   const liveCalls = options.liveCalls ?? liveCallRegistry;
+  const drain = options.streamDrain ?? processStreamDrain;
   // Resolved lazily and cached: importing src/config/agents pulls in every
   // agent (and their database and API clients), which must not happen at
   // boot or in a health check.
@@ -1025,6 +1029,11 @@ export function mountVoiceRuntime(
       // healthy everywhere else (Codex, PR #236, per-lane this time).
       lanes,
       activeCalls: registry.activeCount(),
+      // Streams being served right now, and whether a SIGTERM drain is under
+      // way (streamDrain.ts). The pre-publish gate reads these: a count of
+      // zero is the only moment a publish cuts nobody.
+      activeStreams: drain.count(),
+      draining: drain.isDraining(),
     });
   });
 
@@ -1231,6 +1240,52 @@ export function mountVoiceRuntime(
      * closes (Codex review, PR #227).
      */
     let socketGone = false;
+    /** Ends this call's count in the SIGTERM drain; set when the stream is claimed. */
+    let releaseStream: (() => void) | null = null;
+    /**
+     * Resolves when the bridge's teardown has written the call (the record, the
+     * request sweep and the ticket floor are awaited inside it). The drain
+     * counts a call until then, not until its socket closes, so a publish that
+     * lands just after a hang-up cannot cut the filing (Codex P1 on #578).
+     */
+    let markTeardownWritten: () => void = () => undefined;
+    const teardownWritten = new Promise<void>((resolve) => {
+      markTeardownWritten = resolve;
+    });
+    const withTeardownWritten =
+      <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
+        try {
+          return await fn(...args);
+        } finally {
+          markTeardownWritten();
+        }
+      };
+    /** The setup running after the stream was claimed, and the setup-failure writes it started. */
+    let setupSettled: Promise<void> = Promise.resolve();
+    const setupWrites: Promise<unknown>[] = [];
+    const trackSetupWrite = <T,>(p: Promise<T>): Promise<T> => {
+      setupWrites.push(p.catch(() => undefined));
+      return p;
+    };
+    /**
+     * Socket gone: stop counting once the call's setup has settled and what it
+     * wrote (the bridge's teardown, or the setup-failure record) is on disk, or
+     * after a bound if that never reports (Codex P1 on #578 rounds 1 and 3).
+     */
+    const releaseWhenWritten = () => {
+      if (!releaseStream) return;
+      const release = releaseStream;
+      const timer = setTimeout(release, TEARDOWN_HOLD_MS);
+      (timer as unknown as { unref?: () => void }).unref?.();
+      void setupSettled
+        .then(() => (bridge ? teardownWritten : undefined))
+        .then(() => Promise.all(setupWrites))
+        .then(() => {
+          clearTimeout(timer);
+          release();
+        });
+    };
     /**
      * WHEN the caller's socket closed. `socketGone` says whether; the
      * setup-failure floor needs when, because a hangup during the
@@ -1298,11 +1353,20 @@ export function mountVoiceRuntime(
         }
         claimed = true;
         clearClaimDeadline();
+        // Counted for the SIGTERM drain; at the drain's cap the call ends
+        // through the teardown a closed Twilio socket runs.
+        // A call still being set up has no bridge yet: closing its socket
+        // takes the path a caller who hung up mid-setup takes (socketGone),
+        // which the setup already handles (Codex P1 on #578).
+        releaseStream = drain.begin(entry.callSid, () => {
+          if (bridge) bridge.handleSocketClosed();
+          else twilioSocket.close();
+        });
         // The public host the webhook was reached on rides in as a stream
         // parameter, so the recording callback can be named without a second
         // way of learning it. Absent on older TwiML; the starter falls back
         // to env.DOMAIN.
-        void startCall(entry, frame.streamSid, params.host);
+        setupSettled = startCall(entry, frame.streamSid, params.host).catch(() => undefined);
         return;
       }
 
@@ -1338,6 +1402,7 @@ export function mountVoiceRuntime(
       socketGone = true;
       socketGoneAtMs ??= Date.now();
       bridge?.handleSocketClosed();
+      releaseWhenWritten();
     });
     ws.on("error", () => {
       clearClaimDeadline();
@@ -1345,6 +1410,7 @@ export function mountVoiceRuntime(
       socketGone = true;
       socketGoneAtMs ??= Date.now();
       bridge?.handleSocketClosed();
+      releaseWhenWritten();
     });
 
     /** Armed once the provider socket is being opened, cleared by the
@@ -1674,7 +1740,7 @@ export function mountVoiceRuntime(
             endedAtMs: Date.now(),
           };
           // No context: the floor skips an unknown lane before it reads one.
-          void persistBoundThenFileSetup(unknownLaneRecord, {});
+          void trackSetupWrite(persistBoundThenFileSetup(unknownLaneRecord, {}));
           // And what the caller's audio did, on an exit that never built a
           // bridge (Codex P2, #327). Part of the no-audio population, so the
           // row goes here too or the instrument's claim of one per call is
@@ -1759,7 +1825,7 @@ export function mountVoiceRuntime(
           // conflict. So whether the row landed before the deadline, after
           // it, or never, the call is recorded as the hangup it was rather
           // than swept as stale.
-          void persistCall({
+          void trackSetupWrite(persistCall({
             callSid: entry.callSid,
             streamSid,
             slug: entry.slug,
@@ -1772,7 +1838,7 @@ export function mountVoiceRuntime(
             interruptions: 0,
             startedAtMs,
             endedAtMs: Date.now(),
-          }).catch(() => {
+          })).catch(() => {
             // Losing the record must never break the hangup path.
           });
           // And what the caller's audio did, on an exit that never built a
@@ -2055,7 +2121,7 @@ export function mountVoiceRuntime(
            * The bridge fires this and does not wait: teardown must not hold a
            * socket open for a ticket POST.
            */
-          persistCallRecord: async (record) => {
+          persistCallRecord: withTeardownWritten(async (record) => {
             if (entry.operatorInbound) {
               await operatorInbound.complete(entry.callSid, record.turns ?? [], record.outcome, new Date(record.endedAtMs));
               // No patient sweep, ticket floor, identity work, or transcript grading.
@@ -2327,7 +2393,7 @@ export function mountVoiceRuntime(
                 },
               );
             })().catch(() => undefined);
-          },
+          }),
         });
         if (isLiveCall) {
           const activeBridge = bridge;
@@ -2399,14 +2465,14 @@ export function mountVoiceRuntime(
             startedAtMs,
             endedAtMs: Date.now(),
           };
-          void persistBoundThenFileSetup(setupFailRecord, {
+          void trackSetupWrite(persistBoundThenFileSetup(setupFailRecord, {
             // A caller who hung up inside the first-event wait left; one who
             // stayed past it, or whose call WE failed (no hangup), is filed.
             ...(socketGone && socketGoneAtMs !== undefined
               ? { callerLeftAfterMs: socketGoneAtMs - startedAtMs }
               : {}),
             firstEventWaitMs: options.firstEventTimeoutMs ?? firstEventTimeoutMs(env),
-          });
+          }));
           // And what the caller's audio did, on an exit that never built a
           // bridge (Codex P2, #327). Part of the no-audio population, so the
           // row goes here too or the instrument's claim of one per call is

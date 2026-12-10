@@ -2628,7 +2628,21 @@ import { callEnvironment } from "./callRecord";
  * Wayne's yes. No migration.
  */
 /*
- * v312 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
+ * v312 publish-drain (2026-12-10, VF-19): a publish no longer cuts a call that
+ * is still talking, as far as the platform allows. The public server counts
+ * the Twilio media streams it serves (streamDrain.ts); on SIGTERM it serves
+ * them out for up to RUNTIME_DRAIN_MAX_MS (45 s; 0 = the old immediate exit),
+ * then ends any still up through the teardown a closed socket runs, so the
+ * record, the request sweep and the ticket floor are not lost. /voice/health
+ * reports activeStreams and draining. scripts/wait-for-idle.ts is the
+ * pre-publish gate: publish only when it exits 0. Measured, 2026-11-10..12-10:
+ * 59 calls ended with no outcome and no call_events, 45 inside a publish
+ * window (v308 and v309 cut 4 on 2026-12-09). Numbered at merge, above v311
+ * (#570); #564 and #577 renumber above it. No migration.
+ */
+
+/*
+ * v313 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
  * v300): on the after-hours line a cancel, confirm or reschedule
  * of an existing appointment files to the HVA Hub (dept 9, type 32 / 147-149)
  * even when it is about today, instead of the same-day After Hours route
@@ -2652,12 +2666,12 @@ import { callEnvironment } from "./callRecord";
  * A cancel or confirm needs a read-back date AND start time, else the tool
  * refuses and the model reads it back; a schedule longer than 40 rows is treated
  * as not unique and files. The ticket note about a done visit names only that
- * ticket's patient. Above v311 (#570) and v310 (#575), on main, all contained
+ * ticket's patient. Above v312 (#578), v311 (#570) and v310 (#575), on main, all contained
  * here. No migration. A Spanish
  * request goes to OCS (#563) before this route is read.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v312-after-hours-cancel-confirm-20261210";
+  "voice-runtime-v313-after-hours-cancel-confirm-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
