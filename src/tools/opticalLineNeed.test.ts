@@ -112,6 +112,13 @@ describe('generic order / pick-up words do not hide a records, results or medica
   });
 });
 
+describe('a denied surgery is not a surgery ask (Codex P2 on #579)', () => {
+  it('"not about surgery" + a visit confirm -> HVA; "surgery" alone -> Surgery', () => {
+    expect(opticalLineNeedFor('This is not about surgery. She wants to confirm her appointment')?.departmentId).toBe(9);
+    expect(opticalLineNeedFor('Question about her surgery')?.departmentId).toBe(2);
+  });
+});
+
 describe('a request that carries a symptom is never moved on a guess (Codex P2 on #579)', () => {
   it.each([
     'Has an appointment next week and reports mild eye pain',

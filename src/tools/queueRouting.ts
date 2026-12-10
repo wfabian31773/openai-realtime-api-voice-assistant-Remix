@@ -1528,7 +1528,8 @@ const OPTICAL_NEED_APPOINTMENT =
   /\b(?:appointments?|appts?|visits?|scheduling|schedule[ds]?|reschedul\w*|exam|examen|eye\s+test|eyes\s+test|seen|citas?|consulta)\b/;
 
 export function opticalLineNeedFor(text: string): QueueRedirect | null {
-  const t = fold(text);
+  // A denial ("this is not about surgery") is not a surgery ask (Codex P2 on #579).
+  const t = fold(text).replace(SURGERY_DENIAL, ' ');
   if (!t.trim()) return null;
   // A lens named with a surgery is the implant, not eyewear ("her surgery
   // appointment ... about the lens", VA-91399, which staff moved to Surgery).
