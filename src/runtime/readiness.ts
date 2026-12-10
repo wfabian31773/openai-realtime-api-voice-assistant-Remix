@@ -2594,8 +2594,28 @@ import { callEnvironment } from "./callRecord";
  * closed days. Above v308 (#573, on main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
+/*
+ * v312 billing-research-lines (2026-12-10; provisional, renumbered above main at
+ * merge): two new queue lines on the same runtime, /voice/billing (dept 4) and
+ * /voice/research (dept 11). Not new agents: each is a prompt, a slug and a
+ * tools module on the shared queue guards (DOB required with the whole-call
+ * spoken-DOB reader, urgent symptom to After Hours, callback floor, open-ticket
+ * check, Spanish mark, durable create). Billing takes a message and never takes
+ * payments, quotes a price, reads a balance, takes a card number or promises a
+ * refund; a bill files in Billing (65/66/68/69/70/72/79/82, Other 548), a price
+ * question with the department that sells it (glasses 1/66/536, multifocal or
+ * surgery 2/65/533, medication 3/6/210, unnamed HVA 9/37/179). Billing files
+ * only on a callback number the caller confirmed, else flagged "callback
+ * unconfirmed". Research takes a complete message; a side-effect report files
+ * urgent as 225 AND alerts After Hours (8/34/159), also when the caller hangs up
+ * early. Card numbers (any digit script, split by spaces, dashes, dots, lines or
+ * turns) are removed from tickets and stored tool payloads. Research reason ids
+ * move to the live taxonomy (219-230, Other 541). Both lanes are on the health
+ * roster. Agents rows: scripts/seed-billing-research-agents.ts, once, with
+ * Wayne's yes. No migration.
+ */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v309-practice-holiday-calendar-20261209";
+  "voice-runtime-v312-billing-research-lines-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
