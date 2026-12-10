@@ -19,6 +19,8 @@ export interface OneAppointmentCase {
     /** The words passed as appointment_date, instead of the day's ISO date. */
     dayWords?: string;
     time?: string;
+    /** Pass no start time (the tool must refuse and read the visit back). */
+    noTime?: boolean;
     /** This appointment's write is refused by the scheduling service. */
     failAppointment?: number;
   }>;
@@ -50,13 +52,15 @@ export const ONE_APPOINTMENT_CASES: OneAppointmentCase[] = [
   { id: 'C5', title: '"noon" with a 9 AM and a 3 PM visit, confirm', appointments: [{ time: '9:00 AM' }, { time: '3:00 PM' }],
     steps: [{ tool: 'confirm_appointment', time: 'noon' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
   { id: 'C6', title: 'no time stated, 9 AM and 3 PM visits, confirm', appointments: [{ time: '9:00 AM' }, { time: '3:00 PM' }],
-    steps: [{ tool: 'confirm_appointment' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
+    steps: [{ tool: 'confirm_appointment', noTime: true }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
   { id: 'C7', title: 'two visits at the stated 9:00 AM, confirm', appointments: [{ time: '9:00 AM' }, { time: '9:00 AM' }],
     steps: [{ tool: 'confirm_appointment', time: '9:00 AM' }], fileAfter: 'confirm_appointment', expect: { writes: [], tickets: 1 } },
   { id: 'C8', title: 'one visit, its time stated, confirm (no change)', appointments: [{ time: '1:10 PM' }],
     steps: [{ tool: 'confirm_appointment', time: '1:10 PM' }], expect: { writes: ['confirm:1'], tickets: 0 } },
-  { id: 'C9', title: 'one visit, no time stated, cancel (no change)', appointments: [{ time: '8:25 AM' }],
-    steps: [{ tool: 'cancel_appointment' }], expect: { writes: ['cancel:1'], tickets: 0 } },
+  { id: 'C9', title: 'one visit, no time stated, cancel: refused with the visit read back; the model files (no write on a guess)', appointments: [{ time: '8:25 AM' }],
+    steps: [{ tool: 'cancel_appointment', noTime: true }], fileAfter: 'cancel_appointment', expect: { writes: [], tickets: 1 } },
+  { id: 'C29', title: 'one visit, no time stated; the visit is read back and the caller says yes: it is cancelled', appointments: [{ time: '8:25 AM' }],
+    steps: [{ tool: 'cancel_appointment', noTime: true }, { tool: 'cancel_appointment', time: '8:25 AM' }], expect: { writes: ['cancel:1'], tickets: 0 } },
   { id: 'C10', title: '"noon" against a lone 3 PM visit, then the caller says yes to 3:00 PM', appointments: [{ time: '3:00 PM' }],
     steps: [{ tool: 'cancel_appointment', time: 'noon' }, { tool: 'cancel_appointment', time: '3:00 PM' }], expect: { writes: ['cancel:1'], tickets: 0 } },
   { id: 'C11', title: 'two cancels on two days; the second is refused by the service, then the model files it',

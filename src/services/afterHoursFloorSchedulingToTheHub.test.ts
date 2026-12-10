@@ -267,6 +267,8 @@ describe('v300: a cancel or confirm done on the call is not filed by the floor (
       live: { action: 'cancel', outcome: 'done', ids: ['appt-1'], detail: { handled: [{ isoDate: '2026-10-06', begin: '0900' }], otherLive: [] } },
     });
     expect(payload).toBeDefined();
+    // ... and its note never names the other patient's visit.
+    expect(String((payload as any).additionalDetails)).not.toMatch(/DONE ON THE CALL/);
   });
 
   it('a cancel done live for the 9 AM visit today, then a request about yesterday\'s 9 AM visit: the floor files it', async () => {

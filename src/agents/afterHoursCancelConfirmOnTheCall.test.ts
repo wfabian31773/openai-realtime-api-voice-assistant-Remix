@@ -215,7 +215,7 @@ describe('falls back to the HVA Hub only when the console action cannot complete
     h.service.status = 500;
     const { agent } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    const r = await call(agent, 'cancel_appointment', { appointment_date: 'today', caller_said_yes: true });
+    const r = await call(agent, 'cancel_appointment', { appointment_date: 'today', appointment_time: '8:25 AM', caller_said_yes: true });
     expect(r).toMatchObject({ success: false, status: 'not_done' });
     expect(String(r.agent_instruction)).toMatch(/Never say the appointment was cancelled/);
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: "Wants to cancel today's appointment.", appointment_today: true });
@@ -288,7 +288,7 @@ describe('the agent does it on the call rather than filing', () => {
     onFile('8:25 AM');
     const { agent } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    await call(agent, 'cancel_appointment', { caller_said_yes: true });
+    await call(agent, 'cancel_appointment', { appointment_date: 'today', appointment_time: '8:25 AM', caller_said_yes: true });
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'general_question', request_summary: 'Wants a copy of the visit letter sent in the mail.' });
     expect(t.ticketCreated).toBe(true);
     expect(String(submitted()[0].additionalDetails)).toMatch(/DONE ON THE CALL: the agent cancelled the appointment/);
@@ -313,7 +313,7 @@ describe('a surgery or procedure is the surgery team\'s', () => {
     h.facts[0].event_name = 'Avastin Injection';
     const { agent } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'confirm_appointment', { caller_said_yes: true })).toMatchObject({ status: 'not_done', reason: 'procedure_appointment' });
+    expect(await call(agent, 'confirm_appointment', { appointment_date: 'today', appointment_time: '8:25 AM', caller_said_yes: true })).toMatchObject({ status: 'not_done', reason: 'procedure_appointment' });
     expect(h.writes).toEqual([]);
   });
 });

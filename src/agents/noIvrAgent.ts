@@ -379,8 +379,8 @@ export function liveActionReply(result: LiveActionResult): Record<string, unknow
       reason: result.reason,
       agent_instruction:
         `Nothing was changed. The time given could not be matched to the appointment. Read the appointment's own time back ` +
-        `to the caller: ${result.readBackTime}. Only if they say yes to that exact time, call ${result.action}_appointment again ` +
-        `with appointment_time "${result.readBackTime}" and caller_said_yes true. If they do not, or you cannot, file it with ` +
+        `to the caller: ${result.readBackDate ? `${result.readBackDate} at ` : ''}${result.readBackTime}. Only if they say yes to that exact date and time, call ${result.action}_appointment again ` +
+        `with ${result.readBackDate ? `appointment_date "${result.readBackDate}", ` : ''}appointment_time "${result.readBackTime}" and caller_said_yes true. If they do not, or you cannot, file it with ` +
         `create_ticket (request_category ${result.action}_appointment). Never say it was ${verb} before the tool says so.`,
     };
   }
@@ -2568,10 +2568,10 @@ This does NOT affect the call - it's purely for internal tracking.`,
    */
   const liveAppointmentTool = (action: LiveAppointmentAction) => recordedTool({
     name: action === 'cancel' ? 'cancel_appointment' : 'confirm_appointment',
-    description: `${action === 'cancel' ? 'CANCEL' : 'CONFIRM (caller is coming to)'} the verified caller's appointment, on the call. WRITE. Only after lookup_schedule confirmed them, you read it back and they said yes. ${action === 'cancel' ? 'cancelled' : 'confirmed'}: done, file NO ticket. not_done: nothing changed; file it with create_ticket.`,
+    description: `${action === 'cancel' ? 'CANCEL' : 'CONFIRM (caller is coming to)'} the verified caller's appointment, on the call. WRITE. Only after lookup_schedule, read-back and their yes. ${action === 'cancel' ? 'cancelled' : 'confirmed'}: done, file NO ticket. not_done: nothing changed; file it with create_ticket.`,
     parameters: z.object({
-      appointment_date: z.string().optional().describe("Its isoDate from lookup_schedule, or 'today'."),
-      appointment_time: z.string().optional().describe('The start time read back, e.g. "1:10 PM".'),
+      appointment_date: z.string().optional().describe("REQUIRED: read-back date (isoDate, or 'today')."),
+      appointment_time: z.string().optional().describe('REQUIRED: read-back start time, e.g. "1:10 PM".'),
       caller_said_yes: z.boolean().describe('TRUE only after the read-back and their yes.'),
     }),
     execute: async (params) => {
@@ -3126,10 +3126,10 @@ The ticket will include schedule context (last appointment info) automatically.`
       // A cancel or confirm already done on the call that still files here
       // (another route: a surgery word, a records or billing request beside
       // it, an urgent symptom) tells staff it is done, so nobody redoes it.
-      const doneOnTheCall = (['cancel', 'confirm'] as const).filter((k) => liveActionDoneAny(liveKey, k));
+      const doneOnTheCall = (['cancel', 'confirm'] as const).filter((k) => liveActionDoneAny(liveKey, k, { personId: ticketPersonId }));
       const doneOnTheCallNote = doneOnTheCall.length
         ? `DONE ON THE CALL: the agent ${doneOnTheCall.map((k) => (k === 'cancel' ? 'cancelled' : 'confirmed')).join(' and ')} the appointment in the schedule` +
-          ` (${doneOnTheCall.map((k) => `${k === 'cancel' ? 'cancelled' : 'confirmed'}: ${liveActionHandledWords(liveKey, k) || 'date not recorded'}`).join('; ')}).` +
+          ` (${doneOnTheCall.map((k) => `${k === 'cancel' ? 'cancelled' : 'confirmed'}: ${liveActionHandledWords(liveKey, k, { personId: ticketPersonId }) || 'date not recorded'}`).join('; ')}).` +
           ' Do not redo those. Any other appointment the caller asked about was NOT done and is still to be handled.'
         : null;
       const routedHint =

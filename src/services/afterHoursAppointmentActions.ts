@@ -70,6 +70,8 @@ export type LiveActionResult =
       appointmentIds?: string[];
       /** time_unclear only: the one appointment's real start time, to read back to the caller. */
       readBackTime?: string;
+      /** time_unclear only: that appointment's date (YYYY-MM-DD), to read back with the time. */
+      readBackDate?: string;
     };
 
 /** A Console fact for one of the person's appointments, ids kept server-side. */
@@ -110,7 +112,11 @@ SELECT f.appointment_id::text AS appointment_id, f.person_id::text AS person_id,
   FROM public.si_appointment_facts f
  WHERE f.person_id = $1::uuid AND f.appointment_date >= $2::date
  ORDER BY f.appointment_date, f.begin_time NULLS LAST
- LIMIT 40`;
+ LIMIT 41`;
+/** More than this many future rows and the schedule was cut: the picker cannot know a visit is unique. */
+const FACTS_CAP = 40;
+/** False when the query hit its cap: the schedule was cut and a visit cannot be shown to be unique. */
+export const scheduleRowsComplete = (rowCount: number): boolean => rowCount <= FACTS_CAP;
 
 /** The person's appointments from today on, from the Console mirror. Throws when it cannot answer. */
 export async function loadActionableAppointments(personId: string, todayIso: string): Promise<ActionableAppointment[]> {
@@ -118,6 +124,8 @@ export async function loadActionableAppointments(personId: string, todayIso: str
   if (!isConsoleScheduleConfigured()) throw new Error('console not configured');
   const { getConsolePool } = await import('./patientVerification');
   const { rows } = await getConsolePool().query(FUTURE_FACTS_SQL, [personId, todayIso]);
+  // A truncated schedule is never trusted as complete: refuse, so the request files.
+  if (!scheduleRowsComplete(rows.length)) throw new Error('schedule truncated');
   return rows.map((r: any) => ({
     appointmentId: String(r.appointment_id),
     personId: String(r.person_id),
@@ -379,7 +387,7 @@ export function pickTheAppointments(
   action: LiveAppointmentAction,
   facts: readonly ActionableAppointment[],
   input: { day?: string; time?: string; now?: Date },
-): { targets: ActionableAppointment[] } | { refusal: LiveActionRefusal; readBackTime?: string } {
+): { targets: ActionableAppointment[] } | { refusal: LiveActionRefusal; readBackTime?: string; readBackDate?: string } {
   const { isoDate: today, minutes: nowMinutes } = pacificNow(input.now);
   const live = facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today);
   if (live.length === 0) return { refusal: 'appointment_not_found' };
@@ -393,6 +401,17 @@ export function pickTheAppointments(
   if (!day) return { refusal: 'appointment_ambiguous' };
   const onDay = live.filter((f) => f.isoDate === day);
   if (onDay.length === 0) return { refusal: 'appointment_not_found' };
+  // Wayne, Dec 10: nothing is written without a read-back date AND start time. A lone visit is read back
+  // (its real date and time) and the tool is called again with both; several visits file.
+  const readBack = (): { refusal: LiveActionRefusal; readBackTime?: string; readBackDate?: string } => {
+    if (onDay.length === 1) {
+      return onDay[0].begin
+        ? { refusal: 'time_unclear', readBackTime: spoken(onDay[0].begin), readBackDate: onDay[0].isoDate }
+        : { refusal: 'appointment_ambiguous' };
+    }
+    return { refusal: 'several_on_that_day' };
+  };
+  if (!input.day?.trim()) return readBack();
   let targets: ActionableAppointment[];
   // A clock time said in the day field ("today at 10 AM") is the time asked for, with or without a time field.
   const clockInDay = /\d{1,2}\s*:\s*\d{2}|\d\s*[ap]\.?\s?m|\b(?:at|a las)\s+\d|(?<![\d:/.\-])(?:[01]?\d|2[0-3])[0-5]\d(?![\d:/\-])/i.test(input.day ?? '');
@@ -418,8 +437,7 @@ export function pickTheAppointments(
     const said = readClockTime(timeWords);
     if (!said) {
       if (onDay.length !== 1) return { refusal: 'appointment_ambiguous' };
-      const only = onDay[0];
-      return only.begin ? { refusal: 'time_unclear', readBackTime: spoken(only.begin) } : { refusal: 'appointment_ambiguous' };
+      return readBack();
     }
     // readClockTime has already applied a stated part of day ("9:00 in the morning" is 9 AM, "... in the evening" 9 PM, a part
     // of day that contradicts an a.m./p.m. was refused above), so a time with no meridiem left here names either half.
@@ -429,8 +447,7 @@ export function pickTheAppointments(
     if (targets.length === 0) return { refusal: 'appointment_not_found' };
     if (targets.length > 1) return { refusal: 'appointment_ambiguous' };
   } else {
-    if (onDay.length > 1) return { refusal: 'several_on_that_day' };
-    targets = onDay;
+    return readBack();
   }
   // A visit whose start time the mirror cannot read is never written: the past and start-time checks need it.
   if (targets.some((f) => !f.begin)) return { refusal: 'appointment_ambiguous' };
@@ -455,7 +472,7 @@ export async function actOnTheAppointment(
   const { action } = input;
   const env = deps.env ?? process.env;
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const refuse = (reason: LiveActionRefusal, extra: { appointmentIds?: string[]; readBackTime?: string } = {}): LiveActionResult => {
+  const refuse = (reason: LiveActionRefusal, extra: { appointmentIds?: string[]; readBackTime?: string; readBackDate?: string } = {}): LiveActionResult => {
     console.info(`[AFTER-HOURS LIVE] ${action} not done: ${reason}`);
     return { ok: false, action, reason, ...extra };
   };
@@ -471,7 +488,7 @@ export async function actOnTheAppointment(
     return refuse('schedule_unavailable');
   }
   const picked = pickTheAppointments(action, facts, input);
-  if ('refusal' in picked) return refuse(picked.refusal, picked.readBackTime ? { readBackTime: picked.readBackTime } : {});
+  if ('refusal' in picked) return refuse(picked.refusal, picked.readBackTime ? { readBackTime: picked.readBackTime, ...(picked.readBackDate ? { readBackDate: picked.readBackDate } : {}) } : {});
   const { targets } = picked;
   const ids = targets.map((t) => t.appointmentId);
   // From here every refusal names the appointment it was about, so the call's
@@ -552,7 +569,7 @@ export async function actOnTheAppointment(
  */
 interface LiveRecord {
   /** The visits that were done (day and start time), and the other live oness the person had left after the latest. */
-  handled: Array<{ isoDate: string; begin: string | null }>;
+  handled: Array<{ isoDate: string; begin: string | null; personId?: string }>;
   otherLive: Array<{ id: string; isoDate: string; begin: string | null }>;
   doneIds: Set<string>;
   everDone: boolean;
@@ -579,7 +596,7 @@ export function recordLiveAction(
   if (outcome === 'done') {
     r.everDone = true;
     if (detail?.personId) r.persons.add(detail.personId);
-    if (detail?.handled) r.handled.push(...detail.handled);
+    if (detail?.handled) r.handled.push(...detail.handled.map((h) => ({ ...h, ...(detail.personId ? { personId: detail.personId } : {}) })));
     r.otherLive = detail?.otherLive ?? [{ id: 'unknown', isoDate: '', begin: null }];
     for (const id of ids) {
       r.doneIds.add(id);
@@ -687,14 +704,21 @@ export function liveRequestIsHandled(
 }
 
 /** The visits done on the call, as words for staff: "2026-10-06 at 9:00 AM". */
-export function liveActionHandledWords(callKey: string | undefined, action: LiveAppointmentAction): string {
+export function liveActionHandledWords(callKey: string | undefined, action: LiveAppointmentAction, scope?: { personId?: string }): string {
   const r = callKey ? done.get(callKey)?.get(action) : undefined;
-  return (r?.handled ?? []).map((h) => `${h.isoDate}${h.begin ? ` at ${spoken(h.begin)}` : ''}`).join('; ');
+  const mine = (r?.handled ?? []).filter((h) => !scope || (scope.personId !== undefined && h.personId === scope.personId));
+  return mine.map((h) => `${h.isoDate}${h.begin ? ` at ${spoken(h.begin)}` : ''}`).join('; ');
 }
 
-/** True when at least one appointment of this kind was done on the call, whatever came after. */
-export function liveActionDoneAny(callKey: string | undefined, action: LiveAppointmentAction): boolean {
-  return callKey ? done.get(callKey)?.get(action)?.everDone === true : false;
+/**
+ * True when at least one appointment of this kind was done on the call, whatever came after.
+ * With a scope, only for that patient: a ticket never names another patient's visit.
+ */
+export function liveActionDoneAny(callKey: string | undefined, action: LiveAppointmentAction, scope?: { personId?: string }): boolean {
+  const r = callKey ? done.get(callKey)?.get(action) : undefined;
+  if (!r?.everDone) return false;
+  if (!scope) return true;
+  return scope.personId !== undefined && r.persons.has(scope.personId);
 }
 
 export function forgetLiveActions(callKey: string): void {

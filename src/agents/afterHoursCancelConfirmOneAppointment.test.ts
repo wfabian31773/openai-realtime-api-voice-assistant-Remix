@@ -162,7 +162,10 @@ async function runCase(c: (typeof ONE_APPOINTMENT_CASES)[number]) {
   const statuses: string[] = [];
   for (const st of c.steps) {
     const day = st.dayWords ?? (st.day === 2 ? DAY2 : REPLAY_DAY);
-    const r = await call(agent, st.tool, { appointment_date: day, ...(st.time ? { appointment_time: st.time } : {}), caller_said_yes: true });
+    // The model reads the visit back and passes the date AND the start time (the tool refuses without both).
+    const readBack = c.appointments.find((a) => (a.day ?? 1) === (st.day === 2 ? 2 : 1))?.time;
+    const time = st.time ?? (st.noTime ? undefined : readBack);
+    const r = await call(agent, st.tool, { appointment_date: day, ...(time ? { appointment_time: time } : {}), caller_said_yes: true });
     statuses.push(String(r.status));
     expect(JSON.stringify(r)).not.toMatch(/00000000-0000-4000/); // the model never sees an id
   }
@@ -208,8 +211,8 @@ describe('one appointment, a read time, and what the call did per appointment', 
     h.service.failWrites = new Set([apptId(2)]);
     const { agent } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true });
-    await call(agent, 'cancel_appointment', { appointment_date: DAY2, caller_said_yes: true });
+    await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true });
+    await call(agent, 'cancel_appointment', { appointment_date: DAY2, appointment_time: '3:00 PM', caller_said_yes: true });
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: 'Wants to cancel the 3:00 PM appointment.' });
     expect(t.ticketCreated).toBe(true);
     const note = String(submitted()[0].additionalDetails);
@@ -225,7 +228,7 @@ describe('one appointment, a read time, and what the call did per appointment', 
     const { agent, callSid } = await agentFor();
     recordCallerSpeech(`call-${callSid}`, 'I need to cancel my 9:00 AM appointment today and my 3:00 PM appointment tomorrow.');
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: 'Wants to cancel the 9:00 AM appointment.' });
     expect(t.ticketCreated).toBe(true);
     expect(String(submitted()[0].additionalDetails)).toMatch(/NOT done/);
@@ -238,7 +241,7 @@ describe('one appointment, a read time, and what the call did per appointment', 
     const { agent, callSid } = await agentFor();
     recordCallerSpeech(`call-${callSid}`, 'Cancel my 9:00 AM appointment today. Also I have a question about my bill.');
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: 'Cancelled the 9:00 AM appointment; also has a question about a bill.' });
     expect(t.ticketCreated).toBe(true);
   });
@@ -248,7 +251,7 @@ describe('one appointment, a read time, and what the call did per appointment', 
     onFileMany([{ time: '9:00 AM', day: 1 }]);
     const { agent } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
     const yesterday = new Date(pacific('07:19').getTime() - 24 * 3600 * 1000).toISOString().slice(0, 10);
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: `Wants to cancel the 9:00 AM appointment on ${yesterday}.` });
     expect(t.ticketCreated).toBe(true);
@@ -261,7 +264,7 @@ describe('one appointment, a read time, and what the call did per appointment', 
     const { agent, callSid } = await agentFor();
     recordCallerSpeech(`call-${callSid}`, 'Cancel my 9:00 AM appointment today. Please call me back at this number.');
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
     const t = await call(agent, 'create_ticket', { ...TICKET, request_category: 'cancel_appointment', request_summary: 'Cancelled the 9:00 AM appointment.' });
     expect(t.ticketCreated).toBe(true);
   });
@@ -271,10 +274,12 @@ describe('one appointment, a read time, and what the call did per appointment', 
     onFileMany([{ time: '9:00 AM', day: 1 }]);
     const { agent } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
     const t = await call(agent, 'create_ticket', { ...TICKET, first_name: 'Someone', last_name: 'Else', request_category: 'cancel_appointment', request_summary: 'Wants to cancel the 9:00 AM appointment.' });
     expect(t.disposition).not.toBe('DF-04');
     expect(t.ticketCreated).not.toBe(false);
+    // The note about the done visit belongs to that patient's ticket only.
+    expect(String(submitted()[0]?.additionalDetails ?? '')).not.toMatch(/DONE ON THE CALL/);
   });
 
   it('a failed second cancel is still filed at the end-of-call floor, a first one that worked is not', async () => {
@@ -284,9 +289,9 @@ describe('one appointment, a read time, and what the call did per appointment', 
   h.service.failWrites = new Set([apptId(2)]);
     const { agent, callSid } = await agentFor();
     await call(agent, 'lookup_schedule', ID);
-    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: REPLAY_DAY, appointment_time: '9:00 AM', caller_said_yes: true })).toMatchObject({ status: 'cancelled' });
     expect(liveActionFor(callSid, 'cancel')).toBe('done');
-    expect(await call(agent, 'cancel_appointment', { appointment_date: DAY2, caller_said_yes: true })).toMatchObject({ status: 'not_done', reason: 'service_failed' });
+    expect(await call(agent, 'cancel_appointment', { appointment_date: DAY2, appointment_time: '3:00 PM', caller_said_yes: true })).toMatchObject({ status: 'not_done', reason: 'service_failed' });
     // The floor reads this: not 'done', so it files.
     expect(liveActionFor(callSid, 'cancel')).toBe('not_done');
     void recordLiveAction;

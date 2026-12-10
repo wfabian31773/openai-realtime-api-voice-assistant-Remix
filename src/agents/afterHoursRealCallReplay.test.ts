@@ -140,8 +140,15 @@ describe.skipIf(!DIR)('real-call replay (REAL_REPLAY_DIR)', () => {
           const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date(r.at));
           const day = days.length === 1 ? days[0] : r.today === true && days.includes(todayIso) ? todayIso : r.time || undefined;
           const raw = await lt.invoke({}, JSON.stringify({ ...(day ? { appointment_date: day } : {}), ...(r.time ? { appointment_time: r.time } : {}), caller_said_yes: true }));
-          const lr = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          live = { status: lr.status ?? null, reason: lr.reason ?? null };
+          let lr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          const liveFirst = { status: lr.status ?? null, reason: lr.reason ?? null };
+          // The model follows the instruction: reads the visit back, and on the caller's yes calls again with both.
+          const back = /appointment_date "([^"]+)", appointment_time "([^"]+)"/.exec(String(lr.agent_instruction ?? ''));
+          if (lr.reason === 'time_unclear' && back) {
+            const raw2 = await lt.invoke({}, JSON.stringify({ appointment_date: back[1], appointment_time: back[2], caller_said_yes: true }));
+            lr = typeof raw2 === 'string' ? JSON.parse(raw2) : raw2;
+          }
+          live = { status: lr.status ?? null, reason: lr.reason ?? null, first: liveFirst };
         }
       }
       let res: any;
