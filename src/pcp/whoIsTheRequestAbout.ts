@@ -31,6 +31,9 @@ import { requestConcernsAPatient, type PcpConversationState } from './director';
 export function aboutAPatientUnread(state: PcpConversationState): boolean {
   if (state.callPurpose === 'patient_caller' || state.callerIsThePatient) return false;
   if (!state.callPurpose) return false;
+  // Only a caller who named an organisation or facility (Codex P2 on #575):
+  // a person asking a general question is not an office request.
+  if (!state.callerOrganization?.trim() && !state.callerFacilityType) return false;
   if (state.requestIsAboutAPatient !== undefined) return false;
   return !requestConcernsAPatient(state);
 }

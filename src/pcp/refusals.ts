@@ -61,8 +61,8 @@ const FILE_IT = 'file it with create_pcp_task';
 export const ABOUT_A_PATIENT_STEP =
   'If they have said what they need, first call record_pcp_intake with requestIsAboutAPatient: true if it concerns one specific patient '
   + '(a medication, prescription, pre-op clearance or order, report, referral, results), otherwise false. '
-  + 'If they have only asked for a person, do not send it until they say what they need. '
-  + 'If it returns a question, ask it before filing.';
+  + 'If it returns a question, ask it before filing. '
+  + 'If they have only asked for a person, do not send it until they say what they need; go straight to the steps below.';
 
 export const NO_TRANSFER_ASK_LINE =
   "I'm not able to put you through from this line, but I can take a message for the team. What can I help you with today?";

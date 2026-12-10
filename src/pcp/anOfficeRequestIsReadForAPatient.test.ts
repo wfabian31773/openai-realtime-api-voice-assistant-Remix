@@ -114,7 +114,18 @@ describe('a caller who has asked only for a person (Codex P2 on #575)', () => {
   it('the step itself says so, wherever it is used', async () => {
     const { ABOUT_A_PATIENT_STEP } = await import('./refusals');
     expect(ABOUT_A_PATIENT_STEP).toMatch(/^If they have said what they need, first call/);
-    expect(ABOUT_A_PATIENT_STEP).toMatch(/do not send it until they say what they need/);
+    expect(ABOUT_A_PATIENT_STEP).toMatch(/do not send it until they say what they need; go straight to the steps below\./);
+  });
+});
+
+describe('the person-only path is never gated on the read (Codex P2 on #575)', () => {
+  it('the steps follow the read unconditionally', async () => {
+    const { agent, callId } = agentFor('CAv310steps00000000000000000000000');
+    await call(agent, 'record_pcp_intake', { callPurpose: 'service_inquiry' });
+    const done = await call(agent, 'record_pcp_intake', OFFICE);
+    expect(done.guidance).not.toMatch(/If it returns no question/);
+    expect(done.guidance).toMatch(/go straight to the steps below\. Do one of these on this turn\./);
+    pcpDirector.clear(callId);
   });
 });
 
@@ -147,8 +158,10 @@ describe('what does not change', () => {
     ['an explicit false', { callPurpose: 'service_inquiry', requestIsAboutAPatient: false }],
     ['an explicit true', { callPurpose: 'service_inquiry', requestIsAboutAPatient: true }],
     ['no purpose yet', {}],
-  ] as const)('%s is not asked for the read', (_label, state) => {
-    expect(aboutAPatientUnread({ toolFailures: {}, ...state } as never)).toBe(false);
+    ['a caller who named no organisation or facility (Codex P2 on #575)', { callPurpose: 'service_inquiry', callerName: 'Test Caller' }],
+  ] as const)('%s is not asked for the read', (label, state) => {
+    const org = label.startsWith('a caller who named no') ? {} : { callerOrganization: 'Example Family Practice' };
+    expect(aboutAPatientUnread({ toolFailures: {}, ...org, ...state } as never)).toBe(false);
   });
 
   it('an office on service_inquiry with no read is', () => {

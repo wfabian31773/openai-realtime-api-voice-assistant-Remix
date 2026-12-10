@@ -130,7 +130,7 @@ export function nextStepWhenIntakeIsDone(
         ? 'The intake needs one more thing from you before this request is handled. '
         : 'The intake has nothing more to ask before this request is handled. ') +
       'Do not ask for their title, role or email address now: create_pcp_task hands you those questions after the request is filed. ' +
-      (unread ? `${ABOUT_A_PATIENT_STEP} If it returns no question: ` : '') +
+      (unread ? `${ABOUT_A_PATIENT_STEP} ` : '') +
       `Do one of these on this turn. ${steps.join(' ')}`,
   };
 }
