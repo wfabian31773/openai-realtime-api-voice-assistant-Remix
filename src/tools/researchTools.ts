@@ -23,6 +23,7 @@
  * `RESEARCH_FILES_WITHOUT_DOB`); a side effect or urgent symptom still files.
  * A sponsor, monitor or other office is not a patient and is not asked.
  */
+import { rejectedOnTheCall, PHONE_NOT_PROVIDED, CALLBACK_NOTE_PREFIX, REJECTED_NUMBER_NOTE } from './callbackConfirm';
 import { registerTool, missing, type ToolResult } from './registry';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
@@ -31,7 +32,7 @@ import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { RESEARCH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { ticketIdentityFields } from './ticketIdentity';
 import { dobStatusNote } from './dobEscape';
-import { callValue, noteCallValue } from './gateAttempts';
+import { callValue, noteCallValue, gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
 import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX, CALLBACK_UNAVAILABLE_LINE } from './researchTaxonomy';
 import { sanitizeForSms } from '../services/gsm7';
 import { checkCallback, resolveDob, spokeSpanish, SPANISH_SPEAKER_LINE } from './queueLineGuards';
@@ -171,10 +172,25 @@ registerTool({
     // withheld) still files, with the number marked unavailable (v312).
     const callbackUnavailable = !cb.ok && earlySideEffect;
     if (!cb.ok && !callbackUnavailable) return cb.result;
-    const phoneOnTicket = cb.ok ? normalizePhone(cb.base) : 'n/a';
+    // Wayne, 2026-12-10: a number the caller rejected is never filed; the request still files.
+    const rejectedNumber = cb.ok && rejectedOnTheCall(callSid, normalizePhone(cb.base).replace(/\D/g, '').slice(-10));
+    const phoneOnTicket = rejectedNumber ? PHONE_NOT_PROVIDED : cb.ok ? normalizePhone(cb.base) : 'n/a';
+    const rejectedNote = rejectedNumber ? `${CALLBACK_NOTE_PREFIX}${REJECTED_NUMBER_NOTE}` : null;
     const extension = cb.ok ? cb.extension : undefined;
     const callbackConfirmed = !callbackUnavailable && !numberFromCallerId && input.callback_confirmed === true;
-    if (!callbackConfirmed && !earlySideEffect) {
+    // Wayne, 2026-12-10: a rejected number gets ONE ask for a replacement, then
+    // the request files with no number and the staff note. Never dropped.
+    if (rejectedNumber && !callbackConfirmed && !earlySideEffect) {
+      if (gateRefusalsSoFar(callSid, 'file_research_ticket', 'number_after_no') === 0) {
+        noteGateRefusal(callSid, 'file_research_ticket', 'number_after_no');
+        return missing(
+          ['callback_number'],
+          "What's the best number to reach you?",
+          'The caller said the number you have is not right. Ask exactly that and wait. Read the number they give back, ' +
+            'then call file_research_ticket with it and callback_confirmed true. If they have none, call it again as is.',
+        );
+      }
+    } else if (!callbackConfirmed && !earlySideEffect) {
       return missing(
         ['callback_confirmed'],
         'Is that the best number to reach you?',
@@ -260,7 +276,7 @@ registerTool({
         callData: {
           agentUsed: 'research',
           ...(callSid ? { callSid } : {}),
-          transcript: [RESEARCH_ALERT_LINE, callbackUnavailable ? CALLBACK_UNAVAILABLE_LINE : callbackConfirmed ? '' : 'CALLBACK UNCONFIRMED — verify the number before calling.'].filter(Boolean).join('\n'),
+          transcript: [RESEARCH_ALERT_LINE, rejectedNote, callbackUnavailable ? CALLBACK_UNAVAILABLE_LINE : callbackConfirmed ? '' : 'CALLBACK UNCONFIRMED — verify the number before calling.'].filter(Boolean).join('\n'),
         },
         ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}${RESEARCH_ALERT_KEY_SUFFIX}` } : {}),
       });
@@ -282,8 +298,8 @@ registerTool({
       callData: {
         agentUsed: 'research',
         ...(callSid ? { callSid } : {}),
-        ...(dobStatus || extension
-          ? { transcript: [dobStatus, extension ? `Callback extension: ${extension}` : null].filter(Boolean).join('\n') }
+        ...(dobStatus || rejectedNote || extension
+          ? { transcript: [dobStatus, rejectedNote, extension ? `Callback extension: ${extension}` : null].filter(Boolean).join('\n') }
           : {}),
       },
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),

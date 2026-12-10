@@ -112,6 +112,7 @@ import { CallTranscriptLog, type TranscriptTurn } from "./transcriptLog";
 import { noteSpokenDob } from "../tools/spokenDob";
 import { notePatientStatus } from "../tools/spokenPatientStatus";
 import { noteRecordsDelivery } from "../tools/spokenRecordsDelivery";
+import { noteSpokenCallback } from "../tools/spokenCallback";
 import { noteCallerTranscript } from "../services/symptomCorroboration";
 import { noteCallLanguage, noteCallerLine } from "../services/callLanguage";
 import { ghostCallRefusal } from "../services/ghostCallProtection";
@@ -1413,6 +1414,14 @@ export class VoiceCallBridge {
          * three above; see spokenRecordsDelivery.ts for what is read.
          */
         noteRecordsDelivery(this.deps.context.callSid, this.transcriptLog.lines);
+        /**
+         * THE CALLBACK NUMBER THE CALLER GAVE, AND WHETHER IT WAS READ BACK
+         * (v313, VA-95600 / VA-95912). The four queue tools ask for a
+         * read-back before filing and prefer the stated number to the caller
+         * ID (callbackConfirm.ts). The whole record every time, like the four
+         * above; see spokenCallback.ts for what is read.
+         */
+        noteSpokenCallback(this.deps.context.callSid, this.transcriptLog.lines);
       },
       onError: (err) => this.handleSessionFailure(err),
       onClosed: () => this.handleSessionClosed(),

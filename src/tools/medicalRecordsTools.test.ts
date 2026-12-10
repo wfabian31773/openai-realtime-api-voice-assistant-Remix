@@ -532,8 +532,8 @@ describe('the CAP fields are required when the clock is running', () => {
     })) as Record<string, unknown>;
 
     expect(r.success).toBe(false);
-    expect(r.missingFields).toEqual(['deliver_to', 'date_range']);
-    expect(r.message).toMatch(/where should these be sent/i);
+    expect(r.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
+    expect(r.message).toMatch(/what mailing address should we send them to/i); // v313: the destination alone, in the words of the method
     expect(create, 'opened a case with no deliverable fields').not.toHaveBeenCalled();
   });
 

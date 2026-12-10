@@ -25,6 +25,7 @@
  *
  * NO HANDOFF. Only PCP and Scheduling transfer (operator ruling 2026-08-12).
  */
+import { rejectedOnTheCall, PHONE_NOT_PROVIDED, CALLBACK_NOTE_PREFIX, REJECTED_NUMBER_NOTE } from './callbackConfirm';
 import { registerTool, missing, type ToolResult } from './registry';
 import { EMAIL_FIELD_DESCRIPTION, LAST_NAME_ASK, LAST_NAME_FIELD_DESCRIPTION } from './contactCaptureGuidance';
 import { str, isTwilioCallSid, normalizePhone } from './sharedPatientTools';
@@ -264,7 +265,12 @@ registerTool({
     // Every field, not just the request: no card number reaches the ticket.
     const filedDescription = redactCardNumbers(sanitizeForSms(lines.join('\n')).value).value;
 
-    const staffNote = [d.status ? dobStatusNote(d.status) : undefined, callbackConfirmed ? undefined : CALLBACK_UNCONFIRMED_LINE].filter(Boolean).join('\n') || undefined;
+    // Wayne, 2026-12-10: a number the caller rejected is never filed; the request still files.
+    const rejectedNumber = rejectedOnTheCall(callSid, normalizePhone(cb.base).replace(/\D/g, '').slice(-10));
+    const staffNote = [
+      d.status ? dobStatusNote(d.status) : undefined,
+      rejectedNumber ? `${CALLBACK_NOTE_PREFIX}${REJECTED_NUMBER_NOTE}` : callbackConfirmed ? undefined : CALLBACK_UNCONFIRMED_LINE,
+    ].filter(Boolean).join('\n') || undefined;
     const res = await createTicketDurable({
       ...ticketIdentityFields(callSid, first, last, dob),
       departmentId,
@@ -272,7 +278,7 @@ registerTool({
       requestReasonId,
       patientFirstName: first,
       patientLastName: last,
-      patientPhone: normalizePhone(cb.base),
+      patientPhone: rejectedNumber ? PHONE_NOT_PROVIDED : normalizePhone(cb.base),
       patientEmail: redactCardNumbers(str(input.email)).value || undefined,
       preferredContactMethod: 'phone',
       ...(d.parts ? { patientBirthMonth: d.parts.month, patientBirthDay: d.parts.day, patientBirthYear: d.parts.year } : {}),

@@ -99,7 +99,8 @@ describe('the hard gate PCP was bypassing', () => {
     // v188: a stated method keeps the destination asked; "unspecified" ends it.
     const r = await run({ delivery_method: 'mail' });
     expect(r.success).toBe(false);
-    expect(r.missingFields).toEqual(expect.arrayContaining(['deliver_to', 'date_range']));
+    // v313: the destination is asked on its own; the dates come next, on their own.
+    expect(r.missingFields).toEqual(['deliver_to']);
     expect(createTicket).not.toHaveBeenCalled();
   });
 

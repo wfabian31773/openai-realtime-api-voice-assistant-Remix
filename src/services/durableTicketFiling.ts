@@ -30,6 +30,7 @@
  *    pages anyone — that is #46, the "tickets filed = 0" alarm, and until it
  *    exists a long outage is still found by a human noticing.
  */
+import { withoutRejectedNumbers } from '../tools/rejectedNumberGuard';
 import { ticketingApiClient } from '../../server/services/ticketingApiClient';
 import { loggableTicketingError } from './loggableTicketingError';
 // One-way edge: the registry does not import this module, the tools import both.
@@ -214,6 +215,7 @@ async function forwardRepeatFiling(
   params: CreateTicketParams,
   outboxKey: string,
   firstOutboxId: string,
+  addsDestination = false,
 ): Promise<{ addition: RepeatAddition; filedPriority?: TicketPriority }> {
   // The first filing's payload landed, so its priority is a floor, unless the
   // app answered that send with a bare replay, which the row records
@@ -250,6 +252,16 @@ async function forwardRepeatFiling(
       return { addition: 'added', filedPriority: higherPriority(firstPriority, sentPriority(params)) };
     }
     if (sent.success && sent.cached === true && sent.detailsAdded === false) {
+      // v313 (VA-96098): a records destination given after filing is new by
+      // construction, so the app saying "nothing to add" is not the truth the
+      // model may repeat. It is carried by the staff note instead
+      // (`callbackExtensionNote.ts`), and the model hears not_confirmed:
+      // "the team will see it in the record of this call", never "already filed,
+      // nothing to add", which told the caller the address could not be taken.
+      if (addsDestination) {
+        console.info('[TICKET OUTBOX] a destination given after filing was not taken as an addition; the staff note carries it');
+        return { addition: 'not_confirmed', filedPriority: firstPriority };
+      }
       return { addition: 'nothing_new', filedPriority: firstPriority };
     }
     console.info(
@@ -347,8 +359,20 @@ export interface DurableFilingOptions {
    * so a payload refused on its replay after an outage still files (v205).
    */
   refusalFallbackDescription?: string;
+  /**
+   * v313: "skip" leaves a department-2 payload as sent — no guard refile and
+   * no refile after a surgeon refusal. Only the setup-failure floor sets it:
+   * nobody was heard, so there is no other need to file by (VA-95996).
+   */
+  surgeonTie?: 'skip';
   /** Tests only: the ticketing app's provider-specialty answer (surgeonTie.ts). */
   specialtyLookup?: ProviderSpecialtyLookup;
+  /**
+   * v313: this filing carries a records destination the call's first filing
+   * lacked (VA-96098). A repeat the app does not take as an addition is then
+   * reported as not confirmed, never as nothing new; see forwardRepeatFiling.
+   */
+  addsDestination?: boolean;
 }
 
 /**
@@ -363,6 +387,10 @@ export async function createTicketDurable(
   requested: CreateTicketParams,
   options: DurableFilingOptions = {},
 ): Promise<DurableCreateResult> {
+  // #577: sanitized BEFORE the outbox stores it, so a retry from another process
+  // or after the call's record expired never sends a rejected number (Codex P1, 8be0a3aa).
+  requested = withoutRejectedNumbers(requested, { stripCallerPhone: false });
+  if (options.surgeonTie === 'skip') return fileOnce(requested, options);
   const tied = await guardSurgeonTie(requested, { lookup: options.specialtyLookup });
   const res = await fileOnce(tied.params, options);
   if (res.success || !res.terminal) return res;
@@ -402,7 +430,7 @@ async function fileOnce(
       const write = await TicketOutboxService.writeToOutbox(wrapCreateTicketPayload(params, fallback), key.slice(5));
       outboxId = write.outboxId;
       if (write.alreadyExists && write.status === 'sent' && write.ticketNumber) {
-        const { addition, filedPriority } = await forwardRepeatFiling(params, key.slice(5), write.outboxId);
+        const { addition, filedPriority } = await forwardRepeatFiling(params, key.slice(5), write.outboxId, options.addsDestination === true);
         return { success: true, ticketNumber: write.ticketNumber, alreadyFiled: true, addition, filedPriority };
       }
       const sent = await TicketOutboxService.attemptSend(write.outboxId, { liveCaller: true });
