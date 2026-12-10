@@ -113,6 +113,26 @@ describe("a SIGTERM drain lets a call finish before the process exits", () => {
     expect(c.at() - started).toBeGreaterThanOrEqual(16_000);
   });
 
+  it("a stream claimed during the grace is ended too, not left to the exit (Codex P2, #578)", async () => {
+    const late = vi.fn();
+    const first = vi.fn();
+    let claimed = false;
+    const d = new StreamDrain({ log: () => undefined });
+    const c = clock((t) => {
+      if (!claimed && t >= 1_000_000 + 1_000) {
+        claimed = true;
+        d.begin("CA2", late);
+      }
+    });
+    (d as unknown as { now: () => number; sleep: (ms: number) => Promise<void> }).now = c.now;
+    (d as unknown as { sleep: (ms: number) => Promise<void> }).sleep = c.sleep;
+    d.begin("CA1", first);
+    const out = await d.drain({ maxMs: 500, graceMs: 5_000 });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(out.forcedEnd).toBe(2);
+  });
+
   it("one call's failing teardown does not stop another's", async () => {
     const second = vi.fn();
     const c = clock();

@@ -1261,20 +1261,30 @@ export function mountVoiceRuntime(
           markTeardownWritten();
         }
       };
-    /** Socket gone: stop counting once the teardown has written, or after a bound if it never does. */
+    /** The setup running after the stream was claimed, and the setup-failure writes it started. */
+    let setupSettled: Promise<void> = Promise.resolve();
+    const setupWrites: Promise<unknown>[] = [];
+    const trackSetupWrite = <T,>(p: Promise<T>): Promise<T> => {
+      setupWrites.push(p.catch(() => undefined));
+      return p;
+    };
+    /**
+     * Socket gone: stop counting once the call's setup has settled and what it
+     * wrote (the bridge's teardown, or the setup-failure record) is on disk, or
+     * after a bound if that never reports (Codex P1 on #578 rounds 1 and 3).
+     */
     const releaseWhenWritten = () => {
       if (!releaseStream) return;
-      if (!bridge) {
-        releaseStream();
-        return;
-      }
       const release = releaseStream;
       const timer = setTimeout(release, TEARDOWN_HOLD_MS);
       (timer as unknown as { unref?: () => void }).unref?.();
-      void teardownWritten.then(() => {
-        clearTimeout(timer);
-        release();
-      });
+      void setupSettled
+        .then(() => (bridge ? teardownWritten : undefined))
+        .then(() => Promise.all(setupWrites))
+        .then(() => {
+          clearTimeout(timer);
+          release();
+        });
     };
     /**
      * WHEN the caller's socket closed. `socketGone` says whether; the
@@ -1356,7 +1366,7 @@ export function mountVoiceRuntime(
         // parameter, so the recording callback can be named without a second
         // way of learning it. Absent on older TwiML; the starter falls back
         // to env.DOMAIN.
-        void startCall(entry, frame.streamSid, params.host);
+        setupSettled = startCall(entry, frame.streamSid, params.host).catch(() => undefined);
         return;
       }
 
@@ -1730,7 +1740,7 @@ export function mountVoiceRuntime(
             endedAtMs: Date.now(),
           };
           // No context: the floor skips an unknown lane before it reads one.
-          void persistBoundThenFileSetup(unknownLaneRecord, {});
+          void trackSetupWrite(persistBoundThenFileSetup(unknownLaneRecord, {}));
           // And what the caller's audio did, on an exit that never built a
           // bridge (Codex P2, #327). Part of the no-audio population, so the
           // row goes here too or the instrument's claim of one per call is
@@ -2455,14 +2465,14 @@ export function mountVoiceRuntime(
             startedAtMs,
             endedAtMs: Date.now(),
           };
-          void persistBoundThenFileSetup(setupFailRecord, {
+          void trackSetupWrite(persistBoundThenFileSetup(setupFailRecord, {
             // A caller who hung up inside the first-event wait left; one who
             // stayed past it, or whose call WE failed (no hangup), is filed.
             ...(socketGone && socketGoneAtMs !== undefined
               ? { callerLeftAfterMs: socketGoneAtMs - startedAtMs }
               : {}),
             firstEventWaitMs: options.firstEventTimeoutMs ?? firstEventTimeoutMs(env),
-          });
+          }));
           // And what the caller's audio did, on an exit that never built a
           // bridge (Codex P2, #327). Part of the no-audio population, so the
           // row goes here too or the instrument's claim of one per call is

@@ -134,24 +134,32 @@ export class StreamDrain {
       }
       if (this.now() - startedAt >= opts.maxMs) break;
     }
-    const stragglers = [...this.streams.entries()];
-    this.log(`[drain] cap reached with ${stragglers.length} call(s) still up; ending them through teardown`);
-    for (const [, forceEnd] of stragglers) {
-      try {
-        forceEnd();
-      } catch {
-        /* one call's failure must not keep another's teardown from running */
+    // The server still admits streams during the grace, so the sweep repeats on
+    // every poll: a stream claimed meanwhile is ended too (Codex P2 on #578).
+    const ended = new Set<string>();
+    const endTheRest = (): void => {
+      for (const [key, forceEnd] of [...this.streams.entries()]) {
+        if (ended.has(key)) continue;
+        ended.add(key);
+        try {
+          forceEnd();
+        } catch {
+          /* one call's failure must not keep another's teardown from running */
+        }
       }
-    }
+    };
+    this.log(`[drain] cap reached with ${this.count()} call(s) still up; ending them through teardown`);
+    endTheRest();
     // A call stays counted until its teardown has written (voiceRuntime), so the
     // count says when the forced teardowns are done; the grace bounds a stuck one.
     const graceStart = this.now();
     while (this.count() > 0 && this.now() - graceStart < graceMs) {
       await this.sleep(POLL_MS);
+      endTheRest();
     }
     const waitedMs = this.now() - startedAt;
-    this.log(`[drain] exiting after ${waitedMs} ms; ${stragglers.length} call(s) ended through teardown, ${this.count()} not finished`);
-    return { result: "cap", startedWith, forcedEnd: stragglers.length, waitedMs };
+    this.log(`[drain] exiting after ${waitedMs} ms; ${ended.size} call(s) ended through teardown, ${this.count()} not finished`);
+    return { result: "cap", startedWith, forcedEnd: ended.size, waitedMs };
   }
 }
 
