@@ -46,6 +46,7 @@
  * never throws into a tool and never delays one: the insert is fired and
  * forgotten. `TOOL_PAYLOADS_DISABLED=1` switches it off without a deploy.
  */
+import { removeCardNumbers } from '../utils/cardNumber';
 import { db } from '../../server/db';
 import { sql } from 'drizzle-orm';
 
@@ -116,7 +117,8 @@ export function scrubUrl(url: string): string {
 }
 
 export function scrubString(s: string): string {
-  return s
+  // v305: a payment card number is never stored, whichever tool it reached.
+  return removeCardNumbers(s)
     .replace(URL_RE, (u) => {
       // A sentence's own punctuation after a URL is not part of it.
       const trail = u.match(/[.,;:!?)\]]+$/)?.[0] ?? '';

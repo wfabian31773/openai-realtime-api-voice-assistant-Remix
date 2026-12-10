@@ -31,6 +31,11 @@ export const DRAFTED_REQUEST_TOOLS: ReadonlySet<string> = new Set([
   'file_surgery_ticket',
   'file_tech_ticket',
   'file_records_ticket',
+  // v305
+  'classify_billing_request',
+  'file_billing_ticket',
+  'classify_research_request',
+  'file_research_ticket',
 ]);
 
 const TTL_MS = 30 * 60_000;

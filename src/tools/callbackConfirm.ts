@@ -41,6 +41,11 @@ function wasConfirmed(heard: HeardCallback, digits: string): boolean {
  * skipped because it fails phone validation; route.ts, voice-agent/create-ticket).
  */
 export const PHONE_NOT_PROVIDED = 'not provided';
+/** Billing and Research run no read-back gate; they still never file a number the caller rejected (Wayne, 2026-12-10). */
+export function rejectedOnTheCall(callSid: string | undefined, digits: string): boolean {
+  const heard = spokenCallbackFor(callSid);
+  return Boolean(heard && digits && wasRejected(heard, digits));
+}
 export const REJECTED_NUMBER_NOTE =
   'the caller rejected the number on file and gave no other; staff need to get a good callback number';
 

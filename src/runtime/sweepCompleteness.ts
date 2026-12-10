@@ -14,11 +14,11 @@
  *
  * EXEMPT: an urgent symptom is always filed (ai-bridge #124), and the Research
  * line keeps its hang-up exception (it files with a staff note; its runtime
- * lives on #570, so the lane is named here and not yet on main).
+ * is on main since #570; v305 sponsors and monitors file with no DOB).
  */
 import { SWEPT_TICKET_DESCRIPTION } from "./requestSweep";
 
-export const INTAKE_COMPLETE_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech", "records"]);
+export const INTAKE_COMPLETE_LANES: ReadonlySet<string> = new Set(["optical", "surgery", "tech", "records", "billing"]);
 export const INTAKE_HANGUP_EXEMPT_LANES: ReadonlySet<string> = new Set(["research"]);
 
 export type MissingIntake = "dob" | "need";

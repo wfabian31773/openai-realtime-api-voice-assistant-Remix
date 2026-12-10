@@ -106,6 +106,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { removeCardNumbers } from "../utils/cardNumber";
 import type { BoundAgent } from "./agentBinding";
 import { CallTranscriptLog, type TranscriptTurn } from "./transcriptLog";
 import { noteSpokenDob } from "../tools/spokenDob";
@@ -3822,8 +3823,10 @@ export class VoiceCallBridge {
         ...(outcome === "transferred" && this.transferMethod
           ? { transferMethod: this.transferMethod }
           : {}),
-        transcript: this.transcriptLog.render(),
-        turns: this.transcriptLog.turns(),
+        // v312: a billing call never keeps a card number the caller read out,
+        // in the transcript or in the timed turns (a number split across turns
+        // is found on the whole transcript, then written back turn by turn).
+        ...cardFreeTranscript(this.deps.context.slug, this.transcriptLog.render(), this.transcriptLog.turns()),
         toolEvents: [...this.toolEvents],
         ...(usageAtTeardown ? { usage: usageAtTeardown } : {}),
         ...(providerUsage ? { providerUsage } : {}),
@@ -3875,4 +3878,53 @@ export class VoiceCallBridge {
       // Socket may already be closed — teardown never throws.
     }
   }
+}
+
+/**
+ * The transcript and turns a call record keeps. Only the Billing line scrubs
+ * (v312); every other lane is returned as recorded.
+ */
+export function cardFreeTranscript(
+  slug: string,
+  transcript: string,
+  turns: TranscriptTurn[],
+): { transcript: string; turns: TranscriptTurn[] } {
+  if (slug !== "billing") return { transcript, turns };
+  // A continuation line (a newline inside a turn) has no speaker prefix. Give it
+  // its turn's speaker for the cross-turn pass, then take the prefix off again.
+  const MARK = "\u0001";
+  let speaker = "CALLER: ";
+  const marked = transcript
+    .split("\n")
+    .map((l) => {
+      const m = l.match(/^(CALLER|AGENT): ?/);
+      if (m) {
+        speaker = `${m[1]}: `;
+        return l;
+      }
+      return `${speaker}${MARK}${l}`;
+    })
+    .join("\n");
+  const scrubbedMarked = removeCardNumbers(marked);
+  const clean = scrubbedMarked === marked ? transcript : scrubbedMarked.replace(new RegExp(`^(?:CALLER|AGENT): ${MARK}`, "gm"), "");
+  if (clean === transcript) return { transcript, turns: scrubTurns(turns) };
+  // The timed turns are scrubbed as their own conversation, one line per turn
+  // (a newline inside a turn is folded to a space first), so a card split across
+  // two turns is found even when neither half is a card alone.
+  return { transcript: clean, turns: scrubTurns(turns) };
+}
+
+const turnPrefix = (t: TranscriptTurn) => (t.role === "caller" ? "CALLER: " : "AGENT: ");
+function scrubTurns(turns: TranscriptTurn[]): TranscriptTurn[] {
+  const prefix = turnPrefix;
+  const asLines = turns.map((t) => `${prefix(t)}${t.text.replace(/\s*\n\s*/g, " ")}`);
+  const scrubbed = removeCardNumbers(asLines.join("\n")).split("\n");
+  const rebuilt =
+    scrubbed.length === turns.length
+      ? turns.map((t, i) => {
+          const now = scrubbed[i].slice(prefix(t).length);
+          return now === asLines[i].slice(prefix(t).length) ? t : { ...t, text: now };
+        })
+      : turns.map((t) => ({ ...t, text: removeCardNumbers(t.text) }));
+  return rebuilt;
 }

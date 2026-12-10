@@ -28,6 +28,14 @@ export const SURGERY_FILES_WITHOUT_DOB = false;
 export const TECH_FILES_WITHOUT_DOB = false;
 export const OPTICAL_FILES_WITHOUT_DOB = false;
 export const RECORDS_FILES_WITHOUT_DOB = false;
+/**
+ * v305: the Billing line comes with the same rule (Wayne, 2026-12-09: "it
+ * should come out of the box with all the adjustments we already made"). The
+ * Research line applies it to a patient or study participant only: a sponsor,
+ * a monitor or another office has no date of birth to give.
+ */
+export const BILLING_FILES_WITHOUT_DOB = false;
+export const RESEARCH_FILES_WITHOUT_DOB = false;
 
 /**
  * The teardown sweep's copy, by lane. A swept request with no date of birth
@@ -40,4 +48,10 @@ export const SWEEP_FILES_WITHOUT_DOB: Readonly<Record<string, boolean>> = {
   tech: TECH_FILES_WITHOUT_DOB,
   optical: OPTICAL_FILES_WITHOUT_DOB,
   records: RECORDS_FILES_WITHOUT_DOB,
+  billing: BILLING_FILES_WITHOUT_DOB,
+  // The Research tool asks a date of birth only of a patient or participant;
+  // at teardown the sweep cannot tell a sponsor, monitor or other office from
+  // a patient, so a swept Research message files without one rather than
+  // dropping a business caller's request (Codex, PR #570).
+  research: true,
 };
