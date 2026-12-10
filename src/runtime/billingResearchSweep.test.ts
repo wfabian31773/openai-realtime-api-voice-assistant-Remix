@@ -102,3 +102,23 @@ describe('codex round 4', () => {
     expect(t.departmentId).not.toBe(4);
   });
 });
+
+describe('v312 fix 3 at teardown: a side effect and an early hang-up', () => {
+  it('a swept side-effect report is filed urgent in Research and alerts After Hours', async () => {
+    const { runRequestSweep } = await import('./sweepRunner');
+    const calls: any[] = [];
+    const file = async (t: any) => { calls.push(t); return { success: true, ticketNumber: `VA-SYN-${calls.length}` }; };
+    const out = await runRequestSweep(
+      {
+        callSid: SID, slug: 'research', callerPhone: '5555550142', dialedNumber: '+15555550199', outcome: 'caller_hangup',
+        transcript: base('research', 'Since the study injection my eye is swollen and itchy.').transcript,
+        toolEvents: [], agentTurns: 2, interruptions: 0, startedAtMs: 0, endedAtMs: 60_000,
+      } as any,
+      file as any,
+    );
+    expect(out.filed).toBe(true);
+    expect(calls.map((t) => [t.departmentId, t.requestReasonId, t.priority])).toEqual([[8, 159, 'urgent'], [11, 225, 'urgent']]);
+    expect(calls[0].idempotencyKey).toMatch(/-research-alert$/);
+    expect(calls[0].idempotencyKey).not.toBe(calls[1].idempotencyKey);
+  });
+});

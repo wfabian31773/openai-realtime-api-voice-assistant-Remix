@@ -86,7 +86,7 @@ export function buildBillingPrompt(metadata: BillingAgentMetadata): string {
 
   const callbackLine = phone
     ? `Their number is ${formatPhoneForSpeech(phone)} (ending ${formatPhoneLast4(phone)}). ` +
-      `Use it as the callback number without asking. Confirm it once, BEFORE you file — never after.`
+      `Offer it as the callback number: read it back and wait for a yes BEFORE you file — never after. Pass callback_confirmed true only after that yes.`
     : `You do not have their number. Ask for a full ten-digit callback number BEFORE you file, never after.`;
 
   return `## Role & Persona
@@ -126,8 +126,10 @@ ${appointmentReadReminder('check_patient_appointments')}
    receipt. If they do not know one, move on.
 5. For a price, take what product or service it is about — glasses, contact
    lenses, a multifocal lens, a surgery — and their question. Do not answer it.
-6. Confirm the callback number, then file with file_billing_ticket and read the
-   ticket number back.
+6. Read the callback number back and get a yes, then file with file_billing_ticket
+   (callback_confirmed true) and read the ticket number back. If they cannot
+   confirm a number, file anyway with callback_confirmed false: the ticket is
+   flagged "callback unconfirmed" for the team.
 
 ### Never ask a patient where our offices are
 Offer the office on their record as a yes/no, or read back the candidates a

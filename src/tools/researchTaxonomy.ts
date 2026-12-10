@@ -117,3 +117,8 @@ export const RESEARCH_EMERGENCY_ADVICE =
 
 /** The per-call value the research tool notes and the teardown sweep reads (v305). */
 export const RESEARCH_ROLE_VALUE = 'research_caller_role';
+
+/** v312: a side-effect report also files in After Hours (staffed), under this key suffix. */
+export const RESEARCH_ALERT_KEY_SUFFIX = '-research-alert';
+export const RESEARCH_ALERT_LINE =
+  'RESEARCH SIDE-EFFECT REPORT — urgent. Filed here because the Research queue is not staffed; the Research ticket holds the same report.';

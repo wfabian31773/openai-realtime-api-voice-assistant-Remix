@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { passesLuhn, removeCardNumbers } from './cardNumber';
+import { passesLuhn, removeCardNumbers, CARD_REMOVED } from './cardNumber';
 
 process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:5432/unused';
 const { scrubString } = await import('../services/toolPayloads');
@@ -49,5 +49,80 @@ describe('codex round 5', () => {
 describe('codex round 6', () => {
   it('a card right after a callback number in one digit run is removed', () => {
     expect(removeCardNumbers('5555550100 4111111111111111')).toBe('[card number removed]');
+  });
+});
+
+describe('v312 fix 1: every way a card can be written', () => {
+  const CARD = '4111111111111111';
+  const toScript = (zero: number) => CARD.replace(/\d/g, (d) => String.fromCodePoint(zero + Number(d)));
+  const SCRIPTS: Array<[string, number]> = [
+    ['fullwidth', 0xff10], ['Arabic-Indic', 0x0660], ['Extended Arabic-Indic', 0x06f0],
+    ['Devanagari', 0x0966], ['Bengali', 0x09e6], ['Thai', 0x0e50], ['mathematical bold', 0x1d7ce],
+  ];
+  for (const [name, zero] of SCRIPTS) {
+    it(`${name} digits`, () => {
+      expect(removeCardNumbers(`my card is ${toScript(zero)} thanks`)).toBe(`my card is ${CARD_REMOVED} thanks`);
+    });
+  }
+  it('fullwidth digits with fullwidth spaces and ideographic dashes', () => {
+    const t = '４１１１　１１１１－１１１１．１１１１';
+    expect(removeCardNumbers(t)).toBe(CARD_REMOVED);
+  });
+  for (const [label, text] of [
+    ['spaces', '4111 1111 1111 1111'], ['dashes', '4111-1111-1111-1111'], ['dots', '4111.1111.1111.1111'],
+    ['en dashes', '4111\u20131111\u20131111\u20131111'], ['commas', '4111,1111,1111,1111'],
+    ['a line break', '4111 1111\n1111 1111'], ['several spaces', '4111   1111   1111   1111'],
+  ] as const) {
+    it(`separated by ${label}`, () => expect(removeCardNumbers(`card ${text} ok`)).toBe(`card ${CARD_REMOVED} ok`));
+  }
+  it('a phone number, a date of birth and a 12-digit reference are left alone', () => {
+    for (const t of ['call 555-555-0100', 'born 03/17/1973', 'ref 123456789012', '(555) 555-0100 ext 12']) {
+      expect(removeCardNumbers(t)).toBe(t);
+    }
+  });
+  it('a number split across caller turns, with the agent talking between, is removed from every turn', () => {
+    const t = [
+      'AGENT: Go ahead whenever you are ready.',
+      'CALLER: 4111 1111',
+      'AGENT: Okay, I am listening.',
+      'CALLER: 1111 1111',
+      'AGENT: Thank you.',
+    ].join('\n');
+    const out = removeCardNumbers(t);
+    expect(out).not.toMatch(/1111/);
+    expect(out).toContain('AGENT: Okay, I am listening.');
+    expect(out.match(/\[card number removed\]/g)!.length).toBe(2);
+  });
+  it('the agent reading it back is removed too', () => {
+    const out = removeCardNumbers('CALLER: 4111111111111111\nAGENT: 4111 1111\nAGENT: 1111 1111');
+    expect(out).not.toMatch(/1111/);
+  });
+  it('digits in one turn and a date of birth in the next are not a card', () => {
+    const t = 'CALLER: 555 555 0100\nAGENT: And the date of birth?\nCALLER: 03 17 1973';
+    expect(removeCardNumbers(t)).toBe(t);
+  });
+  it('payloads: the stored tool payload loses a fullwidth card', () => {
+    expect(scrubString('pay with ４１１１ １１１１ １１１１ １１１１')).toBe(`pay with ${CARD_REMOVED}`);
+  });
+});
+
+describe('v312 fix 1: the billing call record', () => {
+  it('a billing call keeps no card number in the transcript or the timed turns', async () => {
+    const { cardFreeTranscript } = await import('../runtime/mediaStreamBridge');
+    const turns = [
+      { role: 'caller', text: '4111 1111', atMs: 1 },
+      { role: 'agent', text: 'Okay, go on.', atMs: 2 },
+      { role: 'caller', text: '1111 1111', atMs: 3 },
+    ] as never[];
+    const transcript = 'CALLER: 4111 1111\nAGENT: Okay, go on.\nCALLER: 1111 1111';
+    const out = cardFreeTranscript('billing', transcript, turns);
+    expect(out.transcript).not.toMatch(/1111/);
+    expect(JSON.stringify(out.turns)).not.toMatch(/1111/);
+    expect(out.turns[1].text).toBe('Okay, go on.');
+  });
+  it('every other line is returned as recorded', async () => {
+    const { cardFreeTranscript } = await import('../runtime/mediaStreamBridge');
+    const t = 'CALLER: 4111111111111111';
+    expect(cardFreeTranscript('optical', t, []).transcript).toBe(t);
   });
 });

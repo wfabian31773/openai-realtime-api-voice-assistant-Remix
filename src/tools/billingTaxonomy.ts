@@ -24,6 +24,7 @@
  * Resubmission (71) and others the line never files under: Support Desk's live
  * list for the line is the nine below.
  */
+import { removeCardNumbers } from '../utils/cardNumber';
 import { billingPairFor, detectCrossQueue, fold, isPriceQuestion, namesABill, namesAProcedure, BILLING, type QueueRedirect } from './queueRouting';
 import { otherReasonFor } from './otherReason';
 
@@ -162,17 +163,9 @@ export function classifyBillingRequest(text: string): BillingClassification {
  * The line never takes one (Wayne, 2026-12-09); if one reaches a tool argument
  * it is removed before anything is filed or logged.
  */
-const CARD_NUMBER = /\b(?:\d[\s\u00a0\u2007\u202f\-\u2010-\u2015.]*){12,18}\d\b/g;
 export function redactCardNumbers(text: string): { value: string; removed: boolean } {
-  let removed = false;
-  const value = text.replace(CARD_NUMBER, (m) => {
-    const digits = m.replace(/\D/g, '');
-    // A phone number (10 or 11 digits) is not in range; 13+ is.
-    if (digits.length < 13) return m;
-    removed = true;
-    return '[card number not taken]';
-  });
-  return { value, removed };
+  const value = removeCardNumbers(text, '[card number not taken]');
+  return { value, removed: value !== text };
 }
 
 /** What the caller believes about the charge. The ticket says it in staff words. */

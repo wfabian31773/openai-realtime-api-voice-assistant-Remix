@@ -60,6 +60,8 @@ export function resolveDob(opts: {
   lane: string;
   filesWithoutDob: boolean;
   urgent: boolean;
+  /** Never ask for the date: a caller who may hang up (a side-effect report) files now. */
+  noAsk?: boolean;
 }): { parts: DobParts; status: null } | { parts: null; status: DobStatus } | { refusal: ToolResult } {
   const { callSid, first, last, dob, toolName, lane } = opts;
   let parts = normalizeDobParts(dob);
@@ -75,12 +77,13 @@ export function resolveDob(opts: {
   }
   if (parts) return { parts, status: null };
   const escape = decideDobEscape(callSid, toolName, dob);
-  if (escape.askAgain || (!opts.filesWithoutDob && !opts.urgent)) {
+  if ((escape.askAgain && !opts.noAsk) || (!opts.filesWithoutDob && !opts.urgent)) {
     const copy = dobRefusalCopy(dob);
     return { refusal: refuseDob(callSid, first, last, copy.message, copy.fix) };
   }
-  console.info(dobEscapeMarker(toolName, escape.status, callSid));
-  return { parts: null, status: escape.status };
+  const status = escape.askAgain ? ('unavailable' as const) : escape.status;
+  console.info(dobEscapeMarker(toolName, status, callSid));
+  return { parts: null, status };
 }
 
 /** 'es', 'es-MX', 'spanish'. */

@@ -82,7 +82,8 @@ export function sweepFilesWithoutARequest(env: NodeJS.ProcessEnv = process.env):
 import { draftedRequestFor } from "../tools/draftedRequest";
 import { dobAnywhereInCall, isAboutTheBirthday } from "../tools/spokenDob";
 import { SWEEP_FILES_WITHOUT_DOB } from "../config/surgeryIntakeRules";
-import { RESEARCH_ROLE_VALUE } from "../tools/researchTaxonomy";
+import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
+import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX } from "../tools/researchTaxonomy";
 import { callValue } from "../tools/gateAttempts";
 
 const CALLER_LINE = "CALLER: ";
@@ -670,6 +671,28 @@ export async function runRequestSweep(
         `[REQUEST SWEEP] ${record.slug}: not filed — the call gave no date of birth and the chart held none (${record.callSid})`,
       );
       return { filed: false, reason: "no-dob" };
+    }
+    // v312: a recovered Research side-effect report also alerts After Hours
+    // (the staffed urgent path), as the in-call tool does; the Research queue
+    // has no staff yet. Filed first, on its own key, best-effort.
+    if (record.slug === "research" && ticket.departmentId === 11 && ticket.requestReasonId === 225 && ticket.priority === "urgent") {
+      try {
+        const alert = await file({
+          ...ticket,
+          departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
+          requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
+          requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
+          priority: URGENT_NON_TRANSFER_FILING.priority,
+          staffNote: `${RESEARCH_ALERT_LINE}\n${ticket.staffNote}`,
+          idempotencyKey: `${ticket.idempotencyKey}${RESEARCH_ALERT_KEY_SUFFIX}`,
+          routingAskExhausted: undefined,
+        } as typeof ticket);
+        console.info(
+          `[REQUEST SWEEP] research: side-effect alert ${alert.success ? "filed in After Hours" : "FAILED"} (${record.callSid})`,
+        );
+      } catch (err) {
+        console.error(`[REQUEST SWEEP] research: side-effect alert threw (${record.callSid}):`, err instanceof Error ? err.message : String(err));
+      }
     }
     const res = await file(ticket);
     if (!res.success) {

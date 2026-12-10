@@ -32,7 +32,8 @@ import { RESEARCH_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { ticketIdentityFields } from './ticketIdentity';
 import { dobStatusNote } from './dobEscape';
 import { callValue, noteCallValue } from './gateAttempts';
-import { RESEARCH_ROLE_VALUE } from './researchTaxonomy';
+import { RESEARCH_ROLE_VALUE, RESEARCH_ALERT_LINE, RESEARCH_ALERT_KEY_SUFFIX } from './researchTaxonomy';
+import { sanitizeForSms } from '../services/gsm7';
 import { checkCallback, resolveDob, spokeSpanish, SPANISH_SPEAKER_LINE } from './queueLineGuards';
 import {
   RESEARCH_CALLER_ROLES,
@@ -126,7 +127,9 @@ registerTool({
       caller_phone: { type: 'string', description: 'The number they called from.' },
       dialed_number: { type: 'string', description: 'The number they dialled.' },
     },
-    required: ['first_name', 'last_name', 'caller_role', 'request_description', 'callback_number'],
+    // Only the request is schema-required: a side-effect report must file on a
+    // partial call (v312). The handler asks for the rest of everything else.
+    required: ['request_description'],
   },
   handler: async (input): Promise<ToolResult> => {
     const first = str(input.first_name);
@@ -134,8 +137,17 @@ registerTool({
     const dob = str(input.date_of_birth);
     const callSid = str(input.call_sid);
     const description = str(input.request_description);
+    // A side-effect report is the one call that must never be lost to a gate:
+    // a caller who reports one and hangs up must still leave a ticket (v312,
+    // Wayne 2026-12-10). So it skips the role and callback-confirmation asks,
+    // uses the number they called from when they gave none, and files flagged.
+    const earlySideEffect =
+      input.side_effect === true || isSideEffectReport(description, Number.isFinite(Number(input.request_reason_id)) ? Number(input.request_reason_id) : undefined);
+    if (!earlySideEffect && (!first || !last)) {
+      return missing(['first_name', 'last_name'].filter((k) => !str(input[k])), 'May I please have your first and last name?');
+    }
     const role = (RESEARCH_CALLER_ROLES as readonly string[]).includes(str(input.caller_role))
-      ? (str(input.caller_role) as ResearchCallerRole) : null;
+      ? (str(input.caller_role) as ResearchCallerRole) : earlySideEffect ? 'participant' : null;
     // v305: the teardown sweep reads this, so a patient or participant the
     // tool refused for want of a date of birth is refused there too.
     if (role) noteCallValue(callSid, RESEARCH_ROLE_VALUE, role);
@@ -143,9 +155,17 @@ registerTool({
       return missing(['caller_role'], 'Are you a patient, a current study participant, a sponsor or monitor, or calling from another office?');
     }
 
-    const cb = checkCallback(str(input.callback_number));
+    if (!str(input.callback_number) && !earlySideEffect) {
+      return missing(['callback_number'], 'What is the best number to reach you?');
+    }
+    let cb = checkCallback(str(input.callback_number));
+    if (!cb.ok && earlySideEffect) {
+      const fromCaller = checkCallback(str(input.caller_phone));
+      if (fromCaller.ok) cb = fromCaller;
+    }
     if (!cb.ok) return cb.result;
-    if (input.callback_confirmed !== true) {
+    const callbackConfirmed = input.callback_confirmed === true;
+    if (!callbackConfirmed && !earlySideEffect) {
       return missing(
         ['callback_confirmed'],
         'Is that the best number to reach you?',
@@ -183,7 +203,7 @@ registerTool({
     if (roleIsAPatient(role)) {
       const d = resolveDob({
         callSid, first, last, dob, toolName: 'file_research_ticket', lane: 'research',
-        filesWithoutDob: RESEARCH_FILES_WITHOUT_DOB, urgent: urgentSymptom || sideEffect,
+        filesWithoutDob: RESEARCH_FILES_WITHOUT_DOB, urgent: urgentSymptom || sideEffect, noAsk: sideEffect,
       });
       if ('refusal' in d) return d.refusal;
       parts = d.parts;
@@ -199,12 +219,40 @@ registerTool({
       `Caller role: ${RESEARCH_ROLE_TEXT[role]}${org ? ` (${org})` : ''}`,
       study ? `Study / condition: ${study}` : '',
       bestTime ? `Best time to call: ${bestTime}` : '',
-      'Callback number confirmed with the caller.',
+      callbackConfirmed ? 'Callback number confirmed with the caller.' : 'CALLBACK UNCONFIRMED — verify the number before calling.',
     ].filter(Boolean);
-    const { sanitizeForSms } = await import('../services/gsm7');
     const filedDescription = sanitizeForSms(lines.join('\n')).value;
 
     const departmentId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.departmentId : RESEARCH_DEPARTMENT_ID;
+    // The urgent path (v312): a side-effect report also alerts After Hours, the
+    // staffed queue, because Research has no staff yet. Filed FIRST and on its
+    // own idempotency key, so the alert exists even if the Research filing
+    // fails or the caller is gone; a failure here never blocks the Research
+    // ticket (the durable outbox retries it).
+    let alertNumber: string | undefined;
+    if (sideEffect && !urgentSymptom) {
+      const alert = await createTicketDurable({
+        ...(roleIsAPatient(role) ? ticketIdentityFields(callSid, first, last, dob) : {}),
+        departmentId: URGENT_NON_TRANSFER_FILING.departmentId,
+        requestTypeId: URGENT_NON_TRANSFER_FILING.requestTypeId,
+        requestReasonId: URGENT_NON_TRANSFER_FILING.requestReasonId,
+        patientFirstName: first,
+        patientLastName: last,
+        patientPhone: normalizePhone(cb.base),
+        preferredContactMethod: 'phone',
+        ...(parts ? { patientBirthMonth: parts.month, patientBirthDay: parts.day, patientBirthYear: parts.year } : {}),
+        description: sanitizeForSms([RESEARCH_ALERT_LINE, spanish ? SPANISH_SPEAKER_LINE : '', description].filter(Boolean).join('\n')).value,
+        priority: URGENT_NON_TRANSFER_FILING.priority,
+        callData: {
+          agentUsed: 'research',
+          ...(callSid ? { callSid } : {}),
+          transcript: [RESEARCH_ALERT_LINE, callbackConfirmed ? '' : 'CALLBACK UNCONFIRMED — verify the number before calling.'].filter(Boolean).join('\n'),
+        },
+        ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}${RESEARCH_ALERT_KEY_SUFFIX}` } : {}),
+      });
+      alertNumber = alert.success ? alert.ticketNumber : undefined;
+    }
+
     const res = await createTicketDurable({
       ...(roleIsAPatient(role) ? ticketIdentityFields(callSid, first, last, dob) : {}),
       departmentId,
@@ -235,6 +283,8 @@ registerTool({
       request_reason: urgentSymptom ? URGENT_FILING_REASON : reason.requestReason,
       request_reason_id: urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : reason.requestReasonId,
       marked_urgent: urgentSymptom || sideEffect,
+      callback_confirmed: callbackConfirmed,
+      ...(sideEffect && !urgentSymptom ? { alerted_after_hours: true, ...(alertNumber ? { after_hours_ticket: alertNumber } : {}) } : {}),
       spanish_marked: spanish,
       ...(urgentSymptom ? { routed_to: 'After Hours', routed_department_id: departmentId } : {}),
       message: urgentSymptom || sideEffect

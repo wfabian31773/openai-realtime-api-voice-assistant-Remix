@@ -511,7 +511,9 @@ export function decideSweep(input: SweepInput): SweepDecision {
   if (!first || !last) {
     // Lanes in FILES_WITHOUT_A_NAME would file anyway — none since
     // 2026-12-04 (records was the one). A half name is not a name.
-    if (FILES_WITHOUT_A_NAME.has(input.slug)) {
+    // v312: a Research side-effect report is never dropped for want of a name
+    // (Wayne, 2026-12-10): the caller may have hung up the moment they said it.
+    if (FILES_WITHOUT_A_NAME.has(input.slug) || (input.slug === "research" && isSideEffectReport(callerLines(input.transcript).join(" ")))) {
       return { file: true, callerSaid: callerLines(input.transcript).join(" ") };
     }
     return { file: false, reason: "no-name" };

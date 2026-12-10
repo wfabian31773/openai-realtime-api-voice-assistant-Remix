@@ -106,6 +106,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { removeCardNumbers } from "../utils/cardNumber";
 import type { BoundAgent } from "./agentBinding";
 import { CallTranscriptLog, type TranscriptTurn } from "./transcriptLog";
 import { noteSpokenDob } from "../tools/spokenDob";
@@ -3813,8 +3814,10 @@ export class VoiceCallBridge {
         ...(outcome === "transferred" && this.transferMethod
           ? { transferMethod: this.transferMethod }
           : {}),
-        transcript: this.transcriptLog.render(),
-        turns: this.transcriptLog.turns(),
+        // v312: a billing call never keeps a card number the caller read out,
+        // in the transcript or in the timed turns (a number split across turns
+        // is found on the whole transcript, then written back turn by turn).
+        ...cardFreeTranscript(this.deps.context.slug, this.transcriptLog.render(), this.transcriptLog.turns()),
         toolEvents: [...this.toolEvents],
         ...(usageAtTeardown ? { usage: usageAtTeardown } : {}),
         ...(providerUsage ? { providerUsage } : {}),
@@ -3866,4 +3869,23 @@ export class VoiceCallBridge {
       // Socket may already be closed — teardown never throws.
     }
   }
+}
+
+/**
+ * The transcript and turns a call record keeps. Only the Billing line scrubs
+ * (v312); every other lane is returned as recorded.
+ */
+export function cardFreeTranscript(
+  slug: string,
+  transcript: string,
+  turns: TranscriptTurn[],
+): { transcript: string; turns: TranscriptTurn[] } {
+  if (slug !== "billing") return { transcript, turns };
+  const clean = removeCardNumbers(transcript);
+  if (clean === transcript) return { transcript, turns };
+  const lines = clean.split("\n");
+  const rebuilt = lines.length === turns.length
+    ? turns.map((t, i) => ({ ...t, text: lines[i].replace(/^(?:CALLER|AGENT): ?/, "") }))
+    : turns.map((t) => ({ ...t, text: removeCardNumbers(t.text) }));
+  return { transcript: clean, turns: rebuilt };
 }

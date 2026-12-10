@@ -36,7 +36,7 @@ const bill = (callSid: string, extra: Record<string, unknown> = {}) =>
   runTool('file_billing_ticket', {
     first_name: 'Testpatient', last_name: 'Example', callback_number: '5555550100',
     request_description: 'I got a bill for my copay but I already paid it at the visit',
-    date_of_birth: 'March 17, 1973', call_sid: callSid, ...DETAILS, ...extra,
+    date_of_birth: 'March 17, 1973', callback_confirmed: true, call_sid: callSid, ...DETAILS, ...extra,
   }) as Promise<Record<string, any>>;
 
 const research = (callSid: string, extra: Record<string, unknown> = {}) =>
@@ -210,7 +210,8 @@ describe('research: file_research_ticket', () => {
   it('a side effect report files urgent as 225, with emergency advice', async () => {
     const res = await research(sid(), { request_description: 'Since the study injection my eye has been itchy and swollen', side_effect: true });
     expect(res.success).toBe(true);
-    expect(sent()).toMatchObject({ departmentId: 11, requestReasonId: 225, priority: 'urgent' });
+    const resTicket = createTicketDurable.mock.calls.map((c) => c[0] as Record<string, any>).find((p) => p.departmentId === 11)!;
+    expect(resTicket).toMatchObject({ requestReasonId: 225, priority: 'urgent' });
     expect(res.marked_urgent).toBe(true);
     expect(String(res.message)).toContain(RESEARCH_EMERGENCY_ADVICE);
   });
@@ -276,5 +277,73 @@ describe('codex round 7', () => {
   it('a card number in the callback extension never reaches the ticket', async () => {
     await bill(sid(), { callback_number: '5555550100 ext 4111111111111111' });
     expect(JSON.stringify(sent())).not.toMatch(/4111111111111111/);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// v312 — Wayne's three fixes (2026-12-10). Every case synthetic.
+// ---------------------------------------------------------------------------
+describe('v312 fix 2: billing needs a confirmed callback number', () => {
+  it('asks once to read the number back, and files nothing', async () => {
+    const s = sid();
+    const res = await bill(s, { callback_confirmed: undefined });
+    expect(res.success).toBe(false);
+    expect(res.missingFields).toEqual(['callback_confirmed']);
+    expect(createTicketDurable).not.toHaveBeenCalled();
+  });
+  it('files with callback_confirmed true and no flag', async () => {
+    const res = await bill(sid());
+    expect(res.callback_confirmed).toBe(true);
+    expect(sent().description).not.toMatch(/CALLBACK UNCONFIRMED/);
+  });
+  it('a caller who cannot confirm is filed on the second try, flagged "callback unconfirmed"', async () => {
+    const s = sid();
+    await bill(s, { callback_confirmed: undefined });
+    const res = await bill(s, { callback_confirmed: false });
+    expect(res.success).toBe(true);
+    expect(res.callback_confirmed).toBe(false);
+    expect(sent().description).toMatch(/CALLBACK UNCONFIRMED/);
+    expect(sent().callData.transcript).toMatch(/CALLBACK UNCONFIRMED/);
+  });
+  it('an urgent eye symptom is never held for it', async () => {
+    const s = sid();
+    const urgent = { callback_confirmed: undefined, request_description: 'about my bill, but I suddenly cannot see out of my right eye since this morning' };
+    let res = await bill(s, urgent);
+    if (!res.success && res.missingFields?.includes('callback_confirmed')) throw new Error('held for the callback');
+    if (!res.success) res = await bill(s, { ...urgent, request_description: urgent.request_description + ', it started today' });
+    expect(res.success).toBe(true);
+    expect(sent(createTicketDurable.mock.calls.length - 1)).toMatchObject({ departmentId: 8, priority: 'urgent' });
+  });
+});
+
+describe('v312 fix 3: a side effect is never left only in the unstaffed Research queue', () => {
+  const SIDE = 'Since the study injection my eye has been itchy and swollen';
+  const filed = () => createTicketDurable.mock.calls.map((c) => c[0] as Record<string, any>);
+
+  it('files Research (11/225 urgent) AND an urgent After Hours alert (8/34/159)', async () => {
+    const res = await research(sid(), { request_description: SIDE, side_effect: true });
+    expect(res.success).toBe(true);
+    const [alert, main] = filed();
+    expect(alert).toMatchObject({ departmentId: 8, requestTypeId: 34, requestReasonId: 159, priority: 'urgent' });
+    expect(alert.idempotencyKey).toMatch(/-research-alert$/);
+    expect(main).toMatchObject({ departmentId: 11, requestReasonId: 225, priority: 'urgent' });
+    expect(main.idempotencyKey).not.toBe(alert.idempotencyKey);
+    expect(res.alerted_after_hours).toBe(true);
+  });
+  it('an early hang-up: no role, no confirmation, no study, no best time — still filed, flagged', async () => {
+    const res = await research(sid(), {
+      request_description: SIDE, caller_role: undefined, callback_confirmed: undefined,
+      study_or_condition: '', best_time: '', date_of_birth: '', callback_number: '', caller_phone: '5555550100',
+    });
+    expect(res.success).toBe(true);
+    expect(filed()).toHaveLength(2);
+    expect(filed()[1].description).toMatch(/CALLBACK UNCONFIRMED/);
+    expect(res.callback_confirmed).toBe(false);
+  });
+  it('an ordinary research message files once, in Research only', async () => {
+    await research(sid());
+    expect(filed()).toHaveLength(1);
+    expect(filed()[0].departmentId).toBe(11);
   });
 });

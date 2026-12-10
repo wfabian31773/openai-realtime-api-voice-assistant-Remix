@@ -49,6 +49,9 @@ import {
 
 /** The per-call marker that the details question has been asked once. */
 const DETAILS_ASKED = 'billing_details_asked';
+/** The per-call marker that the callback number has been read back once. */
+const CALLBACK_ASKED = 'billing_callback_asked';
+const CALLBACK_UNCONFIRMED_LINE = 'CALLBACK UNCONFIRMED — the caller did not confirm this number; verify it before calling.';
 
 const CARD_FIX =
   'A card number was in what you sent. It was NOT filed. This line never takes card numbers or payments: ' +
@@ -136,6 +139,7 @@ registerTool({
       caller_language: { type: 'string', description: "The language the call is in, e.g. 'es' for Spanish." },
       request_reason_id: { type: 'number', description: 'From classify_billing_request.' },
       email: { type: 'string', description: EMAIL_FIELD_DESCRIPTION },
+      callback_confirmed: { type: 'boolean', description: 'True only after you read the number back and the caller said it is right. If they cannot confirm one, leave it out: the ticket files flagged "callback unconfirmed".' },
       call_sid: { type: 'string', description: 'The call id, so a retry cannot double-file.' },
       caller_phone: { type: 'string', description: 'The number they called from.' },
       dialed_number: { type: 'string', description: 'The number they dialled.' },
@@ -164,6 +168,22 @@ registerTool({
     const onLine = urgentSymptomOnLine({ callSid, callId: str(input.call_id), texts: [description] });
     if (onLine.status === 'clarify') return onsetClarifyResult('file_billing_ticket', onLine.ask);
     const urgentSymptom = onLine.status === 'urgent';
+
+    // A confirmed callback number (the Research pattern): read it back and get
+    // a yes. Asked once; a caller who cannot confirm one is filed anyway, with
+    // a flag, because a message with a doubtful number beats a caller turned
+    // away. An urgent symptom is never held for it.
+    const callbackConfirmed = input.callback_confirmed === true;
+    if (!callbackConfirmed && !urgentSymptom && isTwilioCallSid(callSid) && !callValue(callSid, CALLBACK_ASKED)) {
+      noteCallValue(callSid, CALLBACK_ASKED, '1');
+      return missing(
+        ['callback_confirmed'],
+        'Is that the best number to reach you?',
+        'Nothing was filed yet. Read the callback number back to the caller and wait for a yes, then call file_billing_ticket again with callback_confirmed true. ' +
+          'If they cannot confirm a number, call it again with callback_confirmed false and it files flagged "callback unconfirmed".' +
+          (cardSeen ? ` ${CARD_FIX}` : ''),
+      );
+    }
 
     // Which of the two calls. The model's reason stands only when it is one of
     // the nine Billing reasons AND the words are a bill; a price always goes to
@@ -233,6 +253,7 @@ registerTool({
       spanish ? SPANISH_SPEAKER_LINE : '',
       cls.kind === 'price' && !urgentSymptom ? 'Price question — taken on the Billing line and routed here. No price was quoted.' : '',
       description,
+      callbackConfirmed ? '' : CALLBACK_UNCONFIRMED_LINE,
       forSomeoneElse ? `Caller: ${callerName || 'name not given'}${relationship ? ` (${relationship})` : ''}, calling for the patient` : '',
       dateOfService ? `Date of service: ${dateOfService}` : '',
       amount ? `Amount: ${amount}` : '',
@@ -243,7 +264,7 @@ registerTool({
     // Every field, not just the request: no card number reaches the ticket.
     const filedDescription = redactCardNumbers(sanitizeForSms(lines.join('\n')).value).value;
 
-    const staffNote = d.status ? dobStatusNote(d.status) : undefined;
+    const staffNote = [d.status ? dobStatusNote(d.status) : undefined, callbackConfirmed ? undefined : CALLBACK_UNCONFIRMED_LINE].filter(Boolean).join('\n') || undefined;
     const res = await createTicketDurable({
       ...ticketIdentityFields(callSid, first, last, dob),
       departmentId,
@@ -279,6 +300,7 @@ registerTool({
       request_reason: requestReason,
       request_reason_id: requestReasonId,
       spanish_marked: spanish,
+      callback_confirmed: callbackConfirmed,
       ...(routedElsewhere ? { routed_to: routedName, routed_department_id: departmentId } : {}),
       ...(appended ? { added_to_open_ticket: true } : {}),
       message: appended
