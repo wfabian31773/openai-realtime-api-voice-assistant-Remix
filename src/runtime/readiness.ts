@@ -2687,10 +2687,40 @@ import { callEnvironment } from "./callRecord";
  * Corpus: Support Desk sweeps of 2026-12-10 (25 optical-line tickets, 52 HVA
  * tickets). Above v312 (main, with v311); pending PRs hold v300 (#564) and #576. No migration.
  */
+/*
+ * (v311-v314 above are on main.) v315 intake bundle (2026-12-10; was v313, then v314, renumbered because v310-v314 are taken), four fixes from the Dec 9 Daybook that
+ * need no product ruling:
+ *  - Callback (VA-95600, VA-95912): a number the caller stated beats caller ID;
+ *    the tech, optical, surgery and records tools file only a number read back
+ *    and confirmed, after at most one read-back ask per call
+ *    (src/tools/spokenCallback.ts, callbackConfirm.ts).
+ *  - Records delivery (VA-96098): the destination and the dates are asked
+ *    separately; a dates-only answer does not spend the destination ask; a
+ *    destination given after filing goes on the ticket's staff note and is
+ *    never answered "nothing to add".
+ *  - Outage (16 calls on Dec 9): an upstream connection_failed in the first
+ *    20 s is retried up to twice on a fresh socket before it ends the call.
+ *    The "office will follow up" wording is unchanged (Wayne is ruling on it).
+ *  - PCP (CA8d64, CAe9cf): a lookup that matches nobody files instead of asking
+ *    for a record number; a second request asks who it is about before the
+ *    title and the email.
+ * Plus Wayne's rulings of 2026-12-10 and Support Desk's Dec 9 evidence:
+ *  - After hours: an unclear symptom gets ONE open question before the
+ *    on-call is refused; "Sí, mucho" gets the severity question.
+ *  - Outage fallback: every lane files "Call dropped by our phone system before
+ *    the caller spoke; call back to find out what is needed" at high priority,
+ *    an unmatched caller under the stand-in, with no surgeon-tie refile to HVA;
+ *    the destination is SETUP_FAILURE_DEPARTMENT_ID (unset = the line's own).
+ *  - Surgery: a no-surgeon need that is not scheduling stays Surgery with the
+ *    unassigned exit; only a scheduling need refiles as an appointment request.
+ *  - Records (and PCP records): a delivery is confirmed to the caller only as
+ *    the tool echoes it from the filed ticket.
+ * Above v310 (#575, on main); renumbered at merge. No migration.
+ */
 
 /*
- * v315 records-to-medical-records (2026-12-10; provisional v313, renumbered
- * above main's v313 #564 and v314 #579): a records ask files to Medical
+ * v316 records-to-medical-records (2026-12-10; provisional v313, renumbered
+ * above main's v313 #564, v314 #579 and v315 #577): a records ask files to Medical
  * Records from every line (VA-95120: a provider office's records request filed
  * to Optical, moved by hand twice). The optical, surgery and tech filing tools
  * and the answering-service path redirect a records ask (src/tools/recordsAsk.ts:
@@ -2716,12 +2746,12 @@ import { callEnvironment } from "./callRecord";
  * visit; prescription copies and test results stay in Medical Records and
  * always file; a PCP seen-or-scheduled check goes to PCP Support; the office
  * hand-off skip is the records line's only.
- * Above v314 (main, #579), v313 (#564), v312 (#578) and v311 (#570). No
+ * Above v315 (main, #577), v314 (#579), v313 (#564), v312 (#578) and v311 (#570). No
  * migration. #579 routes optical-line records needs to 16 as a fallback;
  * this rule runs first inside detectCrossQueue, same department.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v315-records-to-medical-records-20261210";
+  "voice-runtime-v316-records-to-medical-records-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

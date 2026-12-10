@@ -55,6 +55,37 @@ export function noSurgeonReason(text: string): NoSurgeonPair {
   return { requestReasonId: 146, requestReason: 'New Appointment Request' };
 }
 
+/**
+ * v313 (Wayne, 2026-12-10): ONLY A SCHEDULING NEED REFILES. A surgery-line
+ * call with no surgeon that is about a visit (a consult, an appointment, a
+ * booking, a reschedule or cancel) still files as an appointment request. One
+ * that is not — a payment or deposit, a post-op question, a status check —
+ * stays on the line's own Surgery ticket with the app's unassigned exit, so
+ * the routing table, not this code, decides where it lands. Before this every
+ * no-surgeon call was refiled to the HVA Hub (VA-95684 and 7 more on Dec 9).
+ */
+/** Surgery reasons that are not a visit: pre-op drops and forms, arrival and transport, deposit or balance, status, post-op. */
+const NOT_SCHEDULING_REASON_IDS: ReadonlySet<number> = new Set([46, 51, 529, 530, 532, 533, 534]);
+const NOT_SCHEDULING_WORDS =
+  /\b(?:pay(?:ment|ing)?|paid|bill(?:ing)?|balance|deposit|invoice|refund|charge|cost|price|post[- ]?op\w*|after (?:(?:my|the|her|his) )?(?:surgery|procedure)|drops?|medication|pago|cobro|factura)\b/;
+const CHANGES_A_VISIT = /\b(?:reschedul\w*|cancel\w*|new appointment|book\w*|consult(?:ation)?s?|cita|consulta)\b/;
+
+/**
+ * True unless the need is plainly not a visit. The default stays Wayne's
+ * Dec 7 rule (refile as an appointment request); only a payment, a post-op
+ * question or a logistics reason keeps the Surgery ticket.
+ */
+export function noSurgeonNeedIsScheduling(text: string, reasonId?: number | null): boolean {
+  const t = fold(text);
+  // The purpose wins over a visit word: "pay my consultation deposit" is a
+  // payment (Codex P2 on #577). Only a reschedule or cancel beats it.
+  if (/\b(?:reschedul\w*|cancel\w*)\b/.test(t)) return true;
+  if (NOT_SCHEDULING_WORDS.test(t)) return false;
+  if (CHANGES_A_VISIT.test(t)) return true;
+  if (reasonId != null && NOT_SCHEDULING_REASON_IDS.has(reasonId)) return false;
+  return true;
+}
+
 /** Patient-facing safe: the description is an SMS body on the other side. */
 export const NO_SURGEON_DESCRIPTION_NOTE =
   'Consult request - taken on the surgery line and routed here to book a consult.';

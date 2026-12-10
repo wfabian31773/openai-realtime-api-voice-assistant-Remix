@@ -165,7 +165,7 @@ describe('the caller with no mobile and no email hears where the form is', () =>
     const sid = freshSid();
     const first = (await runTool('file_records_ticket', { ...PATIENT, form_channel: 'verbal', delivery_method: 'mail', call_sid: sid })) as Out;
     expect(first.success).toBe(false);
-    expect(first.missingFields).toEqual(['deliver_to', 'date_range']);
+    expect(first.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
 
     const r = (await runTool('file_records_ticket', {
       ...PATIENT, form_channel: 'verbal', delivery_method: 'mail', deliver_to: 'to me', date_range: 'everything', call_sid: sid,
@@ -320,7 +320,7 @@ describe('v79 — the tool asks the channel when the model did not', () => {
   it('"declined" is an answer: not asked again, the destination-and-dates gate takes over as before', async () => {
     const r = (await runTool('file_records_ticket', { ...PATIENT, form_channel: 'declined', delivery_method: 'mail', call_sid: freshSid() })) as Out;
     expect(r.success).toBe(false);
-    expect(r.missingFields).toEqual(['deliver_to', 'date_range']);
+    expect(r.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
   });
 
   it('a lane that declares it cannot ask (on_clock_ask_exhausted — PCP) is not asked: files as today, gap noted', async () => {
@@ -416,7 +416,7 @@ describe('v103 — a request routed out of Medical Records', () => {
     const create = vi.spyOn(api, 'createTicket');
     const r = (await runTool('file_records_ticket', { ...PATIENT, form_channel: 'declined', delivery_method: 'mail', call_sid: freshSid() })) as Out;
     expect(r.success).toBe(false);
-    expect(r.missingFields).toEqual(['deliver_to', 'date_range']);
+    expect(r.missingFields).toEqual(['deliver_to']); // v313: destination alone, then dates alone
     expect(create).not.toHaveBeenCalled();
   });
 

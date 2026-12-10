@@ -184,16 +184,24 @@ export function deliveryAskFor(
  * by unspecified" — an instruction to confirm a route nobody chose, in a word
  * no caller uses (Codex P2, PR #273). It gets its own sentence instead.
  */
+/**
+ * v313 (Support Desk, Dec 9: VA-95802, VA-96020): CONFIRM ONLY WHAT THE TICKET
+ * SAYS. The line is built from the same state `ticketDeliveryNote` writes, and
+ * names a delivery only when the ticket carries both the method and where it
+ * goes. "By email" with no address on the ticket is not confirmed.
+ */
+export const DELIVERY_NOT_ON_TICKET_LINE =
+  ' The ticket has no complete delivery destination. Do NOT tell the caller how or where the records ' +
+  'will be sent; say our records team will contact them to confirm delivery.';
+
 export function spokenDeliveryLine(state: PcpConversationState): string {
   const method = state.recordsDeliveryMethod;
-  if (!method) return '';
+  if (!method) return DELIVERY_NOT_ON_TICKET_LINE;
   if (method === 'unspecified') {
     return ' Tell them our records team will be in touch to arrange how the records are sent.';
   }
-  return (
-    ` Confirm we will send them by ${method}` +
-    (state.recordsDeliveryDestination ? ` to ${state.recordsDeliveryDestination}.` : '.')
-  );
+  if (!state.recordsDeliveryDestination) return DELIVERY_NOT_ON_TICKET_LINE;
+  return ` Confirm we will send them by ${method} to ${state.recordsDeliveryDestination} (that is what the ticket says), and nothing more.`;
 }
 
 /**

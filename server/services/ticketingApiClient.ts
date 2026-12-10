@@ -1,4 +1,5 @@
 import { reconcileNextAppointmentClaims } from '../../src/services/nextAppointment';
+import { withoutRejectedNumbers } from '../../src/tools/rejectedNumberGuard';
 import { recordNamesFor, validatedPatientFor, type ValidatedPatient, type TicketLocationSource } from '../../src/tools/ticketIdentity';
 import { filterTicketRouting } from '../../src/tools/acceptableLocation';
 import { nameKey } from '../../src/tools/verifiedIdentity';
@@ -842,6 +843,8 @@ export class TicketingApiClient {
   }
 
   async createTicket(params: CreateTicketParams): Promise<CreateTicketResponse> {
+    // #577: a declined patientPhone goes as "not provided" (stored null by /create-ticket).
+    params = withoutRejectedNumbers(params, { stripCallerPhone: false });
     const unnamed = /^unknown caller$/i.test(`${params.patientFirstName ?? ''} ${params.patientLastName ?? ''}`.trim());
     const suppliedDob = params.patientBirthYear && params.patientBirthMonth && params.patientBirthDay
       ? `${params.patientBirthYear}-${params.patientBirthMonth.padStart(2, '0')}-${params.patientBirthDay.padStart(2, '0')}` : undefined;
@@ -1112,6 +1115,8 @@ export class TicketingApiClient {
    * This is the preferred method for voice agents - more reliable than the legacy createTicket
    */
   async submitTicket(params: SubmitTicketParams): Promise<SubmitTicketResponse> {
+    // #577: never the declined number, and never the caller-ID fallback to it.
+    params = withoutRejectedNumbers(params, { stripCallerPhone: true });
     const unnamed = !params.patientFullName.trim() || /^unknown caller$/i.test(params.patientFullName.trim());
     // Use the held first/last boundaries, allowing an optional middle initial,
     // and preserve the validated demographics while filtering routing history.

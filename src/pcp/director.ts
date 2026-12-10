@@ -118,6 +118,28 @@ export interface PcpConversationState {
    */
   askCounts?: Partial<Record<keyof PcpConversationState, number>>;
   dispositionRecorded?: PcpDisposition;
+  /**
+   * v313: A NEW REQUEST WAS STATED AFTER THIS CALL'S FIRST ONE WAS RECORDED.
+   *
+   * CAe9cf1a57307578663c2d81a8066921d5, 2026-12-09: a clinic's first patient
+   * was answered (`record_automated_resolution`), the caller moved on to a
+   * second request, and because the first disposition was on the record the
+   * director put the after-filing enrichment (title, then email, twice) ahead
+   * of the second patient's name. About 50 s later the name was given, the
+   * lookup missed, and the caller hung up with nothing filed for patient two.
+   * While this is set the enrichment block waits, and the next question is who
+   * the new request is about. Cleared by a patient name or a new disposition.
+   */
+  anotherRequestOpen?: boolean;
+  /** The "who is this next request about" question was put once (v313). */
+  anotherRequestNameAsked?: boolean;
+  /**
+   * v313: appointment lookups for the current patient that matched nobody.
+   * CA8d64a2770445775a6ee2b7981b4df389, 2026-12-09: the intake said "file",
+   * two lookups missed, the agent asked for a record number no field asks
+   * for, and the caller hung up. Reset when the call moves to another patient.
+   */
+  lookupMisses?: number;
   handoffStatus?: 'HANDOFF_UNAVAILABLE' | 'NO_ANSWER' | 'FAILED' | 'CONNECTED';
   handoffFailureReason?: string;
   /**
@@ -824,6 +846,8 @@ export function dobPromptFor(state: PcpConversationState): string {
  * patient's last name" is the wrong sentence to a patient on the phone, the
  * same way `OWN_DOB_PROMPT` is for the date of birth.
  */
+/** v313: the first question of a second request on the call (see `anotherRequestOpen`). */
+export const NEXT_REQUEST_PATIENT_PROMPT = 'And who is this next one about — the patient\'s name?';
 export const OWN_LAST_NAME_PROMPT = 'And may I please have your last name?';
 
 /**
@@ -1096,8 +1120,21 @@ export class PcpDirector {
      * would never be asked for. Only the model's explicit signal writes it —
      * it is the one that knows which of the two is on the phone.
      */
+    // v313: after a disposition, a different purpose, or v310's "about one
+    // patient?" read (#575, record_pcp_intake requestIsAboutAPatient) turning
+    // true for the first time, is the caller starting another request (see
+    // `anotherRequestOpen`). The same read sent again about the patient already
+    // handled is not a new request.
+    const newRequestAfterFiling =
+      Boolean(state.dispositionRecorded) &&
+      ((patch.callPurpose !== undefined && patch.callPurpose !== state.callPurpose) ||
+        (patch.requestIsAboutAPatient === true && state.requestIsAboutAPatient !== true));
+    const namesAPatient = Boolean(patch.patientFirstName || patch.patientLastName);
     const switching = switchesPatient(state, patch);
-    if (switching) forgetThePreviousPatient(state, patch);
+    if (switching) {
+      forgetThePreviousPatient(state, patch);
+      state.lookupMisses = 0;
+    }
     /**
      * v204: a purpose recorded after the no-request ask, and different from
      * the one held when it was asked, is the caller saying what the call is
@@ -1118,6 +1155,12 @@ export class PcpDirector {
       state.requestNotStatedSpent = undefined;
     }
     Object.assign(state, patch);
+    if (namesAPatient) {
+      state.anotherRequestOpen = false;
+    } else if (newRequestAfterFiling) {
+      state.anotherRequestOpen = true;
+      state.anotherRequestNameAsked = false;
+    }
     if (!switching) {
       refreshFiledIdentity(state);
       return state;
@@ -1138,6 +1181,13 @@ export class PcpDirector {
     return state;
   }
 
+  /** v313: one more lookup matched nobody for the current patient; the count so far. */
+  noteLookupMiss(callId: string): number {
+    const state = this.get(callId);
+    state.lookupMisses = (state.lookupMisses ?? 0) + 1;
+    return state.lookupMisses;
+  }
+
   recordToolFailure(callId: string, tool: string): void {
     const state = this.get(callId);
     state.toolFailures[tool] = (state.toolFailures[tool] ?? 0) + 1;
@@ -1149,7 +1199,9 @@ export class PcpDirector {
   }
 
   recordDisposition(callId: string, disposition: PcpDisposition): void {
-    this.get(callId).dispositionRecorded = disposition;
+    const state = this.get(callId);
+    state.dispositionRecorded = disposition;
+    state.anotherRequestOpen = false;
   }
 
   recordHandoffResult(callId: string, result: { status: PcpConversationState['handoffStatus']; reason?: string }): void {
@@ -1349,6 +1401,12 @@ export class PcpDirector {
    */
   noteAsked(callId: string, field: keyof PcpConversationState): boolean {
     const state = this.get(callId);
+    // v313: the new request's patient question is charged to its own once-flag,
+    // never to the first patient's budget, which is already spent on them.
+    if (field === 'patientFirstName' && state.anotherRequestOpen && !state.anotherRequestNameAsked) {
+      state.anotherRequestNameAsked = true;
+      return false;
+    }
     const counts = state.askCounts ?? {};
     const charged = (counts[field] ?? 0) + 1;
     state.askCounts = { ...counts, [field]: charged };
@@ -1607,7 +1665,11 @@ export class PcpDirector {
       ? ENRICHMENT_AFTER_FILING.filter((field) => field !== 'callerRole')
       : ENRICHMENT_AFTER_FILING;
     const askableNow = stillUnset.filter(
-      (field) => Boolean(state.dispositionRecorded) || !deferredUntilFiled.includes(field),
+      (field) =>
+        (Boolean(state.dispositionRecorded) || !deferredUntilFiled.includes(field)) &&
+        // v313 (CAe9cf…): a new request's patient comes before the title and
+        // the email, which wait until that request is recorded too.
+        !(state.anotherRequestOpen && PROFESSIONAL_ENRICHMENT.includes(field)),
     );
     /**
      * TWO QUESTIONS, TWO ANSWERS — AND WELDING THEM IS THE BUG THIS AVOIDS.
@@ -1632,9 +1694,12 @@ export class PcpDirector {
     const askBudgetSpent = stillUnset.filter(
       (field) => (state.askCounts?.[field] ?? 0) >= askBudgetFor(field),
     );
+    // v313: who the new request is about, asked once, ahead of anything else.
+    const askWhoTheNewRequestIsAbout =
+      Boolean(state.anotherRequestOpen) && !state.anotherRequestNameAsked && !isPatient && aboutAPatient && !headedForAPerson;
     const missing = askableNow.find(
-      (field) => (state.askCounts?.[field] ?? 0) < askBudgetFor(field),
-    );
+      (field) => !askWhoTheNewRequestIsAbout && (state.askCounts?.[field] ?? 0) < askBudgetFor(field),
+    ) ?? (askWhoTheNewRequestIsAbout ? ('patientFirstName' as const) : undefined);
 
     let disposition = purpose?.defaultDisposition;
     if (state.callPurpose === 'pharmaceutical_representative' && this.options.pharmaHandoffEnabled) {
@@ -1732,6 +1797,7 @@ export class PcpDirector {
               ?? (missing === 'patientLastName' && isPatient && state.callerIsThePatient === true
                 ? OWN_LAST_NAME_PROMPT
                 : undefined)
+              ?? (askWhoTheNewRequestIsAbout ? NEXT_REQUEST_PATIENT_PROMPT : undefined)
               ?? PROMPTS[missing]
               ?? `Please provide ${String(missing)}.`,
           }

@@ -12,6 +12,9 @@ import {
   RESUME_HISTORY_CHARS,
   STALE_CALLER_TURN_MS,
   TRANSPORT_ERROR_HOLD_MS,
+  EARLY_PROVIDER_ERROR_WINDOW_MS,
+  MAX_EARLY_ERROR_RETRIES,
+  isRetryableProviderError,
   DEFAULT_RECONNECT_BUDGET_MS,
   DEFAULT_MAX_RECONNECTS,
   DEFAULT_QUICK_REDROP_MS,
@@ -27,6 +30,8 @@ import type { GrokTransport, ProviderCloseDiagnostics } from "./grokSession";
 import type { BridgeSessionHandlers } from "./mediaStreamBridge";
 import type { GrokSessionConfig } from "./wireTypes";
 import { MID_CALL_DROPS_20261119, type DropShape } from "./fixtures/midCallDrops20261119";
+import { CONNECTION_FAILED_20261209 } from "./fixtures/connectionFailed20261209";
+import { ProviderErrorEvent } from "./grokSession";
 
 const b64 = (bytes: number[]) => Buffer.from(Uint8Array.from(bytes)).toString("base64");
 /** μ-law digital silence. */
@@ -1502,4 +1507,133 @@ describe("the corpus: the 219 mid-call drops of 2026-11-19..22 (RULE THREE)", ()
       }
     });
   }
+});
+
+describe("an upstream connection failure early in the call is retried (v313, 2026-12-09 outage)", () => {
+  const upstream = { type: "error", error: { type: "upstream_voice_backend_error", code: "connection_failed", message: "connection failed" } };
+
+  it("reads only the provider's upstream failure as retryable", () => {
+    expect(isRetryableProviderError(new ProviderErrorEvent("x", "upstream_voice_backend_error", "connection_failed"))).toBe(true);
+    expect(isRetryableProviderError(new ProviderErrorEvent("x", "upstream_voice_backend_error", undefined))).toBe(true);
+    expect(isRetryableProviderError(new ProviderErrorEvent("x", "server_error", "internal_error"))).toBe(false);
+    expect(isRetryableProviderError(new ProviderErrorEvent("x", "invalid_request_error", "bad_value"))).toBe(false);
+    expect(isRetryableProviderError(new Error("connection_failed"))).toBe(false);
+    expect(isRetryableProviderError(undefined)).toBe(false);
+  });
+
+  it("reconnects on a fresh socket instead of handing the bridge a fatal error", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.advance(1_500);
+    h.first.emit(upstream);
+    await settle();
+    expect(h.named("onError")).toHaveLength(0);
+    expect(h.first.closed).toBe(true);
+    expect(h.state.connectCalls).toBe(1);
+    // The close of the socket we abandoned is not a second drop.
+    h.first.drop();
+    await settle();
+    expect(h.state.connectCalls).toBe(1);
+    expect(h.named("onClosed")).toHaveLength(0);
+    h.next[0].emit({ type: "session.updated" });
+    expect(h.events).toHaveLength(1);
+    expect(h.events[0]).toMatchObject({ attempt: 1, result: "reconnected" });
+    expect(h.named("onClosed")).toHaveLength(0);
+  });
+
+  it("retries a second early failure on the replacement, then lets the third end the call", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.first.emit(upstream);
+    await settle();
+    h.next[0].emit({ type: "session.updated" });
+    h.advance(1_000);
+    h.next[0].emit(upstream);
+    await settle();
+    expect(h.named("onError")).toHaveLength(0);
+    expect(h.state.connectCalls).toBe(2);
+    h.next[1].emit({ type: "session.updated" });
+    h.advance(1_000);
+    h.next[1].emit(upstream);
+    await settle();
+    expect(MAX_EARLY_ERROR_RETRIES).toBe(2);
+    expect(h.state.connectCalls).toBe(2);
+    expect(h.named("onError")).toHaveLength(1);
+  });
+
+  it("retries an early failure on a replacement that has not configured yet (Codex P2 on #577)", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.advance(1_000);
+    h.first.emit(upstream);
+    await settle();
+    expect(h.state.connectCalls).toBe(1);
+    // The replacement fails the same way before session.updated.
+    h.next[0].emit(upstream);
+    await settle();
+    expect(h.named("onClosed")).toHaveLength(0);
+    expect(h.named("onError")).toHaveLength(0);
+    expect(h.state.connectCalls).toBe(2);
+    h.next[1].emit({ type: "session.updated" });
+    expect(h.events[h.events.length - 1]).toMatchObject({ result: "reconnected" });
+  });
+
+  it("stays fatal past the early window", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.advance(EARLY_PROVIDER_ERROR_WINDOW_MS + 1);
+    h.first.emit(upstream);
+    await settle();
+    expect(h.named("onError")).toHaveLength(1);
+    expect(h.state.connectCalls).toBe(0);
+  });
+
+  it("stays fatal for any other provider error, early or not", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.first.emit({ type: "error", error: { type: "server_error", code: "internal_error", message: "x" } });
+    await settle();
+    expect(h.named("onError")).toHaveLength(1);
+    expect(h.state.connectCalls).toBe(0);
+  });
+
+  it("stays fatal once the caller has hung up", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.state.mayReconnect = false;
+    h.first.emit(upstream);
+    await settle();
+    expect(h.named("onError")).toHaveLength(1);
+    expect(h.state.connectCalls).toBe(0);
+  });
+
+  it("ends the call as before when the retry cannot connect", async () => {
+    const h = harness();
+    h.configureFirst();
+    h.state.connect = async () => {
+      throw new Error("refused");
+    };
+    h.first.emit(upstream);
+    await settle();
+    await settle();
+    expect(h.named("onClosed")).toHaveLength(1);
+    expect(h.events[0]).toMatchObject({ result: "connect_failed" });
+  });
+
+  it("replays the sixteen 2026-12-09 calls: each is retried, none reaches the bridge as fatal", async () => {
+    expect(CONNECTION_FAILED_20261209).toHaveLength(16);
+    let retried = 0;
+    for (const call of CONNECTION_FAILED_20261209) {
+      const h = harness({ slug: call.lane, callSid: call.callSid });
+      h.configureFirst();
+      // The socket was open this long when the error came; configuration
+      // lands within the first few hundred ms, so this bounds msIntoCall.
+      h.advance(call.openForMs);
+      h.first.emit(upstream);
+      await settle();
+      h.next[0]?.emit({ type: "session.updated" });
+      if (h.named("onError").length === 0 && h.state.connectCalls === 1 && h.events[0]?.result === "reconnected") retried += 1;
+    }
+    expect(retried).toBe(16);
+  });
 });
