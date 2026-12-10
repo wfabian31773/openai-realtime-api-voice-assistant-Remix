@@ -193,6 +193,12 @@ export function heldVisitFitsTheAsk(text: string, held: readonly HeldAppointment
  */
 const UNREAD_DAY =
   /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\bnext\s+week\b|\bthis\s+week\b/;
+const ASKS_THE_TIME = /\bwhat\s+time\b|\btime\s+(?:of|is|for)\b|\bthe\s+time\b|\bque\s+hora\b|\ba\s+que\s+hora\b/;
+const ASKS_THE_OFFICE = /\bwhich\s+(?:office|location|clinic)\b|\bwhere\s+(?:is|will|do|should)\b|\bwhat\s+(?:office|location|address)\b|\bdonde\b/;
+/** Years a slash date names in full ("12/18/2026", "12/18/26"); a visit in another year does not answer it (Codex P2 on #580, aa99774). */
+function yearsNamed(text: string): string[] {
+  return [...fold(text).matchAll(/\b\d{1,2}\/\d{1,2}\/(\d{2}|\d{4})\b/g)].map((m) => (m[1].length === 2 ? `20${m[1]}` : m[1]));
+}
 export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment[], now: Date = new Date()): HeldAppointment[] {
   // A request that names a day means the visits on that day only (Codex P1 on
   // #580, 6dbf5d3): reading another held visit's date does not answer it.
@@ -201,7 +207,14 @@ export function visitsTheAskCanMean(text: string, held: readonly HeldAppointment
   // here, so nothing on the schedule can be said to answer it (Codex P1 on
   // #580, b8aa3bd): the call files.
   if (!monthDaysNamed(text).length && UNREAD_DAY.test(fold(text))) return [];
-  const onTheDay = monthDaysNamed(text).length || /\b(?:today|tomorrow)\b/.test(fold(text)) ? named : [...held];
+  const onTheDayAnyDetail = (monthDaysNamed(text).length || /\b(?:today|tomorrow)\b/.test(fold(text)) ? named : [...held])
+    .filter((a) => yearsNamed(text).every((y) => a.date.slice(0, 4) === y));
+  // A visit answers only what it holds (Codex P1 on #580, aa99774): a time
+  // asked about needs a visit with a time, an office asked about needs one with
+  // an office. Without it the call files.
+  const onTheDay = onTheDayAnyDetail.filter((a) =>
+    (!ASKS_THE_TIME.test(fold(text)) || Boolean(String(a.time ?? '').trim())) &&
+    (!ASKS_THE_OFFICE.test(fold(text)) || Boolean(String(a.office ?? '').trim())));
   if (!NAMES_AN_OPERATION.test(fold(text))) return onTheDay;
   const isOperation = (a: HeldAppointment) => SURGERY_KIND.test((a.kind ?? '').replace(AROUND_THE_OPERATION, ' '));
   return onTheDay.filter((a) => isOperation(a) && held.every((b) => b.date !== a.date || isOperation(b)));

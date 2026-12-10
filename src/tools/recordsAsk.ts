@@ -76,17 +76,17 @@ export const RECORDS_ASK_GATE =
 
 /** A prescription copy is Optical's or Tech Support's; taken out before reading. */
 const PRESCRIPTION =
-  /\b(?:(?:a|an|the|my|her|his|their|our|new|current|updated|latest|last|recent|most recent|glasses|eyeglass(?:es)?|eyewear|contacts?|contact lens(?:es)?|lens(?:es)?|spectacle|vision|eye|medication|medicine)\s+)*(?:prescriptions?|rx|recetas?)(?:\s+(?:numbers?|history|printout))?\b/g;
+  /\b(?:(?:a|an|the|my|her|his|their|our|new|current|updated|latest|last|recent|most|glasses|eyeglass(?:es)?|eyewear|contacts?|lens(?:es)?|spectacle|vision|eye|medication|medicine)\s+)*(?:prescriptions?|rx|recetas?)(?:\s+(?:numbers?|history|printout))?\b/g;
 
 const ASK = String.raw`(?:need|needs|needed|want|wants|wanted|request|requests|requested|requesting|asking for|asks for|asked for|would like|looking for|calling for|calling about getting|get|getting|obtain|send|sent to|resend|fax|email|mail|pick up|necesita|necesito|quiere|quiero|solicita|pide)`;
-const DOC_NOUN = String.raw`(?:(?:medical|clinical|visit|office|consult(?:ation)?|progress|chart|surgery|surgical|operative|op|exam|eye exam|retinal exam|eye|doctor'?s?|ophthalmology|optometry|treatment|last|latest|most recent|recent|all|full|complete|prior|previous|past|old|pre-?op|post-?op|imaging|diabetic eye exam)\s+)*(?:(?<!\bto )records?|notes|(?<!\bto )reports?|medical file|summary of (?:his|her|my|their|the) visits?|visit summary|summary of (?:the|his|her|my|their) (?:last |recent )?(?:visit|exam|appointment)|treatment history|medical history|transcriptions?|documentation|pre-?ops)\b(?!\s+(?:verified|checked|reviewed|show|shows|showed))`;
+const DOC_NOUN = String.raw`(?:(?:medical|clinical|visit|office|consult(?:ation)?|progress|chart|surgery|surgical|operative|op|exam|retinal|diabetic|eye|doctor'?s?|ophthalmology|optometry|treatment|last|latest|most|recent|all|full|complete|prior|previous|past|old|pre-?op|post-?op|imaging)\s+)*(?:(?<!\bto )records?|notes|(?<!\bto )reports?|medical file|summary of (?:his|her|my|their|the) visits?|visit summary|summary of (?:the|his|her|my|their) (?:last |recent )?(?:visit|exam|appointment)|treatment history|medical history|transcriptions?|documentation|pre-?ops)\b(?!\s+(?:verified|checked|reviewed|show|shows|showed))`;
 const DOC_ASK = new RegExp(String.raw`\b${ASK}\b(?:(?!\brxcopy\b)[^.!?\n]){0,60}?\b${DOC_NOUN}`);
 const COPY_OF =
-  /\b(?:copy|copies|printout|print out|copia|copias)\s+(?:of|de)\s+(?:(?:a|an|the|my|her|his|their|our|your|all|last|latest|recent|most recent|prior|previous|[a-z]+'s|sus?|los|las|el|la)\s+)*(?:(?!rxcopy\b|from\b|for\b|so\b|to\b|with\b|at\b|that\b|and\b)[a-z-]+\s+){0,3}?(?:records?|charts?|notes|reports?|exams?|visits?|transcriptions?|files?|history|paperwork|documentation|summary|everything|consults?|imaging|scans?|tests?|(?<!signature )forms?|expediente|registros?|informes?|notas)\b/;
+  /\b(?:copy|copies|printout|print out|copia|copias)\s+(?:of|de)\s+(?:(?:a|an|the|my|her|his|their|our|your|all|last|latest|recent|most|prior|previous|[a-z]+'s|sus?|los|las|el|la)\s+)*(?:(?!rxcopy\b|from\b|for\b|so\b|to\b|with\b|at\b|that\b|and\b)[a-z-]+\s+){0,3}?(?:records?|charts?|notes|reports?|exams?|visits?|transcriptions?|files?|history|paperwork|documentation|summary|everything|consults?|imaging|scans?|tests?|(?<!signature )forms?|expediente|registros?|informes?|notas)\b/;
 
 /** The caller named the department's work: medical records, a medical file, a records request. */
 const RECORDS_NAMED =
-  /\bmedical (?:records?|files?|charts?)\b|\brecords? requests?\b|\b(?:send|fax|forward|transfer|email|mail)\w*\s+(?:(?:his|her|my|their|the|all|past|prior|old|previous|patient's|[a-z]+'s)\s+)*records?\s+to\b(?!\s+(?:azul|us|our|the office|this office))|\b(?:consult|clinical|clinic|contact|progress|chart|office visit|office|visit) notes?\b/;
+  /\bmedical (?:records?|files?|charts?)\b|\brecords? requests?\b|\b(?:send|fax|forward|transfer|email|mail)\w*\s+(?:(?:his|her|my|their|the|all|past|prior|old|previous|[a-z]+'s)\s+)*records?\s+to\b(?!\s+(?:azul|us|our|the office|this office))|\b(?:consult|clinical|clinic|contact|progress|chart|office visit|office|visit) notes?\b/;
 
 /** Records that were asked for and have not arrived: "the notes were never sent to her doctor". */
 const RECORDS_NOT_RECEIVED =
