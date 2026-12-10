@@ -94,18 +94,18 @@ export const REQUEST_REASONS = {
   MEDICAL_RECORDS_REQUEST: 213,
   FORMS_COMPLETION: 214,
   REFERRAL_COORDINATION: 215,
-  RETINA_RESEARCH: 300,
-  GLAUCOMA_RESEARCH: 301,
-  GENERAL_TRIAL_INFORMATION: 302,
-  ELIGIBILITY_CHECK: 303,
-  SCHEDULE_STUDY_VISIT: 304,
-  STUDY_COMPENSATION: 305,
-  SIDE_EFFECTS_REPORT: 306,
-  STUDY_DOCUMENTS: 307,
-  PROTOCOL_QUESTION: 308,
-  DATA_REQUEST: 309,
-  SPONSOR_COMMUNICATION: 310,
-  IRB_INQUIRY: 311,
+  RETINA_RESEARCH: 219,
+  GLAUCOMA_RESEARCH: 220,
+  GENERAL_TRIAL_INFORMATION: 221,
+  ELIGIBILITY_CHECK: 222,
+  SCHEDULE_STUDY_VISIT: 223,
+  STUDY_COMPENSATION: 224,
+  SIDE_EFFECTS_REPORT: 225,
+  STUDY_DOCUMENTS: 226,
+  PROTOCOL_QUESTION: 227,
+  DATA_REQUEST: 228,
+  SPONSOR_COMMUNICATION: 229,
+  IRB_INQUIRY: 230,
   NEW_AUTHORIZATION: 400,
   AUTHORIZATION_STATUS: 401,
   AUTHORIZATION_RENEWAL: 402,
@@ -209,18 +209,18 @@ export const REQUEST_REASON_INFO: Record<number, RequestReasonInfo> = {
   213: { id: 213, name: 'Medical Records Request', requestTypeId: 8, keywords: ['records', 'medical records', 'copy of', 'documentation'] },
   214: { id: 214, name: 'Forms Completion', requestTypeId: 8, keywords: ['form', 'forms', 'paperwork', 'fill out'] },
   215: { id: 215, name: 'Referral Coordination', requestTypeId: 8, keywords: ['referral', 'refer', 'specialist', 'another doctor'] },
-  300: { id: 300, name: 'Retina Research', requestTypeId: 44, keywords: ['retina research', 'retina study', 'retina trial'] },
-  301: { id: 301, name: 'Glaucoma Research', requestTypeId: 44, keywords: ['glaucoma research', 'glaucoma study', 'glaucoma trial'] },
-  302: { id: 302, name: 'General Trial Information', requestTypeId: 44, keywords: ['trial info', 'study info', 'research info'] },
-  303: { id: 303, name: 'Eligibility Check', requestTypeId: 44, keywords: ['eligible', 'eligibility', 'qualify', 'can i join'] },
-  304: { id: 304, name: 'Schedule Study Visit', requestTypeId: 45, keywords: ['study visit', 'schedule visit', 'next visit'] },
-  305: { id: 305, name: 'Study Compensation', requestTypeId: 45, keywords: ['compensation', 'payment', 'reimbursement', 'stipend'] },
-  306: { id: 306, name: 'Side Effects Report', requestTypeId: 45, keywords: ['side effect', 'adverse event', 'reaction', 'problem'] },
-  307: { id: 307, name: 'Study Documents', requestTypeId: 45, keywords: ['documents', 'consent', 'paperwork'] },
-  308: { id: 308, name: 'Protocol Question', requestTypeId: 46, keywords: ['protocol', 'study design', 'procedure'] },
-  309: { id: 309, name: 'Data Request', requestTypeId: 46, keywords: ['data', 'results', 'findings'] },
-  310: { id: 310, name: 'Sponsor Communication', requestTypeId: 46, keywords: ['sponsor', 'company', 'manufacturer'] },
-  311: { id: 311, name: 'IRB Inquiry', requestTypeId: 46, keywords: ['irb', 'ethics', 'review board'] },
+  219: { id: 219, name: 'Retina Research', requestTypeId: 44, keywords: ['retina research', 'retina study', 'retina trial'] },
+  220: { id: 220, name: 'Glaucoma Research', requestTypeId: 44, keywords: ['glaucoma research', 'glaucoma study', 'glaucoma trial'] },
+  221: { id: 221, name: 'General Trial Information', requestTypeId: 44, keywords: ['trial info', 'study info', 'research info'] },
+  222: { id: 222, name: 'Eligibility Check', requestTypeId: 44, keywords: ['eligible', 'eligibility', 'qualify', 'can i join'] },
+  223: { id: 223, name: 'Schedule Study Visit', requestTypeId: 45, keywords: ['study visit', 'schedule visit', 'next visit'] },
+  224: { id: 224, name: 'Study Compensation', requestTypeId: 45, keywords: ['compensation', 'payment', 'reimbursement', 'stipend'] },
+  225: { id: 225, name: 'Side Effects Report', requestTypeId: 45, keywords: ['side effect', 'adverse event', 'reaction', 'problem'] },
+  226: { id: 226, name: 'Study Documents', requestTypeId: 45, keywords: ['documents', 'consent', 'paperwork'] },
+  227: { id: 227, name: 'Protocol Question', requestTypeId: 46, keywords: ['protocol', 'study design', 'procedure'] },
+  228: { id: 228, name: 'Data Request', requestTypeId: 46, keywords: ['data', 'results', 'findings'] },
+  229: { id: 229, name: 'Sponsor Communication', requestTypeId: 46, keywords: ['sponsor', 'company', 'manufacturer'] },
+  230: { id: 230, name: 'IRB Inquiry', requestTypeId: 46, keywords: ['irb', 'ethics', 'review board'] },
   400: { id: 400, name: 'New Authorization', requestTypeId: 47, keywords: ['new auth', 'need authorization', 'request auth'] },
   401: { id: 401, name: 'Authorization Status', requestTypeId: 47, keywords: ['auth status', 'check authorization', 'where is my auth'] },
   402: { id: 402, name: 'Authorization Renewal', requestTypeId: 47, keywords: ['renew', 'renewal', 'extend'] },
@@ -512,9 +512,9 @@ export function getValidatedTicketIds(departmentId: number, requestTypeId: numbe
     11: 48,  // LASIK/Refractive → LASIK Consultation
     12: 53,  // Retinal Surgery → Retinal Detachment Urgent
     13: 57,  // Oculoplastic Surgery → Ptosis Repair Consult
-    44: 302, // Clinical Trial Inquiry → General Trial Information
-    45: 304, // Study Participation → Schedule Study Visit
-    46: 308, // Research Coordination → Protocol Question
+    44: 221, // Clinical Trial Inquiry → General Trial Information
+    45: 223, // Study Participation → Schedule Study Visit
+    46: 227, // Research Coordination → Protocol Question
     47: 400, // Authorization Request → New Authorization
     48: 404, // Contract Inquiry → Contract Terms
     49: 408, // Provider Network → Provider Enrollment

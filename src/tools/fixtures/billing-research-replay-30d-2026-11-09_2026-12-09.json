@@ -1,0 +1,1386 @@
+{
+ "_about": "30-day replay corpus for the v305 Billing and Research lines. Operations Hub tool_call_payloads 2026-11-09 to 2026-12-09 ET: the last filing tool call of each call on the optical, surgery, tech, records, pcp and no-ivr lines whose request text names a bill or a price (billing) or a clinical trial or research study (research). OLD = what production filed (department/reason/priority of the ticket in the ticketing app, or no ticket). NEW = what the Billing line (classifyBillingRequest) or the Research line (classifyResearchRequest, isSideEffectReport) files for the same words; an urgent eye symptom files to After Hours 8/159 on both. Counts and ids only; no names, dates of birth, phones, request text, ticket numbers or call SIDs.",
+ "window": {
+  "fromET": "2026-11-09",
+  "toET": "2026-12-09"
+ },
+ "scanned": {
+  "callsWithAFilingTool": 7196,
+  "matchedWords": 159
+ },
+ "billing": {
+  "calls": 142,
+  "buckets": [
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 210,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 15
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 9
+   },
+   {
+    "line": "records",
+    "old": {
+     "filed": true,
+     "dept": 16,
+     "reason": 503,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 5
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 533,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 5
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 533,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 5
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 542,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 5
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 536,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 4
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 536,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 69,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 4
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 536,
+     "urgent": false
+    },
+    "new": {
+     "dept": 1,
+     "reason": 536,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 4
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 3
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 536,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 68,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 3
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 4,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 3
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 536,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 4,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 533,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 68,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 533,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 69,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 533,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 535,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 59,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 155,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 2
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 66,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 68,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 82,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 1,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 69,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 536,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 8,
+     "urgent": false
+    },
+    "new": {
+     "dept": 1,
+     "reason": 536,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 9,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 69,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 1,
+     "reason": 536,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 15,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 15,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 535,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 542,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 146,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 178,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "optical",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": true,
+     "dept": 18,
+     "reason": 522,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 68,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": true,
+     "dept": 18,
+     "reason": 524,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 69,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": true,
+     "dept": 18,
+     "reason": 528,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 146,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 178,
+     "urgent": false
+    },
+    "new": {
+     "dept": 9,
+     "reason": 179,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "records",
+    "old": {
+     "filed": true,
+     "dept": 16,
+     "reason": 503,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 82,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "records",
+    "old": {
+     "filed": true,
+     "dept": 18,
+     "reason": 550,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "records",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 535,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "records",
+    "old": {
+     "filed": true,
+     "dept": 4,
+     "reason": 548,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "records",
+    "old": {
+     "filed": true,
+     "dept": 4,
+     "reason": 548,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 68,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 16,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 43,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 47,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 48,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 2,
+     "reason": 533,
+     "urgent": true
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 4,
+     "reason": 548,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 146,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 146,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 1,
+     "reason": 11,
+     "urgent": false
+    },
+    "new": {
+     "dept": 1,
+     "reason": 536,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 153,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 154,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 154,
+     "urgent": false
+    },
+    "new": {
+     "dept": 2,
+     "reason": 533,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 154,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 155,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 155,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 69,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 209,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 211,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 215,
+     "urgent": false
+    },
+    "new": {
+     "dept": 3,
+     "reason": 210,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 542,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": 147,
+     "urgent": false
+    },
+    "new": {
+     "dept": 1,
+     "reason": 536,
+     "urgent": false,
+     "kind": "price"
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 4,
+     "reason": 548,
+     "urgent": false,
+     "kind": "bill"
+    },
+    "n": 1
+   }
+  ]
+ },
+ "research": {
+  "calls": 7,
+  "buckets": [
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 11,
+     "reason": 221,
+     "urgent": false
+    },
+    "n": 1
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 11,
+     "reason": 222,
+     "urgent": false
+    },
+    "n": 1
+   },
+   {
+    "line": "no-ivr",
+    "old": {
+     "filed": false,
+     "dept": null,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 11,
+     "reason": 223,
+     "urgent": false
+    },
+    "n": 1
+   },
+   {
+    "line": "pcp",
+    "old": {
+     "filed": true,
+     "dept": 18,
+     "reason": 524,
+     "urgent": false
+    },
+    "new": {
+     "dept": 11,
+     "reason": 221,
+     "urgent": false
+    },
+    "n": 1
+   },
+   {
+    "line": "surgery",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": null,
+     "urgent": true
+    },
+    "new": {
+     "dept": 11,
+     "reason": 223,
+     "urgent": false
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 3,
+     "reason": 217,
+     "urgent": false
+    },
+    "new": {
+     "dept": 11,
+     "reason": 221,
+     "urgent": false
+    },
+    "n": 1
+   },
+   {
+    "line": "tech",
+    "old": {
+     "filed": true,
+     "dept": 9,
+     "reason": null,
+     "urgent": false
+    },
+    "new": {
+     "dept": 11,
+     "reason": 223,
+     "urgent": false
+    },
+    "n": 1
+   }
+  ]
+ },
+ "researchWordButNotResearch": 10,
+ "afterHoursBillingPair": [
+  {
+   "old": 548,
+   "new": 548,
+   "n": 121
+  },
+  {
+   "old": 69,
+   "new": 69,
+   "n": 10
+  },
+  {
+   "old": 68,
+   "new": 68,
+   "n": 8
+  },
+  {
+   "old": 82,
+   "new": 82,
+   "n": 2
+  },
+  {
+   "old": 548,
+   "new": 66,
+   "n": 1
+  }
+ ]
+}

@@ -150,6 +150,8 @@ export const RECOGNITION_BLOCK_LANES: ReadonlyArray<RecognitionBlockLane> = [
   { slug: 'surgery', module: 'surgeryAgent' },
   { slug: 'tech', module: 'techAgent' },
   { slug: 'records', module: 'recordsAgent' },
+  { slug: 'billing', module: 'billingAgent' },
+  { slug: 'research', module: 'researchAgent' },
 ];
 
 /**

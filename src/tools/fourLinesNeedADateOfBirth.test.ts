@@ -59,7 +59,9 @@ describe('the levers', () => {
     expect(rules.TECH_FILES_WITHOUT_DOB).toBe(false);
     expect(rules.OPTICAL_FILES_WITHOUT_DOB).toBe(false);
     expect(rules.RECORDS_FILES_WITHOUT_DOB).toBe(false);
-    expect(rules.SWEEP_FILES_WITHOUT_DOB).toEqual({ surgery: false, tech: false, optical: false, records: false });
+    expect(rules.SWEEP_FILES_WITHOUT_DOB).toEqual({ surgery: false, tech: false, optical: false, records: false, billing: false, research: true });
+    expect(rules.BILLING_FILES_WITHOUT_DOB).toBe(false);
+    expect(rules.RESEARCH_FILES_WITHOUT_DOB).toBe(false);
   });
 });
 
