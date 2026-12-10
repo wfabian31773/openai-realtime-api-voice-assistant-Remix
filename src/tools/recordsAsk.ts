@@ -144,9 +144,6 @@ export function recordsAskEvidence(text: string): { kind: RecordsAskKind; rule: 
   let t = fold(request);
   if (!t.trim() || !RECORDS_ASK_GATE.test(t)) return null;
   for (const re of RECORD_NOT_A_DOCUMENT) t = t.replace(re, ' ');
-  // Wayne, 2026-12-10: a prescription copy or test results are Tech's, not a
-  // records ask, unless records, a chart or notes are asked for as well.
-  if (wantsAPrescriptionOrResults(request) && !/\b(?:records?|charts?|notes|expediente)\b/.test(fold(request))) return null;
   const withoutPrescriptions = t.replace(PRESCRIPTION, ' rxcopy ');
   if (CHART_AUDIT.test(t)) return { kind: 'chart_audit', rule: 'chart_audit' };
   // Wayne, 2026-12-10: a "seen or scheduled" check with the PCP stays with PCP.
@@ -244,19 +241,14 @@ export function recordsLineDestination(text: string): ReturnType<typeof recordsL
       note: 'PCP Support request — taken on the records line and routed here.',
     } as NonNullable<ReturnType<typeof recordsLineRedirect>>;
   }
-  // Wayne, 2026-12-10: a prescription copy or test results are not records
-  // work; on the records line they go to Clinical Tech Support, not stay here.
-  if (wantsAPrescriptionOrResults(text)) {
-    return {
-      departmentId: 3,
-      departmentName: 'Clinical Tech Support',
-      requestTypeId: 72,
-      requestReasonId: 542,
-      requestReason: 'Other - See Description',
-      note: 'Clinical Tech Support request — taken on the records line and routed here.',
-    } as NonNullable<ReturnType<typeof recordsLineRedirect>>;
-  }
+  // Wayne, 2026-12-10 (ruling on #580): a prescription copy or test results
+  // stay in Medical Records on the records line. Staff kept or moved all 18
+  // such tickets of 2026-11-10..12-10 into Medical Records by hand.
+  // Where the shared reader already sends one to a team that fills or
+  // explains it (Tech), that stands; a copy it would park in the HVA Hub, or
+  // leave here, files to Medical Records.
   const shared = recordsLineRedirect(text);
+  if (shared?.departmentId === 9 && wantsAPrescriptionOrResults(text)) return null;
   if (shared) return shared;
   return null;
 }
@@ -273,7 +265,8 @@ const TEST_RESULTS =
 export function wantsAPrescriptionOrResults(text: string): boolean {
   const t = fold(callerRequestText(text))
     .replace(/\b(?:do not|don't|dont|no longer|never|not)\s+(?:\w+\s+){0,4}?(?:results?|prescriptions?|rx)\b/g, ' ');
-  return PRESCRIPTION_COPY.test(t) || TEST_RESULTS.test(t);
+  const fulfilment = /\b(?:refill\w*|renew\w*|transfer\w*|pharmacy|new\s+prescriptions?|written\s+for)\b/.test(t);
+  return (PRESCRIPTION_COPY.test(t) && !fulfilment) || TEST_RESULTS.test(t);
 }
 
 /**
@@ -290,7 +283,7 @@ export function recordsWorkToLog(sentence: string | undefined | null): boolean {
   const kind = recordsAskKind(text);
   if (kind === 'records_fax_number') return false;
   if (kind) return true;
-  // A prescription copy or test results are Tech's work now, but still work:
+  // A prescription copy or test results are Medical Records work too:
   // never dropped as answered on the call.
   if (wantsAPrescriptionOrResults(text)) return true;
   const purpose = recordsLinePurpose(callerRequestText(text));

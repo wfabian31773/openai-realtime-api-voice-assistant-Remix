@@ -279,15 +279,22 @@ describe('Codex P2 on #580 (5dc9ba4): an appointment named only as the purpose',
   ])('a copy refused is not one: %s', (t) => expect(asksForRecords(t)).toBe(false));
 });
 
-describe("Wayne's decisions on #580 (2026-12-10): what is not the records rule's", () => {
+describe("Wayne's decisions on #580 (2026-12-10): prescription copies, results and PCP checks", () => {
   it.each([
     'Wants a copy of her glasses prescription.',
     'Wants her test results from last week.',
     'Calling for the results of her visual field test.',
-  ])('a prescription copy or test results is not a records ask, and on the records line goes to Tech: %s', (t) => {
-    expect(asksForRecords(t)).toBe(false);
-    expect(recordsLineDestination(t)).toMatchObject({ departmentId: 3 });
+    'Needs a copy of her prescription emailed to her.',
+    'Patient wants the findings and results from his last appointment.',
+    'A clinic needs a patient\'s diabetic eye exam results.',
+  ])('a prescription copy or test results stays in Medical Records (16) on the records line (Wayne, 2026-12-10): %s', (t) => {
+    expect(recordsLineDestination(t)).toBeNull();
+    expect(recordsWorkToLog(t)).toBe(true);
   });
+  it.each(['I need my prescription refilled at Costco.', 'Please transfer my prescription to Rite Aid.'])(
+    'a prescription to fill is not a copy and keeps its own route: %s', (t) => {
+      expect(recordsLineDestination(t)).toMatchObject({ departmentId: 3 });
+    });
   it.each([
     'A doctor office asking if the member was seen or scheduled with their PCP.',
     'Health plan checking whether the patient has been seen by a primary care doctor this year.',

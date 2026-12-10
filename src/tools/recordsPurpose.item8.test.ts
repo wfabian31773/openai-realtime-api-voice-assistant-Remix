@@ -193,15 +193,6 @@ describe('review: classification and filing agree on records intent', () => {
     'Please send me a copy of my x-rays',
     'Please send me a copy of my last eye exam',
     'Please send me a copy of my file',
-  ])('retains the records workflow for %s', async request_description => {
-    expect(await runTool('classify_records_request', { request_description })).toMatchObject({ is_records_request: true, department_id: 16 });
-    expect((await runTool('file_records_ticket', { ...BASE, request_description, form_channel: 'sms' })).success).toBe(true);
-    expect(api.createTicket.mock.calls[0]?.[0]).toMatchObject({ departmentId: 16, requestPathway: 'pending_authorization', capClockApplies: false, formChannel: 'sms' });
-  });
-
-  // Wayne, 2026-12-10 (#580): prescription copies and test results are not
-  // records work; on the records line they go to Clinical Tech Support.
-  it.each([
     'Could you have my test results sent so I can discuss them with my doctor?',
     'Please send my test results so I can discuss them with my doctor',
     'I need my test results sent to my doctor so I can discuss them with her',
@@ -211,12 +202,10 @@ describe('review: classification and filing agree on records intent', () => {
     'I need a copy of my contact lens prescription',
     'Please send me a copy of my medication prescription from Walgreens',
     'Please send a copy of my prescription to CVS',
-  ])('sends a prescription copy or test results to Tech, not records: %s', async request_description => {
-    expect(await runTool('classify_records_request', { request_description })).toMatchObject({ is_records_request: false, department_id: 3 });
-    expect((await runTool('file_records_ticket', { ...BASE, requester: undefined, request_description, form_channel: 'sms' })).success).toBe(true);
-    const payload = api.createTicket.mock.calls[0]?.[0];
-    expect(payload).toMatchObject({ departmentId: 3, requestTypeId: 72, requestReasonId: 542 });
-    for (const field of ['requestorType', 'requestPathway', 'capClockApplies', 'formChannel']) expect(payload).not.toHaveProperty(field);
+  ])('retains the records workflow for %s', async request_description => {
+    expect(await runTool('classify_records_request', { request_description })).toMatchObject({ is_records_request: true, department_id: 16 });
+    expect((await runTool('file_records_ticket', { ...BASE, request_description, form_channel: 'sms' })).success).toBe(true);
+    expect(api.createTicket.mock.calls[0]?.[0]).toMatchObject({ departmentId: 16, requestPathway: 'pending_authorization', capClockApplies: false, formChannel: 'sms' });
   });
 
   it('preserves the rescheduling taxonomy after an inline records refusal', async () => {
