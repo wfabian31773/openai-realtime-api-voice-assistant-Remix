@@ -28,7 +28,7 @@ vi.mock('../../server/services/ticketingApiClient', () => ({
 vi.mock('../services/scheduleLookupService', () => ({ scheduleLookupService: {} }));
 
 import { detectCrossQueue } from './queueRouting';
-import { asksForRecords, recordsAskKind, recordsLineDestination, recordsRedirectFor, RECORDS_REDIRECT_NOTE } from './recordsAsk';
+import { asksForRecords, recordsAskKind, recordsLineDestination, recordsWorkToLog, recordsRedirectFor, RECORDS_REDIRECT_NOTE } from './recordsAsk';
 import { recordsLineRedirect } from '../../shared/records-request-intent';
 import { homeFiledMessage } from './filedTeam';
 import { runTool } from './registry';
@@ -231,5 +231,26 @@ describe('the caller hears the team the ticket was filed with, or no team', () =
     expect(src).not.toMatch(hardcode);
     expect(src).toMatch(/routed_to/);
     expect(src).toMatch(/name no team/);
+  });
+});
+
+describe('Codex P2s on #580: interpretation and a copy beside the fax number', () => {
+  it.each([
+    'Patient wants to know what her visit notes mean.',
+    'Patient needs help understanding her latest exam report.',
+    'Caller wants the doctor to explain the test results in her chart.',
+  ])('help understanding a document is not a records ask: %s', (t) => {
+    expect(asksForRecords(t)).toBe(false);
+  });
+
+  it('a copy asked for as well is still a records ask', () => {
+    expect(asksForRecords('Patient wants to understand her exam report and needs a copy sent to her.')).toBe(true);
+  });
+
+  it('a chart copy beside the fax number is records work the sweep must log', () => {
+    const both = 'Caller asked for the medical records fax number and also wants a copy of her chart.';
+    expect(recordsAskKind(both)).toBe('records_copy');
+    expect(recordsWorkToLog(both)).toBe(true);
+    expect(recordsWorkToLog('Needs the fax number for medical records.')).toBe(false);
   });
 });

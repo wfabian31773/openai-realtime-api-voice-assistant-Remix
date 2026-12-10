@@ -111,6 +111,11 @@ const CLEARANCE_TO_ANOTHER_DOCTOR =
 const RECORDS_FAX =
   /\bfax(?:\s*(?:number|no\.?|#|line))\b[^.!?]{0,40}\b(?:medical\s+)?records?\b|\b(?:medical\s+)?records?(?:\s+(?:department|office|dept)(?:'s)?)?\s+fax(?:\s*(?:number|no\.?|#|line))?\b/;
 
+const INTERPRETATION =
+  /\b(?:understand\w*|explain\w*|interpret\w*|go(?:ing)?\s+over|make\s+sense\s+of|what\s+(?:\w+\s+){0,5}means?)\b/;
+const WANTS_THE_DOCUMENT =
+  /\b(?:cop(?:y|ies)|send\w*|sent|fax\w*|e-?mail\w*|mail\w*|print\w*|pick\s+up|release\w*|transfer\w*|forward\w*)\b/;
+
 const APPOINTMENT_ASK =
   /\b(?:reschedul\w*|rebook\w*|cancel\w* (?:my|her|his|their|the|an?) (?:appointment|appt|visit|exam)|(?:make|book|schedule|get|set up|need|needs|want|wants) (?:an? |my |her |his )?(?:new )?(?:appointment|appt)|(?:make|book|schedule|set up) (?:an? |my |her |his )?(?:new |follow-?up )?(?:visit|exam|follow-?up)|(?:a|another) new appointment|next appointment|when is (?:my|her|his|their|the) (?:next )?(?:appointment|appt|visit))\b/;
 
@@ -140,8 +145,18 @@ export function recordsAskEvidence(text: string): { kind: RecordsAskKind; rule: 
   if (CHART_AUDIT.test(t)) return { kind: 'chart_audit', rule: 'chart_audit' };
   if (SEEN_VERIFICATION.test(t)) return { kind: 'seen_verification', rule: 'seen_verification' };
   if (CLEARANCE_TO_ANOTHER_DOCTOR.test(t)) return { kind: 'clearance_to_another_doctor', rule: 'clearance' };
-  if (RECORDS_FAX.test(t)) return { kind: 'records_fax_number', rule: 'records_fax' };
-  const appointmentAsk = APPOINTMENT_ASK.test(t);
+  if (RECORDS_FAX.test(t)) {
+    // Codex P2 on #580 (870e94e): a copy asked for beside the fax number is
+    // still a records ask, or the sweep could treat it as answered and drop it.
+    const rest = t.replace(new RegExp(RECORDS_FAX.source, 'g'), ' ');
+    const other = rest.trim() ? recordsAskEvidence(rest) : null;
+    return other && other.kind !== 'records_fax_number' ? other : { kind: 'records_fax_number', rule: 'records_fax' };
+  }
+  // Codex P2 on #580 (9995a66, 870e94e): help understanding a report or notes
+  // is a clinical question, not a request for the document, unless a copy is
+  // asked for too.
+  const interpretOnly = INTERPRETATION.test(t) && !WANTS_THE_DOCUMENT.test(t);
+  const appointmentAsk = APPOINTMENT_ASK.test(t) || interpretOnly;
   if (!appointmentAsk && DOC_ASK.test(withoutPrescriptions)) return { kind: 'records_copy', rule: 'doc_ask' };
   if (!appointmentAsk && COPY_OF.test(withoutPrescriptions)) return { kind: 'records_copy', rule: 'copy_of' };
   if (!appointmentAsk && RECORDS_NAMED.test(withoutPrescriptions)) return { kind: 'records_copy', rule: 'records_named' };
