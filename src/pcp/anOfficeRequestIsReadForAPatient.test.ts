@@ -99,7 +99,7 @@ describe('the corpus: the done-intake reply asks for the read before it says fil
     // The dead end the model filed from, now asking for the read first.
     expect(done.nextStep).toBe('connect_answer_or_file');
     expect(done.guidance).not.toMatch(/nothing more to ask/);
-    expect(done.guidance).toMatch(/requestIsAboutAPatient: true if what they need concerns one specific patient/);
+    expect(done.guidance).toMatch(/first call record_pcp_intake with requestIsAboutAPatient: true if it concerns one specific patient/);
     expect(done.guidance.indexOf('requestIsAboutAPatient')).toBeLessThan(done.guidance.indexOf('Do one of these'));
     // A true read runs v235: the patient's name, then the date of birth.
     const read = await call(agent, 'record_pcp_intake', { requestIsAboutAPatient: true });
@@ -107,6 +107,14 @@ describe('the corpus: the done-intake reply asks for the read before it says fil
     const named = await call(agent, 'record_pcp_intake', { patientFirstName: 'Test', patientLastName: 'Patient' });
     expect(named.nextQuestion?.field).toBe('patientDob');
     pcpDirector.clear(callId);
+  });
+});
+
+describe('a caller who has asked only for a person (Codex P2 on #575)', () => {
+  it('the step itself says so, wherever it is used', async () => {
+    const { ABOUT_A_PATIENT_STEP } = await import('./refusals');
+    expect(ABOUT_A_PATIENT_STEP).toMatch(/^If they have said what they need, first call/);
+    expect(ABOUT_A_PATIENT_STEP).toMatch(/do not send it until they say what they need/);
   });
 });
 

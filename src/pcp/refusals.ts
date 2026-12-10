@@ -59,8 +59,9 @@ const FILE_IT = 'file it with create_pcp_task';
  */
 /** v310: the "about one patient?" read, model-facing only and never read out (whoIsTheRequestAbout.ts). */
 export const ABOUT_A_PATIENT_STEP =
-  'First call record_pcp_intake with requestIsAboutAPatient: true if what they need concerns one specific patient '
+  'If they have said what they need, first call record_pcp_intake with requestIsAboutAPatient: true if it concerns one specific patient '
   + '(a medication, prescription, pre-op clearance or order, report, referral, results), otherwise false. '
+  + 'If they have only asked for a person, do not send it until they say what they need. '
   + 'If it returns a question, ask it before filing.';
 
 export const NO_TRANSFER_ASK_LINE =
