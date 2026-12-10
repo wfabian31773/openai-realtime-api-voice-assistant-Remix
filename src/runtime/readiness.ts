@@ -2595,7 +2595,7 @@ import { callEnvironment } from "./callRecord";
  * No migration.
  */
 /*
- * v313 intake-reliability (2026-12-10), four fixes from the Dec 9 Daybook that
+ * v314 intake bundle (2026-12-10; was v313, renumbered because v310-v313 are taken), four fixes from the Dec 9 Daybook that
  * need no product ruling:
  *  - Callback (VA-95600, VA-95912): a number the caller stated beats caller ID;
  *    the tech, optical, surgery and records tools file only a number read back
@@ -2626,7 +2626,7 @@ import { callEnvironment } from "./callRecord";
  * and v312 (#570); renumbered at merge. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v313-intake-reliability-20261210";
+  "voice-runtime-v314-intake-bundle-20261210";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

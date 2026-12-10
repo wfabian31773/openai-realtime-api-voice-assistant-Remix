@@ -147,7 +147,12 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       if (TAKES_IT_BACK.test(answer.text)) {
         // Every confirmation of that number goes, full or suffix (Codex P1 on #577).
         for (const n of readBack) {
-          if (sharedSuffix(n)) continue;
+          if (sharedSuffix(n)) {
+            // Not rejected (the replacement shares it), but an earlier full
+            // confirmation of the OLD number still goes (Codex P1 on #577, 94814369).
+            dropMatching(confirmed, n);
+            continue;
+          }
           rejected.push(n);
           dropMatching(confirmed, n);
         }

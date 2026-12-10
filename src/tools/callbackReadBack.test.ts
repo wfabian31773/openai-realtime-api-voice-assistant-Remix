@@ -415,3 +415,18 @@ describe('Codex review of #577, round 9 (fa36bef8)', () => {
     expect(d).toMatchObject({ kind: 'file', digits: '6465550100' });
   });
 });
+
+describe('Codex review of #577, round 10 (94814369)', () => {
+  it('P1: an earlier full confirmation of the old number does not survive a same-suffix replacement', () => {
+    const sid = freshSid();
+    noteSpokenCallback(sid, [
+      'AGENT: Is 909-555-0100 the best number to reach you?',
+      'CALLER: Yes.',
+      'AGENT: And just to confirm, the number ending in 0100 is correct?',
+      'CALLER: No, call me at 646 555 0100.',
+    ]);
+    const d = decideCallback('file_tech_ticket', sid, CALLER_ID);
+    expect(d.kind, 'the old number is not filed as confirmed').not.toBe('file');
+    expect(d.kind === 'file' && d.digits === '9095550100' && d.reason === 'confirmed').toBe(false);
+  });
+});
