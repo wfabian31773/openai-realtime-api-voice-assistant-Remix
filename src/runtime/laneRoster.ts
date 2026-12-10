@@ -40,6 +40,8 @@ export const REPORTED_LANES = [
   "surgery",
   "tech",
   "records",
+  "billing",
+  "research",
   "answering-service",
   "no-ivr",
   "pcp",

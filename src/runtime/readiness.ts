@@ -2607,6 +2607,26 @@ import { callEnvironment } from "./callRecord";
  * and 9). Above v309 (main); pending PRs hold v300 (#564) and v305 (#570).
  * No migration.
  */
+
+/*
+ * v311 billing-research-lines (2026-12-10; above v310 / #575): two new queue lines on the same runtime, /voice/billing (dept 4) and
+ * /voice/research (dept 11). Not new agents: each is a prompt, a slug and a
+ * tools module on the shared queue guards (DOB required with the whole-call
+ * spoken-DOB reader, urgent symptom to After Hours, callback floor, open-ticket
+ * check, Spanish mark, durable create). Billing takes a message and never takes
+ * payments, quotes a price, reads a balance, takes a card number or promises a
+ * refund; a bill files in Billing (65/66/68/69/70/72/79/82, Other 548), a price
+ * question with the department that sells it (glasses 1/66/536, multifocal or
+ * surgery 2/65/533, medication 3/6/210, unnamed HVA 9/37/179). Billing files
+ * only on a callback number the caller confirmed, else flagged "callback
+ * unconfirmed". Research takes a complete message; a side-effect report files
+ * urgent as 225 AND alerts After Hours (8/34/159), also when the caller hangs up
+ * early. Card numbers (any digit script, split by spaces, dashes, dots, lines or
+ * turns) are removed from tickets and stored tool payloads. Research reason ids
+ * move to the live taxonomy (219-230, Other 541). Both lanes are on the health
+ * roster. Agents rows: scripts/seed-billing-research-agents.ts, once, with
+ * Wayne's yes. No migration.
+ */
 /*
  * v312 after-hours-cancel-confirm (2026-12-08, renumbered 2026-12-10 from
  * v300): on the after-hours line a cancel, confirm or reschedule
@@ -2629,7 +2649,10 @@ import { callEnvironment } from "./callRecord";
  * files, live and at the teardown floor. Urgent and listed urgent symptoms keep After Hours
  * (#556/#557). STRICT: a done cancel or confirm drops a later ticket only for exactly one
  * patient, one done visit and no other date or time; everything else files.
- * Above v310 (#575, on main) and everything before it on main, all contained
+ * A cancel or confirm needs a read-back date AND start time, else the tool
+ * refuses and the model reads it back; a schedule longer than 40 rows is treated
+ * as not unique and files. The ticket note about a done visit names only that
+ * ticket's patient. Above v311 (#570) and v310 (#575), on main, all contained
  * here. No migration. A Spanish
  * request goes to OCS (#563) before this route is read.
  */

@@ -178,6 +178,6 @@ describe('an urgent symptom is exempt', () => {
 
 describe('the lever', () => {
   it('covers the four lines and nothing else', () => {
-    expect(Object.keys(SWEEP_FILES_WITHOUT_DOB).sort()).toEqual(['optical', 'records', 'surgery', 'tech']);
+    expect(Object.keys(SWEEP_FILES_WITHOUT_DOB).sort()).toEqual(['billing', 'optical', 'records', 'research', 'surgery', 'tech']);
   });
 });
