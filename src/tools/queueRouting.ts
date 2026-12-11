@@ -1580,8 +1580,8 @@ export function schedulingRedirectForStatedIntent(
  * ONLY FOR A REQUEST THE OPTICAL CLASSIFIER DID NOT CLASSIFY, and only when
  * it names nothing optical: a request with an eyewear word stays in Optical.
  * The order is the need's specificity: surgery, billing, results,
- * medication, records, then any appointment talk (the HVA Hub; Spanish
- * callers then move to OCS through `routeSpanishSchedulingToOcs`).
+ * medication, records, then any appointment talk (the HVA Hub, whatever
+ * language the caller speaks; only staff move a ticket to the OCS Hub, v320).
  */
 export const OPTICAL_NEED_EYEWEAR =
   /\b(?:glasses|eyeglass(?:es)?|spectacles|frames?|lens|lenses|contacts|contact\s+lens\w*|lentes|gafas|anteojos|optician|eyewear|sunglasses|bifocals?|progressives?|lab\s+job|vendor|prescriptions?|rx|orders?|ordered|pick\s*-?\s*up|picked\s+up|repairs?|repaired|adjust\w*|fitting|receta|graduacion|pedido|armazon|recoger|recojo|reparar|reparacion|lentillas)\b/;

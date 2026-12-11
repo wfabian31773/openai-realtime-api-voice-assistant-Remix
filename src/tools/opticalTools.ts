@@ -33,7 +33,6 @@ import { OPTICAL_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
-import { filingLanguageFor } from '../services/callLanguage';
 import { opticalLineNeedRedirect } from './opticalLineNeed';
 
 /** This tool's own name, for the per-call gate counter. */
@@ -277,7 +276,7 @@ registerTool({
     // Optical "Other". A classified optical request never reaches this.
     let redirect = crossQueue;
     if (!urgentSymptom && !crossQueue && !cls) {
-      redirect = opticalLineNeedRedirect(description, callSid ? filingLanguageFor(callSid) : undefined);
+      redirect = opticalLineNeedRedirect(description);
       // This tool has no surgeon ask, and Surgery refuses a ticket without one
       // where Optical "Other" files unassigned (Codex P1 on #579): it stays home.
       if (redirect?.departmentId === 2) redirect = null;

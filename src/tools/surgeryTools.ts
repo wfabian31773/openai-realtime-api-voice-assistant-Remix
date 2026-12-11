@@ -820,7 +820,7 @@ registerTool({
       // Rule 1: the consult is booked at an office. No office anywhere, so ask.
       return missing(['location'], 'Which of our offices would be easiest for you to come to?');
     }
-    // A Spanish call files like an English one here; spanishSchedulingToOcs at the shared filing point moves it to OCS 15/57/299 (R-028, R-038).
+    // A Spanish call files exactly like an English one here (v320): the language never moves it to the OCS Hub.
     const noSurgeonDest = NO_SURGEON_FILING;
     const noSurgeonPair = noSurgeonRefile ? noSurgeonReason(description) : null;
     if (noSurgeonRefile) {

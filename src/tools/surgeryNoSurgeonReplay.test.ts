@@ -33,9 +33,8 @@ const { sent, standIn } = vi.hoisted(() => {
 });
 vi.mock('../services/durableTicketFiling', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/durableTicketFiling')>();
-  // The real createTicketDurable runs the Spanish-to-OCS rule first (spanishSchedulingToOcs, R-028/R-038), then files. The stand-in keeps that step.
-  const { routeSpanishSchedulingToOcs } = await import('../services/spanishSchedulingToOcs');
-  return { ...actual, createTicketDurable: (p: Record<string, any>) => standIn(routeSpanishSchedulingToOcs(p as never).params as Record<string, any>) };
+  // The real createTicketDurable files what the tool built; the caller's language does not move it (v320). The stand-in sends it as is.
+  return { ...actual, createTicketDurable: (p: Record<string, any>) => standIn(p) };
 });
 vi.mock('../services/patientVerification', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/patientVerification')>();
