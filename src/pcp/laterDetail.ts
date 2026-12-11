@@ -70,12 +70,19 @@ export function planLaterDetail(
   rejected: (tenDigits: string) => boolean = () => false,
 ): LaterDetailPlan {
   const signature = laterDetailSignature(narrative, callback ?? filed.payload.patientPhone);
-  const seen = [...filed.sent, ...(filed.pending ?? [])];
-  if (seen.includes(signature)) return { send: false, why: 'nothing_new' };
-  if (seen.length > MAX_LATER_DETAILS) return { send: false, why: 'cap_reached' };
+  // Nothing new means the same as the LATEST send (or one in flight), not any
+  // earlier one: a callback changed A, B, then back to A must reach the
+  // ticket as the last word (Codex P2 on #585). The cap bounds repeats.
+  const pending = filed.pending ?? [];
+  if (filed.sent[filed.sent.length - 1] === signature || pending.includes(signature)) {
+    return { send: false, why: 'nothing_new' };
+  }
+  if (filed.sent.length + pending.length > MAX_LATER_DETAILS) return { send: false, why: 'cap_reached' };
   const newCallback = digits(callback);
+  // Changed against the callback the ticket last heard, not only the filing's.
+  const lastCallback = filed.sent[filed.sent.length - 1]?.split('|').pop() || digits(filed.payload.patientPhone);
   const callbackChanged = newCallback.length === 10
-    && newCallback !== digits(filed.payload.patientPhone)
+    && newCallback !== lastCallback
     && !rejected(newCallback);
   const description = sanitize(
     [
