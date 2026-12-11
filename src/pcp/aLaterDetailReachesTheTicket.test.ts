@@ -244,6 +244,19 @@ describe('guards', () => {
     expect(r.details_added).toBe(true);
   });
 
+  it('a narrative-only addition after a callback correction carries the corrected number (Codex P2 on #585)', async () => {
+    const agent = freshCall(sid());
+    await call(agent, 'record_pcp_intake', PATIENT);
+    await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill.' });
+    await call(agent, 'record_pcp_intake', { callbackNumber: '9095550188' });
+    await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill.' });
+    await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill and a sample.' });
+
+    expect(posts()).toHaveLength(3);
+    expect(posts()[2].patientPhone).toBe('9095550188');
+    expect(posts()[2].description).not.toContain('Callback number given after filing');
+  });
+
   it('a send in flight counts for the dedupe and the cap', () => {
     const base = { payload: { patientPhone: '9095550123', description: 'x' } as any, sent: ['first|9095550123'] };
     expect(planLaterDetail({ ...base, pending: ['later|9095550123'] }, 'later', '9095550123')).toEqual({ send: false, why: 'nothing_new' });

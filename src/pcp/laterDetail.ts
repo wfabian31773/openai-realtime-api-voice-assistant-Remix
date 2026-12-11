@@ -81,9 +81,11 @@ export function planLaterDetail(
   const newCallback = digits(callback);
   // Changed against the callback the ticket last heard, not only the filing's.
   const lastCallback = filed.sent[filed.sent.length - 1]?.split('|').pop() || digits(filed.payload.patientPhone);
-  const callbackChanged = newCallback.length === 10
-    && newCallback !== lastCallback
-    && !rejected(newCallback);
+  // The number this addition carries is the caller's current one whenever it is
+  // usable, so a narrative-only addition after a correction never sends the
+  // superseded number (Codex P2 on #585); the line names it only when it changed.
+  const usable = newCallback.length === 10 && !rejected(newCallback);
+  const callbackChanged = usable && newCallback !== lastCallback;
   const description = sanitize(
     [
       'Added on the same call after this ticket was filed.',
@@ -97,7 +99,7 @@ export function planLaterDetail(
     signature,
     params: {
       ...filed.payload,
-      ...(callbackChanged ? { patientPhone: newCallback } : {}),
+      ...(usable ? { patientPhone: newCallback } : {}),
       description,
     },
   };
