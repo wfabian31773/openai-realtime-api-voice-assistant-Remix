@@ -171,6 +171,28 @@ describe('guards', () => {
     expect(r).toMatchObject({ success: true, alreadyFiled: true, details_added: false });
   });
 
+  it('a failed send is tried again when the caller repeats it, and does not spend the cap (Codex P2 on #585)', async () => {
+    ticketing.createTicket.mockReset();
+    ticketing.createTicket.mockResolvedValueOnce({ success: true, ticketNumber: 'VA-70002' });
+    ticketing.createTicket.mockRejectedValueOnce(new Error('network'));
+    ticketing.createTicket.mockResolvedValueOnce({ success: false, error: 'timeout' });
+    ticketing.createTicket.mockResolvedValue(ADDED);
+    const agent = freshCall(sid());
+    await call(agent, 'record_pcp_intake', PATIENT);
+    await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill.' });
+    const later = { narrative: 'Patient asking about a refill, also a second drop.' };
+    await call(agent, 'create_pcp_task', later);
+    await call(agent, 'create_pcp_task', later);
+    const r = await call(agent, 'create_pcp_task', later);
+
+    expect(posts()).toHaveLength(4);
+    expect(r.details_added).toBe(true);
+    for (let k = 1; k <= MAX_LATER_DETAILS; k += 1) {
+      await call(agent, 'create_pcp_task', { narrative: `Another detail ${k}.` });
+    }
+    expect(posts(), 'two failed sends did not spend the cap').toHaveLength(4 + MAX_LATER_DETAILS - 1);
+  });
+
   it('a different ticket number coming back is not reported as added to this one', async () => {
     ticketing.createTicket.mockReset();
     ticketing.createTicket.mockResolvedValueOnce({ success: true, ticketNumber: 'VA-70002' });

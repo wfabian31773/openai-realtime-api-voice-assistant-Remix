@@ -2829,13 +2829,15 @@ async function sendLaterDetail(
   ]);
   const plan = planLaterDetail(filed, narrative, callback, (t) => sanitizeForSms(t).value);
   if (!plan.send) return alreadyFiledOnThisCall(callId, ticketNumber);
-  filed.sent.push(plan.signature);
   let res: Awaited<ReturnType<typeof ticketingApiClient.createTicket>> | undefined;
   try {
     res = await ticketingApiClient.createTicket(plan.params);
   } catch {
     res = undefined;
   }
+  // Only a send the app answered counts toward the dedupe and the cap: a
+  // failed one must be retried when the caller says it again (Codex P2 on #585).
+  if (res?.success) filed.sent.push(plan.signature);
   if (res?.ticketNumber && res.ticketNumber !== ticketNumber) {
     console.error(`[PCP] a later detail on ${ticketNumber} came back as ${res.ticketNumber} (${callId})`);
   }
