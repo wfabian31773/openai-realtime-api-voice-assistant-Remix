@@ -2749,9 +2749,16 @@ import { callEnvironment } from "./callRecord";
  * Above v315 (main, #577), v314 (#579), v313 (#564), v312 (#578) and v311 (#570). No
  * migration. #579 routes optical-line records needs to 16 as a fallback;
  * this rule runs first inside detectCrossQueue, same department.
+ *
+ * v319 pcp-later-detail-reaches-the-ticket (2026-12-11): a later
+ * `create_pcp_task` on a PCP-line patient-door ticket sends what is new
+ * (another ask, a corrected callback) to that ticket under the filing's own
+ * idempotency key, as the queue lanes do (`src/pcp/laterDetail.ts`); the model
+ * says it was added only when the app confirms `detailsAdded`. Above v318
+ * (main), v316 (#584) and v311 (#576). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v318-records-cues-whole-words-20261210";
+  "voice-runtime-v319-pcp-later-detail-reaches-the-ticket-20261211";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
