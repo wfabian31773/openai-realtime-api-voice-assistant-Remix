@@ -32,6 +32,11 @@ export type FiledPatientTicket = {
   payload: CreateTicketParams;
   /** The narrative and callback each sent POST carried, normalised. */
   sent: string[];
+  /**
+   * Reserved by a send still in flight, so a concurrent call neither repeats it
+   * nor passes the cap (Codex P2 on #585). Released when the send settles.
+   */
+  pending?: string[];
 };
 
 function norm(text: string): string {
@@ -61,12 +66,17 @@ export function planLaterDetail(
   narrative: string,
   callback: string | undefined,
   sanitize: (text: string) => string = (t) => t,
+  /** A number the caller rejected on a read-back is never filed (#577). */
+  rejected: (tenDigits: string) => boolean = () => false,
 ): LaterDetailPlan {
   const signature = laterDetailSignature(narrative, callback ?? filed.payload.patientPhone);
-  if (filed.sent.includes(signature)) return { send: false, why: 'nothing_new' };
-  if (filed.sent.length > MAX_LATER_DETAILS) return { send: false, why: 'cap_reached' };
+  const seen = [...filed.sent, ...(filed.pending ?? [])];
+  if (seen.includes(signature)) return { send: false, why: 'nothing_new' };
+  if (seen.length > MAX_LATER_DETAILS) return { send: false, why: 'cap_reached' };
   const newCallback = digits(callback);
-  const callbackChanged = newCallback.length === 10 && newCallback !== digits(filed.payload.patientPhone);
+  const callbackChanged = newCallback.length === 10
+    && newCallback !== digits(filed.payload.patientPhone)
+    && !rejected(newCallback);
   const description = sanitize(
     [
       'Added on the same call after this ticket was filed.',

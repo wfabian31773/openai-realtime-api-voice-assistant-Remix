@@ -2823,18 +2823,26 @@ async function sendLaterDetail(
   narrative: string,
   callback: string | undefined,
 ): Promise<Record<string, unknown>> {
-  const [{ ticketingApiClient }, { sanitizeForSms }] = await Promise.all([
+  const [{ ticketingApiClient }, { sanitizeForSms }, { rejectedOnTheCall }] = await Promise.all([
     import('../../server/services/ticketingApiClient'),
     import('../services/gsm7'),
+    import('../tools/rejectedNumberGuard'),
   ]);
-  const plan = planLaterDetail(filed, narrative, callback, (t) => sanitizeForSms(t).value);
+  const sid = filed.payload.callData?.callSid;
+  const plan = planLaterDetail(
+    filed, narrative, callback, (t) => sanitizeForSms(t).value, (n) => rejectedOnTheCall(sid, n),
+  );
   if (!plan.send) return alreadyFiledOnThisCall(callId, ticketNumber);
+  // Reserved before the POST with no await in between, so a concurrent call
+  // sees it in flight (Codex P2 on #585).
+  (filed.pending ??= []).push(plan.signature);
   let res: Awaited<ReturnType<typeof ticketingApiClient.createTicket>> | undefined;
   try {
     res = await ticketingApiClient.createTicket(plan.params);
   } catch {
     res = undefined;
   }
+  filed.pending.splice(filed.pending.indexOf(plan.signature), 1);
   // Only a send the app answered counts toward the dedupe and the cap: a
   // failed one must be retried when the caller says it again (Codex P2 on #585).
   if (res?.success) filed.sent.push(plan.signature);

@@ -42,7 +42,7 @@ vi.mock('../../server/services/ticketingApiClient', () => ({
 }));
 
 const { createPcpAgent } = await import('../agents/pcpAgent');
-const { MAX_LATER_DETAILS } = await import('./laterDetail');
+const { MAX_LATER_DETAILS, planLaterDetail } = await import('./laterDetail');
 
 async function call(agent: any, name: string, args: Record<string, unknown> = {}) {
   const t = agent.tools.find((x: any) => x.name === name);
@@ -203,6 +203,48 @@ describe('guards', () => {
     const r = await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill and a sample.' });
 
     expect(r).toMatchObject({ details_added: false, ticketNumber: 'VA-70002' });
+  });
+
+  it('two concurrent calls with the same detail send it once (Codex P2 on #585)', async () => {
+    const agent = freshCall(sid());
+    await call(agent, 'record_pcp_intake', PATIENT);
+    await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill.' });
+    const later = { narrative: 'Patient asking about a refill, also a second drop.' };
+    const [a, b] = await Promise.all([call(agent, 'create_pcp_task', later), call(agent, 'create_pcp_task', later)]);
+
+    expect(posts()).toHaveLength(2);
+    expect([a.details_added, b.details_added].filter((x) => x === true)).toHaveLength(1);
+  });
+
+  it('concurrent different details do not pass the cap', async () => {
+    const agent = freshCall(sid());
+    await call(agent, 'record_pcp_intake', PATIENT);
+    await call(agent, 'create_pcp_task', { narrative: 'Patient asking about a refill.' });
+    await Promise.all(
+      Array.from({ length: MAX_LATER_DETAILS + 3 }, (_, k) => call(agent, 'create_pcp_task', { narrative: `Detail ${k}.` })),
+    );
+
+    expect(posts().length).toBeGreaterThan(1);
+    expect(posts().length).toBeLessThanOrEqual(1 + MAX_LATER_DETAILS);
+  });
+
+  it('a send in flight counts for the dedupe and the cap', () => {
+    const base = { payload: { patientPhone: '9095550123', description: 'x' } as any, sent: ['first|9095550123'] };
+    expect(planLaterDetail({ ...base, pending: ['later|9095550123'] }, 'later', '9095550123')).toEqual({ send: false, why: 'nothing_new' });
+    expect(planLaterDetail({ ...base, pending: ['a|', 'b|', 'c|'] }, 'another', '9095550123')).toEqual({ send: false, why: 'cap_reached' });
+  });
+
+  it('a callback the caller rejected is not named on the addition (Codex P2 on #585)', () => {
+    const filed = {
+      payload: { patientPhone: '9095550123', description: 'x', callData: { callSid: 'CA1' } } as any,
+      sent: ['patient asking about a refill.|9095550123'],
+    };
+    const plan = planLaterDetail(filed, 'Patient asking about a refill, new number.', '9095550188', undefined, (n) => n === '9095550188');
+
+    expect(plan.send).toBe(true);
+    if (!plan.send) return;
+    expect(plan.params.description).not.toContain('9095550188');
+    expect(plan.params.patientPhone).toBe('9095550123');
   });
 
   it(`at most ${MAX_LATER_DETAILS} additions for one filing`, async () => {
