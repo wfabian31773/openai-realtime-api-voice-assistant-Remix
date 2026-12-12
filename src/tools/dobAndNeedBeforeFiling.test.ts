@@ -38,7 +38,7 @@ beforeEach(async () => {
 
 const FULL = {
   first_name: 'Synthia', last_name: 'Example', date_of_birth: '01/02/1950', callback_number: '909-555-0100',
-  location: 'Synthetic Clinic', request_description: 'I need a refill on my eye drops',
+  location: 'Synthetic Clinic', request_description: 'I need a refill on my timolol eye drops at CVS',
 };
 const TOOLS = ['file_tech_ticket', 'file_optical_ticket', 'file_surgery_ticket', 'file_records_ticket'] as const;
 

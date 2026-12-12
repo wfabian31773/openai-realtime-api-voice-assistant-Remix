@@ -126,8 +126,8 @@ describe('no surgeon: the first attempt is still the ask, the second is the appo
     expect(second.fix).toMatch(/NEVER tell the caller a surgeon is not needed/);
   });
 
-  describe('the language rule wins (R-028 / R-038): a Spanish call files to the OCS Hub, 15/57/299 (spanishSchedulingToOcs at createTicketDurable)', () => {
-    it('a call the agent switched to Spanish files to OCS Hub 15 / type 57 / reason 299, nothing Surgery-only', async () => {
+  describe('v320: a Spanish call files like an English one; language never picks the OCS Hub', () => {
+    it('a call the agent switched to Spanish files to the HVA Hub 9 / type 32, nothing Surgery-only', async () => {
       const { noteCallLanguage, resetCallLanguagesForTests } = await import('../services/callLanguage');
       resetCallLanguagesForTests();
       noteCallLanguage(SID, 'es');
@@ -139,9 +139,8 @@ describe('no surgeon: the first attempt is still the ask, the second is the appo
       const second = (await runTool('file_surgery_ticket', { ...BASE, request_description: NEW_PATIENT_ES })) as any;
       expect(second.success).toBe(true);
       const filed = sent[1];
-      expect(filed.departmentId).toBe(15);
-      expect(filed.requestTypeId).toBe(57);
-      expect(filed.requestReasonId).toBe(299);
+      expect(filed.departmentId).toBe(9);
+      expect(filed.requestTypeId).toBe(32);
       expect(filed.providerId).toBeUndefined();
       expect(filed.routingAskExhausted).toBeUndefined();
       expect(filed.callData.transcript).toMatch(/NO SURGEON/);

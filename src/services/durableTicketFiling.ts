@@ -38,7 +38,6 @@ import { getTool } from '../tools/registry';
 import { createHash } from 'node:crypto';
 import { bareReplay, higherPriority, type TicketPriority } from './ticketPriority';
 import type { CreateTicketParams, CreateTicketResponse } from '../../server/services/ticketingApiClient';
-import { routeSpanishSchedulingToOcs } from './spanishSchedulingToOcs';
 import { guardSurgeonTie, refileAfterSurgeonRefusal, type ProviderSpecialtyLookup } from './surgeonTie';
 
 export interface DurableCreateResult extends CreateTicketResponse {
@@ -404,16 +403,14 @@ export async function createTicketDurable(
 }
 
 async function fileOnce(
-  requested: CreateTicketParams,
+  params: CreateTicketParams,
   options: DurableFilingOptions,
 ): Promise<DurableCreateResult> {
   /**
-   * v297: a Spanish-speaking caller's appointment or consult files to the OCS
-   * Hub (ticketing-app routing table R-028 / R-038), whichever line took it.
-   * Here, before the outbox write, so a replay carries the same department.
-   * Urgent filings and English calls come back unchanged (spanishSchedulingToOcs.ts).
+   * v320 (Wayne, 2026-12-11): the caller's language never picks the department
+   * here. A Spanish caller's filing goes exactly where an English caller's
+   * would; staff move a ticket to the OCS Hub.
    */
-  const params = routeSpanishSchedulingToOcs(requested).params;
   /**
    * v279: every first filing carries the routing exit. `wrapCreateTicketPayload`
    * keeps it only on an Optical or Surgery payload that has not taken the exit

@@ -41,7 +41,7 @@ if (served !== expected) {
   console.log('The deploy did NOT take: the served marker is not this checkout\'s.');
   process.exit(1);
 }
-if (!servedSha || !/^[0-9a-f]{7,40}$/.test(String(servedSha))) {
+if (typeof servedSha !== 'string' || !/^[0-9a-f]{7,40}$/.test(String(servedSha))) {
   console.log(`Marker matches, but the server's buildSha (${servedSha ?? 'none'}) is not a 7-40 character commit id, so the exact commit is unconfirmed.`);
   process.exit(3);
 }

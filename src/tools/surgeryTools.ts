@@ -36,6 +36,7 @@ import { splitCallbackExtension } from '../utils/phone';
 import { createTicketDurable, postFailureToolResult, repeatFilingFields } from '../services/durableTicketFiling';
 import { loggableLookupError } from '../services/loggableTicketingError';
 import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
+import { MEDICATION_FIELDS, medicationAskBeforeFiling, medicationLines } from './medicationAsk';
 import { decideDobEscape, dobStatusNote, dobEscapeMarker, type DobStatus } from './dobEscape';
 import { correctSurgeryIntake, isSurgeryRequest, withoutSurgeryFields } from './requestClassification';
 import { usualOfficeFor, verifiedDobFor, verifiedIdentityFor } from './verifiedIdentity';
@@ -213,6 +214,7 @@ registerTool({
           + "physician-only lookup this tool already runs against the patient's record.",
         askAs: 'And which surgeon are you seeing?',
       },
+      ...MEDICATION_FIELDS,
       surgery_date: { type: 'string', description: 'For an operation or recognized surgery logistics (such as clearance or arrival): the surgery date from the validated record or caller. Never use an exam, testing or unexplained callback date.' },
       urgent: { type: 'string', description: 'Pass "true" only when classify_surgery_request said urgent.' },
       email: { type: 'string', description: EMAIL_FIELD_DESCRIPTION },
@@ -310,6 +312,8 @@ registerTool({
       ? URGENT_NON_TRANSFER_FILING.departmentId
       : redirect?.departmentId ?? SURGERY_DEPARTMENT_ID;
     const filedOnSurgeryQueue = filedDepartmentId === SURGERY_DEPARTMENT_ID;
+    const medication = str(input.medication);
+    const pharmacy = str(input.pharmacy);
     // Logistics already recognized by this queue carry their surgery date.
     // A generic callback/status chase or a supplied reason id alone cannot
     // establish that an otherwise unexplained date belongs to an operation.
@@ -319,6 +323,7 @@ registerTool({
     const body = [
       filedOnSurgeryQueue || urgentSymptom ? description : withoutSurgeryFields(description),
       surgeryDate ? `\n\nSurgery date given by caller: ${surgeryDate}` : '',
+      medicationLines(filedDepartmentId, medication, pharmacy),
     ].join('');
 
     // Free text we send becomes the body of a patient-facing SMS on the other
@@ -820,7 +825,7 @@ registerTool({
       // Rule 1: the consult is booked at an office. No office anywhere, so ask.
       return missing(['location'], 'Which of our offices would be easiest for you to come to?');
     }
-    // A Spanish call files like an English one here; spanishSchedulingToOcs at the shared filing point moves it to OCS 15/57/299 (R-028, R-038).
+    // A Spanish call files exactly like an English one here (v320): the language never moves it to the OCS Hub.
     const noSurgeonDest = NO_SURGEON_FILING;
     const noSurgeonPair = noSurgeonRefile ? noSurgeonReason(description) : null;
     if (noSurgeonRefile) {
@@ -1005,6 +1010,12 @@ registerTool({
       // a real Twilio SID, when the retry lands on someone else's key.
       ...(isTwilioCallSid(callSid) ? { idempotencyKey: `call-${callSid}` } : {}),
     };
+    // v321: a refill sent to Technicians is asked its drug and pharmacy once,
+    // after every identity gate has passed (medicationAsk.ts).
+    const medicationAsk = medicationAskBeforeFiling(callSid, SURGERY_FILE_TOOL, {
+      departmentId: filedDepartmentId, text: description, medication, pharmacy,
+    });
+    if (medicationAsk) return medicationAsk;
     const res = await createTicketDurable(
       noSurgeonRefile
         ? refileWithoutSurgeon(ticketParams, description, { noteInDescription: true })

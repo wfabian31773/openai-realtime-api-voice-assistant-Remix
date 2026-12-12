@@ -57,7 +57,6 @@ import { sanitizeForSms } from "../services/gsm7";
 import { NAME_SCAFFOLDING } from "./nameScaffolding";
 import { detectCrossQueue, type QueueRedirect } from "../tools/queueRouting";
 import { opticalLineNeedRedirect } from "../tools/opticalLineNeed";
-import { filingLanguageFor } from "../services/callLanguage";
 import { describesASymptom } from "../tools/symptomRead";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { URGENT_NON_TRANSFER_FILING } from "../config/urgentSymptomList";
@@ -708,14 +707,13 @@ export function sweptOpticalLineNeed(
   request: string | undefined,
   callerSaid: string | undefined,
   homeReasonId: number,
-  language: string | undefined,
 ): QueueRedirect | null {
   if (slug !== "optical" || !request?.trim()) return null;
   if (!isCatchAll(DEPARTMENT_BY_SLUG.optical!, homeReasonId)) return null;
   if (classifyOptical(request)) return null;
   if (describesASymptom(request)) return null;
   if (callerSaid && describesASymptom(callerSaid)) return null;
-  const need = opticalLineNeedRedirect(request, language);
+  const need = opticalLineNeedRedirect(request);
   // The sweep has no surgeon to give, and Surgery refuses a ticket without one
   // where Optical "Other" files unassigned (Codex P1 on #579): it stays home.
   return need && need.departmentId === 2 ? null : need;
@@ -1227,7 +1225,6 @@ export function buildSweptTicket(
         input.draftedRequest?.trim() || readFromRecording,
         callerSaid,
         homeReason.requestReasonId,
-        filingLanguageFor(input.callSid),
       );
   const departmentId = urgentSymptom
     ? URGENT_NON_TRANSFER_FILING.departmentId
