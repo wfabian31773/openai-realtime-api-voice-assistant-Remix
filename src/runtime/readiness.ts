@@ -2766,9 +2766,16 @@ import { callEnvironment } from "./callRecord";
  * HVA Hub because the ticket went there. Urgent still goes to After Hours;
  * records, optical, tech and every other path are untouched. Supersedes #584.
  * Marker v319 is claimed by #585, v318 is main. No migration.
+ *
+ * v321 refill-drug-and-pharmacy-on-every-line (2026-12-12): a refill the
+ * surgery or optical line sends to Clinical Tech Support is asked, once, which
+ * medication and which pharmacy (what the caller did not already say), and
+ * files with them on their own lines, as `file_tech_ticket` does
+ * (`src/tools/medicationAsk.ts`). Above v318 (main), v319 (#585) and v320
+ * (#586). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v320-spanish-files-like-english-20261211";
+  "voice-runtime-v321-refill-drug-and-pharmacy-on-every-line-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

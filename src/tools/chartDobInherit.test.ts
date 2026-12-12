@@ -96,7 +96,7 @@ function ticketArgs(first: string, last: string, extra: Record<string, string>) 
     first_name: first,
     last_name: last,
     callback_number: '5555550100',
-    request_description: 'a refill',
+    request_description: 'a refill of timolol to CVS',
     call_sid: SID,
     ...extra,
   };
