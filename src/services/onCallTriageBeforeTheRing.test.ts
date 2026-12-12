@@ -94,6 +94,16 @@ describe('after the triage questions, the caller decides, never the relay', () =
     expect(code(v)).toBe('triage_no_emergency');
   });
 
+  // #588 review round 9: the symptom and the onset in separate answers.
+  it.each([
+    [['My vision is blurry.', 'It started suddenly.']],
+    [['My vision is blurry.', 'All of a sudden, about an hour ago.']],
+    [['I can barely see out of my right eye.', 'It happened suddenly tonight.']],
+  ])('%j, answered across two lines: rings', (lines) => {
+    const v = judge(lines, 'Possible sudden vision loss.', { callerWasAsked: true, askedFor: 'triage_first' });
+    expect(v.allowed).toBe(true);
+  });
+
   it('the caller now says it came on suddenly: rings', () => {
     const v = judge(
       ['The tech was supposed to call me back about my vision.', 'It went dim all of a sudden this afternoon.'],
