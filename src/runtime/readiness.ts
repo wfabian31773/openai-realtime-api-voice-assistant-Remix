@@ -2774,13 +2774,13 @@ import { callEnvironment } from "./callRecord";
  * (`src/tools/medicationAsk.ts`). Above v318 (main), v319 (#585) and v320
  * (#586). No migration.
  *
- * v322 refill-from-a-pharmacy-asks-the-destination (2026-12-12): "transfer my
+ * v323 refill-from-a-pharmacy-asks-the-destination (2026-12-12): "transfer my
  * refill from CVS" names the pharmacy being left, so the destination is still
  * asked (`A_PHARMACY_REFUSED` in medicationAsk.ts; Codex P2 on #587, round 5,
- * pushed after #587 merged). Above v321 (main). No migration.
+ * pushed after #587 merged). Above v321 (main) and v322 (#588). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v322-refill-from-a-pharmacy-asks-the-destination-20261212";
+  "voice-runtime-v323-refill-from-a-pharmacy-asks-the-destination-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
