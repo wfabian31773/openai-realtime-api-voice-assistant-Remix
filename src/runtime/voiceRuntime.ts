@@ -364,6 +364,8 @@ import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
+import { INTERPRETER_STREAM_PATH, INTERPRETER_VOICE_PATH, deliverInterpreterRecord, handleInterpreterVoice } from "./onCall/interpreter";
+import { grokInterpreterSession, runInterpreterStream } from "./onCall/interpreterStream";
 import {
   DICTATION_DONE_PATH,
   DICTATION_RECORDING_PATH,
@@ -981,6 +983,10 @@ export function mountVoiceRuntime(
       const tap = onCallSlot.runner.onProviderTap?.bind(onCallSlot.runner);
       send(res, await takePagePost(onCallSlot.env, String(req.params.token ?? ""), tap));
     });
+    // The on-call interpreter's own number rings in here (onCall/interpreter.ts).
+    app.post(INTERPRETER_VOICE_PATH, (req: Request, res: Response) => {
+      send(res, handleInterpreterVoice(toWebhookRequest(req), { env: onCallSlot.env }));
+    });
     // The on-call doctor's spoken summary after the patient hangs up
     // (onCall/providerDictation.ts). Mounted once, reading the slot's env.
     app.post(DICTATION_DONE_PATH, (req: Request, res: Response) => {
@@ -1219,6 +1225,7 @@ export function mountVoiceRuntime(
   // still. 64 KiB is orders of magnitude of headroom; anything larger is
   // not Twilio and the socket is closed by ws itself (1009).
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const interpreterWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   server.on("upgrade", (req, socket, head) => {
     let path = "";
@@ -1226,6 +1233,17 @@ export function mountVoiceRuntime(
       path = new URL(req.url ?? "", "http://localhost").pathname;
     } catch {
       return; // malformed URL — not ours
+    }
+    if (path === INTERPRETER_STREAM_PATH) {
+      // The on-call interpreter's stream: its own small bridge, claimed by a
+      // single-use token from INTERPRETER_VOICE_PATH (onCall/interpreterStream.ts).
+      interpreterWss.handleUpgrade(req, socket as never, head, (ws) => {
+        runInterpreterStream(ws as never, {
+          openSession: grokInterpreterSession(env),
+          deliver: (sid, lines) => deliverInterpreterRecord(sid, lines, productionDeliveryDeps(env)),
+        });
+      });
+      return;
     }
     if (path !== VOICE_STREAM_PATH) return; // another handler owns it, or nobody does
     wss.handleUpgrade(req, socket as never, head, (ws) => wss.emit("connection", ws));

@@ -51,6 +51,19 @@ vi.mock("./warmTransfer", async (importOriginal) => {
   };
 });
 
+/** The interpreter hand-off (onCall/interpreter.ts), recorded instead of dialled. */
+const interp = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("./onCall/interpreter", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./onCall/interpreter")>();
+  return {
+    ...real,
+    startOnCallInterpreter: async (input: unknown) => {
+      interp.calls.push(input);
+      return "dialled";
+    },
+  };
+});
+
 /**
  * The call event log, so the default held-request sink can be seen writing
  * its row without a database (the real module pulls in server/db).
@@ -1493,5 +1506,36 @@ describe("the on-call doctor's summary after the patient hangs up", () => {
     const body = await acceptBody(undefined, { ON_CALL_PROVIDER_DICTATION: "off" });
     expect(body).toContain("<Conference");
     expect(body).not.toContain("<Record");
+  });
+});
+
+describe("a Spanish caller handed to the on-call doctor gets our agent as interpreter (Wayne, 2026-12-12)", () => {
+  async function acceptedTransfer(language?: "es") {
+    interp.calls = [];
+    const { ops } = fakeOps();
+    const built = buildWiring();
+    const transfer = transferWith(ops, built.wiring);
+    escalationDetailsMap.set("CAcaller", {
+      agentSlug: "no-ivr",
+      callerType: "patient_urgent",
+      reason: "Dolor fuerte en el ojo",
+      ...(language ? { callerLanguage: language } : {}),
+    });
+    const outcome = transfer.handoffFor("no-ivr", META)();
+    await vi.waitFor(() => expect(transfer.pendingAccepts()).toBe(1));
+    transfer.handleAccept(signed(TRANSFER_ACCEPT_PATH, { CallSid: "CAoffice", Digits: "1" }));
+    await outcome;
+  }
+
+  it("asks for the interpreter once the doctor accepted and the caller joined", async () => {
+    await acceptedTransfer("es");
+    expect(interp.calls).toEqual([
+      { callerCallSid: "CAcaller", conferenceName: expect.stringContaining("CAcaller"), from: ROTATION_CALLER_ID },
+    ]);
+  });
+
+  it("asks for none for an English caller", async () => {
+    await acceptedTransfer();
+    expect(interp.calls).toEqual([]);
   });
 });

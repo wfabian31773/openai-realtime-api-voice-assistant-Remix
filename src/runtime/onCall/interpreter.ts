@@ -1,0 +1,297 @@
+/**
+ * OUR OWN AGENT AS THE LIVE INTERPRETER ON AN ON-CALL TRANSFER.
+ *
+ * Wayne, 2026-12-12, after Dr. Koudsi asked what to do with Spanish-only
+ * callers: "I am not going to hire another service when I am connected to an
+ * agent that speaks fluid spanish ... I am looking for an internal solution."
+ *
+ * When the on-call doctor accepts a caller who spoke Spanish, the patient and
+ * the doctor are joined in a Twilio conference as today. Then one more line
+ * joins that conference: our agent, told to do one thing, interpret. The
+ * patient's Spanish is said again in English and the doctor's English in
+ * Spanish. The doctor and the patient stay connected to each other, so an
+ * interpreter that drops or stalls never cuts them off.
+ *
+ * HOW THE LINE JOINS. A media stream (`<Connect><Stream>`) cannot sit in a
+ * conference, so the interpreter is a conference participant dialled to our
+ * own interpreter number (ON_CALL_INTERPRETER_NUMBER), whose Voice URL is
+ * INTERPRETER_VOICE_PATH; that inbound leg is answered with the stream. The
+ * inbound leg cannot see which conference dialled it, so the request waits on
+ * the desk below and the first inbound leg from the number we dialled from
+ * claims it (on-call transfers are a few a day; the wait is two minutes).
+ *
+ * WHY ITS OWN SMALL BRIDGE. The caller bridge (mediaStreamBridge.ts) is built
+ * for an agent holding a conversation: it asks "are you still there?" after a
+ * silence and nudges an agent whose line asked nothing to carry on. An
+ * interpreter must stay quiet between turns and never ask anything of its own,
+ * so it gets a bridge that only moves audio and keeps the words.
+ *
+ * THE RECORD. What the interpreter heard and said is added to the patient's
+ * call record under INTERPRETER_HEADER and sent to the ticket, the way the
+ * doctor's dictated summary is (providerDictation.ts). For a Spanish call that
+ * is the English record of what the doctor told the patient.
+ *
+ * Off unless ON_CALL_INTERPRETER_NUMBER is set to an E.164 number.
+ */
+import { randomBytes } from "node:crypto";
+import {
+  checkTwilioSignature,
+  resolveRequestBase,
+  twimlResponse,
+  xmlEscape,
+  type WebhookRequest,
+  type WebhookResponse,
+} from "../voiceWebhook";
+import type { CallRow } from "./providerDictation";
+
+export const INTERPRETER_SLUG = "on-call-interpreter";
+export const INTERPRETER_VOICE_PATH = "/voice/on-call/interpreter";
+export const INTERPRETER_STREAM_PATH = "/voice/on-call/interpreter-stream";
+export const INTERPRETER_HEADER = "=== INTERPRETER (live, Spanish and English) ===";
+
+/** Said once, in both languages, when the interpreter joins. Never interrupted. */
+export const INTERPRETER_OPENING =
+  "Hola, soy la intérprete de Azul Vision. Voy a traducir esta llamada. " +
+  "Hello, this is Azul Vision's interpreter. I will translate this call.";
+
+/** How long a request waits for its line to ring back in. */
+export const INTERPRETER_CLAIM_MS = 120_000;
+/** The longest an interpreter stays on one call. */
+export const INTERPRETER_MAX_MS = 30 * 60_000;
+
+/** The interpreter's own number, or null when the interpreter is off. */
+export function interpreterNumber(env: Record<string, string | undefined>): string | null {
+  const n = (env.ON_CALL_INTERPRETER_NUMBER ?? "").trim();
+  return /^\+[1-9]\d{7,14}$/.test(n) ? n : null;
+}
+
+/** The interpreter's whole job, and nothing else. */
+export function interpreterInstructions(): string {
+  return `## Role & Persona
+You are Azul Vision's medical interpreter on a live phone call between an eye doctor, who speaks English, and a patient, who speaks Spanish. You are not a participant in the care. You never pretend to be a person; if asked, you are Azul Vision's automated interpreter.
+
+## Objective
+Interpret every turn faithfully and completely, in the first person, so the doctor and the patient understand each other.
+
+## How to interpret
+- When you hear Spanish, say it in English. When you hear English, say it in Spanish. Say only the translation.
+- Speak as the speaker ("I have pain in my right eye", "Usted debe ir a urgencias"), never "she says" or "he says".
+- Translate everything, including questions, numbers, times, drug names, doses and instructions. Keep medical terms exact. Repeat drug names and numbers exactly as said.
+- Do not add, leave out, soften or explain anything. Do not summarize.
+- If you could not hear a part clearly, say in the speaker's language that you did not catch it and ask them to repeat it. Never guess.
+- If someone talks to you directly ("interpreter, ..."), answer only about interpreting, briefly, in their language.
+
+## Guardrails
+- You give no medical advice, no opinion and no reassurance of your own. You never answer a medical question yourself; you translate it to the other person.
+- You never end the call and never tell anyone to hang up.
+- Stay silent between turns. Do not greet again, do not ask "anything else?", do not fill pauses.
+
+## Voice & Communication Style
+Calm, clear and neutral. Match the speaker's meaning and tone. Short sentences.`;
+}
+
+export interface InterpreterRequest {
+  /** The patient's own call, whose record gets the interpreter's words. */
+  callerCallSid: string;
+  conferenceName: string;
+  /** The number the interpreter line was dialled from; its inbound leg shows it. */
+  from: string;
+  at: number;
+}
+
+/**
+ * Requests waiting for their line, and stream tokens waiting for their socket.
+ * One per process, like the other per-call maps in the runtime.
+ */
+export class InterpreterDesk {
+  private waiting: InterpreterRequest[] = [];
+  private tokens = new Map<string, { req: InterpreterRequest; at: number }>();
+
+  constructor(private readonly now: () => number = () => Date.now()) {}
+
+  request(req: Omit<InterpreterRequest, "at">): void {
+    this.prune();
+    this.waiting.push({ ...req, at: this.now() });
+  }
+
+  /** The oldest live request dialled from `from`, taken off the desk. */
+  claim(from: string): InterpreterRequest | null {
+    this.prune();
+    const i = this.waiting.findIndex((r) => r.from === from);
+    if (i < 0) return null;
+    return this.waiting.splice(i, 1)[0];
+  }
+
+  /** A single-use token the stream socket presents. */
+  issueToken(req: InterpreterRequest): string {
+    const token = randomBytes(24).toString("base64url");
+    this.tokens.set(token, { req, at: this.now() });
+    return token;
+  }
+
+  takeToken(token: string): InterpreterRequest | null {
+    this.prune();
+    const hit = this.tokens.get(token);
+    if (!hit) return null;
+    this.tokens.delete(token);
+    return hit.req;
+  }
+
+  /** Forget a request whose dial failed. */
+  cancel(callerCallSid: string): void {
+    this.waiting = this.waiting.filter((r) => r.callerCallSid !== callerCallSid);
+  }
+
+  pending(): number {
+    this.prune();
+    return this.waiting.length;
+  }
+
+  private prune(): void {
+    const cutoff = this.now() - INTERPRETER_CLAIM_MS;
+    this.waiting = this.waiting.filter((r) => r.at >= cutoff);
+    for (const [t, v] of this.tokens) if (v.at < cutoff) this.tokens.delete(t);
+  }
+}
+
+export const interpreterDesk = new InterpreterDesk();
+
+/** Adds the interpreter to a conference: a participant dialled to our interpreter number. */
+export type DialInterpreter = (input: { conferenceName: string; to: string; from: string }) => Promise<void>;
+
+async function dialWithTwilio(
+  env: Record<string, string | undefined>,
+  input: { conferenceName: string; to: string; from: string },
+): Promise<void> {
+  const twilio = (await import("twilio")).default;
+  const client = twilio(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN);
+  await client.conferences(input.conferenceName).participants.create({
+    from: input.from,
+    to: input.to,
+    beep: "false",
+    earlyMedia: false,
+    startConferenceOnEnter: true,
+    // The interpreter leaving never ends the doctor's call with the patient.
+    endConferenceOnExit: false,
+    label: "interpreter",
+  });
+}
+
+/**
+ * Called once the on-call doctor has accepted and the caller has been moved
+ * into the conference. Never throws: a failure leaves the doctor and the
+ * patient connected exactly as they would be without an interpreter.
+ */
+export async function startOnCallInterpreter(
+  input: { callerCallSid: string; conferenceName: string; from: string },
+  deps: {
+    env: Record<string, string | undefined>;
+    desk?: InterpreterDesk;
+    dial?: DialInterpreter;
+    log?: (line: string) => void;
+  },
+): Promise<"dialled" | "off" | "failed"> {
+  const log = deps.log ?? ((l: string) => console.log(l));
+  const to = interpreterNumber(deps.env);
+  if (!to || !input.from) return "off";
+  const desk = deps.desk ?? interpreterDesk;
+  desk.request(input);
+  try {
+    await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceName: input.conferenceName, to, from: input.from });
+    log(`[ON-CALL] ${input.callerCallSid}: interpreter dialled into the doctor's call`);
+    return "dialled";
+  } catch (e) {
+    desk.cancel(input.callerCallSid);
+    log(`[ON-CALL] ${input.callerCallSid}: interpreter could not join: ${(e as Error)?.message ?? e}`);
+    return "failed";
+  }
+}
+
+/**
+ * POST INTERPRETER_VOICE_PATH: the interpreter number's Voice webhook. Answers
+ * only a leg we dialled (signed by Twilio, from the number we dialled from,
+ * with a request waiting); anything else is hung up.
+ */
+export function handleInterpreterVoice(
+  req: WebhookRequest,
+  deps: { env: Record<string, string | undefined>; desk?: InterpreterDesk },
+): WebhookResponse {
+  const sig = checkTwilioSignature(req, deps.env);
+  if (sig === "invalid") return { status: 403, contentType: "text/plain", body: "invalid signature" };
+  if (sig === "no_auth_token") return twimlResponse(200, "<Hangup/>");
+  const desk = deps.desk ?? interpreterDesk;
+  const claimed = desk.claim(String(req.body.From ?? "").trim());
+  if (!claimed) return twimlResponse(200, "<Hangup/>");
+  const token = desk.issueToken(claimed);
+  const { host } = resolveRequestBase(req);
+  return twimlResponse(
+    200,
+    `<Connect><Stream url="${xmlEscape(`wss://${host}${INTERPRETER_STREAM_PATH}`)}">` +
+      `<Parameter name="token" value="${xmlEscape(token)}"/>` +
+      `</Stream></Connect>`,
+  );
+}
+
+/** One line of the interpreter's record. */
+export interface InterpreterLine {
+  /** heard: what the line picked up (doctor or patient); said: the interpretation. */
+  kind: "heard" | "said";
+  text: string;
+}
+
+/** The call's transcript with the interpreter's record after it. */
+export function withInterpreterRecord(transcript: string | null | undefined, lines: readonly InterpreterLine[]): string {
+  const body = lines
+    .filter((l) => l.text.trim())
+    .map((l) => `${l.kind === "heard" ? "HEARD" : "INTERPRETER"}: ${l.text.trim()}`)
+    .join("\n");
+  return `${(transcript ?? "").trimEnd()}\n\n${INTERPRETER_HEADER}\n${body}\n`;
+}
+
+export interface RecordDeps {
+  readCall: (sid: string) => Promise<CallRow | null>;
+  writeTranscript: (sid: string, expected: string | null, next: string) => Promise<boolean>;
+  sendToTicket: (p: { callSid: string; ticketNumber?: string; transcript: string }) => Promise<{ success: boolean }>;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (line: string) => void;
+}
+
+/** Up to five minutes for the patient's call to write its own record first. */
+const WAIT_FOR_END = { tries: 30, ms: 10_000 };
+
+/** Adds the interpreter's record to the patient's call and its ticket. */
+export async function deliverInterpreterRecord(
+  callerCallSid: string,
+  lines: readonly InterpreterLine[],
+  deps: RecordDeps,
+): Promise<"added" | "empty" | "no_call" | "not_written" | "ticket_failed" | "error"> {
+  const log = deps.log ?? ((l: string) => console.log(l));
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  if (!lines.some((l) => l.kind === "heard" && l.text.trim())) return "empty";
+  try {
+    let row = await deps.readCall(callerCallSid);
+    for (let i = 0; row && !row.ended && i < WAIT_FOR_END.tries; i++) {
+      await sleep(WAIT_FOR_END.ms);
+      row = await deps.readCall(callerCallSid);
+    }
+    if (!row) return "no_call";
+    let next = withInterpreterRecord(row.transcript, lines);
+    if (!(await deps.writeTranscript(callerCallSid, row.transcript, next))) {
+      const again = await deps.readCall(callerCallSid);
+      if (!again) return "no_call";
+      next = withInterpreterRecord(again.transcript, lines);
+      if (!(await deps.writeTranscript(callerCallSid, again.transcript, next))) return "not_written";
+      row = again;
+    }
+    const sent = await deps.sendToTicket({
+      callSid: callerCallSid,
+      ...(row.ticketNumber ? { ticketNumber: row.ticketNumber } : {}),
+      transcript: next,
+    });
+    log(`[ON-CALL] ${callerCallSid}: interpreter record ${sent.success ? "added to the ticket" : "saved; ticket update failed"}`);
+    return sent.success ? "added" : "ticket_failed";
+  } catch (e) {
+    log(`[ON-CALL] ${callerCallSid}: interpreter record failed: ${(e as Error)?.name ?? "error"}`);
+    return "error";
+  }
+}

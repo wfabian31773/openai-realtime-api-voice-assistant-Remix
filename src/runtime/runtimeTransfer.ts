@@ -23,6 +23,7 @@
  * lunch closure, caller-type gates, env-configured numbers. The model never
  * supplies a number on either path.
  */
+import { startOnCallInterpreter } from "./onCall/interpreter";
 import { escalationDetailsMap, type EscalationDetails } from "../services/escalationStore";
 import { resolveHandoffDestination } from "../services/handoffPolicy";
 import { buildPcpTransferBriefing } from "../services/warmTransferBriefing";
@@ -1096,7 +1097,7 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
           // Never the operator line: the rotation's caller ID is validated E.164
           // (config.ts), and today's path keeps today's number.
           const warmFrom = run ? onCall!.config.callerId : env.TWILIO_PHONE_NUMBER ?? "";
-          return await performWarmTransfer(
+          const warmOutcome = await performWarmTransfer(
             {
               callerCallSid: metadata.callSid,
               destination: warmDestination,
@@ -1150,6 +1151,16 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
               log,
             },
           );
+          // Wayne, 2026-12-12: a Spanish caller handed to the on-call doctor
+          // gets our own agent on the line as the interpreter
+          // (onCall/interpreter.ts). Never awaited; never stops the transfer.
+          if (warmOutcome.ok && run && details?.callerLanguage === "es") {
+            void startOnCallInterpreter(
+              { callerCallSid: metadata.callSid, conferenceName: conferenceNameFor(metadata.callSid), from: warmFrom },
+              { env, log },
+            );
+          }
+          return warmOutcome;
         } finally {
           // The SIP path clears its side channel after the attempt; the
           // runtime must too. Call IDs are unique, so a kept entry retains

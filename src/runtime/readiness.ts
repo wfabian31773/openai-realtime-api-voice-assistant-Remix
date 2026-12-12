@@ -2794,9 +2794,17 @@ import { callEnvironment } from "./callRecord";
  * chain as a key press does (onCall/providerTakeLink.ts). The text and the
  * warm transfer briefing say when the caller speaks Spanish. Above v324
  * (main). MIGRATION: migrations/add_on_call_take_link.sql (adds kind 'link').
+ *
+ * v326 on-call-interpreter (Wayne, 2026-12-12: "an internal solution to this
+ * language barrier"): when the on-call doctor accepts a caller who spoke
+ * Spanish, our own agent joins the conference as a translate-only
+ * interpreter (onCall/interpreter.ts, interpreterStream.ts) and its words go
+ * on the call record under INTERPRETER. Off unless ON_CALL_INTERPRETER_NUMBER
+ * is set and that number's Voice URL is /voice/on-call/interpreter. Above
+ * v325 (main). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v325-on-call-taken-link-20261212";
+  "voice-runtime-v326-on-call-interpreter-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
