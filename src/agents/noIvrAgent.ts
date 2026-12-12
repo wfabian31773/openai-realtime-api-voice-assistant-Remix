@@ -316,6 +316,8 @@ export type RefusedEscalationCode =
   | 'post_op_medication'
   | 'provider_not_stated_by_caller'
   | 'records_request'
+  | 'triage_first'
+  | 'triage_no_emergency'
   | FunnelRefusalCode;
 
 /**
@@ -473,6 +475,12 @@ export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
   symptom_not_severe:
     'a symptom the caller has not called severe or sudden is filed URGENT for the After Hours team rather ' +
     'than transferred (operator ruling 2026-11-30)',
+  triage_first:
+    'the caller has not yet said, in their own words, that this is an emergency; ask the triage questions ' +
+    'before the on-call doctor is paged (Wayne, 2026-12-12)',
+  triage_no_emergency:
+    'after the triage questions the caller described no emergency in their own words, so it is filed URGENT ' +
+    'for the After Hours team rather than transferred (Wayne, 2026-12-12)',
 };
 
 /**
@@ -660,7 +668,29 @@ export const REFUSED_ESCALATION_LINE = {
     'What is the best number to reach you on?',
 } as const;
 
+/**
+ * Wayne 2026-12-12 (card "Follow-up ticket, not urgent", VA-97207): when the
+ * on-call doctor answered, the record ticket is the staff follow-up, not an
+ * emergency. Over the 30 days to 2026-12-12, 21 such tickets were filed, all
+ * urgent; in about 7 staff booked the visit the doctor wanted, about 7 were
+ * already handled, the rest could not reach the caller or had too little.
+ * What the doctor said is on the call recording after the transfer (our
+ * transcript stops at the handoff) and sometimes in NextGen.
+ */
+export const ON_CALL_FOLLOW_UP_PRIORITY = 'high' as const;
+export const ON_CALL_FOLLOW_UP_LINE =
+  'ON-CALL FOLLOW-UP, NOT AN EMERGENCY: the on-call doctor answered and spoke with the caller. Listen to the ' +
+  'call recording after the transfer, or read the doctor\'s NextGen note, and book any visit or callback the ' +
+  'doctor asked for. If nothing was asked for, resolve it.';
+
 export function refusedEscalationNote(code: RefusedEscalationCode): string {
+  if (code === 'triage_no_emergency') {
+    return (
+      `ESCALATION REQUESTED, NOT SANCTIONED (${code}): the agent asked the triage questions (what is happening, ` +
+      'when it started, how much they can see) and the caller described no emergency in their own words. ' +
+      'Filed URGENT for the After Hours team. Read the recording for their answers.'
+    );
+  }
   if (isFunnelRefusal(code)) {
     return (
       `ESCALATION REQUESTED, NOT SANCTIONED (${code}): the caller asked for the on-call team. ` +
@@ -3610,7 +3640,8 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
       const routeNote = postOp ? afterHoursRouteNote('post_op_medication') : null;
       // v284: a funnel refusal files URGENT to After Hours too (operator,
       // 2026-11-30): the gate's directive says so, and the team works it.
-      const funnel = isFunnelRefusal(code);
+      // Wayne 2026-12-12: triage that found no emergency files URGENT too.
+      const funnel = isFunnelRefusal(code) || code === 'triage_no_emergency';
       const funnelHint =
         code === 'post_op_minor_symptom'
           ? {
@@ -3817,7 +3848,7 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
       const utterancesNow = callerUtterances(callId);
       const callerWasAsked = takeFunnelSecondPass(callId, utterancesNow);
       const askedFor = callerWasAsked ? funnelAskedFor(callId) : undefined;
-      const verdict = judgeEscalation({
+      let verdict = judgeEscalation({
         callerType: params.caller_type,
         reason: params.reason,
         symptomsSummary: params.symptoms_summary,
@@ -3842,6 +3873,24 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
             requesterName: providerAsked ? params.provider_info : undefined,
           });
           return recordsRequestEscalationResult(verdict.directive);
+        }
+        // Wayne 2026-12-12: triage questions first, and nothing is filed yet:
+        // a caller who then states an emergency rings with no ticket beside
+        // the record, and one who does not files once, on the second pass
+        // (triage_no_emergency) or by the teardown floor on a hang-up. A
+        // later escalation after the triage pass was spent is that refusal.
+        if (verdict.code === 'triage_first') {
+          if (funnelAskedFor(callId) === 'triage_first' && funnelSecondPassSpent(callId)) {
+            verdict = {
+              allowed: false,
+              code: 'triage_no_emergency',
+              directive: REFUSED_ESCALATION_WHY.triage_no_emergency,
+            };
+          } else {
+            noteFunnelRefusal(callId, utterancesNow, verdict.code);
+            console.info(`[HANDOFF] triage questions before on-call for ${callId}`);
+            return { success: false, triage_first: true, message: verdict.directive };
+          }
         }
         // 2026-11-16: on an administrative request or an unstated provider,
         // the first refusal asks who the request is about, ONE field at a
@@ -3968,17 +4017,18 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
               patientDOB: params.patient_dob || 'Unknown',
               reasonForCalling: [
                 'Request Type: Urgent/Emergency Transfer',
+                ON_CALL_FOLLOW_UP_LINE,
                 `URGENT TRANSFER (record ticket — caller connected to on-call): ${params.reason}`,
                 params.symptoms_summary ? `Symptoms: ${params.symptoms_summary}` : null,
                 params.provider_info ? `Provider: ${params.provider_info}` : null,
               ].filter(Boolean).join('\n'),
               preferredContactMethod: 'phone',
               patientPhone: phone || undefined,
-              // Every sanctioned escalation is now urgent by construction:
-              // the only two caller types left are a live eye emergency and a
-              // provider calling about a patient. The 'medium' branch existed
-              // solely for patient_unresponsive, which no longer exists.
-              priority: 'urgent',
+              // Wayne 2026-12-12 (card, VA-97207): the doctor already has the
+              // caller, so this is a follow-up for staff, not an emergency:
+              // high, never urgent. A ring-out (nobody answered) files its own
+              // urgent ticket through urgentRingOutBesideParams.
+              priority: ON_CALL_FOLLOW_UP_PRIORITY,
               // PINNED TO AFTER HOURS, which is what the mandate above says and
               // what this payload never did: with no department named the app
               // classified the description, and of the 54 record tickets traced

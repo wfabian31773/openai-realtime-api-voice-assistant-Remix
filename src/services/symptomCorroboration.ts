@@ -45,8 +45,12 @@ import {
   describesListedUrgentEvent,
   describesPostOpNewSymptom,
   describesPostOpVisionChange,
+  callerLinesStateSightLoss,
+  callerLinesStateTotalLoss,
   VISION_CHANGE,
 } from './afterHoursEscalationGate';
+import { visionTiming } from '../config/urgentSymptomList';
+import { withoutDeniedSymptoms } from './symptomDenial';
 
 /** Caller utterances for a live call, lowercased, most recent last. */
 const callerSpeech = new Map<string, string[]>();
@@ -259,6 +263,14 @@ export interface CorroborationResult {
   eyeEmergencyStated?: boolean;
   /** Surgery already happened AND the caller described a vision change; false without speech. */
   postOpVisionChangeStated?: boolean;
+  /** Surgery or a procedure already happened AND the caller named a new symptom; false without speech. */
+  postOpSymptomStated?: boolean;
+  /** The caller said they cannot see at all, or it went black (CALLER_TOTAL_LOSS); false without speech. */
+  totalLossStated?: boolean;
+  /** The caller named a loss of sight beyond the bare word "vision" (CALLER_SIGHT_LOSS); false without speech. */
+  sightLossStated?: boolean;
+  /** The caller's own words time a vision change as sudden (visionTiming); false without speech. */
+  suddenVisionStated?: boolean;
 }
 
 /**
@@ -878,6 +890,10 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
     severityStated: callerStatedSeverity(spoken),
     eyeEmergencyStated,
     postOpVisionChangeStated,
+    postOpSymptomStated: Boolean(spoken.trim()) && describesPostOpNewSymptom(spoken),
+    totalLossStated: callerLinesStateTotalLoss(callId ? (callerSpeech.get(callId) ?? []) : []),
+    sightLossStated: callerLinesStateSightLoss(callId ? (callerSpeech.get(callId) ?? []) : []),
+    suddenVisionStated: Boolean(spoken.trim()) && visionTiming(spoken) === 'sudden',
   };
 
   // No record of caller speech — a transcription gap, a very short call, or a
