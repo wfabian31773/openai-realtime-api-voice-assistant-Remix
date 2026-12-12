@@ -1456,3 +1456,42 @@ describe("who the urgent ring-out ticket says was rung", () => {
     expect(ringOutDialTarget({ levels: [], notes: [] }, "live")).toBeUndefined();
   });
 });
+
+/**
+ * Wayne, 2026-12-12 (card "Yes, dictation step"): the on-call doctor's leg
+ * keeps the line after the patient hangs up and is asked for a summary. Only
+ * the rotation's doctor gets it; today's fixed number does not.
+ */
+describe("the on-call doctor's summary after the patient hangs up", () => {
+  async function acceptBody(at: Date | undefined, env?: Record<string, string>): Promise<string> {
+    const built = buildWiring(at ? { at } : {});
+    const { ops } = fakeOps();
+    const transfer = transferWith(ops, built.wiring, recordingAlerts().alerts, env ? { env } : {});
+    urgent();
+    const outcome = transfer.handoffFor("no-ivr", META)();
+    await vi.waitFor(() => expect(transfer.pendingAccepts()).toBe(1), { timeout: 5_000 });
+    const res = transfer.handleAccept(signed(TRANSFER_ACCEPT_PATH, { CallSid: "CAoffice", Digits: "1" }));
+    await outcome;
+    return res.body;
+  }
+
+  it("asks the on-call doctor for a summary once the conference ends", async () => {
+    const body = await acceptBody(undefined);
+    const afterDial = body.slice(body.indexOf("</Dial>"));
+    expect(afterDial).toContain("The patient has hung up");
+    expect(afterDial).toMatch(/<Record [^>]*recordingStatusCallback="https:\/\/runtime\.example\.test\/voice\/on-call\/dictation\?caller=CAcaller"/);
+    expect(afterDial).toContain('finishOnKey=""');
+  });
+
+  it("does not ask the fixed daytime number", async () => {
+    const body = await acceptBody(WEEKDAY_DAYTIME);
+    expect(body).toContain("<Conference");
+    expect(body).not.toContain("<Record");
+  });
+
+  it("is switched off by ON_CALL_PROVIDER_DICTATION=off", async () => {
+    const body = await acceptBody(undefined, { ON_CALL_PROVIDER_DICTATION: "off" });
+    expect(body).toContain("<Conference");
+    expect(body).not.toContain("<Record");
+  });
+});

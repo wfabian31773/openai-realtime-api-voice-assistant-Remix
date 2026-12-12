@@ -202,6 +202,12 @@ export function buildDialCompletedTwiml(): string {
 export interface ConferenceTwimlInput {
   conferenceName: string;
   callerId?: string;
+  /**
+   * Verbs the office leg runs once its conference ends while it is still on
+   * the line (the on-call doctor's summary, `onCall/providerDictation.ts`).
+   * Absent, the leg hangs up when the conference ends, as before.
+   */
+  afterConference?: string;
 }
 
 /**
@@ -233,7 +239,7 @@ export function buildCallerConferenceTwiml({
  * What the OFFICE hears the instant it presses a key — the accept webhook's
  * response. One line, then the bridge.
  */
-export function buildOfficeAcceptTwiml({ conferenceName }: ConferenceTwimlInput): string {
+export function buildOfficeAcceptTwiml({ conferenceName, afterConference }: ConferenceTwimlInput): string {
   return (
     `<?xml version="1.0" encoding="UTF-8"?><Response>` +
     `<Say voice="Polly.Joanna">Connecting you to the caller now.</Say>` +
@@ -243,6 +249,7 @@ export function buildOfficeAcceptTwiml({ conferenceName }: ConferenceTwimlInput)
     `${escapeConferenceXml(conferenceName)}` +
     `</Conference>` +
     `</Dial>` +
+    (afterConference ?? "") +
     `</Response>`
   );
 }

@@ -291,6 +291,8 @@ interface UpdateTicketCallDataParams {
   qualityScore?: number;
   patientSentiment?: string;
   agentOutcome?: string;
+  /** Rebuild the ticket's AI call summary from this transcript even if one exists (the on-call provider summary). */
+  refreshSummary?: boolean;
 }
 
 interface UpdateTicketCallDataResponse {

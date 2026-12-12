@@ -130,7 +130,7 @@ describe('urgent transfer filing owns the call before teardown', () => {
     expect(await escalation).toMatchObject({ success: true });
     await vi.waitFor(() => expect(h.submitSimplifiedTicket).toHaveBeenCalledTimes(1));
     expect(h.submitSimplifiedTicket).toHaveBeenCalledWith(expect.objectContaining({
-      priority: 'urgent', departmentId: 8, callSid: c.callSid,
+      priority: 'high', departmentId: 8, callSid: c.callSid,
       reasonForCalling: expect.stringContaining('URGENT TRANSFER (record ticket'),
     }));
     record.resolve({ success: true, ticketNumber: 'VA-URGENT-SYNTHETIC' });
