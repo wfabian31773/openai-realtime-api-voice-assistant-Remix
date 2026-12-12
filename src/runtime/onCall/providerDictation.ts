@@ -143,15 +143,16 @@ export function handleDictationRecording(
  * heading. A transcript that already holds a summary keeps it and gets the new
  * one after it (a second dictation is never expected, but never lost).
  */
-export function withProviderSummary(transcript: string | null | undefined, summary: string): string {
+export function withProviderSummary(transcript: string | null | undefined, summary: string, recordingSid?: string): string {
   const said = summary.trim();
+  const tag = recordingSid ? `\n(recording ${recordingSid})` : "";
   const base = (transcript ?? "").trimEnd();
   const conversation = !base
     ? `${PATIENT_CONVERSATION_HEADER}\n(no transcript of the patient conversation)`
     : base.startsWith(PATIENT_CONVERSATION_HEADER)
       ? base
       : `${PATIENT_CONVERSATION_HEADER}\n${base}`;
-  return `${conversation}\n\n${PROVIDER_SUMMARY_HEADER}\n${said}`;
+  return `${conversation}\n\n${PROVIDER_SUMMARY_HEADER}${tag}\n${said}`;
 }
 
 export interface CallRow {
@@ -171,10 +172,20 @@ export interface DeliveryDeps {
   log?: (line: string) => void;
 }
 
-export type DeliveryOutcome = "added" | "empty" | "no_call" | "not_written" | "ticket_failed" | "error";
+export type DeliveryOutcome = "added" | "duplicate" | "empty" | "no_call" | "not_written" | "ticket_failed" | "error";
 
-/** How long to wait for the patient's call to finish writing its own record. */
-const WAIT_FOR_END = { tries: 6, ms: 10_000 };
+/**
+ * How long to wait for the patient's call to finish writing its own record:
+ * up to five minutes. Teardown writes within seconds of the hang-up, so a row
+ * still open after that is a call whose teardown never ran, and nothing is
+ * left to overwrite the summary (#588 review).
+ */
+const WAIT_FOR_END = { tries: 30, ms: 10_000 };
+
+/** A transcript that already holds this recording's summary (a repeated callback). */
+function alreadyHolds(transcript: string | null, recordingSid: string): boolean {
+  return Boolean(recordingSid && transcript?.includes(`(recording ${recordingSid})`));
+}
 
 export async function deliverProviderSummary(rec: DictationRecording, deps: DeliveryDeps): Promise<DeliveryOutcome> {
   const log = deps.log ?? ((line: string) => console.log(line));
@@ -197,12 +208,18 @@ export async function deliverProviderSummary(rec: DictationRecording, deps: Deli
       log(`[ON-CALL] ${sid}: no call record for the provider summary`);
       return "no_call";
     }
-    let next = withProviderSummary(row.transcript, words);
+    // #588 review: Twilio can repeat a callback; one recording is added once.
+    if (alreadyHolds(row.transcript, rec.recordingSid)) {
+      log(`[ON-CALL] ${sid}: provider summary ${rec.recordingSid} already on the call record`);
+      return "duplicate";
+    }
+    let next = withProviderSummary(row.transcript, words, rec.recordingSid);
     if (!(await deps.writeTranscript(sid, row.transcript, next))) {
       // Something wrote the row in between: read it again once.
       const again = await deps.readCall(sid);
       if (!again) return "no_call";
-      next = withProviderSummary(again.transcript, words);
+      if (alreadyHolds(again.transcript, rec.recordingSid)) return "duplicate";
+      next = withProviderSummary(again.transcript, words, rec.recordingSid);
       if (!(await deps.writeTranscript(sid, again.transcript, next))) {
         log(`[ON-CALL] ${sid}: provider summary could not be written to the call record`);
         return "not_written";

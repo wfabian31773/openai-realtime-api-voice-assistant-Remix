@@ -178,6 +178,26 @@ describe("delivering the summary", () => {
     expect((sent[0] as { transcript: string }).transcript).toContain("new");
   });
 
+  it("adds one recording once, however often Twilio repeats the callback", async () => {
+    const holding = withProviderSummary("CALLER: hi", "Earlier.", "RE1");
+    const { d, writes, sent } = deps([{ transcript: holding, ticketNumber: "VA-1", ended: true }]);
+    expect(await deliverProviderSummary(REC, d)).toBe("duplicate");
+    expect(writes).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("does not add it twice when the other writer was the same recording", async () => {
+    const { d, sent } = deps(
+      [
+        { transcript: "old", ticketNumber: "VA-1", ended: true },
+        { transcript: withProviderSummary("old", "Same words.", "RE1"), ticketNumber: "VA-1", ended: true },
+      ],
+      { writeTranscript: async () => false },
+    );
+    expect(await deliverProviderSummary(REC, d)).toBe("duplicate");
+    expect(sent).toHaveLength(0);
+  });
+
   it("never throws: a failed transcription is an outcome", async () => {
     const { d } = deps([{ transcript: "x", ticketNumber: null, ended: true }], {
       transcribe: async () => {
