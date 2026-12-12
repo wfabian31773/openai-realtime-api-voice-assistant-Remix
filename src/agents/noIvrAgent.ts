@@ -316,6 +316,8 @@ export type RefusedEscalationCode =
   | 'post_op_medication'
   | 'provider_not_stated_by_caller'
   | 'records_request'
+  | 'triage_first'
+  | 'triage_no_emergency'
   | FunnelRefusalCode;
 
 /**
@@ -473,6 +475,12 @@ export const REFUSED_ESCALATION_WHY: Record<RefusedEscalationCode, string> = {
   symptom_not_severe:
     'a symptom the caller has not called severe or sudden is filed URGENT for the After Hours team rather ' +
     'than transferred (operator ruling 2026-11-30)',
+  triage_first:
+    'the caller has not yet said, in their own words, that this is an emergency; ask the triage questions ' +
+    'before the on-call doctor is paged (Wayne, 2026-12-12)',
+  triage_no_emergency:
+    'after the triage questions the caller described no emergency in their own words, so it is filed URGENT ' +
+    'for the After Hours team rather than transferred (Wayne, 2026-12-12)',
 };
 
 /**
@@ -661,6 +669,13 @@ export const REFUSED_ESCALATION_LINE = {
 } as const;
 
 export function refusedEscalationNote(code: RefusedEscalationCode): string {
+  if (code === 'triage_no_emergency') {
+    return (
+      `ESCALATION REQUESTED, NOT SANCTIONED (${code}): the agent asked the triage questions (what is happening, ` +
+      'when it started, how much they can see) and the caller described no emergency in their own words. ' +
+      'Filed URGENT for the After Hours team. Read the recording for their answers.'
+    );
+  }
   if (isFunnelRefusal(code)) {
     return (
       `ESCALATION REQUESTED, NOT SANCTIONED (${code}): the caller asked for the on-call team. ` +
@@ -3610,7 +3625,8 @@ Always say a brief goodbye phrase BEFORE calling this tool.`,
       const routeNote = postOp ? afterHoursRouteNote('post_op_medication') : null;
       // v284: a funnel refusal files URGENT to After Hours too (operator,
       // 2026-11-30): the gate's directive says so, and the team works it.
-      const funnel = isFunnelRefusal(code);
+      // Wayne 2026-12-12: triage that found no emergency files URGENT too.
+      const funnel = isFunnelRefusal(code) || code === 'triage_no_emergency';
       const funnelHint =
         code === 'post_op_minor_symptom'
           ? {
@@ -3817,7 +3833,7 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
       const utterancesNow = callerUtterances(callId);
       const callerWasAsked = takeFunnelSecondPass(callId, utterancesNow);
       const askedFor = callerWasAsked ? funnelAskedFor(callId) : undefined;
-      const verdict = judgeEscalation({
+      let verdict = judgeEscalation({
         callerType: params.caller_type,
         reason: params.reason,
         symptomsSummary: params.symptoms_summary,
@@ -3842,6 +3858,24 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
             requesterName: providerAsked ? params.provider_info : undefined,
           });
           return recordsRequestEscalationResult(verdict.directive);
+        }
+        // Wayne 2026-12-12: triage questions first, and nothing is filed yet:
+        // a caller who then states an emergency rings with no ticket beside
+        // the record, and one who does not files once, on the second pass
+        // (triage_no_emergency) or by the teardown floor on a hang-up. A
+        // later escalation after the triage pass was spent is that refusal.
+        if (verdict.code === 'triage_first') {
+          if (funnelAskedFor(callId) === 'triage_first' && funnelSecondPassSpent(callId)) {
+            verdict = {
+              allowed: false,
+              code: 'triage_no_emergency',
+              directive: REFUSED_ESCALATION_WHY.triage_no_emergency,
+            };
+          } else {
+            noteFunnelRefusal(callId, utterancesNow, verdict.code);
+            console.info(`[HANDOFF] triage questions before on-call for ${callId}`);
+            return { success: false, triage_first: true, message: verdict.directive };
+          }
         }
         // 2026-11-16: on an administrative request or an unstated provider,
         // the first refusal asks who the request is about, ONE field at a

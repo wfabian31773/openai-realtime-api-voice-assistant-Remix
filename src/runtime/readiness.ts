@@ -2749,9 +2749,14 @@ import { callEnvironment } from "./callRecord";
  * Above v315 (main, #577), v314 (#579), v313 (#564), v312 (#578) and v311 (#570). No
  * migration. #579 routes optical-line records needs to 16 as a fallback;
  * this rule runs first inside detectCrossQueue, same department.
+ *
+ * v322 (Wayne, 2026-12-12, VA-97207): after hours, a vision emergency only the
+ * agent described gets triage questions before the on-call doctor is paged
+ * (afterHoursEscalationGate `triage_first`). Above #585 (v319), #586 (v320)
+ * and #587 (v321), none merged yet. No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v318-records-cues-whole-words-20261210";
+  "voice-runtime-v322-on-call-triage-first-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

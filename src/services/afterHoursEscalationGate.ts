@@ -105,7 +105,9 @@ export type EscalationVerdict =
         | 'post_op_minor_symptom'
         | 'blood_only'
         | 'floaters_only'
-        | 'symptom_not_severe';
+        | 'symptom_not_severe'
+        | 'triage_first'
+        | 'triage_no_emergency';
       directive: string;
     };
 
@@ -452,6 +454,61 @@ export function describesPostOpVisionChange(raw: string): boolean {
 }
 
 /**
+ * A total loss of sight in the CALLER's own words: nothing to triage, it
+ * rings at once (Wayne, 2026-12-12; the Dec 11 Spanish caller: "un ojo que no
+ * puede ver, ve todo negro"). Read on the caller's affirmed lines only.
+ */
+/**
+ * A loss of sight in the CALLER's own words, beyond the bare words "vision",
+ * "see" or "sight" (which are what VA-97207's caller said: "a lack of
+ * vision"). The words the corroboration ledger has counted as sight loss since
+ * #353: blind, black, dark, a curtain or shadow, gone, clouded over, double,
+ * wavy, cannot see, lost my sight; in English and Spanish.
+ */
+export const CALLER_SIGHT_LOSS =
+  /\bblind|\bcieg[oa]s?\b|\bblack\b|\bnegr[oa]\b|\bdark|\boscur|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bgone\b|\bnubl|\bcloud|\bdouble\b|\bdoble\b|\bwav|\bdistort|\bwent white\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
+
+export const CALLER_TOTAL_LOSS =
+  /\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+see\s+(?:anything|nothing|at all)\b|\b(?:see|sees|seeing)\s+(?:only\s+)?(?:nothing|black|darkness)\b|\b(?:everything|it|all)\s+(?:is|went|turned|looks|got)\s+(?:all\s+)?(?:black|dark)\b|\bwent\s+(?:black|dark)\b|\bblind\b|\bno\s+(?:puede|puedo|pueden)\s+ver\b|\b(?:ve|veo|miro)\s+(?:todo\s+)?(?:negro|oscuro|nada)\b|\bse\s+(?:me\s+|le\s+)?(?:puso|qued[oó])\s+(?:todo\s+)?(?:negro|oscuro)\b/;
+
+/**
+ * The caller, in their own words, stated something that rings without
+ * triage. Anything the model alone wrote ("sudden", "severe", "vision loss")
+ * does not count while a record of the caller's speech exists.
+ */
+export function callerStatedEmergency(corr: import('./symptomCorroboration').CorroborationResult): boolean {
+  return Boolean(
+    corr.urgentListStated ||
+      corr.eyeEmergencyStated ||
+      corr.postOpVisionChangeStated ||
+      corr.postOpSymptomStated ||
+      corr.severityStated ||
+      corr.totalLossStated ||
+      corr.sightLossStated ||
+      corr.suddenVisionStated,
+  );
+}
+
+const TRIAGE_DIRECTIVE =
+  'Do not page the on-call doctor yet: the caller has not said, in their own words, that this is an emergency ' +
+  '(you did). Triage first. Ask these ONE at a time, in the caller\'s language, and wait for each answer; skip ' +
+  'one they already answered: 1) "What is happening with your eye right now?" 2) "When did this start? Did it ' +
+  'come on suddenly, today or yesterday, or has it been building up over days or weeks?" If they answer about ' +
+  'something else, such as when they called or an appointment, ask again in plain words: "I mean your eye. When ' +
+  'did the problem with your eye begin?" 3) "How much can you see out of that eye right now?" 4) If they are ' +
+  'waiting on a callback, "What was that callback about?" Never ask a yes-or-no question. Then call ' +
+  'escalate_to_human once more with what they said, in their words. Never write sudden, severe or vision loss ' +
+  'unless the caller said it. If nothing they describe is an emergency, call create_ticket with what they said ' +
+  'instead; the After Hours team calls them.';
+
+const TRIAGE_NO_EMERGENCY_DIRECTIVE =
+  'After the triage questions the caller still did not describe an emergency in their own words, so the on-call ' +
+  'doctor is not paged. Do not call escalate_to_human again for this. The request is filed URGENT for the After ' +
+  'Hours team, who will call the caller. If the caller now says, in their own words, that their sight went ' +
+  'suddenly, that they cannot see at all, or that the pain is severe, tell them to go to the nearest emergency ' +
+  'room.';
+
+/**
  * Decide whether this escalation is one of the operator's three cases.
  *
  * Order matters and encodes the ruling: identity first (a provider who SAID
@@ -768,14 +825,16 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     matchUrgentCategories(text, { procedureContext: true }).some(
       (m) => m.categoryId === 'worsening_after_surgery_or_injection',
     );
-  const rings =
-    hardAcute ||
+  // Wayne 2026-12-12: what rings on a vision claim alone, apart from every
+  // other door, so the triage step below can ask before that claim pages.
+  const hardAcuteBesideVision = listed.acute.some((m) => m.categoryId !== 'sudden_vision_loss_or_drop');
+  const ringsOnVisionClaim = (hardAcute && !hardAcuteBesideVision) || visionChange || (urgentEvent && !visionVetoed);
+  const ringsOtherwise =
+    hardAcuteBesideVision ||
     severePainListed ||
-    visionChange ||
     afterProcedureListed ||
     (postOp && (affirmedPain || affirmedDischarge || affirmedBlood || affirmedVision || eyePressure || (minor && severe))) ||
     (affirmedBlood && (affirmedPain || affirmedVision)) ||
-    (urgentEvent && !visionVetoed) ||
     (floaters && (affirmedVision || severe)) ||
     (affirmedPain && (severe || nauseaVomitHalo)) ||
     (minor && severe) ||
@@ -787,6 +846,43 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
     // paraphrased it into something milder. Never beside an administrative
     // subject, the 08-11 "cannot see ... glasses" rule.
     (Boolean(corr?.acuteStated) && !visionVetoed);
+  const rings = ringsOnVisionClaim || ringsOtherwise;
+  /**
+   * TRIAGE BEFORE THE ON-CALL PHONE RINGS (Wayne, 2026-12-12, VA-97207):
+   * "have the agent ask follow up questions ... it should be able to do better
+   * triaging than just handing things over on a word that was mentioned."
+   *
+   * Everything above that rings reads the MODEL's sentence. On VA-97207 the
+   * caller said "a technician was supposed to call me back about a lack of
+   * vision" and, asked sudden or gradual, answered with when they had CALLED
+   * ("today, twice"); the model wrote "possible sudden vision loss" and the
+   * list rang it. So when a record of the caller's speech exists and the
+   * caller has not stated an emergency in their own words, the first
+   * escalation is a set of triage questions, not a page. A caller who did
+   * state one (a listed emergency, sudden, severe, total loss, a post-op
+   * symptom, an eye emergency) still rings at once, as the Dec 11 caller
+   * whose eye "ve todo negro" must.
+   *
+   * The second pass after those questions reads the caller's words again and
+   * never the model's relay: still nothing stated is `triage_no_emergency`,
+   * which files URGENT for the After Hours team. A second pass earned by
+   * another funnel question keeps that question's own rule (a relayed
+   * "severe" after the severity question), so it is not triaged again.
+   */
+  const triagePass = !req.callerWasAsked || req.askedFor === 'symptoms_not_stated_by_caller';
+  if (
+    acuteCorroborated &&
+    ringsOnVisionClaim &&
+    !ringsOtherwise &&
+    corr?.haveSpeech &&
+    !callerStatedEmergency(corr) &&
+    (triagePass || req.askedFor === 'triage_first')
+  ) {
+    if (req.askedFor === 'triage_first') {
+      return { allowed: false, code: 'triage_no_emergency', directive: TRIAGE_NO_EMERGENCY_DIRECTIVE };
+    }
+    return { allowed: false, code: 'triage_first', directive: TRIAGE_DIRECTIVE };
+  }
   if (acuteCorroborated && rings) {
     return { allowed: true, basis: 'acute_clinical' };
   }
