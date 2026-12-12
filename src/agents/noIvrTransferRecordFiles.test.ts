@@ -148,7 +148,10 @@ describe('the record is pinned to After Hours', () => {
     await call(agent, 'escalate_to_human', { ...CLINICIAN, patient_first_name: 'Dana', patient_last_name: 'Example' });
     const record = await recordAt(0);
     expect(record.departmentId).toBe(8);
-    expect(record.priority).toBe('urgent');
+    // Wayne 2026-12-12: the doctor has the caller; this is staff follow-up.
+    expect(record.priority).toBe('high');
+    expect(record.reasonForCalling).toMatch(/^Request Type: Urgent\/Emergency Transfer\nON-CALL FOLLOW-UP, NOT AN EMERGENCY/);
+    expect(record.reasonForCalling).toMatch(/call recording after the transfer/);
   });
 
   it('sends no reason hint — the app refuses 159 as a hint, a disposition is not a request reason', async () => {

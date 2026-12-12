@@ -668,6 +668,21 @@ export const REFUSED_ESCALATION_LINE = {
     'What is the best number to reach you on?',
 } as const;
 
+/**
+ * Wayne 2026-12-12 (card "Follow-up ticket, not urgent", VA-97207): when the
+ * on-call doctor answered, the record ticket is the staff follow-up, not an
+ * emergency. Over the 30 days to 2026-12-12, 21 such tickets were filed, all
+ * urgent; in about 7 staff booked the visit the doctor wanted, about 7 were
+ * already handled, the rest could not reach the caller or had too little.
+ * What the doctor said is on the call recording after the transfer (our
+ * transcript stops at the handoff) and sometimes in NextGen.
+ */
+export const ON_CALL_FOLLOW_UP_PRIORITY = 'high' as const;
+export const ON_CALL_FOLLOW_UP_LINE =
+  'ON-CALL FOLLOW-UP, NOT AN EMERGENCY: the on-call doctor answered and spoke with the caller. Listen to the ' +
+  'call recording after the transfer, or read the doctor\'s NextGen note, and book any visit or callback the ' +
+  'doctor asked for. If nothing was asked for, resolve it.';
+
 export function refusedEscalationNote(code: RefusedEscalationCode): string {
   if (code === 'triage_no_emergency') {
     return (
@@ -4002,17 +4017,18 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
               patientDOB: params.patient_dob || 'Unknown',
               reasonForCalling: [
                 'Request Type: Urgent/Emergency Transfer',
+                ON_CALL_FOLLOW_UP_LINE,
                 `URGENT TRANSFER (record ticket — caller connected to on-call): ${params.reason}`,
                 params.symptoms_summary ? `Symptoms: ${params.symptoms_summary}` : null,
                 params.provider_info ? `Provider: ${params.provider_info}` : null,
               ].filter(Boolean).join('\n'),
               preferredContactMethod: 'phone',
               patientPhone: phone || undefined,
-              // Every sanctioned escalation is now urgent by construction:
-              // the only two caller types left are a live eye emergency and a
-              // provider calling about a patient. The 'medium' branch existed
-              // solely for patient_unresponsive, which no longer exists.
-              priority: 'urgent',
+              // Wayne 2026-12-12 (card, VA-97207): the doctor already has the
+              // caller, so this is a follow-up for staff, not an emergency:
+              // high, never urgent. A ring-out (nobody answered) files its own
+              // urgent ticket through urgentRingOutBesideParams.
+              priority: ON_CALL_FOLLOW_UP_PRIORITY,
               // PINNED TO AFTER HOURS, which is what the mandate above says and
               // what this payload never did: with no department named the app
               // classified the description, and of the 54 record tickets traced
