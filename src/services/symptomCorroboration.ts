@@ -45,7 +45,7 @@ import {
   describesListedUrgentEvent,
   describesPostOpNewSymptom,
   describesPostOpVisionChange,
-  CALLER_SIGHT_LOSS,
+  callerLinesStateSightLoss,
   CALLER_TOTAL_LOSS,
   VISION_CHANGE,
 } from './afterHoursEscalationGate';
@@ -892,7 +892,7 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
     postOpVisionChangeStated,
     postOpSymptomStated: Boolean(spoken.trim()) && describesPostOpNewSymptom(spoken),
     totalLossStated: CALLER_TOTAL_LOSS.test(withoutDeniedSymptoms(spoken)),
-    sightLossStated: CALLER_SIGHT_LOSS.test(withoutDeniedSymptoms(spoken)),
+    sightLossStated: callerLinesStateSightLoss(callId ? (callerSpeech.get(callId) ?? []) : []),
     suddenVisionStated: Boolean(spoken.trim()) && visionTiming(spoken) === 'sudden',
   };
 

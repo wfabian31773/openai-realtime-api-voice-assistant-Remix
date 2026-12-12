@@ -115,3 +115,22 @@ describe('after the triage questions, the caller decides, never the relay', () =
     expect(judgeEscalation({ reason: 'Sudden vision loss.', callerType: 'patient_urgent_medical' }).allowed).toBe(true);
   });
 });
+
+describe('#588 review: the triage pass trusts only the caller', () => {
+  it('a relayed "severe" after the triage questions does not ring (Codex P1)', () => {
+    const v = judge(
+      ['The tech was supposed to call me back about my vision.', 'It has been a couple of weeks.'],
+      'Severe eye pain and sudden vision loss.',
+      { callerWasAsked: true, askedFor: 'triage_first' },
+    );
+    expect(v.allowed).toBe(false);
+  });
+
+  it('"gone" or "black" away from the eye is not sight loss (Codex P2)', () => {
+    const v = judge(
+      ['The technician has gone home and my phone screen is black.', 'It is about a lack of vision.'],
+      'Possible sudden vision loss.',
+    );
+    expect(code(v)).toBe('triage_first');
+  });
+});

@@ -466,7 +466,26 @@ export function describesPostOpVisionChange(raw: string): boolean {
  * wavy, cannot see, lost my sight; in English and Spanish.
  */
 export const CALLER_SIGHT_LOSS =
-  /\bblind|\bcieg[oa]s?\b|\bblack\b|\bnegr[oa]\b|\bdark|\boscur|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bgone\b|\bnubl|\bcloud|\bdouble\b|\bdoble\b|\bwav|\bdistort|\bwent white\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
+  /\bblind|\bcieg[oa]s?\b|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bnubl|\b(?:went|turned|go(?:es)?|going|all|todo|puso|qued[oó])\s+(?:all\s+)?(?:black|dark|negro|oscuro)\b|\b(?:double vision|seeing double|see double|visi[oó]n doble|veo doble)\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
+
+/**
+ * Words that mean sight loss only beside the eye or vision ("the technician
+ * has gone home" is not; "it's gone, the whole eye" is). Codex P2 on #588:
+ * read line by line, each needs an eye or vision word in the same line.
+ */
+const CALLER_SIGHT_LOSS_IN_CONTEXT = /\bgone\b|\bblack\b|\bnegr[oa]\b|\bdark|\boscur|\bdouble\b|\bdoble\b|\bcloud|\bwav|\bdistort|\bwent white\b/;
+const EYE_OR_VISION_WORD =
+  /\b(?:eyes?|vision|sight|eyesight|see|seeing|lines?|ojos?|vista|visi[oó]n|veo|ver)\b/;
+
+/** A loss of sight in the caller's own lines (CALLER_SIGHT_LOSS, or a context word beside the eye). */
+export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
+  return lines.some((raw) => {
+    const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'")));
+    return (
+      CALLER_SIGHT_LOSS.test(line) || (CALLER_SIGHT_LOSS_IN_CONTEXT.test(line) && EYE_OR_VISION_WORD.test(line))
+    );
+  });
+}
 
 export const CALLER_TOTAL_LOSS =
   /\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+see\s+(?:anything|nothing|at all)\b|\b(?:see|sees|seeing)\s+(?:only\s+)?(?:nothing|black|darkness)\b|\b(?:everything|it|all)\s+(?:is|went|turned|looks|got)\s+(?:all\s+)?(?:black|dark)\b|\bwent\s+(?:black|dark)\b|\bblind\b|\bno\s+(?:puede|puedo|pueden)\s+ver\b|\b(?:ve|veo|miro)\s+(?:todo\s+)?(?:negro|oscuro|nada)\b|\bse\s+(?:me\s+|le\s+)?(?:puso|qued[oó])\s+(?:todo\s+)?(?:negro|oscuro)\b/;
@@ -805,7 +824,12 @@ export function judgeEscalation(req: EscalationRequest): EscalationVerdict {
   // v313: a relay is trusted for severity only after a question that asked
   // about severity, or a yes/no funnel question; not after the open
   // symptoms question (see `askedFor`).
-  const relayTrusted = Boolean(req.callerWasAsked) && req.askedFor !== 'symptoms_not_stated_by_caller';
+  // #588 Codex P1: after the triage questions the relay is not trusted for
+  // severity either; only the caller's own words ring.
+  const relayTrusted =
+    Boolean(req.callerWasAsked) &&
+    req.askedFor !== 'symptoms_not_stated_by_caller' &&
+    req.askedFor !== 'triage_first';
   const severe =
     Boolean(corr?.severityStated) ||
     (affirmedMatch(SEVERITY, text) && (!corr?.haveSpeech || relayTrusted));
