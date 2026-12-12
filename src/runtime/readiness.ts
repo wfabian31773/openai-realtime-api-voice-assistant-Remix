@@ -2750,6 +2750,13 @@ import { callEnvironment } from "./callRecord";
  * migration. #579 routes optical-line records needs to 16 as a fallback;
  * this rule runs first inside detectCrossQueue, same department.
  *
+ * v319 pcp-later-detail-reaches-the-ticket (2026-12-11): a later
+ * `create_pcp_task` on a PCP-line patient-door ticket sends what is new
+ * (another ask, a corrected callback) to that ticket under the filing's own
+ * idempotency key, as the queue lanes do (`src/pcp/laterDetail.ts`); the model
+ * says it was added only when the app confirms `detailsAdded`. Above v318
+ * (main), v316 (#584) and v311 (#576). No migration.
+ *
  * v320 spanish-files-like-english (2026-12-11; Wayne, 10:45 AM ET): staff decide
  * OCS placement. The voice agent no longer files a Spanish-speaking caller to the
  * OCS Hub (15 / type 57 / reason 299) on language alone (R-028, R-030, R-038, the

@@ -18,6 +18,7 @@ import { isTwilioCallSid } from '../tools/callSid';
 import { onsetClarifyResult, urgentSymptomOnLine } from '../services/urgentSymptomOnLine';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
+import { laterDetailSignature, planLaterDetail, type FiledPatientTicket } from '../pcp/laterDetail';
 import { guardSurgeonTie, refileAfterSurgeonRefusal } from '../services/surgeonTie';
 import { scheduleLookupService } from '../services/scheduleLookupService';
 import {
@@ -29,6 +30,7 @@ import {
   patientNameOnTheTicket,
   type PcpConversationState,
 } from '../pcp/director';
+import type { FiledTicket } from '../pcp/director';
 import {
   PCP_CALL_PURPOSE_SLUGS,
   assertPcpDisposition,
@@ -1182,7 +1184,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
        * (`samePatient.ts`).
        */
       const filedAlready = pcpDirector.filedForCurrentPatient(callId);
-      if (filedAlready?.door === 'create_ticket') return alreadyFiledOnThisCall(callId, filedAlready.ticketNumber);
+      if (filedAlready?.door === 'create_ticket') return laterDetailOrHandBack(callId, filedAlready, narrative, state.callbackNumber);
       const enrichingTheTicket = filedAlready?.door === 'pcp';
       /**
        * WHO IS CALLING, WHO IT IS ABOUT, HOW TO REACH THEM.
@@ -1448,7 +1450,10 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
           });
         }
         pcpDirector.recordDisposition(callId, 'CREATE_TASK');
-        pcpDirector.markTicketFiled(callId, 'create_ticket', patientResult.ticketNumber);
+        pcpDirector.markTicketFiled(callId, 'create_ticket', patientResult.ticketNumber, {
+          payload: { ...filedPayload, ...(unassignedExit ? { routingAskExhausted: true } : {}) },
+          sent: [laterDetailSignature(narrative, filedPayload.patientPhone)],
+        });
         console.info(
           `[PCP] patient caller filed to ${refiledTo ?? (redirect ? redirect.departmentName : urgentSymptom ? 'After Hours (urgent symptom)' : 'PCP Support')} ` +
             `(dept ${filedPayload.departmentId}) as ${patientResult.ticketNumber}`,
@@ -2789,6 +2794,84 @@ function refuseNoRequest(
     noRequestAsk: step,
     ...extra,
   });
+}
+
+/**
+ * v319: a later `create_pcp_task` on a patient-door ticket sends what is new to
+ * that ticket under the filing's own idempotency key (`laterDetail.ts`). The
+ * model is told it was added only when the app says it reached the ticket
+ * (`detailsAdded`); otherwise it must not say so.
+ */
+/** v319: the patient door sends a later detail on; every other create-ticket door hands the number back. */
+function laterDetailOrHandBack(
+  callId: string,
+  filed: FiledTicket,
+  narrative: string,
+  callback: string | undefined,
+): Promise<Record<string, unknown>> | Record<string, unknown> {
+  return filed.patientFiling && filed.ticketNumber
+    ? sendLaterDetail(callId, filed.patientFiling, filed.ticketNumber, narrative, callback)
+    : alreadyFiledOnThisCall(callId, filed.ticketNumber);
+}
+
+async function sendLaterDetail(
+  callId: string,
+  filed: FiledPatientTicket,
+  ticketNumber: string,
+  narrative: string,
+  callback: string | undefined,
+): Promise<Record<string, unknown>> {
+  const [{ ticketingApiClient }, { sanitizeForSms }, { rejectedOnTheCall }] = await Promise.all([
+    import('../../server/services/ticketingApiClient'),
+    import('../services/gsm7'),
+    import('../tools/rejectedNumberGuard'),
+  ]);
+  const sid = filed.payload.callData?.callSid;
+  const plan = planLaterDetail(
+    filed, narrative, callback, (t) => sanitizeForSms(t).value, (n) => rejectedOnTheCall(sid, n),
+  );
+  if (!plan.send) return alreadyFiledOnThisCall(callId, ticketNumber);
+  // Reserved before the POST with no await in between, so a concurrent call
+  // sees it in flight (Codex P2 on #585).
+  (filed.pending ??= []).push(plan.signature);
+  let res: Awaited<ReturnType<typeof ticketingApiClient.createTicket>> | undefined;
+  try {
+    res = await ticketingApiClient.createTicket(plan.params);
+  } catch {
+    res = undefined;
+  }
+  filed.pending.splice(filed.pending.indexOf(plan.signature), 1);
+  // Only a send the app answered counts toward the dedupe and the cap: a
+  // failed one must be retried when the caller says it again (Codex P2 on #585).
+  if (res?.success) filed.sent.push(plan.signature);
+  if (res?.ticketNumber && res.ticketNumber !== ticketNumber) {
+    console.error(`[PCP] a later detail on ${ticketNumber} came back as ${res.ticketNumber} (${callId})`);
+  }
+  if (res?.success && res.detailsAdded === true && (!res.ticketNumber || res.ticketNumber === ticketNumber)) {
+    console.info(`[PCP] a later detail was added to ${ticketNumber} (${callId})`);
+    return {
+      success: true,
+      alreadyFiled: true,
+      details_added: true,
+      ticketNumber,
+      message: `Added to ${ticketNumber}.`,
+      guidance:
+        `This was added to the request already filed on this call as ${ticketNumber}. Tell the caller it is ` +
+        'added to that same request. It is not a new ticket: do not read the number again unless they ask, and ' +
+        'do not call it a second or new ticket. Ask if there is anything else before ending the call.',
+    };
+  }
+  console.info(`[PCP] a later detail on ${ticketNumber} was not confirmed on the ticket (${callId})`);
+  return {
+    success: true,
+    alreadyFiled: true,
+    details_added: false,
+    ticketNumber,
+    guidance:
+      `This request is ALREADY FILED on this call as ${ticketNumber} — do not file it again. What the caller ` +
+      'just added could not be confirmed on the ticket: do NOT say it was added or updated. Say the team will ' +
+      'hear it in the recording of this call. Ask if there is anything else before ending the call.',
+  };
 }
 
 function alreadyFiledOnThisCall(callId: string, ticketNumber: string | undefined): Record<string, unknown> {
