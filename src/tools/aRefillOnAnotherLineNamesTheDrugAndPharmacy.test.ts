@@ -136,6 +136,13 @@ describe('guards', () => {
     expect(ask?.missingFields).toEqual(['medication']);
   });
 
+  it('a refill filled at a pharmacy, or moved to a named one, is not asked (Codex P2 on #589)', () => {
+    for (const text of ['I need my timolol refill from CVS.', 'Transfer my timolol refill from CVS to Walgreens.']) {
+      expect(medicationAskBeforeFiling('CAa1b2c3d4e5f60718293a4b5c6d7e8f98', 'file_surgery_ticket',
+        { departmentId: 3, text, medication: '', pharmacy: '' }), text).toBeNull();
+    }
+  });
+
   it('with no real call id the ask is skipped, so a retry can never be refused forever (Codex P2 on #587)', () => {
     for (const sid of [undefined, '', 'unknown']) {
       expect(medicationAskBeforeFiling(sid, 'file_surgery_ticket',
