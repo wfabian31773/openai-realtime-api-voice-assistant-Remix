@@ -1,0 +1,116 @@
+/**
+ * A REFILL TAKEN ON ANOTHER LINE STILL NEEDS THE DRUG AND THE PHARMACY.
+ *
+ * The tech line's own tool asks for the medication and the pharmacy and puts
+ * each on its own line (`file_tech_ticket`). The surgery and optical lines send
+ * a medication request to Clinical Tech Support too (`detectCrossQueue`,
+ * `opticalLineNeedFor`), but their tools had no field for either, so the agent
+ * never asked. Over the 14 days to 2026-12-11, 81 medication tickets the
+ * surgery and optical lines sent to Technicians named a pharmacy on 32 and a
+ * drug on 9; the tech line's own refills name a pharmacy on about nine in ten.
+ * VA-97198: "I need to give the new pharmacy information", filed without it.
+ *
+ * This is the tech tool's ask, carried to the lines that file into the same
+ * queue. It is asked ONCE per call (`gateAttempts`), the way the office and
+ * surgeon asks are: a caller who does not know the name is filed anyway, and
+ * whatever the caller already said in the request is not asked again.
+ */
+import { fold } from './queueRouting';
+import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
+import { missing, type MissingFields } from './registry';
+import { TECH_KEYTERMS } from '../config/techKeyterms';
+
+/** Clinical Tech Support, the medication queue. */
+const TECH = 3;
+
+/** The two fields, worded as `file_tech_ticket` words them. */
+export const MEDICATION_FIELDS = {
+  medication: {
+    type: 'string',
+    description: 'For a refill or prescription request: the medication by name, or "not known" if the caller cannot say.',
+    askAs: 'Which medication is it?',
+  },
+  pharmacy: {
+    type: 'string',
+    description: 'For a refill or prescription request: the pharmacy name and cross-street or city, or "not known".',
+    askAs: 'Which pharmacy should it go to?',
+  },
+} as const;
+
+/**
+ * Asks that a pharmacy has to act on: a refill, a renewal, running out, a new
+ * or changed pharmacy, a prescription to send. A question ABOUT drops (how to
+ * use them, a reaction) is not one, and is not asked for a pharmacy.
+ */
+const NEEDS_A_PHARMACY = new RegExp(
+  [
+    String.raw`\brefill\w*`,
+    String.raw`\brenew\w*`,
+    String.raw`\b(?:ran|run|running)\s+(?:out|low)\b`,
+    String.raw`\bout\s+of\s+(?:\w+\s+){0,2}(?:drops|medication|medicine|prescription)`,
+    String.raw`\bpharmac(?:y|ies)\b`,
+    String.raw`\bfarmacia\b`,
+    String.raw`\bprescription\s+(?:sent|to|for)\b`,
+    String.raw`\bsend\w*\s+(?:\w+\s+){0,3}prescription`,
+    String.raw`\bnew\s+prescription\b`,
+    String.raw`\b(?:resurtir|surtir|renovar|renueven)\b`,
+    String.raw`\bse\s+(?:me|le)\s+acab\w*`,
+    String.raw`\breceta\b`,
+  ].join('|'),
+);
+
+const GENERIC_TERMS = new Set(
+  ['glaucoma drops', 'artificial tears', 'allergy drops', 'steroid drops', 'antibiotic drops', 'dry eye',
+    'cvs', 'walgreens', 'rite aid', 'costco pharmacy', 'prescription refill', 'prior authorization'],
+);
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+/** A drug named by the tech line's transcriber list. */
+const A_DRUG_NAME = new RegExp(
+  `\\b(?:${TECH_KEYTERMS.map((k) => fold(k)).filter((k) => !GENERIC_TERMS.has(k)).map(escape).join('|')})\\b`,
+);
+/** A pharmacy named in the request itself. */
+const A_PHARMACY_NAME =
+  /\b(?:cvs|walgreens?|rite\s*aid|costco|walmart|wal-mart|target|vons|ralphs|albertsons|stater|sav-?on|kaiser|optum\w*|express\s+scripts|caremark|mail[- ]order|amazon\s+pharmacy)\b/;
+
+function given(value: string): boolean {
+  return value.trim().length > 0;
+}
+
+/**
+ * The one-time ask, or null to file. Only for a request filed into Clinical
+ * Tech Support that a pharmacy has to act on, and only for what is missing
+ * from both the field and the caller's own words.
+ */
+export function medicationAskBeforeFiling(
+  callSid: string | undefined,
+  tool: string,
+  input: { departmentId: number; text: string; medication: string; pharmacy: string },
+): MissingFields | null {
+  if (input.departmentId !== TECH) return null;
+  const t = fold(input.text);
+  if (!NEEDS_A_PHARMACY.test(t)) return null;
+  const want: string[] = [];
+  if (!given(input.medication) && !A_DRUG_NAME.test(t)) want.push('medication');
+  if (!given(input.pharmacy) && !A_PHARMACY_NAME.test(t)) want.push('pharmacy');
+  if (want.length === 0) return null;
+  if (gateRefusalsSoFar(callSid, tool, 'medication') >= 1) return null;
+  noteGateRefusal(callSid, tool, 'medication');
+  const first = want[0] === 'medication' ? MEDICATION_FIELDS.medication.askAs : MEDICATION_FIELDS.pharmacy.askAs;
+  return missing(
+    want,
+    first,
+    `Not filed yet. Ask one question at a time: ${want
+      .map((f) => `"${MEDICATION_FIELDS[f as 'medication' | 'pharmacy'].askAs}"`)
+      .join(', then ')}. Then call ${tool} again with the same fields plus ${want.join(' and ')}. ` +
+      'If the caller does not know, pass "not known" and it files. Do not ask for anything else again.',
+  );
+}
+
+/** The lines `file_tech_ticket` writes, for the description of a ticket filed into Technicians. */
+export function medicationLines(departmentId: number, medication: string, pharmacy: string): string {
+  if (departmentId !== TECH) return '';
+  return [
+    given(medication) ? `\n\nMedication: ${medication.trim()}` : '',
+    given(pharmacy) ? `${given(medication) ? '\n' : '\n\n'}Pharmacy: ${pharmacy.trim()}` : '',
+  ].join('');
+}

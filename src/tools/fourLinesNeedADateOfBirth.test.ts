@@ -42,7 +42,7 @@ const freshSid = () => `CA${(++n + 0xdef000).toString(16).padStart(32, '0')}`;
 const file = (tool: string, sid: string, extra: Record<string, unknown> = {}) =>
   runTool(tool, {
     first_name: 'Testpatient', last_name: 'Example',
-    callback_number: '5555550100', request_description: 'my drops ran out',
+    callback_number: '5555550100', request_description: 'my timolol drops ran out, CVS on Main',
     requester: 'patient', location: 'Northridge', call_sid: sid,
     ...extra,
   }) as Promise<Record<string, any>>;

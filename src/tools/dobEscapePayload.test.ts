@@ -59,7 +59,7 @@ const freshSid = () => `CA${(++n + 0xabc000).toString(16).padStart(32, '0')}`;
 const file = (tool: string, sid: string, dob?: string) =>
   runTool(tool, {
     first_name: 'Testpatient', last_name: 'Example',
-    callback_number: '5555550100', request_description: 'my drops ran out',
+    callback_number: '5555550100', request_description: 'my timolol drops ran out, CVS on Main',
     requester: 'patient', location: 'Northridge', call_sid: sid,
     ...(dob === undefined ? {} : { date_of_birth: dob }),
   });
@@ -105,7 +105,7 @@ describe('the ticket a caller gets when we never got their date of birth', () =>
       expect(String(payload.description), tool).not.toContain('DATE OF BIRTH');
       expect(String(payload.description), tool).not.toContain('recording');
       // The caller's own words are what the description carries.
-      expect(String(payload.description), tool).toContain('my drops ran out');
+      expect(String(payload.description), tool).toContain('my timolol drops ran out');
     }
   });
 

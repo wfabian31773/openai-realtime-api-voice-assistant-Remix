@@ -35,6 +35,7 @@ import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 import { filingLanguageFor } from '../services/callLanguage';
 import { opticalLineNeedRedirect } from './opticalLineNeed';
+import { MEDICATION_FIELDS, medicationAskBeforeFiling, medicationLines } from './medicationAsk';
 
 /** This tool's own name, for the per-call gate counter. */
 const OPTICAL_FILE_TOOL = 'file_optical_ticket';
@@ -154,6 +155,7 @@ registerTool({
       request_description: { type: 'string', description: "What they need, in their words.", askAs: 'What can we help you with?' },
       request_reason_id: { type: 'string', description: 'From classify_optical_request. Omit if it could not classify.' },
       provider: { type: 'string', description: 'Their doctor, if it came up. Optional — looked up if omitted.' },
+      ...MEDICATION_FIELDS,
       email: { type: 'string', description: EMAIL_FIELD_DESCRIPTION },
       call_sid: { type: 'string', description: 'The call id, so a retry cannot double-file.' },
       caller_phone: { type: 'string', description: 'The number they called from, if different from the callback number.' },
@@ -285,6 +287,8 @@ registerTool({
     const filedDepartmentId = urgentSymptom
       ? URGENT_NON_TRANSFER_FILING.departmentId
       : redirect?.departmentId ?? OPTICAL_DEPARTMENT_ID;
+    const medication = str(input.medication);
+    const pharmacy = str(input.pharmacy);
     let validated = validatedPatientFor(callSid, first, last, dob);
     if (validated && filedDepartmentId === OPTICAL_DEPARTMENT_ID) {
       // Apply the queue's facility rules to the payload as well as routing:
@@ -716,9 +720,9 @@ registerTool({
     // be worse than none.
     const filedTypeId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestTypeId : redirect?.requestTypeId ?? filing.requestTypeId;
     const filedReasonId = urgentSymptom ? URGENT_NON_TRANSFER_FILING.requestReasonId : redirect?.requestReasonId ?? filing.requestReasonId;
-    const routedDescription = redirect
+    const routedDescription = (redirect
       ? `${redirect.note}\n\n${cleanDescription.value}`
-      : cleanDescription.value;
+      : cleanDescription.value) + sanitizeForSms(medicationLines(filedDepartmentId, medication, pharmacy)).value;
     /**
      * THE STATUS GOES FIRST, ABOVE THE CALLER'S OWN WORDS.
      *
@@ -779,6 +783,12 @@ registerTool({
     // An extension belongs to the number it was said with: none when the gate filed another (Codex P2 on #577).
     const filedExtension = callback.reason !== 'not_read' && callback.digits !== callbackBase.replace(/\D/g, '').slice(-10) ? undefined : callbackExtension;
 
+    // v321: a refill sent to Technicians is asked its drug and pharmacy once,
+    // after every identity gate has passed (medicationAsk.ts).
+    const medicationAsk = medicationAskBeforeFiling(callSid, OPTICAL_FILE_TOOL, {
+      departmentId: filedDepartmentId, text: description, medication, pharmacy,
+    });
+    if (medicationAsk) return medicationAsk;
     const res = await createTicketDurable({
       ...(validated ? { validatedPatient: filedDepartmentId === OPTICAL_DEPARTMENT_ID ? { ...validated,
         confirmedClinic: cleanLocation || officeFromRecord || validated.confirmedClinic } : validated } : {}),

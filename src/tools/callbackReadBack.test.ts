@@ -55,7 +55,7 @@ async function createSpy() {
   return vi.spyOn(await client(), 'createTicket').mockResolvedValue({ success: true, ticketNumber: 'VA-SYN-1' } as never);
 }
 
-const intake = (sid: string, callback_number = CALLER_ID, request_description = 'I need a refill on my eye drops') => ({
+const intake = (sid: string, callback_number = CALLER_ID, request_description = 'I need a refill on my timolol eye drops at CVS') => ({
   first_name: 'Synthia',
   last_name: 'Example',
   date_of_birth: '01/02/1950',

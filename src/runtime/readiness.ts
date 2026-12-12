@@ -2749,9 +2749,16 @@ import { callEnvironment } from "./callRecord";
  * Above v315 (main, #577), v314 (#579), v313 (#564), v312 (#578) and v311 (#570). No
  * migration. #579 routes optical-line records needs to 16 as a fallback;
  * this rule runs first inside detectCrossQueue, same department.
+ *
+ * v321 refill-drug-and-pharmacy-on-every-line (2026-12-12): a refill the
+ * surgery or optical line sends to Clinical Tech Support is asked, once, which
+ * medication and which pharmacy (what the caller did not already say), and
+ * files with them on their own lines, as `file_tech_ticket` does
+ * (`src/tools/medicationAsk.ts`). Above v318 (main), v319 (#585) and v320
+ * (#586). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v318-records-cues-whole-words-20261210";
+  "voice-runtime-v321-refill-drug-and-pharmacy-on-every-line-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
