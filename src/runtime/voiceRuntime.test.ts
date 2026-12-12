@@ -9,6 +9,7 @@
  * wire handling, the bridge's barge-in and teardown, the outcome the
  * post-stream TwiML reads. Only the two sockets are fakes.
  */
+import { ON_CALL_TAKE_PATH, takeToken } from "./onCall/providerTakeLink";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 // HOISTED above every import (vi.hoisted runs before the hoisted import
 // graph loads): since v78 `laneRegistry` imports the tool library STATICALLY,
@@ -3763,6 +3764,7 @@ describe("the after-hours on-call chain at the runtime (src/runtime/onCall/)", (
   function recordingRunner(answer: "accepted" | "declined" = "accepted"): OnCallRunner & {
     acks: Array<[number, string]>;
     statuses: Array<[number, string]>;
+    taps: Array<[number, number]>;
     started: number;
     stopped: number;
   } {
@@ -3779,6 +3781,11 @@ describe("the after-hours on-call chain at the runtime (src/runtime/onCall/)", (
       },
       onProviderStatus: async (attempt: number, status: string) => {
         r.statuses.push([attempt, status]);
+      },
+      taps: [] as Array<[number, number]>,
+      onProviderTap: async (escalationId: number, levelIndex: number) => {
+        r.taps.push([escalationId, levelIndex]);
+        return "taken" as const;
       },
       start: () => {
         r.started += 1;
@@ -3894,6 +3901,23 @@ describe("the after-hours on-call chain at the runtime (src/runtime/onCall/)", (
     expect(out.status).toBe(200);
     expect(out.text).toContain(PROVIDER_ACK_FAILED_STOPPED_LINE);
     expect(out.text).not.toMatch(/keep trying/);
+  });
+
+  it('serves the "Taken" link: opening it only shows a button, and the button takes the patient (Wayne, 2026-12-12)', async () => {
+    const runner = recordingRunner();
+    const h = await harness({ onCall: { ...offWiring(), runner } });
+    const token = takeToken({ TWILIO_AUTH_TOKEN: AUTH_TOKEN }, 29, 0)!;
+    const opened = await fetch(`${h.base}${ON_CALL_TAKE_PATH}/${token}`);
+    expect(opened.status).toBe(200);
+    expect(await opened.text()).toContain('<form method="post">');
+    expect(runner.taps).toEqual([]);
+    const pressed = await fetch(`${h.base}${ON_CALL_TAKE_PATH}/${token}`, { method: "POST" });
+    expect(pressed.status).toBe(200);
+    expect(await pressed.text()).toContain("This patient is yours");
+    expect(runner.taps).toEqual([[29, 0]]);
+    const forged = await fetch(`${h.base}${ON_CALL_TAKE_PATH}/29.0.AAAAAAAAAAAAAAAAAAAAAA`, { method: "POST" });
+    expect(forged.status).toBe(404);
+    expect(runner.taps).toHaveLength(1);
   });
 
   it("answers a second mount's key presses with the second mount's runner, on the same app", async () => {

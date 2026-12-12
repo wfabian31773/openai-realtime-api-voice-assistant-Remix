@@ -14,6 +14,12 @@ export interface EscalationDetails {
   /** Who is on the phone. Reaches the warm-transfer briefing (2026-09-08). */
   callerName?: string;
   /**
+   * The caller spoke Spanish on this call (Dr. Koudsi, 2026-12-12: an on-call
+   * doctor took a Spanish-only caller with no warning). Shown on the doctor's
+   * text and said in the transfer briefing, so they know before they accept.
+   */
+  callerLanguage?: 'es';
+  /**
    * What we still did not know when we dialled, after the one round of intake
    * a transfer is allowed to cost (src/pcp/preTransferIntake.ts). Empty means
    * the office got a complete briefing.

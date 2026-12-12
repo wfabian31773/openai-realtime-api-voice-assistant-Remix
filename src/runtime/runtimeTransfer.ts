@@ -748,7 +748,7 @@ export function toRecordedOutcome(
 export function briefingFor(
   slug: string,
   metadata: LaneCallMetadata,
-  details: { reason?: string; providerInfo?: string; callerName?: string } | undefined,
+  details: { reason?: string; providerInfo?: string; callerName?: string; callerLanguage?: string } | undefined,
 ): string {
   if (slug === "pcp") {
     return buildPcpTransferBriefing({
@@ -763,6 +763,7 @@ export function briefingFor(
   return [
     "This is the Azul Vision assistant with a live caller transfer.",
     last4 ? `Caller number ending ${last4}.` : null,
+    details?.callerLanguage === "es" ? "The caller speaks Spanish." : null,
     details?.reason ? `Reason: ${details.reason}.` : null,
   ]
     .filter(Boolean)

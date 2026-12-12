@@ -363,6 +363,7 @@ import { BOOKING_PATH_PREFIX, handleBookingPage, handleBookingStep, type PageRes
 import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
+import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
 import {
   DICTATION_DONE_PATH,
   DICTATION_RECORDING_PATH,
@@ -737,6 +738,7 @@ const onCallWebhookSlots = new WeakMap<object, ProviderCallWebhookDeps>();
 const CLOSED_ON_CALL_RUNNER: ProviderCallWebhookDeps["runner"] = {
   onProviderAck: async () => "closed",
   onProviderStatus: async () => {},
+  onProviderTap: async () => "closed",
 };
 
 export function mountVoiceRuntime(
@@ -966,6 +968,18 @@ export function mountVoiceRuntime(
     });
     app.post(ON_CALL_STATUS_PATH, async (req: Request, res: Response) => {
       send(res, await handleOnCallStatus(toWebhookRequest(req), onCallSlot));
+    });
+    // The "Taken" link in the on-call text (onCall/providerTakeLink.ts). The
+    // GET only shows a button (link previews open links on their own); the
+    // button's POST takes the patient through the runner, like a key press.
+    app.get(`${ON_CALL_TAKE_PATH}/:token`, (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      send(res, takePageGet(onCallSlot.env, String(req.params.token ?? "")));
+    });
+    app.post(`${ON_CALL_TAKE_PATH}/:token`, async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      const tap = onCallSlot.runner.onProviderTap?.bind(onCallSlot.runner);
+      send(res, await takePagePost(onCallSlot.env, String(req.params.token ?? ""), tap));
     });
     // The on-call doctor's spoken summary after the patient hangs up
     // (onCall/providerDictation.ts). Mounted once, reading the slot's env.

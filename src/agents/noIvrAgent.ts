@@ -90,6 +90,7 @@ import {
   spokenFirstNameAgreesWithChart,
 } from "../tools/lookupUnsure";
 import { callerSaid, callerUtterances, corroborate } from "../services/symptomCorroboration";
+import { callerSpokeSpanish } from "../services/callerLanguage";
 import { assessUrgentSymptom } from "../services/urgentSymptomOnLine";
 import { markCallConcluded } from "../services/callConclusion";
 import { GHOST_CALL_RESTRICTION, ghostCallRefusal, hasCallerTranscript } from "../services/ghostCallProtection";
@@ -3985,6 +3986,7 @@ PREREQUISITE: one quick ask for name and DOB; transfer even if unavailable. Clin
         callbackNumber: onCallCallbackNumber(params.callback_number, metadata.callerPhone),
         symptomsSummary: params.symptoms_summary,
         providerInfo: params.provider_info,
+        ...(callerSpokeSpanish(callerUtterances(callId)) ? { callerLanguage: 'es' as const } : {}),
       };
       escalationDetailsMap.set(callId, escalationDetails);
 

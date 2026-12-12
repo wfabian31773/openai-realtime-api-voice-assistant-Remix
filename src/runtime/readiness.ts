@@ -2788,9 +2788,15 @@ import { callEnvironment } from "./callRecord";
  * transcribed onto the call's transcript under PROVIDER SUMMARY and the ticket
  * is refreshed (onCall/providerDictation.ts; off switch
  * ON_CALL_PROVIDER_DICTATION=off).
+ *
+ * v325 on-call-taken-link (Wayne, 2026-12-12, after Dr. Koudsi's email): each
+ * level's on-call text carries a signed "Taken" link; its button closes the
+ * chain as a key press does (onCall/providerTakeLink.ts). The text and the
+ * warm transfer briefing say when the caller speaks Spanish. Above v324
+ * (main). MIGRATION: migrations/add_on_call_take_link.sql (adds kind 'link').
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v324-on-call-triage-first-20261212";
+  "voice-runtime-v325-on-call-taken-link-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
