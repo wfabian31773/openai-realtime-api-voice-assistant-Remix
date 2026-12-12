@@ -145,10 +145,23 @@ describe('#588 review round 2: what is not a loss of sight', () => {
     [['No veo bien, ha ido empeorando poco a poco.']],
     [['No puedo ver bien de cerca.']],
     [['My vision is blurry and the technician has gone home.']],
+    [['My vision has gone blurry.']],
+    [['My phone went black when I called earlier.', 'My vision is blurry.']],
   ])('%j is not sight loss or total loss', (lines) => {
     for (const line of lines) recordCallerSpeech(callId, line);
     const c = corroborate(callId, 'Possible sudden vision loss.');
     expect(c.sightLossStated).toBe(false);
     expect(c.totalLossStated).toBe(false);
+  });
+});
+
+describe('#588 review round 4: a device word does not hide a real loss', () => {
+  it.each([
+    [["My eye went black, I can't even see my phone."]],
+    [['Everything went dark in my eye while I was watching TV.']],
+  ])('%j still counts as sight loss', (lines) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    const c = corroborate(callId, 'Possible sudden vision loss.');
+    expect(c.sightLossStated).toBe(true);
   });
 });

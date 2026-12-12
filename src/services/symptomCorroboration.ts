@@ -46,7 +46,7 @@ import {
   describesPostOpNewSymptom,
   describesPostOpVisionChange,
   callerLinesStateSightLoss,
-  CALLER_TOTAL_LOSS,
+  callerLinesStateTotalLoss,
   VISION_CHANGE,
 } from './afterHoursEscalationGate';
 import { visionTiming } from '../config/urgentSymptomList';
@@ -891,7 +891,7 @@ export function corroborate(callId: string | undefined, claimText: string): Corr
     eyeEmergencyStated,
     postOpVisionChangeStated,
     postOpSymptomStated: Boolean(spoken.trim()) && describesPostOpNewSymptom(spoken),
-    totalLossStated: CALLER_TOTAL_LOSS.test(withoutDeniedSymptoms(spoken)),
+    totalLossStated: callerLinesStateTotalLoss(callId ? (callerSpeech.get(callId) ?? []) : []),
     sightLossStated: callerLinesStateSightLoss(callId ? (callerSpeech.get(callId) ?? []) : []),
     suddenVisionStated: Boolean(spoken.trim()) && visionTiming(spoken) === 'sudden',
   };

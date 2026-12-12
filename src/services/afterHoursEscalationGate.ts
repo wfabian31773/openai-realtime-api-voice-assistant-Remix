@@ -473,7 +473,7 @@ export const CALLER_SIGHT_LOSS =
  * has gone home" is not; "it's gone, the whole eye" is). Codex P2 on #588:
  * read line by line, each needs an eye or vision word in the same line.
  */
-const CONTEXT_LOSS_WORD = String.raw`(?:gone|black|negr[oa]|dark\w*|oscur\w*|double|doble|cloud\w*|wav\w*|distort\w*|went white)`;
+const CONTEXT_LOSS_WORD = String.raw`(?:gone(?!\s+(?:blurry|blurred|fuzzy|hazy|foggy|cloudy|dim|bad|worse|downhill))|black|negr[oa]|dark\w*|oscur\w*|double|doble|cloud\w*|wav\w*|distort\w*|went white)`;
 const CONTEXT_EYE_WORD = String.raw`(?:eyes?|vision|sight|eyesight|see|seeing|lines?|ojos?|vista|visi[oó]n|veo|ver)`;
 /** #588 Codex round 3: the loss word and the eye word within four words of each other. */
 const CALLER_SIGHT_LOSS_IN_CONTEXT = new RegExp(
@@ -482,13 +482,29 @@ const CALLER_SIGHT_LOSS_IN_CONTEXT = new RegExp(
 const SPOTS_NOT_LOSS =
   /\b(?:black|dark|negr[oa]s?|oscur[oa]s?)\s+(?:spots?|dots?|specks?|floaters?|lines?|things?|shapes?|puntos?|manchas?|moscas?)\b|\b(?:spots?|dots?|specks?|floaters?|puntos?|manchas?|moscas?)\s+(?:\w+\s+){0,2}(?:black|dark|negr[oa]s?|oscur[oa]s?)\b/g;
 
+/** #588 Codex round 4: "my phone went black" is not the caller's sight. */
+const DEVICE_WORD = /\b(?:phone|screen|tv|television|computer|laptop|monitor|lights?|power|battery|car|celular|pantalla|tele|luz)\b/;
+const EYE_WORD = new RegExp(String.raw`\b${CONTEXT_EYE_WORD}\b`);
+/** A line about a device going black, with no word about the eye or seeing in it. */
+const NOT_THE_EYE = { test: (line: string): boolean => DEVICE_WORD.test(line) && !EYE_WORD.test(line) };
+
+/** A total loss of sight in the caller's own lines (CALLER_TOTAL_LOSS), never about a device. */
+export function callerLinesStateTotalLoss(lines: readonly string[]): boolean {
+  return lines.some((raw) => {
+    const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'"))).replace(SPOTS_NOT_LOSS, ' ');
+    return CALLER_TOTAL_LOSS.test(line) && !NOT_THE_EYE.test(line);
+  });
+}
+
 /** A loss of sight in the caller's own lines (CALLER_SIGHT_LOSS, or a context word beside the eye). */
 export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
   return lines.some((raw) => {
     // #588 Codex P2: "black spots" are floaters, not a loss of sight.
     const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'"))).replace(SPOTS_NOT_LOSS, ' ');
     return (
-      CALLER_SIGHT_LOSS.test(line) || CALLER_SIGHT_LOSS_IN_CONTEXT.test(line)
+      (CALLER_SIGHT_LOSS.test(line) || CALLER_SIGHT_LOSS_IN_CONTEXT.test(line)) &&
+      // #588 Codex P2: "my phone went black" is a device, not the eye.
+      !NOT_THE_EYE.test(line)
     );
   });
 }
