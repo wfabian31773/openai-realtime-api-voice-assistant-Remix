@@ -118,11 +118,20 @@ describe('guards', () => {
       'I need my timolol refill sent to a new pharmacy because I no longer use CVS.',
       'Wants to switch her pharmacy from Walgreens for the latanoprost refill.',
       'Quiere cambiar la farmacia, ya no usa CVS, para su receta de timolol.',
+      "I need a timolol refill, don't send it to CVS.",
+      'Refill of latanoprost, not Walgreens this time.',
     ]) {
       const ask = medicationAskBeforeFiling(`CAa1b2c3d4e5f60718293a4b5c6d7e8f9${text.length % 10}`, 'file_surgery_ticket',
         { departmentId: 3, text, medication: '', pharmacy: '' });
       expect(ask?.missingFields, text).toEqual(['pharmacy']);
       resetGateAttempts();
+    }
+  });
+
+  it('with no real call id the ask is skipped, so a retry can never be refused forever (Codex P2 on #587)', () => {
+    for (const sid of [undefined, '', 'unknown']) {
+      expect(medicationAskBeforeFiling(sid, 'file_surgery_ticket',
+        { departmentId: 3, text: 'Needs a prescription refill.', medication: '', pharmacy: '' })).toBeNull();
     }
   });
 

@@ -19,6 +19,7 @@ import { fold } from './queueRouting';
 import { gateRefusalsSoFar, noteGateRefusal } from './gateAttempts';
 import { missing, type MissingFields } from './registry';
 import { TECH_KEYTERMS } from '../config/techKeyterms';
+import { isTwilioCallSid } from './callSid';
 
 /** Clinical Tech Support, the medication queue. */
 const TECH = 3;
@@ -69,8 +70,13 @@ const A_DRUG_NAME = new RegExp(
   `\\b(?:${TECH_KEYTERMS.map((k) => fold(k)).filter((k) => !GENERIC_TERMS.has(k)).map(escape).join('|')})\\b`,
 );
 /** A pharmacy named in the request itself. */
-const A_PHARMACY_NAME =
-  /\b(?:cvs|walgreens?|rite\s*aid|costco|walmart|wal-mart|target|vons|ralphs|albertsons|stater|sav-?on|kaiser|optum\w*|express\s+scripts|caremark|mail[- ]order|amazon\s+pharmacy)\b/;
+const PHARMACY_NAMES =
+  String.raw`(?:cvs|walgreens?|rite\s*aid|costco|walmart|wal-mart|target|vons|ralphs|albertsons|stater|sav-?on|kaiser|optum\w*|express\s+scripts|caremark|mail[- ]order|amazon\s+pharmacy)`;
+const A_PHARMACY_NAME = new RegExp(String.raw`\b${PHARMACY_NAMES}\b`);
+/** A pharmacy named only to be turned down: "don't send it to CVS", "not Walgreens" (Codex P2, round 2). */
+const A_PHARMACY_REFUSED = new RegExp(
+  String.raw`\b(?:not|don'?t|do\s+not|never|no\s+longer|instead\s+of|rather\s+than|ya\s+no)\b[^.?!]{0,30}\b${PHARMACY_NAMES}\b`,
+);
 
 /**
  * A pharmacy CHANGE: a chain named here may be the one being left ("sent to a
@@ -95,11 +101,14 @@ export function medicationAskBeforeFiling(
   input: { departmentId: number; text: string; medication: string; pharmacy: string },
 ): MissingFields | null {
   if (input.departmentId !== TECH) return null;
+  // Without a real call id the once-only count cannot be kept, so asking
+  // could refuse every retry: file instead (Codex P2 on #587, round 2).
+  if (!isTwilioCallSid(callSid)) return null;
   const t = fold(input.text);
   if (!NEEDS_A_PHARMACY.test(t)) return null;
   const want: string[] = [];
   if (!given(input.medication) && !A_DRUG_NAME.test(t)) want.push('medication');
-  const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t);
+  const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t) && !A_PHARMACY_REFUSED.test(t);
   if (!given(input.pharmacy) && !pharmacyInWords) want.push('pharmacy');
   if (want.length === 0) return null;
   if (gateRefusalsSoFar(callSid, tool, 'medication') >= 1) return null;
