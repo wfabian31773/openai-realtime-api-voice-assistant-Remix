@@ -466,7 +466,7 @@ export function describesPostOpVisionChange(raw: string): boolean {
  * wavy, cannot see, lost my sight; in English and Spanish.
  */
 export const CALLER_SIGHT_LOSS =
-  /\bblind|\bcieg[oa]s?\b|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bnubl|\b(?:went|turned|go(?:es)?|going|all|todo|puso|qued[oó])\s+(?:all\s+)?(?:black|dark|negro|oscuro)\b|\b(?:double vision|seeing double|see double|visi[oó]n doble|veo doble)\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b(?!\s+(?:well|good|clearly|right|very well|that well|as well|so well))|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b(?!\s+bien)|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
+  /\bblind(?:ed|ness)?\b|\bcieg[oa]s?\b|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bnubl|\b(?:went|turned|go(?:es)?|going|all|todo|puso|qued[oó])\s+(?:all\s+)?(?:black|dark|negro|oscuro)\b|\b(?:double vision|seeing double|see double|visi[oó]n doble|veo doble)\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b(?!\s+(?:well|good|clearly|right|very well|that well|as well|so well))|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b(?!\s+bien)|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
 
 /**
  * Words that mean sight loss only beside the eye or vision ("the technician
@@ -487,12 +487,25 @@ const DEVICE_WORD = /\b(?:phone|screen|tv|television|computer|laptop|monitor|lig
 const EYE_WORD = new RegExp(String.raw`\b${CONTEXT_EYE_WORD}\b`);
 /** A line about a device going black, with no word about the eye or seeing in it. */
 const NOT_THE_EYE = { test: (line: string): boolean => DEVICE_WORD.test(line) && !EYE_WORD.test(line) };
+/**
+ * #588 Codex round 5: a line that names a device counts only when one of its
+ * clauses holds the loss and is about the eye, so "my vision is blurry and my
+ * phone went black" is not a loss, and "my eye went black, I can't see my
+ * phone" still is.
+ */
+function lossNotAboutADevice(isLoss: (text: string) => boolean, line: string): boolean {
+  if (!isLoss(line)) return false;
+  if (!DEVICE_WORD.test(line)) return true;
+  return line
+    .split(/[.;,!?]|\b(?:and|but|then|y|pero)\b/)
+    .some((clause) => isLoss(clause) && !NOT_THE_EYE.test(clause));
+}
 
 /** A total loss of sight in the caller's own lines (CALLER_TOTAL_LOSS), never about a device. */
 export function callerLinesStateTotalLoss(lines: readonly string[]): boolean {
   return lines.some((raw) => {
     const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'"))).replace(SPOTS_NOT_LOSS, ' ');
-    return CALLER_TOTAL_LOSS.test(line) && !NOT_THE_EYE.test(line);
+    return lossNotAboutADevice((t) => CALLER_TOTAL_LOSS.test(t), line);
   });
 }
 
@@ -501,11 +514,8 @@ export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
   return lines.some((raw) => {
     // #588 Codex P2: "black spots" are floaters, not a loss of sight.
     const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'"))).replace(SPOTS_NOT_LOSS, ' ');
-    return (
-      (CALLER_SIGHT_LOSS.test(line) || CALLER_SIGHT_LOSS_IN_CONTEXT.test(line)) &&
-      // #588 Codex P2: "my phone went black" is a device, not the eye.
-      !NOT_THE_EYE.test(line)
-    );
+    // #588 Codex P2: "my phone went black" is a device, not the eye.
+    return lossNotAboutADevice((t) => CALLER_SIGHT_LOSS.test(t) || CALLER_SIGHT_LOSS_IN_CONTEXT.test(t), line);
   });
 }
 

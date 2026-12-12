@@ -147,6 +147,8 @@ describe('#588 review round 2: what is not a loss of sight', () => {
     [['My vision is blurry and the technician has gone home.']],
     [['My vision has gone blurry.']],
     [['My phone went black when I called earlier.', 'My vision is blurry.']],
+    [['My vision is blurry and my phone went black.']],
+    [['My vision is blurry when I open the blinds.']],
   ])('%j is not sight loss or total loss', (lines) => {
     for (const line of lines) recordCallerSpeech(callId, line);
     const c = corroborate(callId, 'Possible sudden vision loss.');
