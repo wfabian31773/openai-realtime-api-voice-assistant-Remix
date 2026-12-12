@@ -20,7 +20,6 @@ import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import type { CreateTicketParams } from '../../server/services/ticketingApiClient';
 import { laterDetailSignature, planLaterDetail, type FiledPatientTicket } from '../pcp/laterDetail';
 import { guardSurgeonTie, refileAfterSurgeonRefusal } from '../services/surgeonTie';
-import { routeSpanishSchedulingToOcs } from '../services/spanishSchedulingToOcs';
 import { scheduleLookupService } from '../services/scheduleLookupService';
 import {
   PCP_FACILITY_TYPES,
@@ -1384,10 +1383,9 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         // v307: a Surgery ticket needs a surgeon on this path too (surgeonTie.ts,
         // VA-95838). This path posts directly, so it runs the shared check here:
         // an optometrist provider comes off, and a no-surgeon refile is an
-        // appointment request (Spanish to OCS, as at the shared filing point).
+        // appointment request (HVA Hub, for every caller language).
         const tied = await guardSurgeonTie(patientPayload, { requestText: narrative });
-        const asAppointment = (p: CreateTicketParams) => routeSpanishSchedulingToOcs(p).params;
-        const sendPayload = tied.outcome === 'no_surgeon_refiled' ? asAppointment(tied.params) : tied.params;
+        const sendPayload = tied.params;
         let patientResult = await ticketingApiClient.createTicket(sendPayload);
         const missingRoutingField = missingFieldFromError(patientResult.error);
         const refusedForRouting = (!patientResult.success || !patientResult.ticketNumber)
@@ -1409,7 +1407,7 @@ export function createPcpAgent(handoffCallback: HandoffCallback, metadata: PcpAg
         if (unassignedExit) {
           patientResult = await ticketingApiClient.createTicket({ ...sendPayload, routingAskExhausted: true });
         } else if (surgeonRefile) {
-          filedPayload = asAppointment(surgeonRefile);
+          filedPayload = surgeonRefile;
           patientResult = await ticketingApiClient.createTicket(filedPayload);
         }
         // Where it actually went, when the surgeon check moved it off Surgery.

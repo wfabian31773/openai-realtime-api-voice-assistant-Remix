@@ -10,8 +10,7 @@
  *
  * A redirected ticket's result names the team it went to (`routed_to`). A
  * ticket that stays on its line names no team: where it finally lands is not
- * always this line's queue (a Spanish appointment moves to the OCS Hub at the
- * filing point, and the ticketing app re-reads records-line tickets), so a
+ * always this line's queue (the ticketing app re-reads records-line tickets), so a
  * name here would be a guess. "Our team will follow up" is never wrong.
  */
 export const NO_TEAM_FOLLOW_UP = 'our team will follow up';

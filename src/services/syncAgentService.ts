@@ -1,5 +1,4 @@
 import { ticketingApiClient } from '../../server/services/ticketingApiClient';
-import { spanishSubmitRoute } from './spanishSchedulingToOcs';
 import type { TicketLocationSource, ValidatedPatient } from '../tools/ticketIdentity';
 import { missingFieldsFromRefusal, spokenMissingFields } from './missingFieldsRefusal';
 import { loggableLookupError } from './loggableTicketingError';
@@ -662,9 +661,6 @@ export class SyncAgentService {
       requestorName?: string;
     };
   }): Promise<SyncAgentResponse> {
-    // v297: a Spanish-speaking caller's appointment files to the OCS Hub
-    // (routing table R-028 / R-038); urgent and English unchanged.
-    params = spanishSubmitRoute(params).params;
     const { callSid } = params;
 
     console.info('[SYNC AGENT] Processing simplified ticket submission:', {

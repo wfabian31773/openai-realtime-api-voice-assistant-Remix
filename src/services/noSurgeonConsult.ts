@@ -93,7 +93,7 @@ export const NO_SURGEON_DESCRIPTION_NOTE =
 /** Staff-only, on callData.transcript. Never the description. */
 export const NO_SURGEON_STAFF_NOTE =
   'SURGERY LINE, NO SURGEON: no cataract-consult surgeon or past-surgery surgeon could be established for this caller ' +
-  '(Wayne, Dec 7: a Surgery ticket needs a surgeon tie). Filed as an appointment request (HVA Hub; a Spanish call moves to the OCS Hub at the shared filing point), not to Surgery. ' +
+  '(Wayne, Dec 7: a Surgery ticket needs a surgeon tie). Filed as an appointment request (HVA Hub, whatever language the caller speaks), not to Surgery. ' +
   'Book the consult; the surgeon\'s coordinator takes it from there.';
 
 interface RefileParams {

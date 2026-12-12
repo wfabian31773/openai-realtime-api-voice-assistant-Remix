@@ -28,7 +28,7 @@ describe('the no-surgeon destination: one filing; the language rule moves Spanis
     expect(out.routingAskExhausted).toBeUndefined();
   });
 
-  it('Spanish-tagged call refiles like English (HVA 9/32/146); spanishSchedulingToOcs moves it to OCS at createTicketDurable', () => {
+  it('Spanish-tagged call refiles exactly like English (HVA 9/32/146); the language does not move it to the OCS Hub', () => {
     noteCallLanguage(SID, 'es');
     const out = refileWithoutSurgeon(params(), 'new appointment please') as any;
     expect(out).toMatchObject({ departmentId: 9, requestTypeId: 32, requestReasonId: 146 });

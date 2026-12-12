@@ -9,7 +9,7 @@
  * the existing way, so the new lines carry the same callback-number floor and
  * ceiling, the same date-of-birth chain (the chart, then anything the caller
  * said on the whole call, then the one shared ask, then no ticket — v303), and
- * the same per-call language the Spanish-to-OCS rule reads (v298).
+ * the same per-call language record (v298).
  */
 import { missing, refuseDob, dobRefusalCopy, type ToolResult } from './registry';
 import { splitCallbackExtension } from '../utils/phone';

@@ -227,7 +227,7 @@ describe("a swept surgery request the app refuses for want of a surgeon", () => 
     expect(second.callData.transcript).toMatch(/NO SURGEON/);
   });
 
-  it("a Spanish call refiles like an English one (HVA 9/32); the Spanish-to-OCS rule moves it at createTicketDurable (R-028 / R-038)", async () => {
+  it("a Spanish call refiles exactly like an English one (HVA 9/32); nothing moves it to the OCS Hub", async () => {
     const { noteCallLanguage, resetCallLanguagesForTests } = await import("../services/callLanguage");
     resetCallLanguagesForTests();
     noteCallLanguage(SID, "es");
