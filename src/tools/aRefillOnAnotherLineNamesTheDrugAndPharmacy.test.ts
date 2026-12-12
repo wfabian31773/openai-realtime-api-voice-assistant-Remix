@@ -122,6 +122,7 @@ describe('guards', () => {
       'Refill of latanoprost, not Walgreens this time.',
       'My timolol refill went to CVS by mistake, please send it somewhere else.',
       'Please transfer my timolol refill from CVS.',
+      'I usually fill at CVS. Please transfer my timolol refill from CVS.',
     ]) {
       const ask = medicationAskBeforeFiling(`CAa1b2c3d4e5f60718293a4b5c6d7e8f9${text.length % 10}`, 'file_surgery_ticket',
         { departmentId: 3, text, medication: '', pharmacy: '' });

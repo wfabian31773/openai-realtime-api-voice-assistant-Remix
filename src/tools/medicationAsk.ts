@@ -98,7 +98,10 @@ const A_PHARMACY_CHANGE =
 const A_PHARMACY_SOURCE = new RegExp(
   String.raw`\b(?:transfer\w*|mov(?:e|ed|ing)|switch\w*|chang\w*)\b[^.?!]{0,40}\bfrom\s+(?:the\s+)?${PHARMACY_NAMES}\b`,
 );
-const A_PHARMACY_DESTINATION = new RegExp(String.raw`\b(?:to|at)\s+(?:the\s+)?${PHARMACY_NAMES}\b`);
+/** The destination of that same transfer: "from CVS to Walgreens", in one sentence (Codex P2 on #589, round 2). */
+const A_PHARMACY_DESTINATION = new RegExp(
+  String.raw`\bfrom\s+(?:the\s+)?${PHARMACY_NAMES}\b[^.?!]{0,30}\b(?:to|at)\s+(?:the\s+)?${PHARMACY_NAMES}\b`,
+);
 
 function given(value: string): boolean {
   return value.trim().length > 0;
