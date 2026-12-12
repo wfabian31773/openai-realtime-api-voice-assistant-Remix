@@ -143,6 +143,8 @@ describe('#588 review round 2: what is not a loss of sight', () => {
     [["I can't see well, it has been getting worse for months."]],
     [['I see black spots in my right eye.']],
     [['No veo bien, ha ido empeorando poco a poco.']],
+    [['No puedo ver bien de cerca.']],
+    [['My vision is blurry and the technician has gone home.']],
   ])('%j is not sight loss or total loss', (lines) => {
     for (const line of lines) recordCallerSpeech(callId, line);
     const c = corroborate(callId, 'Possible sudden vision loss.');

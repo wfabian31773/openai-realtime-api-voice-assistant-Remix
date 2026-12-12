@@ -473,11 +473,14 @@ export const CALLER_SIGHT_LOSS =
  * has gone home" is not; "it's gone, the whole eye" is). Codex P2 on #588:
  * read line by line, each needs an eye or vision word in the same line.
  */
-const CALLER_SIGHT_LOSS_IN_CONTEXT = /\bgone\b|\bblack\b|\bnegr[oa]\b|\bdark|\boscur|\bdouble\b|\bdoble\b|\bcloud|\bwav|\bdistort|\bwent white\b/;
+const CONTEXT_LOSS_WORD = String.raw`(?:gone|black|negr[oa]|dark\w*|oscur\w*|double|doble|cloud\w*|wav\w*|distort\w*|went white)`;
+const CONTEXT_EYE_WORD = String.raw`(?:eyes?|vision|sight|eyesight|see|seeing|lines?|ojos?|vista|visi[oó]n|veo|ver)`;
+/** #588 Codex round 3: the loss word and the eye word within four words of each other. */
+const CALLER_SIGHT_LOSS_IN_CONTEXT = new RegExp(
+  String.raw`\b${CONTEXT_LOSS_WORD}\b(?:\W+\w+){0,4}?\W+${CONTEXT_EYE_WORD}\b|\b${CONTEXT_EYE_WORD}\b(?:\W+\w+){0,4}?\W+${CONTEXT_LOSS_WORD}\b`,
+);
 const SPOTS_NOT_LOSS =
   /\b(?:black|dark|negr[oa]s?|oscur[oa]s?)\s+(?:spots?|dots?|specks?|floaters?|lines?|things?|shapes?|puntos?|manchas?|moscas?)\b|\b(?:spots?|dots?|specks?|floaters?|puntos?|manchas?|moscas?)\s+(?:\w+\s+){0,2}(?:black|dark|negr[oa]s?|oscur[oa]s?)\b/g;
-const EYE_OR_VISION_WORD =
-  /\b(?:eyes?|vision|sight|eyesight|see|seeing|lines?|ojos?|vista|visi[oó]n|veo|ver)\b/;
 
 /** A loss of sight in the caller's own lines (CALLER_SIGHT_LOSS, or a context word beside the eye). */
 export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
@@ -485,13 +488,13 @@ export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
     // #588 Codex P2: "black spots" are floaters, not a loss of sight.
     const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'"))).replace(SPOTS_NOT_LOSS, ' ');
     return (
-      CALLER_SIGHT_LOSS.test(line) || (CALLER_SIGHT_LOSS_IN_CONTEXT.test(line) && EYE_OR_VISION_WORD.test(line))
+      CALLER_SIGHT_LOSS.test(line) || CALLER_SIGHT_LOSS_IN_CONTEXT.test(line)
     );
   });
 }
 
 export const CALLER_TOTAL_LOSS =
-  /\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+see\s+(?:anything|nothing|at all)\b|\b(?:see|sees|seeing)\s+(?:only\s+)?(?:nothing|black|darkness)\b(?!\s+(?:spots?|dots?|specks?|floaters?|lines?|things?|shapes?))|\b(?:everything|it|all)\s+(?:is|went|turned|looks|got)\s+(?:all\s+)?(?:black|dark)\b|\bwent\s+(?:black|dark)\b|\bblind\b|\bno\s+(?:puede|puedo|pueden)\s+ver\b|\b(?:ve|veo|miro)\s+(?:todo\s+)?(?:negro|oscuro|nada)\b|\bse\s+(?:me\s+|le\s+)?(?:puso|qued[oó])\s+(?:todo\s+)?(?:negro|oscuro)\b/;
+  /\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+see\s+(?:anything|nothing|at all)\b|\b(?:see|sees|seeing)\s+(?:only\s+)?(?:nothing|black|darkness)\b(?!\s+(?:spots?|dots?|specks?|floaters?|lines?|things?|shapes?))|\b(?:everything|it|all)\s+(?:is|went|turned|looks|got)\s+(?:all\s+)?(?:black|dark)\b|\bwent\s+(?:black|dark)\b|\bblind\b|\bno\s+(?:puede|puedo|pueden)\s+ver\b(?!\s+bien)|\b(?:ve|veo|miro)\s+(?:todo\s+)?(?:negro|oscuro|nada)\b|\bse\s+(?:me\s+|le\s+)?(?:puso|qued[oó])\s+(?:todo\s+)?(?:negro|oscuro)\b/;
 
 /**
  * The caller, in their own words, stated something that rings without
