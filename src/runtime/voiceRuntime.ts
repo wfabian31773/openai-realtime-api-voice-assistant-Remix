@@ -2096,10 +2096,9 @@ export function mountVoiceRuntime(
             void endOutreachSession(entry.callSid);
             // v261: the language the call was spoken in is NOT released here
             // any more (v297). The request sweep and the teardown floors file
-            // after this, in persistCallRecord, and the Spanish->OCS rule
-            // (spanishSchedulingToOcs.ts) reads it by CallSid when they do;
-            // released here, 33 swept or floored Spanish scheduling tickets in
-            // Nov 16 - Dec 8 2026 would still have filed to the HVA Hub.
+            // after this, in persistCallRecord, and read the language
+            // by CallSid when they do. (v320: the language no longer picks a
+            // department; only the Spanish scripts and NPX text read it.)
             // persistCallRecord releases it after its last filer; a call that
             // never reaches it is forgotten by the store's own TTL and cap.
             // The call is over, whatever ended it: any office leg still

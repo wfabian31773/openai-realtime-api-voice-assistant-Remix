@@ -2750,6 +2750,23 @@ import { callEnvironment } from "./callRecord";
  * migration. #579 routes optical-line records needs to 16 as a fallback;
  * this rule runs first inside detectCrossQueue, same department.
  *
+ * v319 pcp-later-detail-reaches-the-ticket (2026-12-11): a later
+ * `create_pcp_task` on a PCP-line patient-door ticket sends what is new
+ * (another ask, a corrected callback) to that ticket under the filing's own
+ * idempotency key, as the queue lanes do (`src/pcp/laterDetail.ts`); the model
+ * says it was added only when the app confirms `detailsAdded`. Above v318
+ * (main), v316 (#584) and v311 (#576). No migration.
+ *
+ * v320 spanish-files-like-english (2026-12-11; Wayne, 10:45 AM ET): staff decide
+ * OCS placement. The voice agent no longer files a Spanish-speaking caller to the
+ * OCS Hub (15 / type 57 / reason 299) on language alone (R-028, R-030, R-038, the
+ * v297/v298/v314 rule, `spanishSchedulingToOcs.ts`, now removed). A Spanish caller's
+ * appointment, reschedule, consult, cancel or confirm files exactly as an
+ * English caller's: HVA Hub 9 / type 32 (R-005), and the caller is told the
+ * HVA Hub because the ticket went there. Urgent still goes to After Hours;
+ * records, optical, tech and every other path are untouched. Supersedes #584.
+ * Marker v319 is claimed by #585, v318 is main. No migration.
+ *
  * v321 refill-drug-and-pharmacy-on-every-line (2026-12-12): a refill the
  * surgery or optical line sends to Clinical Tech Support is asked, once, which
  * medication and which pharmacy (what the caller did not already say), and

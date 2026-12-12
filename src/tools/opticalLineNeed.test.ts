@@ -19,10 +19,9 @@ import {
   releaseCallLanguage,
   resetCallLanguagesForTests,
 } from '../services/callLanguage';
-import { routeSpanishSchedulingToOcs } from '../services/spanishSchedulingToOcs';
 
 const SID = 'CA' + '0'.repeat(31) + '1';
-const dept = (t: string, lang?: string) => opticalLineNeedRedirect(t, lang)?.departmentId ?? 1;
+const dept = (t: string) => opticalLineNeedRedirect(t)?.departmentId ?? 1;
 const pair = (t: string) => {
   const r = opticalLineNeedFor(t);
   return r ? [r.departmentId, r.requestTypeId, r.requestReasonId] : null;
@@ -52,16 +51,16 @@ describe('opticalLineNeedFor: scheduling goes to the HVA Hub', () => {
   });
 });
 
-describe('opticalLineNeedRedirect: a Spanish caller\'s scheduling goes to the OCS Hub', () => {
+describe('opticalLineNeedRedirect: scheduling goes to the HVA Hub whatever language the caller speaks (v320)', () => {
   it.each([
     'Quiere confirmar la cita del lunes',
     'Wants to verify the appointment details',
     'Necesita cambiar su cita',
     'Wants a new appointment',
-  ])('%s, Spanish -> 15/57/299', text => {
-    const r = opticalLineNeedRedirect(text, 'Spanish');
-    expect([r?.departmentId, r?.requestTypeId, r?.requestReasonId]).toEqual([15, 57, 299]);
-    expect(dept(text, 'English')).toBe(9);
+  ])('%s -> 9/32, not the OCS Hub', text => {
+    const r = opticalLineNeedRedirect(text);
+    expect([r?.departmentId, r?.requestTypeId]).toEqual([9, 32]);
+    expect(r?.departmentName).toBe('HVA Hub');
   });
 });
 
@@ -141,8 +140,7 @@ describe('a request that carries a symptom is never moved on a guess (Codex P2 o
     'Wants to confirm the appointment, her eye is red and she sees flashes',
     'Quiere cambiar su cita, tiene dolor en el ojo',
   ])('%s -> stays', text => {
-    expect(opticalLineNeedRedirect(text, undefined)).toBeNull();
-    expect(opticalLineNeedRedirect(text, 'Spanish')).toBeNull();
+    expect(opticalLineNeedRedirect(text)).toBeNull();
   });
 });
 
@@ -154,8 +152,6 @@ describe('filingLanguageFor: the caller\'s own Spanish routes a filing', () => {
     expect(filingLanguageFor(SID)).toBeUndefined();
     noteCallerLine(SID, 'Necesito cambiar mi cita, por favor');
     expect(filingLanguageFor(SID)).toBe('Spanish');
-    const moved = routeSpanishSchedulingToOcs({ departmentId: 9, requestTypeId: 32, requestReasonId: 147, callData: { callSid: SID } });
-    expect(moved.params.departmentId).toBe(15);
   });
 
   it('English lines do not count, and a switch always wins', () => {
@@ -178,18 +174,18 @@ describe('filingLanguageFor: the caller\'s own Spanish routes a filing', () => {
 
 describe('sweptOpticalLineNeed: the teardown sweep on the optical lane', () => {
   it('a swept visit ask files by need (VA-95042, VA-95884 shape)', () => {
-    expect(sweptOpticalLineNeed('optical', 'Wants to confirm her appointment', undefined, 536, 'Spanish')?.departmentId).toBe(15);
-    expect(sweptOpticalLineNeed('optical', 'Wants to confirm her appointment', undefined, 536, undefined)?.departmentId).toBe(9);
+    expect(sweptOpticalLineNeed('optical', 'Quiere confirmar su cita', undefined, 536)?.departmentId).toBe(9);
+    expect(sweptOpticalLineNeed('optical', 'Wants to confirm her appointment', undefined, 536)?.departmentId).toBe(9);
   });
   it('a classified optical reason, another lane, a symptom, or optical work stays', () => {
-    expect(sweptOpticalLineNeed('optical', 'Wants to confirm her appointment', undefined, 20, undefined)).toBeNull();
-    expect(sweptOpticalLineNeed('tech', 'Wants to confirm her appointment', undefined, 536, undefined)).toBeNull();
-    expect(sweptOpticalLineNeed('optical', 'Appointment request, her eye is red and painful', undefined, 536, undefined)).toBeNull();
-    expect(sweptOpticalLineNeed('optical', 'Glasses ready for pickup', undefined, 536, undefined)).toBeNull();
+    expect(sweptOpticalLineNeed('optical', 'Wants to confirm her appointment', undefined, 20)).toBeNull();
+    expect(sweptOpticalLineNeed('tech', 'Wants to confirm her appointment', undefined, 536)).toBeNull();
+    expect(sweptOpticalLineNeed('optical', 'Appointment request, her eye is red and painful', undefined, 536)).toBeNull();
+    expect(sweptOpticalLineNeed('optical', 'Glasses ready for pickup', undefined, 536)).toBeNull();
   });
   it('never sweeps to Surgery: there is no surgeon to give (Codex P1 on #579)', () => {
-    expect(sweptOpticalLineNeed('optical', 'Question about her surgery', undefined, 536, undefined)).toBeNull();
-    expect(sweptOpticalLineNeed('optical', 'Wants her results', undefined, 536, undefined)?.departmentId).toBe(3);
+    expect(sweptOpticalLineNeed('optical', 'Question about her surgery', undefined, 536)).toBeNull();
+    expect(sweptOpticalLineNeed('optical', 'Wants her results', undefined, 536)?.departmentId).toBe(3);
   });
 });
 

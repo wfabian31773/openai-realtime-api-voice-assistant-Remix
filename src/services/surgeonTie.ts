@@ -20,7 +20,7 @@
  *      derives the held surgeon itself or refuses for one.
  *   2. A department-2 ticket that has spent the ask (`routingAskExhausted`)
  *      and has no surgeon is not Surgery: it refiles as an appointment request
- *      (noSurgeonConsult.ts; Spanish then moves to OCS at the filing point).
+ *      (noSurgeonConsult.ts; HVA Hub for every caller language, v320).
  *   3. A line that cannot ask for a surgeon (everything but the surgery line)
  *      refiles the same way when the app refuses for one.
  * Urgent filings never reach department 2 and are left alone.
