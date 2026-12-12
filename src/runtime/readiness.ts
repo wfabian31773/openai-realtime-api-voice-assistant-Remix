@@ -2774,14 +2774,19 @@ import { callEnvironment } from "./callRecord";
  * (`src/tools/medicationAsk.ts`). Above v318 (main), v319 (#585) and v320
  * (#586). No migration.
  *
- * v322 on-call-triage-first (Wayne, 2026-12-12, VA-97207): after hours, a
+ * v323 refill-from-a-pharmacy-asks-the-destination (2026-12-12): "transfer my
+ * refill from CVS" names the pharmacy being left, so the destination is still
+ * asked (`A_PHARMACY_REFUSED` in medicationAsk.ts; Codex P2 on #587, round 5,
+ * pushed after #587 merged). Above v321 (main) and v322 (#588). No migration.
+ *
+ * v324 on-call-triage-first (Wayne, 2026-12-12, VA-97207): after hours, a
  * vision emergency only the agent described gets triage questions before the
  * on-call doctor is paged (afterHoursEscalationGate `triage_first`), and an
- * answered transfer files a high follow-up, not an urgent ticket. Above v321
+ * answered transfer files a high follow-up, not an urgent ticket. Above v323
  * (main). No migration.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v322-on-call-triage-first-20261212";
+  "voice-runtime-v324-on-call-triage-first-20261212";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
