@@ -89,6 +89,20 @@ const A_PHARMACY_REFUSED = new RegExp(
 const A_PHARMACY_CHANGE =
   /\b(?:new|different|another|other)\s+pharmac|\b(?:chang\w*|switch\w*|mov\w*|transfer\w*)\s+(?:\w+\s+){0,3}pharmac|\bno\s+longer\s+(?:use|go|going)\b|\b(?:somewhere|someplace)\s+else\b|\belsewhere\b|\bby\s+mistake\b|\bwrong\s+pharmac|\b(?:otra|nueva)\s+farmacia|\bcambiar\s+(?:\w+\s+){0,2}farmacia/;
 
+/**
+ * A refill being MOVED away from a named pharmacy ("transfer my refill from
+ * CVS"): that pharmacy is the source, not the destination, unless another one
+ * is named as where it goes ("from CVS to Walgreens"). A plain "my refill from
+ * CVS" is where the caller fills it, and counts (Codex P2s on #587 and #589).
+ */
+const A_PHARMACY_SOURCE = new RegExp(
+  String.raw`\b(?:transfer\w*|mov(?:e|ed|ing)|switch\w*|chang\w*)\b[^.?!]{0,40}\bfrom\s+(?:the\s+)?${PHARMACY_NAMES}\b`,
+);
+/** The destination of that same transfer: "from CVS to Walgreens", in one sentence (Codex P2 on #589, round 2). */
+const A_PHARMACY_DESTINATION = new RegExp(
+  String.raw`\bfrom\s+(?:the\s+)?${PHARMACY_NAMES}\b[^.?!]{0,30}\b(?:to|at)\s+(?:the\s+)?${PHARMACY_NAMES}\b`,
+);
+
 function given(value: string): boolean {
   return value.trim().length > 0;
 }
@@ -111,7 +125,8 @@ export function medicationAskBeforeFiling(
   if (!NEEDS_A_PHARMACY.test(t)) return null;
   const want: string[] = [];
   if (!given(input.medication) && !(A_DRUG_NAME.test(t) && !A_DRUG_REFUSED.test(t))) want.push('medication');
-  const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t) && !A_PHARMACY_REFUSED.test(t);
+  const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t) && !A_PHARMACY_REFUSED.test(t)
+    && (!A_PHARMACY_SOURCE.test(t) || A_PHARMACY_DESTINATION.test(t));
   if (!given(input.pharmacy) && !pharmacyInWords) want.push('pharmacy');
   if (want.length === 0) return null;
   if (gateRefusalsSoFar(callSid, tool, 'medication') >= 1) return null;

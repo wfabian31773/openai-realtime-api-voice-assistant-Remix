@@ -121,6 +121,8 @@ describe('guards', () => {
       "I need a timolol refill, don't send it to CVS.",
       'Refill of latanoprost, not Walgreens this time.',
       'My timolol refill went to CVS by mistake, please send it somewhere else.',
+      'Please transfer my timolol refill from CVS.',
+      'I usually fill at CVS. Please transfer my timolol refill from CVS.',
     ]) {
       const ask = medicationAskBeforeFiling(`CAa1b2c3d4e5f60718293a4b5c6d7e8f9${text.length % 10}`, 'file_surgery_ticket',
         { departmentId: 3, text, medication: '', pharmacy: '' });
@@ -133,6 +135,13 @@ describe('guards', () => {
     const ask = medicationAskBeforeFiling('CAa1b2c3d4e5f60718293a4b5c6d7e8f97', 'file_surgery_ticket',
       { departmentId: 3, text: 'I need a refill of my other drops, not timolol, sent to CVS.', medication: '', pharmacy: '' });
     expect(ask?.missingFields).toEqual(['medication']);
+  });
+
+  it('a refill filled at a pharmacy, or moved to a named one, is not asked (Codex P2 on #589)', () => {
+    for (const text of ['I need my timolol refill from CVS.', 'Transfer my timolol refill from CVS to Walgreens.']) {
+      expect(medicationAskBeforeFiling('CAa1b2c3d4e5f60718293a4b5c6d7e8f98', 'file_surgery_ticket',
+        { departmentId: 3, text, medication: '', pharmacy: '' }), text).toBeNull();
+    }
   });
 
   it('with no real call id the ask is skipped, so a retry can never be refused forever (Codex P2 on #587)', () => {
