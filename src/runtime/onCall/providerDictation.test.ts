@@ -183,7 +183,8 @@ describe("delivering the summary", () => {
     const { d, writes, sent } = deps([{ transcript: holding, ticketNumber: "VA-1", ended: true }]);
     expect(await deliverProviderSummary(REC, d)).toBe("duplicate");
     expect(writes).toHaveLength(0);
-    expect(sent).toHaveLength(0);
+    // Re-sent as it stands, so a ticket update that failed the first time is retried.
+    expect(sent).toEqual([{ callSid: CALLER, ticketNumber: "VA-1", transcript: holding }]);
   });
 
   it("does not add it twice when the other writer was the same recording", async () => {
@@ -195,7 +196,8 @@ describe("delivering the summary", () => {
       { writeTranscript: async () => false },
     );
     expect(await deliverProviderSummary(REC, d)).toBe("duplicate");
-    expect(sent).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    expect((sent[0] as { transcript: string }).transcript.split("Same words.")).toHaveLength(2);
   });
 
   it("never throws: a failed transcription is an outcome", async () => {

@@ -191,6 +191,10 @@ export async function deliverProviderSummary(rec: DictationRecording, deps: Deli
   const log = deps.log ?? ((line: string) => console.log(line));
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const sid = rec.callerCallSid;
+  const resend = async (r: CallRow) => {
+    if (!r.transcript) return;
+    await deps.sendToTicket({ callSid: sid, ...(r.ticketNumber ? { ticketNumber: r.ticketNumber } : {}), transcript: r.transcript });
+  };
   try {
     const words = (await deps.transcribe(await deps.fetchAudio(rec.recordingUrl))).trim();
     if (words.split(/\s+/).filter(Boolean).length < 2) {
@@ -209,8 +213,11 @@ export async function deliverProviderSummary(rec: DictationRecording, deps: Deli
       return "no_call";
     }
     // #588 review: Twilio can repeat a callback; one recording is added once.
+    // The ticket is still sent the record as it stands, so a repeat retries a
+    // ticket update that failed the first time (the update is idempotent).
     if (alreadyHolds(row.transcript, rec.recordingSid)) {
-      log(`[ON-CALL] ${sid}: provider summary ${rec.recordingSid} already on the call record`);
+      log(`[ON-CALL] ${sid}: provider summary ${rec.recordingSid} already on the call record; re-sending to the ticket`);
+      await resend(row);
       return "duplicate";
     }
     let next = withProviderSummary(row.transcript, words, rec.recordingSid);
@@ -218,7 +225,10 @@ export async function deliverProviderSummary(rec: DictationRecording, deps: Deli
       // Something wrote the row in between: read it again once.
       const again = await deps.readCall(sid);
       if (!again) return "no_call";
-      if (alreadyHolds(again.transcript, rec.recordingSid)) return "duplicate";
+      if (alreadyHolds(again.transcript, rec.recordingSid)) {
+        await resend(again);
+        return "duplicate";
+      }
       next = withProviderSummary(again.transcript, words, rec.recordingSid);
       if (!(await deps.writeTranscript(sid, again.transcript, next))) {
         log(`[ON-CALL] ${sid}: provider summary could not be written to the call record`);
