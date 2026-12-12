@@ -72,6 +72,14 @@ const A_DRUG_NAME = new RegExp(
 const A_PHARMACY_NAME =
   /\b(?:cvs|walgreens?|rite\s*aid|costco|walmart|wal-mart|target|vons|ralphs|albertsons|stater|sav-?on|kaiser|optum\w*|express\s+scripts|caremark|mail[- ]order|amazon\s+pharmacy)\b/;
 
+/**
+ * A pharmacy CHANGE: a chain named here may be the one being left ("sent to a
+ * new pharmacy because I no longer use CVS"), so it does not count as the
+ * destination (Codex P2 on #587).
+ */
+const A_PHARMACY_CHANGE =
+  /\b(?:new|different|another|other)\s+pharmac|\b(?:chang\w*|switch\w*|mov\w*|transfer\w*)\s+(?:\w+\s+){0,3}pharmac|\bno\s+longer\s+(?:use|go|going)\b|\b(?:otra|nueva)\s+farmacia|\bcambiar\s+(?:\w+\s+){0,2}farmacia/;
+
 function given(value: string): boolean {
   return value.trim().length > 0;
 }
@@ -91,7 +99,8 @@ export function medicationAskBeforeFiling(
   if (!NEEDS_A_PHARMACY.test(t)) return null;
   const want: string[] = [];
   if (!given(input.medication) && !A_DRUG_NAME.test(t)) want.push('medication');
-  if (!given(input.pharmacy) && !A_PHARMACY_NAME.test(t)) want.push('pharmacy');
+  const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t);
+  if (!given(input.pharmacy) && !pharmacyInWords) want.push('pharmacy');
   if (want.length === 0) return null;
   if (gateRefusalsSoFar(callSid, tool, 'medication') >= 1) return null;
   noteGateRefusal(callSid, tool, 'medication');

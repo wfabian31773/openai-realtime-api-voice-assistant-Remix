@@ -113,6 +113,19 @@ describe('guards', () => {
     expect(ask?.message).toBe('Which pharmacy should it go to?');
   });
 
+  it('a pharmacy being left is not the destination (Codex P2 on #587)', () => {
+    for (const text of [
+      'I need my timolol refill sent to a new pharmacy because I no longer use CVS.',
+      'Wants to switch her pharmacy from Walgreens for the latanoprost refill.',
+      'Quiere cambiar la farmacia, ya no usa CVS, para su receta de timolol.',
+    ]) {
+      const ask = medicationAskBeforeFiling(`CAa1b2c3d4e5f60718293a4b5c6d7e8f9${text.length % 10}`, 'file_surgery_ticket',
+        { departmentId: 3, text, medication: '', pharmacy: '' });
+      expect(ask?.missingFields, text).toEqual(['pharmacy']);
+      resetGateAttempts();
+    }
+  });
+
   it('a question about drops that no pharmacy acts on is not asked', () => {
     expect(medicationAskBeforeFiling('CAa1b2c3d4e5f60718293a4b5c6d7e8f93', 'file_surgery_ticket',
       { departmentId: 3, text: 'How many times a day should she use her eye drops?', medication: '', pharmacy: '' })).toBeNull();
