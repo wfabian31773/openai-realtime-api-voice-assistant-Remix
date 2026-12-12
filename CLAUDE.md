@@ -57,6 +57,7 @@ After hours belongs to the no-IVR agent, never a queue agent (`src/agents/aQueue
 This file carries no history, dates or version numbers (`src/runtime/agentContextBudget.test.ts`).
 The named greeting (`src/runtime/theNamedGreetingIsAHardRule.test.ts`).
 Confirm the callback number before filing (`src/agents/queuePromptRulings.test.ts`).
+A scheduling caller is told to phone the office only when the service answers ask_caller_to_call_office (`src/agents/azulHandoffOutcome.test.ts`).
 SIP audio formats are stripped (`src/runtime/sipAudioFormatIsStripped.test.ts`).
 No Vapi; PHI folders ignored and untracked (`src/runtime/agentContextBudget.test.ts`).
 Did a deploy take? Run `node scripts/check-deploy.mjs`.

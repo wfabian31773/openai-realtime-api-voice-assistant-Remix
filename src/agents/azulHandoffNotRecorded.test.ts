@@ -1,0 +1,288 @@
+/**
+ * A HAND-OFF THE SERVICE DID NOT RECORD NEITHER TRANSFERS NOR PROMISES.
+ *
+ * Drives the real sage_handoff, sage_book and transfer_to_office tools with
+ * the scheduling service's HTTP answers mocked. The not-recorded answers still
+ * carry method cold_transfer and a transfer number; only a recorded answer may
+ * register a transfer target. Pure rules are in azulHandoffOutcome.test.ts.
+ *
+ * Synthetic values only; phone numbers are 555 numbers.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+process.env.DATABASE_URL ||= 'postgresql://unused:unused@127.0.0.1:5432/unused';
+process.env.OPENAI_API_KEY ||= 'test-unused';
+process.env.EYECARE_AGENT_API_KEY = 'test-key-unused';
+
+vi.mock('../../server/db', () => ({ db: {} }));
+vi.mock('../../server/services/ticketingApiClient', () => ({
+  ticketingApiClient: {
+    createTicketExplicit: vi.fn(async () => ({ ok: true, status: 200, text: '{}' })),
+    createLocationQueueTicket: vi.fn(async () => ({ ok: true, status: 200, text: '{}' })),
+  },
+}));
+
+const {
+  createAzulSchedulingAgent,
+  registerAzulOfficeTransferCallback,
+  unregisterAzulOfficeTransferCallback,
+} = await import('./azulSchedulingAgent');
+const { ASK_CALLER_TO_CALL_OFFICE, HANDOFF_NOT_RECORDED_SCRIPT, URGENT_HANDOFF_NOT_RECORDED_SCRIPT } = await import('./azulHandoffOutcome');
+
+const TRANSFER_NUMBER = '+17605550100';
+const REF = 'ba-0123456789abcdef';
+
+type Reply = { status?: number; body: unknown } | Error;
+let replies: Record<string, Reply[]>;
+let sent: Array<{ tool: string; body: Record<string, unknown> }>;
+
+beforeEach(() => {
+  replies = {};
+  sent = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: { body: string }) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      sent.push({ tool, body: JSON.parse(init.body) });
+      const r = replies[tool]?.shift() ?? { body: { tool, result: {} } };
+      if (r instanceof Error) throw r;
+      return new Response(typeof r.body === 'string' ? r.body : JSON.stringify(r.body), { status: r.status ?? 200 });
+    }),
+  );
+});
+afterEach(() => vi.unstubAllGlobals());
+
+let n = 0;
+function newCall(handoffCallback?: () => Promise<void>) {
+  const callId = `rtc_handoff_test_${++n}`;
+  const agent = createAzulSchedulingAgent(handoffCallback, {
+    callId,
+    callSid: `CAhandofftest${n}`,
+    callerPhone: '+17605550199',
+  } as never);
+  const dial = vi.fn(async (_to: string, _label: string, _briefing: string) => ({ ok: true }));
+  registerAzulOfficeTransferCallback(callId, dial);
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const t = (agent.tools as any[]).find((x) => x.name === name);
+    const raw = await t.invoke({}, JSON.stringify(args));
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  };
+  return { callId, dial, run, end: () => unregisterAzulOfficeTransferCallback(callId) };
+}
+
+const HANDOFF_ARGS = {
+  handoffReason: 'no_acceptable_availability',
+  locationName: 'Encinitas',
+  patientName: 'Test Patient',
+  reasonForCall: 'wants an earlier appointment',
+  schedulableHere: 'yes',
+};
+
+const recordedTransfer = {
+  ok: true,
+  method: 'cold_transfer',
+  transferNumberE164: TRANSFER_NUMBER,
+  queueTeam: 'Encinitas OCS',
+  callbackId: 41,
+  next_action: 'transfer_to_office',
+  say: 'Let me connect you.',
+};
+const notRecorded = {
+  ok: false,
+  method: 'cold_transfer',
+  transferNumberE164: TRANSFER_NUMBER,
+  queueTeam: 'Encinitas OCS',
+  error: 'The hand-off could not be recorded.',
+  callback_recorded: false,
+  callback_id: null,
+  next_action: ASK_CALLER_TO_CALL_OFFICE,
+  say: HANDOFF_NOT_RECORDED_SCRIPT,
+  agent_instruction: 'Nothing was recorded.',
+};
+
+function noCallBackPromise(text: string) {
+  expect(text).not.toMatch(/will call (you|them) back|call you back at this number/i);
+}
+
+describe('a transfer target is registered only for a recorded hand-off', () => {
+  it('(1) recorded cold_transfer: transfer_to_office dials the routed number', async () => {
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: recordedTransfer } }];
+    const answer = await c.run('sage_handoff', HANDOFF_ARGS);
+    expect(answer.result.next_action).toBe('transfer_to_office');
+    const t = await c.run('transfer_to_office', {});
+    expect(c.dial).toHaveBeenCalledTimes(1);
+    expect(c.dial.mock.calls[0][0]).toBe(TRANSFER_NUMBER);
+    expect(t.transferred).toBe(true);
+    c.end();
+  });
+
+  for (const [label, body] of [
+    ['(2) not recorded', notRecorded],
+    ['(3) unconfirmed', { ...notRecorded, error: 'The hand-off could not be confirmed as recorded.', callback_recorded: 'unconfirmed' }],
+  ] as const) {
+    it(`${label}, still saying cold_transfer with a number: no target, no dial`, async () => {
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: body } }];
+      const answer = await c.run('sage_handoff', HANDOFF_ARGS);
+      expect(answer.result.next_action).toBe(ASK_CALLER_TO_CALL_OFFICE);
+      expect(answer.result.transferNumberE164).toBeUndefined();
+      expect(answer.result.method).toBeUndefined();
+      expect(answer.result.say).toBe(HANDOFF_NOT_RECORDED_SCRIPT);
+      expect(answer.result.voice_app_instruction).toMatch(/sage_info/);
+      noCallBackPromise(JSON.stringify(answer));
+      const t = await c.run('transfer_to_office', {});
+      expect(c.dial).not.toHaveBeenCalled();
+      expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+      expect(t.instruction).toMatch(/ask_caller_to_call_office/);
+      c.end();
+    });
+  }
+});
+
+describe('(4) sage_handoff itself gets no answer', () => {
+  for (const [label, reply] of [
+    ['HTTP 500', { status: 500, body: 'internal error' }],
+    ['HTTP 401', { status: 401, body: 'unauthorized' }],
+    ['unreachable', new Error('socket hang up')],
+  ] as const) {
+    it(`${label}: the model gets the service's unconfirmed answer, not "use sage_handoff"`, async () => {
+      const c = newCall();
+      replies.sage_handoff = [reply as Reply];
+      const answer = await c.run('sage_handoff', HANDOFF_ARGS);
+      expect(answer.result).toMatchObject({
+        ok: false,
+        callback_recorded: 'unconfirmed',
+        next_action: ASK_CALLER_TO_CALL_OFFICE,
+        say: HANDOFF_NOT_RECORDED_SCRIPT,
+      });
+      expect(answer.result.agent_instruction).toMatch(/do not call sage_handoff again/i);
+      expect(JSON.stringify(answer)).not.toMatch(/Use sage_handoff|call sage_handoff \(reason/);
+      noCallBackPromise(JSON.stringify(answer));
+      await c.run('transfer_to_office', {});
+      expect(c.dial).not.toHaveBeenCalled();
+      c.end();
+    });
+  }
+});
+
+describe('(5) what the voice app sends as callContext', () => {
+  it('carries callId from metadata and the attemptRef remembered from sage_book, for booking_status_unknown', async () => {
+    const c = newCall();
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF, callback_recorded: false } } }];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ok: true, method: 'callback', callbackId: 9, next_action: 'promise_callback', say: 'ok' } } }];
+    await c.run('sage_handoff', {
+      ...HANDOFF_ARGS,
+      handoffReason: 'booking_status_unknown',
+      attemptRef: 'ba-fedcba9876543210',
+      callId: 'model-made-up-call',
+    });
+    const body = sent.find((s) => s.tool === 'sage_handoff')!.body;
+    expect(body.callContext).toMatchObject({ callId: c.callId, attemptRef: REF });
+    expect(JSON.stringify(body)).not.toContain('model-made-up-call');
+    expect(body).not.toHaveProperty('attemptRef');
+    c.end();
+  });
+
+  it('sends no attemptRef for any other reason', async () => {
+    const c = newCall();
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF } } }];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'api_failure', attemptRef: REF });
+    const body = sent.find((s) => s.tool === 'sage_handoff')!.body as { callContext: Record<string, unknown> };
+    expect(body.callContext.callId).toBe(c.callId);
+    expect(body.callContext).not.toHaveProperty('attemptRef');
+    c.end();
+  });
+
+  it('uses a well-formed model value when no booking gave one, and drops a malformed one', async () => {
+    const c = newCall();
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown', attemptRef: 'ba-fedcba9876543210' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown', attemptRef: 'made-up' });
+    const [first, second] = sent.filter((s) => s.tool === 'sage_handoff').map((s) => s.body.callContext as Record<string, unknown>);
+    expect(first.attemptRef).toBe('ba-fedcba9876543210');
+    expect(second).not.toHaveProperty('attemptRef');
+    c.end();
+  });
+
+  it('forgets the remembered attemptRef when the call ends', async () => {
+    const c = newCall();
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF } } }];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    c.end();
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
+    const body = sent.find((s) => s.tool === 'sage_handoff')!.body as { callContext: Record<string, unknown> };
+    expect(body.callContext).not.toHaveProperty('attemptRef');
+  });
+});
+
+describe('urgent, not recorded', () => {
+  const URGENT_ARGS = {
+    handoffReason: 'urgent_symptom',
+    method: 'urgent_escalation',
+    locationName: 'Encinitas',
+    patientName: 'Test Patient',
+    reasonForCall: 'sudden vision loss in one eye',
+    urgencyScreenResult: 'sudden onset this morning',
+  };
+  const urgentNotRecorded = {
+    ...notRecorded,
+    method: 'urgent_escalation',
+    say: URGENT_HANDOFF_NOT_RECORDED_SCRIPT,
+  };
+
+  it('(6) still pages on-call; the answer keeps 911 / ER and promises no call-back', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: urgentNotRecorded } }];
+    const out = await c.run('sage_handoff', URGENT_ARGS);
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(out.urgentEscalationDialed).toBe(true);
+    const inner = JSON.parse(out.result).result;
+    expect(inner.say).toBe(URGENT_HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(inner.voice_app_instruction).toMatch(/nearest emergency room or call 911/);
+    noCallBackPromise(JSON.stringify(out));
+    expect(out.instruction).toMatch(/Do not say a doctor is on the line until someone speaks/);
+    c.end();
+  });
+
+  it('(6) pages on-call even when sage_handoff got no answer', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    replies.sage_handoff = [{ status: 503, body: 'down' }];
+    const out = await c.run('sage_handoff', URGENT_ARGS);
+    expect(page).toHaveBeenCalledTimes(1);
+    const inner = JSON.parse(out.result).result;
+    expect(inner.say).toBe(URGENT_HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(inner.voice_app_instruction).toMatch(/nearest emergency room or call 911/);
+    c.end();
+  });
+
+  it('(7) dial failed + not recorded: never says the doctor will call them back', async () => {
+    const page = vi.fn(async () => {
+      throw new Error('handoff_failed:FAILED');
+    });
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: urgentNotRecorded } }];
+    const out = await c.run('sage_handoff', URGENT_ARGS);
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ urgentEscalationDialed: false, error: 'urgent_escalation_dial_failed' });
+    expect(out.instruction).not.toMatch(/will call them back|will be paged/);
+    expect(out.instruction).toMatch(/call the office right away/);
+    expect(out.instruction).toMatch(/nearest emergency room or call 911/);
+    noCallBackPromise(JSON.stringify(out));
+    c.end();
+  });
+
+  it('dial failed + recorded keeps the paged-doctor meaning', async () => {
+    const page = vi.fn(async () => {
+      throw new Error('handoff_failed:FAILED');
+    });
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ok: true, method: 'urgent_escalation', callbackId: 5, next_action: 'urgent_escalation', say: 'ok' } } }];
+    const out = await c.run('sage_handoff', URGENT_ARGS);
+    expect(out.instruction).toMatch(/on-call doctor will be paged/);
+    c.end();
+  });
+});
