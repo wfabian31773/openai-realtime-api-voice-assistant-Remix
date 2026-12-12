@@ -78,7 +78,7 @@ const PHARMACY_NAMES =
 const A_PHARMACY_NAME = new RegExp(String.raw`\b${PHARMACY_NAMES}\b`);
 /** A pharmacy named only to be turned down: "don't send it to CVS", "not Walgreens" (Codex P2, round 2). */
 const A_PHARMACY_REFUSED = new RegExp(
-  String.raw`\b(?:not|don'?t|do\s+not|never|no\s+longer|instead\s+of|rather\s+than|ya\s+no)\b[^.,;?!]{0,20}\b${PHARMACY_NAMES}\b`,
+  String.raw`\b(?:not|don'?t|do\s+not|never|no\s+longer|instead\s+of|rather\s+than|ya\s+no)\b[^.,;?!]{0,20}\b${PHARMACY_NAMES}\b|\b(?:from|away\s+from|de\s+la)\s+${PHARMACY_NAMES}\b`,
 );
 
 /**
