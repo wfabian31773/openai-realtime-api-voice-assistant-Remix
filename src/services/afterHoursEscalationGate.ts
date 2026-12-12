@@ -466,7 +466,7 @@ export function describesPostOpVisionChange(raw: string): boolean {
  * wavy, cannot see, lost my sight; in English and Spanish.
  */
 export const CALLER_SIGHT_LOSS =
-  /\bblind|\bcieg[oa]s?\b|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bnubl|\b(?:went|turned|go(?:es)?|going|all|todo|puso|qued[oó])\s+(?:all\s+)?(?:black|dark|negro|oscuro)\b|\b(?:double vision|seeing double|see double|visi[oó]n doble|veo doble)\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
+  /\bblind|\bcieg[oa]s?\b|\bcurtain|\bcortina|\bshadow|\bsombra|\bveil\b|\bnubl|\b(?:went|turned|go(?:es)?|going|all|todo|puso|qued[oó])\s+(?:all\s+)?(?:black|dark|negro|oscuro)\b|\b(?:double vision|seeing double|see double|visi[oó]n doble|veo doble)\b|\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to|no longer)\s+see\b(?!\s+(?:well|good|clearly|right|very well|that well|as well|so well))|\bno\s+(?:veo|puedo ver|puede ver|pueden ver)\b(?!\s+bien)|\b(?:lost|losing|lose)\s+(?:(?:my|his|her|their|the|all|some)\s+)?(?:\w+\s+)?(?:vision|sight|eyesight)\b|\bperd\w*\s+(?:la\s+)?vista\b/;
 
 /**
  * Words that mean sight loss only beside the eye or vision ("the technician
@@ -474,13 +474,16 @@ export const CALLER_SIGHT_LOSS =
  * read line by line, each needs an eye or vision word in the same line.
  */
 const CALLER_SIGHT_LOSS_IN_CONTEXT = /\bgone\b|\bblack\b|\bnegr[oa]\b|\bdark|\boscur|\bdouble\b|\bdoble\b|\bcloud|\bwav|\bdistort|\bwent white\b/;
+const SPOTS_NOT_LOSS =
+  /\b(?:black|dark|negr[oa]s?|oscur[oa]s?)\s+(?:spots?|dots?|specks?|floaters?|lines?|things?|shapes?|puntos?|manchas?|moscas?)\b|\b(?:spots?|dots?|specks?|floaters?|puntos?|manchas?|moscas?)\s+(?:\w+\s+){0,2}(?:black|dark|negr[oa]s?|oscur[oa]s?)\b/g;
 const EYE_OR_VISION_WORD =
   /\b(?:eyes?|vision|sight|eyesight|see|seeing|lines?|ojos?|vista|visi[oó]n|veo|ver)\b/;
 
 /** A loss of sight in the caller's own lines (CALLER_SIGHT_LOSS, or a context word beside the eye). */
 export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
   return lines.some((raw) => {
-    const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'")));
+    // #588 Codex P2: "black spots" are floaters, not a loss of sight.
+    const line = withoutDeniedSymptoms(norm(raw.replace(/[’‘]/g, "'"))).replace(SPOTS_NOT_LOSS, ' ');
     return (
       CALLER_SIGHT_LOSS.test(line) || (CALLER_SIGHT_LOSS_IN_CONTEXT.test(line) && EYE_OR_VISION_WORD.test(line))
     );
@@ -488,7 +491,7 @@ export function callerLinesStateSightLoss(lines: readonly string[]): boolean {
 }
 
 export const CALLER_TOTAL_LOSS =
-  /\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+see\s+(?:anything|nothing|at all)\b|\b(?:see|sees|seeing)\s+(?:only\s+)?(?:nothing|black|darkness)\b|\b(?:everything|it|all)\s+(?:is|went|turned|looks|got)\s+(?:all\s+)?(?:black|dark)\b|\bwent\s+(?:black|dark)\b|\bblind\b|\bno\s+(?:puede|puedo|pueden)\s+ver\b|\b(?:ve|veo|miro)\s+(?:todo\s+)?(?:negro|oscuro|nada)\b|\bse\s+(?:me\s+|le\s+)?(?:puso|qued[oó])\s+(?:todo\s+)?(?:negro|oscuro)\b/;
+  /\b(?:can'?t|cannot|can not|couldn'?t|could not|unable to)\s+see\s+(?:anything|nothing|at all)\b|\b(?:see|sees|seeing)\s+(?:only\s+)?(?:nothing|black|darkness)\b(?!\s+(?:spots?|dots?|specks?|floaters?|lines?|things?|shapes?))|\b(?:everything|it|all)\s+(?:is|went|turned|looks|got)\s+(?:all\s+)?(?:black|dark)\b|\bwent\s+(?:black|dark)\b|\bblind\b|\bno\s+(?:puede|puedo|pueden)\s+ver\b|\b(?:ve|veo|miro)\s+(?:todo\s+)?(?:negro|oscuro|nada)\b|\bse\s+(?:me\s+|le\s+)?(?:puso|qued[oó])\s+(?:todo\s+)?(?:negro|oscuro)\b/;
 
 /**
  * The caller, in their own words, stated something that rings without

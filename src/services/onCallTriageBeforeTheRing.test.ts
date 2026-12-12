@@ -134,3 +134,19 @@ describe('#588 review: the triage pass trusts only the caller', () => {
     expect(code(v)).toBe('triage_first');
   });
 });
+
+describe('#588 review round 2: what is not a loss of sight', () => {
+  // These may still ring through older caller-word rules (a vision decrease,
+  // the urgent list's dark spot); what is pinned here is that the NEW sight-loss
+  // evidence does not read them as a total or certain loss.
+  it.each([
+    [["I can't see well, it has been getting worse for months."]],
+    [['I see black spots in my right eye.']],
+    [['No veo bien, ha ido empeorando poco a poco.']],
+  ])('%j is not sight loss or total loss', (lines) => {
+    for (const line of lines) recordCallerSpeech(callId, line);
+    const c = corroborate(callId, 'Possible sudden vision loss.');
+    expect(c.sightLossStated).toBe(false);
+    expect(c.totalLossStated).toBe(false);
+  });
+});
