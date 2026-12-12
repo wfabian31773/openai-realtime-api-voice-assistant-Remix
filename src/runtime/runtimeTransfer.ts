@@ -51,6 +51,7 @@ import type { TransferOutcome, TransferTwilioOps } from "./warmTransfer";
 import { TransferAcceptRegistry } from "./transferAccepts";
 import { createTransferTwilioOps, type MinimalTwilioClient } from "./transferTwilioOps";
 import { handleTransferAccept, handleTransferStatus } from "./transferAcceptWebhook";
+import { dictationTwimlAfterDial, providerDictationOn } from "./onCall/providerDictation";
 import type { LaneCallMetadata } from "./laneRegistry";
 import type { WebhookRequest, WebhookResponse } from "./voiceWebhook";
 
@@ -784,6 +785,10 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
    * the wait begins, read by the accept webhook BEFORE the settle, dropped
    * after the wait ends either way. */
   const officeConferences = new Map<string, string>();
+  /** officeCallSid -> the caller's call SID, for an on-call doctor's leg that
+   * gets the summary step once the patient hangs up (Wayne, 2026-12-12,
+   * `onCall/providerDictation.ts`). Same lifetime as officeConferences. */
+  const dictationLegs = new Map<string, string>();
   /** callerCallSid -> the office legs currently ringing for that caller,
    * so the caller ending can abandon them (Codex, PR #230 round 2). */
   const pendingByCaller = new Map<string, Set<string>>();
@@ -1100,6 +1105,7 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
               twilio: ops,
               awaitAccept: (officeCallSid) => {
                 officeConferences.set(officeCallSid, conferenceNameFor(metadata.callSid));
+                if (run && providerDictationOn(env)) dictationLegs.set(officeCallSid, metadata.callSid);
                 let forCaller = pendingByCaller.get(metadata.callSid);
                 if (!forCaller) {
                   forCaller = new Set();
@@ -1108,6 +1114,7 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
                 forCaller.add(officeCallSid);
                 const wait = accepts.waitFor(officeCallSid).finally(() => {
                   officeConferences.delete(officeCallSid);
+                  dictationLegs.delete(officeCallSid);
                   const remaining = pendingByCaller.get(metadata.callSid);
                   remaining?.delete(officeCallSid);
                   if (remaining && remaining.size === 0) pendingByCaller.delete(metadata.callSid);
@@ -1438,6 +1445,10 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
         env,
         accepts,
         conferenceFor: (officeCallSid) => officeConferences.get(officeCallSid),
+        afterConferenceFor: (officeCallSid) => {
+          const callerCallSid = dictationLegs.get(officeCallSid);
+          return callerCallSid && options.domain ? dictationTwimlAfterDial(options.domain, callerCallSid) : undefined;
+        },
         log,
       });
     },

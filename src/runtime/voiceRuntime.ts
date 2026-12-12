@@ -363,6 +363,14 @@ import { BOOKING_PATH_PREFIX, handleBookingPage, handleBookingStep, type PageRes
 import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
+import {
+  DICTATION_DONE_PATH,
+  DICTATION_RECORDING_PATH,
+  deliverProviderSummary,
+  handleDictationDone,
+  handleDictationRecording,
+  productionDeliveryDeps,
+} from "./onCall/providerDictation";
 
 /**
  * Twilio media frames held while the agent is being built — 10 seconds of
@@ -958,6 +966,20 @@ export function mountVoiceRuntime(
     });
     app.post(ON_CALL_STATUS_PATH, async (req: Request, res: Response) => {
       send(res, await handleOnCallStatus(toWebhookRequest(req), onCallSlot));
+    });
+    // The on-call doctor's spoken summary after the patient hangs up
+    // (onCall/providerDictation.ts). Mounted once, reading the slot's env.
+    app.post(DICTATION_DONE_PATH, (req: Request, res: Response) => {
+      send(res, handleDictationDone(toWebhookRequest(req), onCallSlot.env));
+    });
+    app.post(DICTATION_RECORDING_PATH, (req: Request, res: Response) => {
+      send(
+        res,
+        handleDictationRecording(toWebhookRequest(req), {
+          env: onCallSlot.env,
+          deliver: (rec) => deliverProviderSummary(rec, productionDeliveryDeps(onCallSlot.env)),
+        }),
+      );
     });
   }
 

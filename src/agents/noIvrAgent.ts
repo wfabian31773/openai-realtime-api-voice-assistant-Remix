@@ -675,13 +675,16 @@ export const REFUSED_ESCALATION_LINE = {
  * urgent; in about 7 staff booked the visit the doctor wanted, about 7 were
  * already handled, the rest could not reach the caller or had too little.
  * What the doctor said is on the call recording after the transfer (our
- * transcript stops at the handoff) and sometimes in NextGen.
+ * transcript stops at the handoff) and sometimes in NextGen; since the
+ * dictation step (onCall/providerDictation.ts) the doctor can also speak a
+ * summary after the patient hangs up, added under PROVIDER SUMMARY.
  */
 export const ON_CALL_FOLLOW_UP_PRIORITY = 'high' as const;
 export const ON_CALL_FOLLOW_UP_LINE =
-  'ON-CALL FOLLOW-UP, NOT AN EMERGENCY: the on-call doctor answered and spoke with the caller. Listen to the ' +
-  'call recording after the transfer, or read the doctor\'s NextGen note, and book any visit or callback the ' +
-  'doctor asked for. If nothing was asked for, resolve it.';
+  'ON-CALL FOLLOW-UP, NOT AN EMERGENCY: the on-call doctor answered and spoke with the caller. Read the ' +
+  'PROVIDER SUMMARY in the call transcript (the doctor may add it after the patient hangs up), or the call ' +
+  'recording or NextGen note if there is none, and book any visit or callback the doctor asked for. ' +
+  'If nothing was asked for, resolve it.';
 
 export function refusedEscalationNote(code: RefusedEscalationCode): string {
   if (code === 'triage_no_emergency') {

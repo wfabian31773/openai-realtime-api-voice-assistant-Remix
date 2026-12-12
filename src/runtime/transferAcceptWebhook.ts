@@ -28,6 +28,8 @@ export interface TransferAcceptDeps {
   accepts: TransferAcceptRegistry;
   /** The conference this office leg was dialled for. */
   conferenceFor: (officeCallSid: string) => string | undefined;
+  /** Verbs for this office leg after its conference ends (the on-call doctor's summary). */
+  afterConferenceFor?: (officeCallSid: string) => string | undefined;
   log?: (line: string) => void;
 }
 
@@ -66,6 +68,7 @@ export function handleTransferAccept(
   // and resolving the waiter can let the transfer proceed before this handler
   // has finished building its own response.
   const conferenceName = deps.conferenceFor(officeCallSid);
+  const afterConference = deps.afterConferenceFor?.(officeCallSid);
 
   const wasPending = deps.accepts.recordDigits(officeCallSid, req.body.Digits);
   if (!wasPending) {
@@ -90,7 +93,7 @@ export function handleTransferAccept(
     return xml(buildExpiredTransferTwiml());
   }
 
-  return xml(buildOfficeAcceptTwiml({ conferenceName }));
+  return xml(buildOfficeAcceptTwiml({ conferenceName, ...(afterConference ? { afterConference } : {}) }));
 }
 
 /**

@@ -2783,7 +2783,11 @@ import { callEnvironment } from "./callRecord";
  * vision emergency only the agent described gets triage questions before the
  * on-call doctor is paged (afterHoursEscalationGate `triage_first`), and an
  * answered transfer files a high follow-up, not an urgent ticket. Above v323
- * (main). No migration.
+ * (main). No migration. Also (card "Yes, dictation step"): the on-call
+ * doctor's leg is asked for a spoken summary once the patient hangs up; it is
+ * transcribed onto the call's transcript under PROVIDER SUMMARY and the ticket
+ * is refreshed (onCall/providerDictation.ts; off switch
+ * ON_CALL_PROVIDER_DICTATION=off).
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v324-on-call-triage-first-20261212";
