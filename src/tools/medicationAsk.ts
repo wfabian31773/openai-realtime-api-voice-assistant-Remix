@@ -66,8 +66,11 @@ const GENERIC_TERMS = new Set(
 );
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
 /** A drug named by the tech line's transcriber list. */
-const A_DRUG_NAME = new RegExp(
-  `\\b(?:${TECH_KEYTERMS.map((k) => fold(k)).filter((k) => !GENERIC_TERMS.has(k)).map(escape).join('|')})\\b`,
+const DRUG_NAMES = `(?:${TECH_KEYTERMS.map((k) => fold(k)).filter((k) => !GENERIC_TERMS.has(k)).map(escape).join('|')})`;
+const A_DRUG_NAME = new RegExp(`\\b${DRUG_NAMES}\\b`);
+/** A drug named only to be ruled out: "my other drops, not timolol" (Codex P2 on #587, round 3). */
+const A_DRUG_REFUSED = new RegExp(
+  String.raw`\b(?:not|don'?t|do\s+not|never|no\s+longer|instead\s+of|rather\s+than|ya\s+no|other\s+than)\b[^.,;?!]{0,20}\b` + DRUG_NAMES + String.raw`\b`,
 );
 /** A pharmacy named in the request itself. */
 const PHARMACY_NAMES =
@@ -75,7 +78,7 @@ const PHARMACY_NAMES =
 const A_PHARMACY_NAME = new RegExp(String.raw`\b${PHARMACY_NAMES}\b`);
 /** A pharmacy named only to be turned down: "don't send it to CVS", "not Walgreens" (Codex P2, round 2). */
 const A_PHARMACY_REFUSED = new RegExp(
-  String.raw`\b(?:not|don'?t|do\s+not|never|no\s+longer|instead\s+of|rather\s+than|ya\s+no)\b[^.?!]{0,30}\b${PHARMACY_NAMES}\b`,
+  String.raw`\b(?:not|don'?t|do\s+not|never|no\s+longer|instead\s+of|rather\s+than|ya\s+no)\b[^.,;?!]{0,20}\b${PHARMACY_NAMES}\b`,
 );
 
 /**
@@ -84,7 +87,7 @@ const A_PHARMACY_REFUSED = new RegExp(
  * destination (Codex P2 on #587).
  */
 const A_PHARMACY_CHANGE =
-  /\b(?:new|different|another|other)\s+pharmac|\b(?:chang\w*|switch\w*|mov\w*|transfer\w*)\s+(?:\w+\s+){0,3}pharmac|\bno\s+longer\s+(?:use|go|going)\b|\b(?:otra|nueva)\s+farmacia|\bcambiar\s+(?:\w+\s+){0,2}farmacia/;
+  /\b(?:new|different|another|other)\s+pharmac|\b(?:chang\w*|switch\w*|mov\w*|transfer\w*)\s+(?:\w+\s+){0,3}pharmac|\bno\s+longer\s+(?:use|go|going)\b|\b(?:somewhere|someplace)\s+else\b|\belsewhere\b|\bby\s+mistake\b|\bwrong\s+pharmac|\b(?:otra|nueva)\s+farmacia|\bcambiar\s+(?:\w+\s+){0,2}farmacia/;
 
 function given(value: string): boolean {
   return value.trim().length > 0;
@@ -107,7 +110,7 @@ export function medicationAskBeforeFiling(
   const t = fold(input.text);
   if (!NEEDS_A_PHARMACY.test(t)) return null;
   const want: string[] = [];
-  if (!given(input.medication) && !A_DRUG_NAME.test(t)) want.push('medication');
+  if (!given(input.medication) && !(A_DRUG_NAME.test(t) && !A_DRUG_REFUSED.test(t))) want.push('medication');
   const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t) && !A_PHARMACY_REFUSED.test(t);
   if (!given(input.pharmacy) && !pharmacyInWords) want.push('pharmacy');
   if (want.length === 0) return null;
