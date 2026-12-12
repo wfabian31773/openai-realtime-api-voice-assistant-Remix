@@ -12,6 +12,8 @@ export const PCP_FACILITY_TYPES = [
   'hospital_medical_facility', 'pharmacy', 'pharmaceutical_representative',
   'other_healthcare_organization',
 ] as const;
+import type { FiledPatientTicket } from './laterDetail';
+
 export type PcpFacilityType = (typeof PCP_FACILITY_TYPES)[number];
 
 /** One filing on a call: which door it went through, and who it was about. */
@@ -21,6 +23,8 @@ export type FiledTicket = {
   patient: PatientIdentity;
   /** The disposition recorded for this patient, restored when the call comes back to them. */
   disposition?: PcpDisposition;
+  /** v319: the patient door's filed payload, so a later detail is sent on (`laterDetail.ts`). */
+  patientFiling?: FiledPatientTicket;
 };
 
 /**
@@ -1304,7 +1308,12 @@ export class PcpDirector {
    * Record that this call's request is filed, and through which door.
    * First write wins — see `ticketFiled`.
    */
-  markTicketFiled(callId: string, door: 'pcp' | 'create_ticket', ticketNumber?: string): void {
+  markTicketFiled(
+    callId: string,
+    door: 'pcp' | 'create_ticket',
+    ticketNumber?: string,
+    patientFiling?: FiledPatientTicket,
+  ): void {
     const state = this.get(callId);
     const patient = currentPatient(state);
     const filings = (state.ticketsFiled ??= []);
@@ -1323,6 +1332,7 @@ export class PcpDirector {
       ...(ticketNumber ? { ticketNumber } : {}),
       patient,
       ...(state.dispositionRecorded ? { disposition: state.dispositionRecorded } : {}),
+      ...(patientFiling ? { patientFiling } : {}),
     };
     filings.push(filed);
     state.ticketFiled ??= filed;
