@@ -75,6 +75,7 @@ export function buildUrgentTransferSms(opts: UrgentTransferSmsOptions, callTime:
       ? `🏥 URGENT — ROUTED TO OFFICE - ${callTime}\n`
       : `📞 INCOMING TRANSFER - ${callTime}\n`;
   smsBody += `From: ${opts.callerNumber || 'Unknown'}\n`;
+  if (d?.callerLanguage === 'es') smsBody += `🗣 CALLER SPEAKS SPANISH\n`;
   if (opts.note) {
     smsBody += `\n⚠️ ${opts.note}\n`;
   }

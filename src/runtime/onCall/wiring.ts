@@ -159,6 +159,7 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
       store: drainStore,
       config: drainConfig,
       host: host ?? "",
+      linkEnv: env,
       sendSms: refuse,
       placeCall: refuse,
       endCall,
@@ -182,6 +183,7 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
     store,
     config,
     host,
+    linkEnv: env,
     sendSms,
     placeCall: async (input) => {
       let client: Awaited<ReturnType<typeof twilio>>;

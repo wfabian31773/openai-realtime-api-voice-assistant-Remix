@@ -28,7 +28,7 @@ async function defaultQuery(text: string, params?: unknown[]): Promise<{ rows: a
 export type OnCallMode = "live" | "test";
 export type EscalationStatus = "active" | "accepted" | "exhausted" | "cancelled" | "failed";
 export type EscalationPhase = "due" | "ringing";
-export type AttemptKind = "warm_transfer" | "call" | "sms" | "nudge_sms";
+export type AttemptKind = "warm_transfer" | "call" | "sms" | "nudge_sms" | "link";
 /**
  * Every outcome an attempt can carry. `taken_elsewhere` is a call still
  * ringing when another of the chain's calls took the patient; we hung it up.
