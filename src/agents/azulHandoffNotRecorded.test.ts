@@ -140,6 +140,24 @@ describe('a transfer target is registered only for a recorded hand-off', () => {
   }
 });
 
+describe('a later answer that records nothing withdraws an earlier transfer target', () => {
+  for (const [label, reply] of [
+    ['not recorded', { body: { tool: 'sage_handoff', result: notRecorded } }],
+    ['no answer (HTTP 503)', { status: 503, body: 'service unavailable' }],
+  ] as const) {
+    it('recorded cold_transfer, then ' + label + ': transfer_to_office does not dial', async () => {
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: recordedTransfer } }, reply];
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      const t = await c.run('transfer_to_office', {});
+      expect(c.dial).not.toHaveBeenCalled();
+      expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+      c.end();
+    });
+  }
+});
+
 describe('(4) sage_handoff itself gets no answer', () => {
   for (const [label, reply] of [
     ['HTTP 500', { status: 500, body: 'internal error' }],
@@ -206,13 +224,15 @@ describe('(5) what the voice app sends as callContext', () => {
     c.end();
   });
 
-  it('forgets the remembered attemptRef when the call ends', async () => {
+  it('keeps the remembered attemptRef in the call itself: a new agent for the same call id starts without it', async () => {
     const c = newCall();
     replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF } } }];
     await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
     c.end();
-    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
-    const body = sent.find((s) => s.tool === 'sage_handoff')!.body as { callContext: Record<string, unknown> };
+    const later = createAzulSchedulingAgent(undefined, { callId: c.callId, callSid: 'CAhandofftestlate', callerPhone: '+17605550199' } as never);
+    const handoff = (later.tools as any[]).find((x) => x.name === 'sage_handoff');
+    await handoff.invoke({}, JSON.stringify({ ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' }));
+    const body = sent.filter((s) => s.tool === 'sage_handoff').slice(-1)[0].body as { callContext: Record<string, unknown> };
     expect(body.callContext).not.toHaveProperty('attemptRef');
   });
 });

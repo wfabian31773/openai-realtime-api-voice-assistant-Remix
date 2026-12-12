@@ -251,10 +251,6 @@ const transferBridgeCallbackIds = new Map<string, number>();
 // the floor — losing office_joined_at on exactly the fast transfers we most
 // want to measure. Buffered here and flushed when the id lands.
 const pendingBridgeUpdates = new Map<string, Array<{ officeJoinedAt?: string; officeLeftAt?: string; bridgeSeconds?: number }>>();
-// callId → the attemptRef this call's sage_book answer carried. The service
-// issues it; a sage_handoff about that booking sends it back so the hand-off
-// joins the call-back the booking already recorded instead of making a second.
-const bookingAttemptRefs = new Map<string, string>();
 const transferTargets = new Map<string, {
   number: string;
   team: string | null;
@@ -323,7 +319,6 @@ export function registerAzulOfficeTransferCallback(callId: string, cb: AzulOffic
 export function unregisterAzulOfficeTransferCallback(callId: string): void {
   officeTransferCallbacks.delete(callId);
   transferTargets.delete(callId);
-  bookingAttemptRefs.delete(callId);
   transferredCalls.delete(callId);
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
@@ -1011,6 +1006,15 @@ export function createAzulSchedulingAgent(
     dialedNumber: metadata?.dialedNumber,
   });
 
+  /**
+   * The attemptRef this call's latest sage_book answer carried. The service
+   * issues it; a sage_handoff about that booking sends it back so the hand-off
+   * joins the call-back the booking already recorded instead of making a
+   * second. Held in this call's own closure, so a sage_book answer that lands
+   * after the call is torn down has nothing global to repopulate.
+   */
+  let bookingAttemptRef: string | undefined;
+
   /** Calls whose identity the SERVER confirmed. Drives the sage_handoff
    *  fallback below; independent of the director, which can be switched off. */
   const verifiedThisCall = (): boolean =>
@@ -1112,9 +1116,9 @@ export function createAzulSchedulingAgent(
         markDirectorVerified(result);
         void stampVerifiedIdentity(result);
       }
-      if (name === 'sage_book' && metadata?.callId) {
+      if (name === 'sage_book') {
         const ref = attemptRefFromBookAnswer(result);
-        if (ref) bookingAttemptRefs.set(metadata.callId, ref);
+        if (ref) bookingAttemptRef = ref;
       }
       return result;
     } finally {
@@ -1424,7 +1428,7 @@ export function createAzulSchedulingAgent(
           callId: metadata?.callId,
           attemptRef: resolveAttemptRef({
             handoffReason: args.handoffReason,
-            remembered: metadata?.callId ? bookingAttemptRefs.get(metadata.callId) : undefined,
+            remembered: bookingAttemptRef,
             modelValue: modelAttemptRef,
           }),
         }),
@@ -1462,7 +1466,10 @@ export function createAzulSchedulingAgent(
       }
 
       // A not-recorded answer still carries the routing's method and number;
-      // the service has said not to transfer, so no target is registered.
+      // the service has said not to transfer, so no target is registered, and
+      // a target an earlier recorded hand-off left on this call is withdrawn:
+      // the latest answer is the one that authorizes a transfer.
+      if (asksCallerToCallOffice(outcome) && metadata?.callId) transferTargets.delete(metadata.callId);
       if (isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164 && metadata?.callId) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
