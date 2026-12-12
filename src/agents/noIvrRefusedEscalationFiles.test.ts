@@ -309,7 +309,7 @@ describe('the urgent transfer record beside a refused-escalation ticket (Codex P
     await recordFiled();
 
     const record = h.submitSimplifiedTicket.mock.calls[1][0];
-    expect(record.priority).toBe('urgent');
+    expect(record.priority).toBe('high');
     expect(record.reasonForCalling).toMatch(/^Request Type: Urgent\/Emergency Transfer/);
     // Its own key and no per-call claim — otherwise the sink hands VA-EARLIER back and posts nothing.
     expect(record.secondTicketOnThisCall).toEqual({ keySuffix: 'urgent-transfer' });
@@ -344,7 +344,7 @@ describe('the urgent transfer record beside a refused-escalation ticket (Codex P
     await call(agent, 'escalate_to_human', CLINICIAN);
     await vi.waitFor(() => expect(h.submitSimplifiedTicket).toHaveBeenCalledTimes(1));
     const record = h.submitSimplifiedTicket.mock.calls[0][0];
-    expect(record.priority).toBe('urgent');
+    expect(record.priority).toBe('high');
     expect(record.secondTicketOnThisCall).toBeUndefined();
     // The clinician named no patient, so the only note is the stand-in's (v93).
     expect(record.additionalDetails).toBe(STAND_IN_NAME_NOTE);
