@@ -1179,8 +1179,46 @@ describe('round 10: urgent duty is never superseded', () => {
     d.end();
     await sweepAzulUnresolvedCall(d.callId);
     expect((await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual([
-      'azul-sweep-' + d.callId,
+      'azul-sweep-' + d.callId + '-r1',
     ]);
+  });
+
+  it('when a merged post fails, the next obligation merges under its own key, never the first one\'s', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const d = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 147 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 148 } } },
+    ];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    await d.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    await d.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'routine oceanside question' });
+    await d.run('get_patient_appointments', {});
+    await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    d.end();
+    // The first (urgent) merged ticket's posts both come back failed: its response may have been lost.
+    vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await sweepAzulUnresolvedCall(d.callId);
+    const keys = (await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toContain('azul-sweep-' + d.callId + '-r1');
+    expect(keys).toContain('azul-sweep-' + d.callId + '-r2');
+  });
+
+  it('an obligation registered by a hand-off urgent only by its request method stays urgent', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 149 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 150 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'urgent by method' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'routine oceanside question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/urgent by method/);
+    expect(text).toMatch(/routine oceanside question/);
   });
 
   it('a transfer registration that reuses an already-ticketed callbackId files its obligation under a key of its own', async () => {

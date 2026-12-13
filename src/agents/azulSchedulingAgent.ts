@@ -324,7 +324,7 @@ type TransferObligation = {
   keySuffix: string;
   /** The registering hand-off's per-call sequence (sentHandoffGeneration). */
   seq: number;
-  /** The shared urgency predicate, applied once at registration. */
+  /** The registering hand-off's computed urgency (isUrgentHandoff over its request and answer). */
   urgent: boolean;
 };
 
@@ -367,16 +367,12 @@ const transferObligations = new Map<string, TransferObligation[]>();
 /** A transfer was registered (see the registration rules above). */
 function promiseTransfer(
   callId: string,
-  packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string; seq: number },
+  packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string; seq: number; urgent: boolean },
 ): void {
-  const urgent = isUrgentPacket(packet);
-  const kept = urgent ? [] : (transferObligations.get(callId) ?? []).filter((o) => o.urgent);
-  transferObligations.set(callId, [...kept, { ...packet, urgent, dialed: false }]);
-}
-
-/** The shared urgency predicate, applied to a stored hand-off packet. */
-function isUrgentPacket(packet: { handoff: TransferObligation['handoff']; resultRaw: string }): boolean {
-  return isUrgentHandoff({ handoffReason: packet.handoff.handoffReason }, unwrapToolAnswer(packet.resultRaw));
+  // The handler's own urgency is passed in: the stored packet does not carry
+  // the request's method, so recomputing it here could read urgent as routine.
+  const kept = packet.urgent ? [] : (transferObligations.get(callId) ?? []).filter((o) => o.urgent);
+  transferObligations.set(callId, [...kept, { ...packet, dialed: false }]);
 }
 
 /**
@@ -969,7 +965,9 @@ async function fileOutstandingObligations(
     const filed = await fileLocationQueueTicket(
       handoff,
       o.resultRaw,
-      { callId, callSid, ticketKey: merge ? sweepTicketKey(callId) : obligationTicketKey(callId, o) },
+      // A merged ticket's key is specific to its obligation, so a merged post
+      // whose response was lost is never replayed for a different obligation.
+      { callId, callSid, ticketKey: merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o) },
       o.dialed,
       urgent ? 'urgent' : undefined,
     );
@@ -1771,7 +1769,7 @@ export function createAzulSchedulingAgent(
           resultRaw: result,
         });
         // The newest target's packet replaces any older office's obligation.
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent), seq: sentGeneration });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent), seq: sentGeneration, urgent });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
