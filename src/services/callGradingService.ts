@@ -1085,7 +1085,6 @@ const NON_CLINICAL_USES: RegExp[] = [
   // "Should I go to the emergency room?" and "I was told to go to the
   // emergency room" are not here and still count (Codex rounds 1-2, #596).
   /\b(?:went to|been to|been in|was in|was at|were in|were at|visited) (?:the |an? )?emergency (?:room|department)\b/gi,
-  /\b(?:case manager|social worker|calling from)\b[^.?!]{0,30}\bemergency (?:room|department)\b/gi,
   // "stat" as an office's priority word, never a symptom
   /\b(?:a|as a|two|three) stat\b/gi,
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
@@ -1106,10 +1105,17 @@ const NON_CLINICAL_USES: RegExp[] = [
 const ACUTE_CONTEXT =
   /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
 
+const STAFF_DEPARTMENT =
+  /(\b(?:case manager|social worker|calling from)\b[^.?!]{0,30}?)\bemergency (?:room|department)\b/gi;
+
 /** A caller line with the non-clinical uses blanked out. */
 function clinicalWords(line: string): string {
   if (ACUTE_CONTEXT.test(line)) return line;
-  return NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), line);
+  // The caller's own job ("case manager, emergency department"): only the
+  // department words go; anything between stays, so "calling from the stroke
+  // unit at the emergency department" still says stroke (Codex, #596).
+  const withoutDept = line.replace(STAFF_DEPARTMENT, '$1');
+  return NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), withoutDept);
 }
 
 // Only the CALLER's words can raise an emergency. The agent's own safety

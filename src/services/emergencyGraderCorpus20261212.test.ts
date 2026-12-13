@@ -162,6 +162,8 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     "Both my eyes went dark and I can't see out of them.",
     "Since this morning I can't see the screen with my left eye.",
     "I woke up and I can't see it, everything is grey.",
+    'Calling from the stroke unit at the emergency department.',
+    "I suddenly can't see the screen with my left eye.",
   ]) {
     it(`still flags: ${caller}`, () => {
       const r = grade('tech', caller);
