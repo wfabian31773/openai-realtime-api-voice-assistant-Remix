@@ -27,6 +27,7 @@ const REPO = process.env.OBSERVATORY_GITHUB_REPO || 'wfabian31773/openai-realtim
 const CACHE_MS = 2 * 60 * 1000;
 /** Safety stop only; hitting it is reported as `partial`, never silent. */
 const MAX_PAGES = 50;
+const HYDRATE_CONCURRENCY = 4;
 const CODEX_AUTHOR = 'github-actions[bot]';
 
 export interface FixTrackerResponse {
@@ -84,8 +85,9 @@ async function isLive(mergeSha: string, buildSha: string | null): Promise<boolea
   }
 }
 
-async function factsFor(pr: any, buildSha: string | null): Promise<PrFacts> {
-  const base: PrFacts = {
+/** What the PR list already says, with no extra GitHub calls. */
+function listFacts(pr: any): PrFacts {
+  return {
     number: pr.number,
     title: pr.title,
     url: pr.html_url,
@@ -101,6 +103,12 @@ async function factsFor(pr: any, buildSha: string | null): Promise<PrFacts> {
     codexReviews: [],
     live: null,
   };
+}
+
+/** Adds what the card needs beyond the list: live state, or mergeability, CI and Codex. */
+async function hydrate(listed: PrFacts, buildSha: string | null): Promise<PrFacts> {
+  const base: PrFacts = { ...listed };
+  const pr = { number: base.number };
   if (base.merged) {
     base.live = base.mergeCommitSha ? await isLive(base.mergeCommitSha, buildSha) : null;
     return base;
@@ -153,13 +161,22 @@ export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResp
     const linked = list
       .map((pr) => ({ pr, markers: parseFixMarkers(pr.body) }))
       .filter((x) => x.markers.length > 0);
-    const prs = await Promise.all(
-      linked.map(async (x) => ({ facts: await factsFor(x.pr, buildSha), markers: x.markers })),
-    );
+    const listed = linked.map((x) => ({ facts: listFacts(x.pr), markers: x.markers }));
+    // Pick each category's PR from list data first, then fetch details only for the
+    // picked ones, a few at a time, so old fixes cost nothing and bursts stay small.
+    const picked = new Map<string, PrFacts | null>();
+    for (const key of categoryKeys) picked.set(key, pickPrForCategory(key, listed));
+    const toHydrate = [...new Map([...picked.values()].filter((p): p is PrFacts => !!p).map((p) => [p.number, p])).values()];
+    const hydrated = new Map<number, PrFacts>();
+    for (let i = 0; i < toHydrate.length; i += HYDRATE_CONCURRENCY) {
+      const batch = await Promise.all(toHydrate.slice(i, i + HYDRATE_CONCURRENCY).map((p) => hydrate(p, buildSha)));
+      for (const f of batch) hydrated.set(f.number, f);
+    }
     const trends = await categoryTrends(categoryKeys).catch(() => new Map());
     const byCategory: FixTrackerResponse['byCategory'] = {};
     for (const key of categoryKeys) {
-      const status = fixStatusFor(pickPrForCategory(key, prs));
+      const choice = picked.get(key);
+      const status = fixStatusFor(choice ? hydrated.get(choice.number) ?? choice : null);
       byCategory[key] = { ...status, effect: effectSinceMerge(trends.get(key) ?? [], status.mergedAt) };
     }
     const body: FixTrackerResponse = { ...head, configured: true, partial: !complete, byCategory };

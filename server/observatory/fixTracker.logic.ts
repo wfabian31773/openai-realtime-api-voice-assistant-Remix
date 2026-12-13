@@ -65,6 +65,12 @@ export function parseCodexReview(body: string | null | undefined): CodexReview |
   for (const m of body.matchAll(CODEX_FINDING_RE)) {
     findings.push({ severity: m[1], location: m[2], text: m[3].trim() });
   }
+  // A P0/P1 tag the line format did not match is still a major: count it, never drop it.
+  const rawMajors = (body.match(/\[P[01]\]/g) ?? []).length;
+  const parsedMajors = findings.filter((f) => MAJOR_SEVERITIES.has(f.severity)).length;
+  for (let i = parsedMajors; i < rawMajors; i++) {
+    findings.push({ severity: 'P1', location: '?', text: 'Codex major finding in a form the tracker could not read' });
+  }
   const v = /VERDICT:\s*(CLEAN|CHANGES)\s*$/m.exec(body);
   return { headSha: head[1], findings, verdict: v ? (v[1] as 'CLEAN' | 'CHANGES') : null };
 }

@@ -64,6 +64,10 @@ describe('Codex review bodies', () => {
     expect(r.findings.map((f) => f.severity)).toEqual(['P1', 'P2']);
     expect(r.verdict).toBe('CHANGES');
   });
+  it('a P1 written in a form the line parser misses still counts as a major', () => {
+    const r = parseCodexReview(`Codex review of head ${HEAD}\n\n1. [P1] src/a.ts:10: breaks paging\n- [P2] src/b.ts:3 - minor\n\nVERDICT: CHANGES`)!;
+    expect(fixStatusFor(pr({ codexReviews: [r] })).stage).toBe('blocked');
+  });
   it('is not fooled by a human comment', () => {
     expect(parseCodexReview('Codex round 2, both P2s fixed')).toBeNull();
   });
