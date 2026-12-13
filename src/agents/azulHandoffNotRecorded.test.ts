@@ -582,6 +582,31 @@ describe('round 8: urgent duties survive a newer non-urgent or refused hand-off'
     c.end();
   });
 
+  it('a newer urgent_symptom hand-off without method does not take the page over: on-call is still paged once', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    const waitRelease = deferFirstThen(urgentRecorded, urgentRecorded);
+    const older = c.run('sage_handoff', URGENT);
+    const release = await waitRelease();
+    const { method: _omit, ...noMethod } = URGENT;
+    await c.run('sage_handoff', noMethod);
+    release();
+    await older;
+    expect(page).toHaveBeenCalledTimes(1);
+    c.end();
+  });
+
+  for (const method of [undefined, 'callback']) {
+    it('a recorded transfer_to_office answer with method ' + String(method) + ' reaches the model as a call-back', async () => {
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, method } } }];
+      const out = await c.run('sage_handoff', HANDOFF_ARGS);
+      expect(out.result).toMatchObject({ method: 'callback', next_action: 'promise_callback', say: RECORDED_CALLBACK_SCRIPT });
+      expect(JSON.stringify(out)).not.toContain('+17605550100');
+      c.end();
+    });
+  }
+
   it('with no call id, a recorded transfer reaches the model as a call-back', async () => {
     const agent = createAzulSchedulingAgent(undefined, { callSid: 'CAhandoffnoid', callerPhone: '+17605550199' } as never);
     replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: recordedTransfer } }];

@@ -1034,6 +1034,8 @@ export function createAzulSchedulingAgent(
    * fails, never takes them over.
    */
   let lastUrgentSentGeneration = 0;
+  /** Same rule for the on-call page: only a newer hand-off that will itself page takes it over. */
+  let lastPagingSentGeneration = 0;
   /** Counts this call's sage_book calls, so a slower, older booking cannot overwrite a newer one's attemptRef. */
   let bookingGeneration = 0;
 
@@ -1451,6 +1453,9 @@ export function createAzulSchedulingAgent(
       const sentGeneration = ++sentHandoffGeneration;
       const urgentRequest = args.handoffReason === 'urgent_symptom' || args.method === 'urgent_escalation';
       if (urgentRequest) lastUrgentSentGeneration = sentGeneration;
+      // One predicate for paging ownership and for the dial below.
+      const pagesOnCall = args.method === 'urgent_escalation';
+      if (pagesOnCall) lastPagingSentGeneration = sentGeneration;
       const result = await tracked('sage_handoff', compact({
         ...rest,
         patient: compact({
@@ -1499,6 +1504,7 @@ export function createAzulSchedulingAgent(
       const superseded = sentGeneration !== sentHandoffGeneration;
       // Urgent duties survive supersession until a newer urgent hand-off owns them.
       const keepsUrgentDuty = urgentRequest && lastUrgentSentGeneration === sentGeneration;
+      const keepsPagingDuty = pagesOnCall && lastPagingSentGeneration === sentGeneration;
       const transferWithdrawn = !superseded && generation !== handoffGeneration;
       // The dial needs all three: recorded, routed cold_transfer with a number,
       // AND next_action transfer_to_office. A recorded cold_transfer whose
@@ -1517,9 +1523,12 @@ export function createAzulSchedulingAgent(
           ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
           : transferAnswer && transferWithdrawn
             ? JSON.stringify({ tool: 'sage_handoff', result: withdrawnTransferAnswer(answer ?? {}) })
-            : isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && !transferAnswer
+            : isRecordedOutcome(outcome) &&
+                (parsed?.method === 'cold_transfer' || parsed?.next_action === 'transfer_to_office') &&
+                !transferAnswer
               ? // Recorded, but its routing cannot be dialled (next_action not
-                // transfer_to_office, or no number): no target was registered,
+                // transfer_to_office, a transfer next_action without cold_transfer,
+                // no number, or no call id): no target was registered,
                 // so the model is told the call-back, never the transfer.
                 JSON.stringify({
                   tool: 'sage_handoff',
@@ -1576,7 +1585,7 @@ export function createAzulSchedulingAgent(
       // with an allowed callerType — set them BEFORE invoking the callback.
       // A superseded hand-off dials nothing: the newer one decides the routing,
       // and an urgent newer one pages on-call itself.
-      if ((!superseded || keepsUrgentDuty) && args.method === 'urgent_escalation' && handoffCallback && metadata?.callId) {
+      if ((!superseded || keepsPagingDuty) && pagesOnCall && handoffCallback && metadata?.callId) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,
