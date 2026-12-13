@@ -163,6 +163,17 @@ describe("a persona call", () => {
     expect(r.toolCalls[0].invalid).toBe(true);
     expect(failedChecks(r)).toEqual(["key_must_file"]);
   });
+  it("arguments that parse to null are treated as empty, not a crash", async () => {
+    const strict = { ...bound, tools: [{ type: "function", name: "file_tech_ticket", description: "", parameters: { required: ["reason"] } }] } as unknown as BoundAgent;
+    const r = await runPersonaCall({
+      persona,
+      bound: strict,
+      agentModel: scripted([{ content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "null" }] }, { content: "Filed." }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader: noGrader,
+    });
+    expect(r.toolCalls[0]).toEqual({ name: "file_tech_ticket", args: {}, invalid: true });
+  });
   it("an empty caller completion is not a hang-up and cannot pass", async () => {
     const r = await runPersonaCall({
       persona,

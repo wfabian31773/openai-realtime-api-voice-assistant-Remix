@@ -226,7 +226,9 @@ export async function runPersonaCall(input: {
       for (const call of reply.toolCalls) {
         let args: Record<string, unknown> = {};
         try {
-          args = JSON.parse(call.argumentsJson) as Record<string, unknown>;
+          const parsed: unknown = JSON.parse(call.argumentsJson);
+          // null, arrays and scalars dispatch as empty too: only an object carries arguments.
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
         } catch {
           /* malformed arguments dispatch as empty, as on the live bridge */
         }
