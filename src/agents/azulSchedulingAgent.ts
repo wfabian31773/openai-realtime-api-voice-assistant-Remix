@@ -1081,10 +1081,11 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     if (!(await waitForInFlightHandoffs(callId, azulSweepTiming.handoffWaitMs))) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' still had a hand-off in flight after ' + azulSweepTiming.handoffWaitMs + ' ms; sweeping without it');
     }
-    // From here a late hand-off answer files its own ticket instead of
-    // registering a transfer this sweep might not see.
-    markCallSwept(callId);
     await drainTicketChain(callId);
+    // From here (no await since the drain ended) a late hand-off answer files
+    // its own ticket instead of registering a transfer or queueing a filing
+    // this sweep might not see.
+    markCallSwept(callId);
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -1875,7 +1876,13 @@ export function createAzulSchedulingAgent(
         // nothing: the newer one files its own ticket (or transfers). Urgent
         // duty is never superseded, so an urgent one always files its own.
         // This hand-off's own key: never the cached ticket of another one.
-        const ticketKey = handoffCallId ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent)) : undefined;
+        // A transfer answered past the sweep files in place of its obligation, so
+        // it takes the obligation's registration-specific key: never the cached
+        // ticket of an earlier call-back that shared its callbackId.
+        const lateTransfer = callOver && transferAnswer;
+        const ticketKey = handoffCallId
+          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent) + (lateTransfer ? `-r${sentGeneration}` : ''))
+          : undefined;
         const file = async () => {
           // Queued behind another filing: a routine ticket whose caller has since
           // been connected live is no longer owed. A newer hand-off that was
@@ -1887,7 +1894,9 @@ export function createAzulSchedulingAgent(
           // Reserved BEFORE the first post: a post whose response is lost may
           // still have saved the ticket, and a later retry under the same key
           // would then get that first ticket back.
-          const coveringSeq = handoffCallId && ticketKey ? coveringSeqFor(handoffCallId, ticketKey, sentGeneration) : sentGeneration;
+          // Past the sweep there is nothing left to settle, and the per-call maps
+          // are gone: a late filing must not recreate them.
+          const coveringSeq = handoffCallId && ticketKey && !callOver ? coveringSeqFor(handoffCallId, ticketKey, sentGeneration) : sentGeneration;
           const filed = await fileLocationQueueTicket(
             handoffContext,
             result,
@@ -1906,12 +1915,13 @@ export function createAzulSchedulingAgent(
           // Only a hand-off the service recorded settles anything: the ticket
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
-          if (filed && handoffCallId && ticketKey && isRecordedOutcome(outcome)) {
+          if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
             settleCoveredObligations(handoffCallId, coveringSeq, urgent);
           }
           return filed;
         };
-        void (handoffCallId ? enqueueTicket(handoffCallId, file) : file());
+        // Past the sweep, filed directly: the call's filing queue is gone with it.
+        void (handoffCallId && !callOver ? enqueueTicket(handoffCallId, file) : file());
       }
 
       // Urgent escalations additionally dial the on-call human into the

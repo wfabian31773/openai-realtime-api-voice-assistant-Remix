@@ -1333,8 +1333,34 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(c.dial).not.toHaveBeenCalled();
     const filed = await ticketCalls(c.callId);
     expect(JSON.stringify(filed)).toMatch(/late urgent question/);
-    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toContain('azul-handoff-' + c.callId + '-cb155-u');
+    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toContain('azul-handoff-' + c.callId + '-cb155-u-r1');
     expect(page).not.toHaveBeenCalled();
+    warns.mockRestore();
+  });
+
+  it('a late transfer answer that reuses an already-ticketed callbackId files under its own registration key, outside the call queue', async () => {
+    azulSweepTiming.handoffWaitMs = 50;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const c = newCall();
+    let release: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'sage_handoff' && ++count === 2) await new Promise<void>((r) => { release = r; });
+      const result = tool !== 'sage_handoff' ? {} : count === 1 ? callbackRecorded : { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 92 };
+      return new Response(JSON.stringify({ tool, result }));
+    }));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    const running = c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'late oceanside question' });
+    while (!release) await new Promise((r) => setImmediate(r));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    release();
+    await running;
+    await new Promise((r) => setTimeout(r, 300));
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92-r2']);
     warns.mockRestore();
   });
 
