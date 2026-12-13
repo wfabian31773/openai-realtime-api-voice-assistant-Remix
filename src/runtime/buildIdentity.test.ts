@@ -214,6 +214,8 @@ describe("the build SHA is written at build time, never committed", () => {
     expect(githubRefFrom({ ...info, traceable: true })).toEqual({ sha: info.gitShaFull, exact: true });
     // No base: the build SHA alone (GitHub decides; a 404 reads unknown).
     expect(githubRefFrom({ traceable: false, gitShaFull: "a".repeat(40), mainBaseShaFull: null })).toEqual({ sha: "a".repeat(40), exact: true });
+    // A malformed SHA (e.g. a branch name) is never compared.
+    expect(githubRefFrom({ traceable: true, gitShaFull: "main" })).toBeNull();
     // A dirty tree may have reverted the fix: unknown, even with a base.
     expect(githubRefFrom({ dirty: true, reason: "dirty", gitShaFull: null, traceable: false, mainBaseShaFull: onMain })).toBeNull();
   });

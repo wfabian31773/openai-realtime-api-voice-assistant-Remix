@@ -78,11 +78,12 @@ export function deployedGithubRef(read: () => Partial<BuildInfo> = getBuildInfo)
 export function githubRefFrom(b: Partial<BuildInfo>): GithubRef | null {
   // A dirty or unreadable tree may have reverted anything: unknown (Codex, #597).
   if (b.dirty === true || (b.reason != null && b.reason !== undefined)) return null;
-  if (typeof b.gitShaFull !== "string") return null;
+  const isSha = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{40}$/.test(v);
+  if (!isSha(b.gitShaFull)) return null;
   if (b.traceable === false) {
     // The local origin/main may just be stale: try the build SHA first (GitHub
     // may know it), and fall back to the base when GitHub cannot resolve it.
-    return typeof b.mainBaseShaFull === "string"
+    return isSha(b.mainBaseShaFull)
       ? { sha: b.gitShaFull, exact: true, fallback: { sha: b.mainBaseShaFull, exact: false } }
       : { sha: b.gitShaFull, exact: true };
   }

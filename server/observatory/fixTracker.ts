@@ -74,6 +74,7 @@ async function allPages<T>(path: string): Promise<{ items: T[]; complete: boolea
 async function isLive(mergeSha: string, ref: GithubRef | null): Promise<boolean | null> {
   if (!ref) return null;
   const first = await liveAgainst(mergeSha, ref.sha, ref.exact);
+  if (first === null) return null;
   if (first !== 'unresolvable' || !ref.fallback) return first === 'unresolvable' ? null : first;
   const second = await liveAgainst(mergeSha, ref.fallback.sha, false);
   return second === 'unresolvable' ? null : second;
@@ -91,8 +92,10 @@ async function liveAgainst(mergeSha: string, buildSha: string, exact: boolean): 
     const live = contained ? true : exact ? false : null;
     if (live !== null) liveCache.set(key, live);
     return live;
-  } catch {
-    return 'unresolvable';
+  } catch (err) {
+    // Only a commit GitHub cannot resolve (404/422) earns the fallback; auth,
+    // rate-limit and network failures read unknown without a second request.
+    return /GitHub (404|422)\b/.test(err instanceof Error ? err.message : '') ? 'unresolvable' : null;
   }
 }
 
