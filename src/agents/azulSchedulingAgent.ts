@@ -2248,6 +2248,9 @@ export function createAzulSchedulingAgent(
           // been connected live is no longer owed. A newer hand-off that was
           // merely sent does not drop it (that request may still fail and
           // leave this recorded call-back with no ticket). Urgent duty always files.
+          // The caller's current speech is latched first: words said while this
+          // filing waited keep it owed.
+          latchHeardSymptom(handoffCallId, metadata?.callSid);
           if (handoffCallId && !filingUrgent && !symptomHeard.has(handoffCallId) && hasAzulTransferAccepted(handoffCallId)) {
             return false;
           }
@@ -2284,6 +2287,7 @@ export function createAzulSchedulingAgent(
           // this exact key, never a different one.
           // One entry per key: a repeat failure under it only counts the attempt.
           // A routine one is not owed once a live transfer connected meanwhile.
+          if (!filed) latchHeardSymptom(handoffCallId, metadata?.callSid);
           if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || symptomHeard.has(handoffCallId) || !hasAzulTransferAccepted(handoffCallId))) {
             notePendingFiling(handoffCallId, {
               handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: covering.symptomUrgent,

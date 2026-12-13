@@ -2988,5 +2988,29 @@ describe('round 10: urgent duty is never superseded', () => {
       await new Promise((r) => setTimeout(r, 300));
       expect((await explicitFor((k) => k.includes('-' + c.callId + '-cb424'))).length).toBeGreaterThan(0);
     });
+
+    it('a queued routine filing reads speech said while it waited before a connected transfer can drop it', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      let release: ((v: unknown) => void) | undefined;
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 426 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 427 } } },
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 428 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first routine question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second routine question' });
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
+      expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      release({ ok: true, status: 200, text: '{}' });
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await explicitFor((k) => k.includes('-' + c.callId + '-cb427'))).length).toBeGreaterThan(0);
+      releaseCallerSpeech(c.callId);
+      c.end();
+    });
   });
 });
