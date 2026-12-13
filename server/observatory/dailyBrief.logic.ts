@@ -85,6 +85,9 @@ export interface SageToolCategory {
   sampleReasons: string[];
 }
 
+/** Sample reasons shown per card. Totals always count every tool (Codex review of #595). */
+const MAX_SAMPLES = 8;
+
 export function sageToolCategories(rows: SageToolRow[]): SageToolCategory[] {
   const total = rows.reduce((a, t) => a + t.calls, 0);
   const out: SageToolCategory[] = [];
@@ -96,7 +99,7 @@ export function sageToolCategories(rows: SageToolRow[]): SageToolCategory[] {
       grader: 'tool errors',
       fails: errors,
       totalGraded: total,
-      sampleReasons: errored.map((t) => `${t.tool}: ${t.errors}/${t.calls}`),
+      sampleReasons: errored.slice(0, MAX_SAMPLES).map((t) => `${t.tool}: ${t.errors}/${t.calls}`),
     });
   }
   const refused = rows.filter((t) => t.rejected > 0).sort((a, b) => b.rejected - a.rejected);
@@ -107,7 +110,7 @@ export function sageToolCategories(rows: SageToolRow[]): SageToolCategory[] {
       grader: 'reports refused out of turn',
       fails: rejected,
       totalGraded: total,
-      sampleReasons: refused.map((t) => `${t.tool}: ${t.rejected}/${t.calls}`),
+      sampleReasons: refused.slice(0, MAX_SAMPLES).map((t) => `${t.tool}: ${t.rejected}/${t.calls}`),
     });
   }
   return out;

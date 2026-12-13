@@ -50,6 +50,16 @@ describe('a report the core refused is not a tool error', () => {
     expect(cats.find((c) => c.key === 'sage:report_rejected')!.fails).toBe(3);
   });
 
+  it('nine tools with one error each cannot hide a tool with many refused reports (Codex #595)', () => {
+    const rows = Array.from({ length: 9 }, (_, i) => ({ tool: `eyecare_t${i}`, calls: 5, errors: 1, rejected: 0 }));
+    rows.push({ tool: 'report_confirmation', calls: 400, errors: 0, rejected: 300 });
+    const cats = sageToolCategories(rows);
+    const e = cats.find((c) => c.key === 'sage:tool_errors')!;
+    expect(e.fails).toBe(9);
+    expect(e.sampleReasons).toHaveLength(8);
+    expect(cats.find((c) => c.key === 'sage:report_rejected')!.fails).toBe(300);
+  });
+
   it('a clean day has no SAGE tool category at all', () => {
     expect(sageToolCategories([{ tool: 'report_dob', calls: 50, errors: 0, rejected: 0 }])).toEqual([]);
   });

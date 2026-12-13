@@ -201,7 +201,7 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
       FROM sage_tool_calls
       WHERE ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Los_Angeles')::date=$1::date
       GROUP BY 1 HAVING COUNT(*) FILTER (WHERE outcome <> 'success' OR error_message IS NOT NULL) > 0
-      ORDER BY 3 DESC, 4 DESC LIMIT 8
+      ORDER BY 3 DESC, 4 DESC
       `,
       [date],
     );
