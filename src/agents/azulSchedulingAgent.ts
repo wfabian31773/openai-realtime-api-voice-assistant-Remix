@@ -314,8 +314,8 @@ type TransferObligation = {
   resultRaw: string;
   /** A dial for this packet started: the ticket says the transfer was not answered. */
   dialed: boolean;
-  /** The registering hand-off's per-call sequence: the obligation's own ticket key suffix. */
-  seq: number;
+  /** The registering hand-off's ticket key suffix (see handoffKeySuffix). */
+  keySuffix: string;
 };
 
 /**
@@ -324,11 +324,20 @@ type TransferObligation = {
  * stable key: retries of the same one dedupe, different ones never collide.
  * The old prefixes are kept with a per-call sequence suffix.
  */
-function handoffTicketKey(callId: string, seq: number): string {
-  return `azul-handoff-${callId}-${seq}`;
+function handoffTicketKey(callId: string, suffix: string): string {
+  return `azul-handoff-${callId}-${suffix}`;
 }
 function obligationTicketKey(callId: string, o: TransferObligation): string {
-  return o.dialed ? `azul-transfer-fail-${callId}-${o.seq}` : handoffTicketKey(callId, o.seq);
+  return o.dialed ? `azul-transfer-fail-${callId}-${o.keySuffix}` : handoffTicketKey(callId, o.keySuffix);
+}
+/**
+ * A hand-off is keyed by the call-back the service recorded for it, so a retry
+ * that joins the same call-back (same callbackId) dedupes onto the same
+ * ticket; without a callbackId, by the hand-off's per-call sequence.
+ */
+function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number): string {
+  const id = answer?.callbackId;
+  return id !== undefined && id !== null && String(id).trim() !== '' ? `cb${String(id)}` : String(seq);
 }
 /** The sweep's own ticket (unresolved call, rebook, or a merged transfer-plus-rebook). */
 function sweepTicketKey(callId: string): string {
@@ -337,7 +346,7 @@ function sweepTicketKey(callId: string): string {
 const transferObligations = new Map<string, TransferObligation>();
 
 /** A transfer was registered: the newest packet replaces any older one, undialled. */
-function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string; seq: number }): void {
+function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string }): void {
   // An urgent obligation is never replaced by a routine one: the routine
   // target may still be dialled, but the urgent packet stays owed until an
   // urgent ticket is filed or a transfer connects.
@@ -889,7 +898,13 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   try {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
-    await ticketChains.get(callId);
+    // Drain until stable: a filing queued while we waited is waited for too.
+    for (let chain = ticketChains.get(callId); chain; ) {
+      await chain;
+      const next = ticketChains.get(callId);
+      if (next === chain) break;
+      chain = next;
+    }
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -1693,7 +1708,7 @@ export function createAzulSchedulingAgent(
           resultRaw: result,
         });
         // The newest target's packet replaces any older office's obligation.
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, seq: sentGeneration });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration) });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -1703,6 +1718,12 @@ export function createAzulSchedulingAgent(
         // An urgent obligation is never settled by a routine ticket.
         const owedUrgent = owed ? isUrgentPacket(owed) : false;
         const file = async () => {
+          // Queued behind another filing: a routine ticket that a newer hand-off
+          // has since superseded, or whose caller has since been connected live,
+          // is no longer owed. Urgent duty is never superseded.
+          if (!urgent && (sentGeneration !== sentHandoffGeneration || (handoffCallId && hasAzulTransferAccepted(handoffCallId)))) {
+            return false;
+          }
           const filed = await fileLocationQueueTicket(
             handoffContext,
             result,
@@ -1710,7 +1731,7 @@ export function createAzulSchedulingAgent(
               callId: metadata?.callId,
               callSid: metadata?.callSid,
               // This hand-off's own key: never the cached ticket of another one.
-              ...(handoffCallId ? { ticketKey: handoffTicketKey(handoffCallId, sentGeneration) } : {}),
+              ...(handoffCallId ? { ticketKey: handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration)) } : {}),
             },
             false,
             // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
