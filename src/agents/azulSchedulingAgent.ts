@@ -302,19 +302,39 @@ const transferredCalls = new Set<string>();
 // than patching one direction of it: at teardown we KNOW whether any attempt
 // on this call was accepted. Keeps the full handoff packet too, so the ticket
 // routes to the right office instead of the Encinitas default.
-const failedTransferAttempts = new Map<string, {
+//
+// ONE RECORD PER CALL: the unresolved transfer obligation. It exists from the
+// moment a transfer is registered until a live transfer connects or a ticket is
+// filed for it, and its packet (office plus context) is always the newest
+// registered target's. Dial failures, withdrawn targets and out-of-order dials
+// only ever touch this one record, and the end-of-call sweep reads it before
+// any early return (including "booked"), filing exactly one ticket from it.
+type TransferObligation = {
   handoff: Parameters<typeof fileLocationQueueTicket>[0];
   resultRaw: string;
-}>();
+  /** A dial for this packet started: the ticket says the transfer was not answered. */
+  dialed: boolean;
+};
+const transferObligations = new Map<string, TransferObligation>();
 
-// The newest transfer packet registered on each call, kept even after a later
-// hand-off withdraws the target. Only the end-of-call sweep reads it: if the
-// call ends with nothing filed, it files for that hand-off's own office and
-// context instead of a generic ticket.
-const lastTransferPackets = new Map<string, {
-  handoff: Parameters<typeof fileLocationQueueTicket>[0];
-  resultRaw: string;
-}>();
+/** A transfer was registered: the newest packet replaces any older one, undialled. */
+function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string }): void {
+  transferObligations.set(callId, { ...packet, dialed: false });
+}
+
+/**
+ * A dial for this packet started or failed. Only the newest packet's dial may
+ * mark the obligation, so an older dial finishing late changes nothing.
+ */
+function noteTransferDialed(callId: string, packet: { handoff: TransferObligation['handoff'] }): void {
+  const o = transferObligations.get(callId);
+  if (o && o.handoff === packet.handoff) o.dialed = true;
+}
+
+/** A live transfer connected, or a ticket was filed for the call's hand-off: nothing is owed. */
+function settleTransferObligation(callId: string): void {
+  transferObligations.delete(callId);
+}
 
 // On-call pages already placed, per call. Urgent duty is never superseded, so
 // every urgent hand-off pages; this keeps two of them from dialling twice.
@@ -347,7 +367,7 @@ export function unregisterAzulOfficeTransferCallback(callId: string): void {
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
   onCallPages.delete(callId);
-  // NOT failedTransferAttempts / lastTransferPackets — teardown calls this BEFORE
+  // NOT transferObligations — teardown calls this BEFORE
   // sweepAzulUnresolvedCall (voiceAgentRoutes.ts:2574 vs :2582), and the sweep
   // is now the only thing that files a failed-transfer ticket. Clearing here
   // would delete the record it reads and silently file nothing at all. The
@@ -939,19 +959,19 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // attempt on the same call may still have connected. `transferred` above
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
-    const failedAttempt = failedTransferAttempts.get(callId);
-    if (failedAttempt && !transferred) {
-      console.warn(`[AZUL-SCHED] SWEEP: call ${callId} attempted a transfer that never connected — filing the failure ticket now`);
+    const obligation = transferObligations.get(callId);
+    if (obligation && !transferred) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer unresolved — filing the newest hand-off's ticket now");
       const meta = callMetadataForDB.get(callId);
       await fileLocationQueueTicket(
-        failedAttempt.handoff,
-        failedAttempt.resultRaw,
+        obligation.handoff,
+        obligation.resultRaw,
         { callId, callSid: meta?.twilioCallSid },
-        true,
+        obligation.dialed,
       );
       return;
     }
-    if (failedAttempt && transferred) {
+    if (obligation && transferred) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
 
@@ -962,12 +982,6 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // nothing on the schedule.
     if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
     const meta = callMetadataForDB.get(callId);
-    const packet = lastTransferPackets.get(callId);
-    if (packet && !reschedulePartial) {
-      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer never completed — filing the hand-off's own ticket");
-      await fileLocationQueueTicket(packet.handoff, packet.resultRaw, { callId, callSid: meta?.twilioCallSid });
-      return;
-    }
     console.warn(
       reschedulePartial
         ? `[AZUL-SCHED] SWEEP: call ${callId} left a PARTIAL reschedule — patient has no appointment; filing urgent ticket`
@@ -991,8 +1005,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   } finally {
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
-    failedTransferAttempts.delete(callId);
-    lastTransferPackets.delete(callId);
+    settleTransferObligation(callId);
   }
 }
 
@@ -1576,10 +1589,8 @@ export function createAzulSchedulingAgent(
           handoff: handoffContext,
           resultRaw: result,
         });
-        lastTransferPackets.set(handoffCallId, { handoff: handoffContext, resultRaw: result });
-        // A new target replaces an earlier office's failed dial: the sweep must
-        // file the newest packet, not the stale failure.
-        failedTransferAttempts.delete(handoffCallId);
+        // The newest target's packet replaces any older office's obligation.
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -1589,6 +1600,8 @@ export function createAzulSchedulingAgent(
           callId: metadata?.callId,
           callSid: metadata?.callSid,
         });
+        // The newest hand-off's ticket covers whatever an older transfer owed.
+        if (!superseded && handoffCallId) settleTransferObligation(handoffCallId);
       }
 
       // Urgent escalations additionally dial the on-call human into the
@@ -1705,7 +1718,7 @@ export function createAzulSchedulingAgent(
       }
       const dial = officeTransferCallbacks.get(callId);
       if (!dial) {
-        failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
+        noteTransferDialed(callId, target);
         return {
           transferred: false,
           error: 'transfer_unavailable',
@@ -1728,7 +1741,7 @@ export function createAzulSchedulingAgent(
        * file" means exactly "a dial started and has not been confirmed
        * connected" — which is the condition the sweep actually wants.
        */
-      failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
+      noteTransferDialed(callId, target);
       // THE HOLD IS A SCRIPT NOW, NOT AN IMPROVISATION.
       //
       // Operator, 2026-08-16: "45 seconds total before we give up, like this,
@@ -1826,7 +1839,7 @@ export function createAzulSchedulingAgent(
           // still find it; a connected transfer is the one case where no
           // callback is owed, so clear it here. The sweep's own
           // `!transferred` check is the second line of defence.
-          failedTransferAttempts.delete(callId);
+          settleTransferObligation(callId);
           // Accepted transfer = the promise is KEPT — resolve the console
           // callback so staff don't also call the patient back (Phase 1.5
           // double-callback fix). Fire-and-forget; the live call moves on.
@@ -1868,20 +1881,16 @@ export function createAzulSchedulingAgent(
           // Clear the up-front record too: the patient IS with a human, and a
           // stale attempt would have the sweep file a callback for someone who
           // was already helped — the exact error this branch exists to prevent.
-          failedTransferAttempts.delete(callId);
+          settleTransferObligation(callId);
           return { transferred: true };
         }
         console.warn(`[AZUL-SCHED] tier-2 transfer failed: ${detail} — deferring the ticket to the terminal sweep`);
         // Recorded, NOT filed. A later attempt on this same call may still
-        // connect; the sweep decides once, at the end, when it knows.
-        // Unless a newer hand-off registered its own target while this dial was
-        // pending: that packet owns the call's next step, whether or not its
-        // target is still active (its own dial may already have failed).
-        const newestPacket = lastTransferPackets.get(callId);
-        if (!newestPacket || newestPacket.handoff === target.handoff) {
-          failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
-          transferTargets.delete(callId);
-        }
+        // connect; the sweep decides once, at the end, when it knows. A dial
+        // for an older packet finishing late leaves the newest obligation and
+        // its target alone (noteTransferDialed checks the packet).
+        noteTransferDialed(callId, target);
+        if (transferTargets.get(callId) === target) transferTargets.delete(callId);
         return {
           transferred: false,
           error: 'office_no_answer',

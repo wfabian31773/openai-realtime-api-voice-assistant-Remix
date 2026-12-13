@@ -20,7 +20,7 @@
  *  1. `caller_declined` sat in CLEAN_END_REASONS beside ghost_call, robot_call
  *     and spam — reasons that mean no human was ever there. The model reached
  *     for it while the caller was ON HOLD, and the sweep returned early.
- *  2. `failedTransferAttempts` was set only AFTER the 45-second dial resolved,
+ *  2. the failed-transfer record (now transferObligations) was set only AFTER the 45-second dial resolved,
  *     but the sweep runs the moment the call ends — and terminate_call fires
  *     DURING the dial. On CA880f3254: terminate 20:14:16, dial resolved
  *     20:14:30. The sweep looked 14 seconds too early.
@@ -86,8 +86,8 @@ describe('3 — the attempt is on file before the dial can outlive the call', ()
     const at = code.indexOf("const dial = officeTransferCallbacks.get(callId);");
     const upFront = code.slice(at, at + 900);
     // Set before the await that starts the 45-second wait.
-    expect(upFront).toMatch(/failedTransferAttempts\.set\(callId/);
-    const setAt = upFront.indexOf('failedTransferAttempts.set(callId');
+    expect(upFront).toMatch(/noteTransferDialed\(callId/);
+    const setAt = upFront.indexOf('noteTransferDialed(callId');
     const awaitAt = upFront.indexOf('await dial(');
     if (awaitAt > -1) {
       expect(setAt, 'the record must exist before the dial is awaited').toBeLessThan(awaitAt);
@@ -99,13 +99,13 @@ describe('3 — the attempt is on file before the dial can outlive the call', ()
     // which is the error the suppression branch exists to prevent.
     const at = code.indexOf('markAzulTransferAccepted(callId);');
     const block = code.slice(at, at + 500);
-    expect(block).toMatch(/failedTransferAttempts\.delete\(callId\)/);
+    expect(block).toMatch(/settleTransferObligation\(callId\)/);
   });
 
   it('the already-connected error path clears it too', () => {
     const at = code.indexOf('if (transferredCalls.has(callId)) {');
     const block = code.slice(at, at + 400);
-    expect(block).toMatch(/failedTransferAttempts\.delete\(callId\)/);
+    expect(block).toMatch(/settleTransferObligation\(callId\)/);
   });
 });
 
@@ -140,7 +140,7 @@ describe('the sweep still refuses to file when the patient WAS helped', () => {
   it('a connected transfer suppresses the failure ticket', () => {
     // The opposite error, and it has its own history: 9 of 12 spurious tickets
     // on 2026-07-28 were callbacks for patients who had already been helped.
-    expect(code).toMatch(/if \(failedAttempt && !transferred\)/);
+    expect(code).toMatch(/if \(obligation && !transferred\)/);
     expect(src).toMatch(/had a failed dial but a later attempt connected — no ticket/);
   });
 });

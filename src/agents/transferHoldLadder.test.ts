@@ -125,7 +125,7 @@ describe('the patient is never relinquished', () => {
 
   it('a failed dial is still recorded for the sweep to file against', () => {
     // The sweep is what guarantees the ticket; it needs the attempt recorded.
-    expect(agentSrc).toMatch(/failedTransferAttempts\.set\(callId/);
+    expect(agentSrc).toMatch(/noteTransferDialed\(callId/);
   });
 });
 

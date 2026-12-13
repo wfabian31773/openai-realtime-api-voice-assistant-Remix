@@ -952,7 +952,9 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
-    const text = JSON.stringify(await ticketCalls(c.callId));
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    const text = JSON.stringify(filed);
     expect(text).toMatch(/encinitas question/);
     expect(text).not.toMatch(/oceanside question/);
   });
@@ -973,7 +975,9 @@ describe('round 10: urgent duty is never superseded', () => {
     expect((await older).transferred).toBe(false);
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
-    const text = JSON.stringify(await ticketCalls(c.callId));
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    const text = JSON.stringify(filed);
     expect(text).toMatch(/encinitas question/);
     expect(text).not.toMatch(/oceanside question/);
   });
@@ -997,9 +1001,57 @@ describe('round 10: urgent duty is never superseded', () => {
     expect((await a).transferred).toBe(false);
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
-    const text = JSON.stringify(await ticketCalls(c.callId));
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    const text = JSON.stringify(filed);
     expect(text).toMatch(/encinitas question/);
     expect(text).not.toMatch(/oceanside question/);
+  });
+
+  it('booked, then a failed transfer, then a newer registration, then a hangup before the dial: one ticket, newest office', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'confirmed' } } }];
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 105 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Encinitas OCS', callbackId: 106 } } },
+    ];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/encinitas question/);
+    expect(JSON.stringify(filed)).not.toMatch(/oceanside question/);
+  });
+
+  it('a connected transfer settles the obligation: the sweep files nothing', async () => {
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 107 } } }];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    expect(await ticketCalls(c.callId)).toHaveLength(0);
+  });
+
+  it('a ticket filed by a newer hand-off settles an older transfer obligation: no second ticket at the sweep', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 108 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'older transfer question' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'newer callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/newer callback question/);
   });
 
   it('the sweep files the NEWEST transfer packet, not an older withdrawn one', async () => {
@@ -1012,7 +1064,9 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
-    const text = JSON.stringify(await ticketCalls(c.callId));
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    const text = JSON.stringify(filed);
     expect(text).toMatch(/encinitas question/);
     expect(text).not.toMatch(/oceanside question/);
   });
