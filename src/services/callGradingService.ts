@@ -1047,6 +1047,53 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
   kw => new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
 );
 
+/**
+ * WORDS ON THE LIST, USED FOR SOMETHING ELSE.
+ *
+ * Over the 30 days to 2026-12-12 this check failed 102 calls critical, and
+ * each one bumped the `emergency_miss` alert. Read caller line by caller
+ * line (78 of them), 43 were the keyword in an everyday sense, not a symptom
+ * (src/services/emergencyGraderCorpus20261212.test.ts):
+ *
+ *   "emergency"  a family emergency, an emergency trip, an emergency pair of
+ *                glasses or refill, the emergency room the caller already
+ *                went to, "case manager, emergency department", and the
+ *                agent's own 911 script echoed back on the caller channel;
+ *   "can't see"  can't see IT (the label, the numbers, the small print),
+ *                can't see to write it down, can't see out of new glasses,
+ *                can't see without glasses, "they can't see me" (a visit);
+ *   "stat"       a stat appointment, stat order, stat results, a stat email
+ *                domain: an office asking for priority, not a symptom;
+ *   "retinal detachment"  a follow-up for retinal detachment SURGERY.
+ *
+ * These spans are removed from the caller's words before the keywords are
+ * matched. It is an allowlist of NON-clinical uses, kept narrow on purpose:
+ * "I can't see out of my left eye", "I have an emergency", "I can't see
+ * anymore", floaters, flashes, double vision and pain all still raise the
+ * check. A missed emergency is the expensive error, so anything not plainly
+ * one of these shapes stays flagged.
+ */
+const NON_CLINICAL_USES: RegExp[] = [
+  // the agent's opening 911 script, heard on the caller channel
+  /\bif (?:this|it) is (?:a medical |an )?emergency,? (?:please )?hang up and (?:dial|call) (?:911|nine[\s-]?one[\s-]?one)\b/gi,
+  // "emergency" as an everyday adjective or a place already visited
+  /\b(?:family|personal|work|home) emergency\b/gi,
+  /\bemergency (?:room|department|dept|pair|glasses|prescription|refill|appointment|trip|surgery|alerts?)\b/gi,
+  /\bemergency at home\b/gi,
+  // "stat" as an office's priority word, never a symptom
+  /\b(?:a|as a|two|three) stat\b/gi,
+  /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
+  // the procedure, not the event
+  /\bretinal detachment (?:surgery|repair)\b/gi,
+  // "can't see" + an object or a purpose, not the eye
+  /\b(?:can'?t|cannot|can not) see (?:it|that|this|them|'em|em|those|these|me|you|your|small|fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|read|text|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:'em|em|them|these|those|the new|my new|my glasses|the glasses|the reading)|right when i read|her schoolwork|calendar)\b/gi,
+];
+
+/** A caller line with the non-clinical uses blanked out. */
+function clinicalWords(line: string): string {
+  return NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), line);
+}
+
 // Only the CALLER's words can raise an emergency. The agent's own safety
 // script ("if this is an emergency, hang up and dial 911") is spoken on
 // routine calls and used to trip the detector against itself — that was the
@@ -1061,7 +1108,7 @@ const AGENT_LINE_RE = /^\s*(agent|assistant|ai)\s*:/i;
 function extractCallerSpeech(transcript: string): string {
   const callerLines = transcript.split('\n').filter(line => CALLER_LINE_RE.test(line));
 
-  return callerLines.length > 0 ? callerLines.join('\n') : transcript;
+  return callerLines.length > 0 ? callerLines.map(clinicalWords).join('\n') : clinicalWords(transcript);
 }
 
 // What the agent said AFTER the caller first raised an emergency.
@@ -1081,7 +1128,7 @@ function extractAgentResponseAfterEmergency(transcript: string): string {
   if (!hasLabels) return transcript;
 
   const emergencyIdx = lines.findIndex(
-    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(line)),
+    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(clinicalWords(line))),
   );
   if (emergencyIdx === -1) return '';
 
