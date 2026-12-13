@@ -926,6 +926,14 @@ describe('round 10: urgent duty is never superseded', () => {
     await sweepAzulUnresolvedCall(c.callId);
     const filed = await ticketCalls(c.callId);
     expect(JSON.stringify(filed)).toMatch(/oceanside urgent/);
+    // Every post under the replayed key sends the first post's payload, so the
+    // Encinitas request is on the ticket whether or not its first post saved.
+    const underKey = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey === 'azul-handoff-' + c.callId + '-cb214-u');
+    expect(underKey.length).toBeGreaterThan(2);
+    for (const f of underKey) {
+      expect(JSON.stringify(f)).toMatch(/encinitas urgent callback/);
+      expect(JSON.stringify(f)).not.toMatch(/retry naming oceanside/);
+    }
   });
 
   it('an urgent ticket for one office does not settle another office\'s urgent obligation', async () => {
@@ -1907,6 +1915,58 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual(Array(3).fill('azul-sweep-' + d.callId + '-r1'));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/"rebookMerged":true/);
+  });
+
+  const rescheduleInFlight = () => {
+    let release: ((status: string) => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'get_patient_appointments') return new Response(JSON.stringify({ tool, result: { appointments: [{ number: 1 }] } }));
+      if (tool === 'sage_reschedule') {
+        const status = await new Promise<string>((r) => { release = r; });
+        return new Response(JSON.stringify({ tool, result: { reschedule_status: status } }));
+      }
+      return new Response(JSON.stringify({ tool, result: {} }));
+    }));
+    return async () => { while (!release) await new Promise((r) => setImmediate(r)); return release; };
+  };
+
+  it('a reschedule in flight at hang-up is waited for: its partial result gets one urgent rebook ticket', async () => {
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = newCall();
+    const waitRelease = rescheduleInFlight();
+    await d.run('get_patient_appointments', {});
+    const running = d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    const release = await waitRelease();
+    d.end();
+    const sweeping = sweepAzulUnresolvedCall(d.callId);
+    await new Promise((r) => setTimeout(r, 20));
+    release('cancelled_not_rebooked');
+    await running;
+    await sweeping;
+    const filed = (await ticketCalls(d.callId)).filter((f) => /RESCHEDULE LEFT INCOMPLETE/.test(JSON.stringify(f)));
+    expect(filed).toHaveLength(1);
+    warns.mockRestore();
+  });
+
+  it('a partial reschedule answered after the sweep stopped waiting still files its urgent rebook ticket', async () => {
+    azulSweepTiming.handoffWaitMs = 30;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = newCall();
+    const waitRelease = rescheduleInFlight();
+    await d.run('get_patient_appointments', {});
+    const running = d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    const release = await waitRelease();
+    d.end();
+    await sweepAzulUnresolvedCall(d.callId);
+    release('cancelled_not_rebooked');
+    await running;
+    const filed = (await ticketCalls(d.callId)).filter((f) => /RESCHEDULE LEFT INCOMPLETE/.test(JSON.stringify(f)));
+    expect(filed).toHaveLength(1);
+    const body = (filed[0][0] as { body: { idempotencyKey: string; priority: string } }).body;
+    expect(body.idempotencyKey).toBe('azul-sweep-' + d.callId);
+    expect(body.priority).toBe('urgent');
+    warns.mockRestore();
   });
 
   it('the empty-timeline duration is measured to the sweep start, not past its waits', async () => {

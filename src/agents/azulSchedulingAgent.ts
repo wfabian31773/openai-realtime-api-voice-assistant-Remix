@@ -570,14 +570,19 @@ function boundedFiling(file: (signal: AbortSignal) => Promise<boolean>): Promise
 // ticket). The service replays a key's first ticket, so a retry under the same
 // key (a call-back retry that reuses its callbackId) covers only what that
 // first post covered, never an obligation registered in between.
-const ticketKeySeqs = new Map<string, Map<string, { seq: number; office?: string }>>();
-/** The key's first post: its covering sequence and its office (a replay carries both). */
-function coveringFor(callId: string, key: string, seq: number, office: string | undefined): { seq: number; office?: string } {
+type KeyCovering = { seq: number; office?: string; handoff: TransferObligation['handoff']; resultRaw: string };
+const ticketKeySeqs = new Map<string, Map<string, KeyCovering>>();
+/**
+ * The key's first post: its covering sequence, office and payload. Every post
+ * under the key sends that payload, so whether or not the first post saved,
+ * the ticket the key settles is the one it covers.
+ */
+function coveringFor(callId: string, key: string, first: KeyCovering): KeyCovering {
   let byKey = ticketKeySeqs.get(callId);
   if (!byKey) ticketKeySeqs.set(callId, (byKey = new Map()));
-  const first = byKey.get(key);
-  if (first !== undefined) return first;
-  const covering = { seq, office };
+  const reserved = byKey.get(key);
+  if (reserved !== undefined) return reserved;
+  const covering = first;
   byKey.set(key, covering);
   return covering;
 }
@@ -1180,6 +1185,28 @@ async function fileTicketWithRetry(
 }
 
 /**
+ * A partial reschedule (old appointment gone, new one not booked) answered
+ * after the sweep stopped waiting: the sweep never saw it, so its urgent
+ * rebook ticket is filed here, under the sweep's own rebook key and through
+ * the same retry and failure line.
+ */
+async function fileLateRebook(callId: string | undefined, callSid: string | undefined, phone: string | undefined, resultRaw: string): Promise<void> {
+  if (!callId || !sweptCalls.has(callId)) return;
+  const answer = unwrapToolAnswer(resultRaw) as { reschedule_status?: unknown } | null;
+  if (answer?.reschedule_status !== 'cancelled_not_rebooked') return;
+  console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule after the sweep; filing urgent ticket');
+  await fileTicketWithRetry(
+    callId,
+    callSid,
+    { handoffReason: 'booking_status_unknown', patient: { phone }, callContext: { reasonForCall: REBOOK_REASON } },
+    '{}',
+    sweepTicketKey(callId),
+    false,
+    true,
+  );
+}
+
+/**
  * File every outstanding transfer obligation, each under its own key, until
  * none is left: the most urgent, then the oldest, first. Each filing settles
  * what it covers (THE INVARIANT); a record whose filing failed is still
@@ -1750,7 +1777,13 @@ export function createAzulSchedulingAgent(
     }),
     execute: async (args) =>
       guardAppointmentOrdinal(metadata?.callId, 'sage_reschedule', args.appointmentOrdinal) ??
-      tracked('sage_reschedule', compact({ ...args, callId: metadata?.callId })),
+      // In flight like a hand-off: the sweep waits for it (a partial result
+      // decides the sweep's rebook ticket).
+      trackInFlightHandoff(metadata?.callId, (async () => {
+        const result = await tracked('sage_reschedule', compact({ ...args, callId: metadata?.callId }));
+        await fileLateRebook(metadata?.callId, metadata?.callSid, metadata?.callerPhone, result);
+        return result;
+      })()),
   });
 
   // Writes the real NextGen "Confirmed" checkbox (appointmentConfirmed) — the
@@ -2078,18 +2111,17 @@ export function createAzulSchedulingAgent(
           // Past the sweep there is nothing left to settle, and the per-call maps
           // are gone: a late filing must not recreate them.
           // A replayed key returns its first ticket, for the first post's office.
-          const covering = handoffCallId && ticketKey && !callOver
-            ? coveringFor(handoffCallId, ticketKey, sentGeneration, handoffOffice)
-            : { seq: sentGeneration, office: handoffOffice };
+          const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result };
+          const covering = handoffCallId && ticketKey && !callOver ? coveringFor(handoffCallId, ticketKey, own) : own;
           const coveringSeq = covering.seq;
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
-            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, handoffContext, result, ticketKey, false, urgent)
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, urgent)
             : await boundedFiling((signal) => {
                 if (handoffCallId) holdSweepTranscript(handoffCallId);
                 return fileLocationQueueTicket(
-                handoffContext,
-                result,
+                covering.handoff,
+                covering.resultRaw,
                 {
                   callId: metadata?.callId,
                   callSid: metadata?.callSid,
@@ -2107,7 +2139,7 @@ export function createAzulSchedulingAgent(
             transferObligations.set(handoffCallId, [
               ...(transferObligations.get(handoffCallId) ?? []),
               {
-                handoff: handoffContext, resultRaw: result, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey,
+                handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey,
                 coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
               },
             ]);
