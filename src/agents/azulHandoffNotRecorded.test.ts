@@ -3928,6 +3928,46 @@ describe('round 10: urgent duty is never superseded', () => {
     });
   });
 
+  describe('round 17c: a late hand-off never replays another office\'s After Hours ticket', () => {
+    it('a hand-off answered after the sweep whose -ah key another office owns posts under its own key', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, queueTeam: 'Encinitas OCS', callbackId: 780 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, queueTeam: 'Oceanside OCS', callbackId: 780 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
+      await new Promise((r) => setTimeout(r, 200));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      // Its -ah key is already another office's (a shared call-back key: the
+      // ledger's owner record outlives the sweep for exactly this).
+      const shared = 'azul-handoff-' + c.callId + '-cb780-u-oceanside';
+      azulSweepInternals.claimAfterHoursKey(c.callId, shared, 'Encinitas');
+      // Answered after the sweep, for another office, under the same call-back id.
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+      await new Promise((r) => setTimeout(r, 200));
+      releaseCallerSpeech(c.callId);
+      const posts = exp.mock.calls
+        .map((a) => a[0] as { body?: { idempotencyKey?: string } })
+        .filter((b) => String(b?.body?.idempotencyKey ?? '').includes(c.callId));
+      const oceanside = posts.filter((b) => JSON.stringify(b).includes('oceanside question'));
+      expect(oceanside.length).toBeGreaterThan(0);
+      const encinitasKeys = new Set(posts.filter((b) => JSON.stringify(b).includes('encinitas question')).map((b) => b.body?.idempotencyKey));
+      // Never the Encinitas ticket's key: that would replay it and page no one in Oceanside.
+      for (const b of oceanside) {
+        expect(encinitasKeys.has(b.body?.idempotencyKey)).toBe(false);
+        expect(b.body?.idempotencyKey).not.toBe(shared + '-ah');
+      }
+      errors.mockRestore();
+    });
+  });
+
   describe('round 13b: symptoms reported during a routine post that fails', () => {
     it('a failed routine post leaves After Hours duty for the sweep', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');

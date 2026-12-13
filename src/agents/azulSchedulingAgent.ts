@@ -624,7 +624,7 @@ function releaseSweepTranscriptIfIdle(callId: string): void {
   sweepTranscripts.delete(callId);
 }
 /** Exported for tests only: the filing queue and its drain. */
-export const azulSweepInternals = { afterHoursPayloadsHeld: (callId: string) => afterHoursOffices.has(callId), forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
+export const azulSweepInternals = { afterHoursPayloadsHeld: (callId: string) => afterHoursOffices.has(callId), claimAfterHoursKey: (callId: string, baseKey: string, office: string) => noteAfterHoursPost(callId, { baseKey, handoff: { handoffReason: 'test', patient: {}, callContext: {} }, resultRaw: '{}', failedTransfer: false, office }), forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
 
 /**
  * Holds (or, with no text, re-arms) the call's transcript snapshot for one
@@ -821,13 +821,28 @@ function afterHoursKeyOwner(callId: string, baseKey: string): string | undefined
   return afterHoursKeyOwners.get(callId)?.get(afterHoursTicketKey(baseKey));
 }
 function noteAfterHoursPost(callId: string | undefined, c: AfterHoursCandidate): void {
-  if (!callId || !c.baseKey || ledgerClosed(callId)) return;
+  if (!callId || !c.baseKey) return;
+  // Owners (ids and office names, no PHI) outlive the sweep, until the swept
+  // marker expires: a hand-off answered after the sweep must not replay
+  // another office's After Hours ticket either (officeOwnedAfterHoursKey).
   let owners = afterHoursKeyOwners.get(callId);
   if (!owners) afterHoursKeyOwners.set(callId, (owners = new Map()));
   const ahKey = afterHoursTicketKey(c.baseKey);
   if (!owners.has(ahKey)) owners.set(ahKey, officeBucket(c.office));
+  if (ledgerClosed(callId)) return;
   const ledger = officeLedger(callId, c.office);
   if (!ledger.afterHoursPosts.has(c.baseKey)) ledger.afterHoursPosts.set(c.baseKey, c);
+}
+/**
+ * The base key an office's After Hours post goes under: the shared key unless
+ * its -ah ticket already belongs to another office, then this office's own
+ * qualified key (the same scheme as fileOwedAfterHours), so a replay never
+ * stands in for this office's page.
+ */
+function officeOwnedAfterHoursKey(callId: string, baseKey: string, office: string | undefined): string {
+  const bucket = officeBucket(office ?? DEFAULT_QUEUE_LOCATION);
+  const owner = afterHoursKeyOwner(callId, baseKey);
+  return owner === undefined || owner === bucket ? baseKey : baseKey + '-' + (bucket.replace(/[^a-z0-9]+/g, '-') || 'office');
 }
 /** An After Hours outcome under baseKey (-ah, or -fb after rejection) settles the key's OWNER office. */
 function noteAfterHoursDone(callId: string | undefined, baseKey: string | undefined, office: string | undefined): void {
@@ -1931,9 +1946,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     }
     // Reconciliation is done: report what is still unfiled, once per key.
     reportSweepUnfiled(callId);
-    // The final check is done: release the ledger's payloads (PHI) now.
+    // The final check is done: release the ledger's payloads (PHI) now. The
+    // -ah key owners (no PHI) stay until the swept marker expires.
     afterHoursOffices.delete(callId);
-    afterHoursKeyOwners.delete(callId);
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);
@@ -2622,8 +2637,11 @@ export function createAzulSchedulingAgent(
           const coveringSeq = covering.seq;
           const route: FilingRoute = {};
           // Past the sweep, through the sweep's own retry and failure report.
-          const filed = handoffCallId && ticketKey && callOver
-            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, filingUrgent, undefined, afterHoursNow || covering.symptomUrgent, route)
+          // Past the sweep there is no reconciliation: an After Hours post
+          // whose -ah key another office already owns takes its own key.
+          const lateKey = handoffCallId && ticketKey && callOver && afterHoursNow ? officeOwnedAfterHoursKey(handoffCallId, ticketKey, handoffOffice) : ticketKey;
+          const filed = handoffCallId && lateKey && callOver
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, lateKey, false, filingUrgent, undefined, afterHoursNow || covering.symptomUrgent, route)
             : await boundedFiling((signal) => {
                 if (handoffCallId) holdSweepTranscript(handoffCallId);
                 return fileLocationQueueTicket(
