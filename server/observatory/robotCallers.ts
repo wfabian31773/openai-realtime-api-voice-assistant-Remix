@@ -248,6 +248,10 @@ export async function robotRunInProgress(): Promise<boolean> {
   }
 }
 
+async function simulatedHandoff(): Promise<never> {
+  throw new Error('robot callers never transfer: tools are stubbed');
+}
+
 async function executeRun(
   id: number,
   runDate: string,
@@ -267,7 +271,10 @@ async function executeRun(
       const lane = await resolveLane(
         persona.lane,
         { callSid: `robot-${persona.id}`, callId: `robot-${persona.id}`, callerPhone: '', dialedNumber: '' },
-        { source, env: process.env },
+        // Transfer lanes (pcp, no-ivr) are refused without a handoff callback.
+        // Every tool is stubbed before it can run, so this one is never reached;
+        // if it ever were, it refuses rather than transfer anyone.
+        { source, env: process.env, handoff: () => simulatedHandoff },
       );
       if (!lane) throw new Error(`lane '${persona.lane}' refused or unknown`);
       results.push(await runPersonaCall({ persona, bound: lane.agent, agentModel: client, callerModel: client }));
