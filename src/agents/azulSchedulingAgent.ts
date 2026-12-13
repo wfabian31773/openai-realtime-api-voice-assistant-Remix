@@ -260,6 +260,7 @@ const transferTargets = new Map<string, {
   team: string | null;
   handoff: Parameters<typeof fileLocationQueueTicket>[0];
   resultRaw: string;
+  office?: string;
 }>();
 // Calls whose live transfer has already been ACCEPTED by the office.
 //
@@ -338,7 +339,23 @@ type TransferObligation = {
    * carries no routing and settles nothing but itself).
    */
   coversUpTo?: number;
+  /**
+   * The office this hand-off was for (sage_handoff locationName, normalized),
+   * when known. Urgent duty is never superseded: an urgent obligation is only
+   * merged, settled or connected by the same office (see sameOffice).
+   */
+  office?: string;
 };
+
+/** A hand-off's office as a comparable key, or undefined when not given. */
+function officeKey(v: unknown): string | undefined {
+  const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return s || undefined;
+}
+/** Same office, or one side unknown (then the old per-call rule applies). */
+function sameOffice(a: string | undefined, b: string | undefined): boolean {
+  return a === undefined || b === undefined || a === b;
+}
 
 /**
  * Ticket keys. The ticketing service treats idempotencyKey as opaque (255
@@ -380,11 +397,14 @@ const transferObligations = new Map<string, TransferObligation[]>();
 /** A transfer was registered (see the registration rules above). */
 function promiseTransfer(
   callId: string,
-  packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string; seq: number; urgent: boolean },
+  packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string; seq: number; urgent: boolean; office?: string },
 ): void {
   // The handler's own urgency is passed in: the stored packet does not carry
   // the request's method, so recomputing it here could read urgent as routine.
-  const kept = (transferObligations.get(callId) ?? []).filter((o) => o.ticketKey !== undefined || (!packet.urgent && o.urgent));
+  // An urgent obligation is replaced only by an urgent one for the same office.
+  const kept = (transferObligations.get(callId) ?? []).filter(
+    (o) => o.ticketKey !== undefined || (o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office))),
+  );
   transferObligations.set(callId, [...kept, { ...packet, dialed: false }]);
 }
 
@@ -561,8 +581,10 @@ function coveringSeqFor(callId: string, key: string, seq: number): number {
 }
 
 /** A ticket filed: settle every obligation it covers (see THE INVARIANT). */
-function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean): void {
-  const left = (transferObligations.get(callId) ?? []).filter((o) => !(o.seq <= coveringSeq && (urgentTicket || !o.urgent)));
+function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string): void {
+  const left = (transferObligations.get(callId) ?? []).filter(
+    (o) => !(o.seq <= coveringSeq && (!o.urgent || (urgentTicket && sameOffice(o.office, office)))),
+  );
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
 }
@@ -575,10 +597,12 @@ function settleTransferObligation(callId: string): void {
 /**
  * A live transfer connected: it covers every obligation except an urgent
  * hand-off's own failed ticket (urgent duty is never superseded), which the
- * sweep still retries.
+ * sweep still retries, and an urgent obligation for a different office.
  */
-function settleOnConnect(callId: string): void {
-  const left = (transferObligations.get(callId) ?? []).filter((o) => o.ticketKey !== undefined && o.urgent);
+function settleOnConnect(callId: string, office = connectedOffices.get(callId)): void {
+  const left = (transferObligations.get(callId) ?? []).filter(
+    (o) => o.urgent && (o.ticketKey !== undefined || !sameOffice(o.office, office)),
+  );
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
 }
@@ -593,6 +617,10 @@ function claimOnCallPage(callId: string): boolean {
   onCallPages.set(callId, Date.now());
   return true;
 }
+
+// The office a call's live transfer connected to (id and office name only),
+// for settling obligations; kept as long as transferredCalls.
+const connectedOffices = new Map<string, string | undefined>();
 
 /** Record that the office ACCEPTED a live transfer for this call. Terminal. */
 export function markAzulTransferAccepted(callId: string): void {
@@ -614,7 +642,10 @@ export function unregisterAzulOfficeTransferCallback(callId: string): void {
   // that the transfer connected (a routine call-back is then not owed), so the
   // accepted state (an id, no PHI) lives as long as the swept marker.
   const accepted = setTimeout(() => {
-    if (!officeTransferCallbacks.has(callId)) transferredCalls.delete(callId);
+    if (!officeTransferCallbacks.has(callId)) {
+      transferredCalls.delete(callId);
+      connectedOffices.delete(callId);
+    }
   }, SWEPT_CALL_MEMORY_MS);
   (accepted as { unref?: () => void }).unref?.();
   transferBridgeCallbackIds.delete(callId);
@@ -1157,12 +1188,18 @@ async function fileOutstandingObligations(
   callSid: string | undefined,
   rebookNote?: string,
 ): Promise<{ rebookFiled: boolean }> {
+  // The rebook rides on one merged ticket, under one key and payload, whatever
+  // its outcome: a merged post whose responses were all lost may have saved,
+  // so the rebook is never sent again under another key (an unfiled one is on
+  // the SWEEP_TICKET_UNFILED line, with rebookMerged).
   let rebookFiled = false;
+  let rebookMerged = false;
   for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
     // Never merged into a hand-off's own failed ticket: that key is retried
     // as it was (it may have saved); the rebook then goes out on its own.
-    const merge = rebookNote !== undefined && !rebookFiled && !o.ticketKey;
+    const merge = rebookNote !== undefined && !rebookMerged && !o.ticketKey;
+    if (merge) rebookMerged = true;
     const handoff = merge
       ? { ...o.handoff, callContext: { ...o.handoff.callContext, reasonForCall: rebookNote + ' Earlier request: ' + (o.handoff.callContext.reasonForCall ?? 'not recorded') } }
       : o.handoff;
@@ -1179,15 +1216,18 @@ async function fileOutstandingObligations(
     else transferObligations.delete(callId);
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, urgent);
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, urgent, o.office);
   }
-  return { rebookFiled };
+  return { rebookFiled: rebookFiled || rebookMerged };
 }
 
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   // Teardown deletes the call's metadata right after starting this sweep, so
   // take it before any await.
   const metaAtEntry = callMetadataForDB.get(callId);
+  // The call's end, for the empty-timeline duration floor: the sweep's own
+  // waits (in-flight hand-offs, the filing queue) are not the caller's time.
+  const endedAt = Date.now();
   // And the transcript, which teardown clears while the sweep waits.
   activeSweeps.add(callId);
   const transcriptAtEntry = liveTranscriptFor(callId);
@@ -1278,7 +1318,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       // only to apply the floor, and never quote a number we can't stand
       // behind.
       const wallSeconds = metaForEmpty?.startTime
-        ? (Date.now() - metaForEmpty.startTime.getTime()) / 1000
+        ? (endedAt - metaForEmpty.startTime.getTime()) / 1000
         : 0;
       if (wallSeconds < ZERO_TOOL_DEAD_END_SECONDS) return; // ghost call / immediate hangup
       console.warn(
@@ -1912,6 +1952,7 @@ export function createAzulSchedulingAgent(
         }),
       }));
 
+      const handoffOffice = officeKey((args as { locationName?: unknown }).locationName);
       const handoffContext = {
         handoffReason: args.handoffReason,
         patient: { name: effectiveName, dob: effectiveDob, phone: patientPhone ?? metadata?.callerPhone },
@@ -2000,9 +2041,11 @@ export function createAzulSchedulingAgent(
           team: parsed.queueTeam ? String(parsed.queueTeam) : null,
           handoff: handoffContext,
           resultRaw: result,
+          office: handoffOffice,
         });
-        // The newest target's packet replaces any older office's obligation.
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent), seq: sentGeneration, urgent });
+        // The newest target's packet replaces any older office's obligation
+        // (an urgent one only for the same office).
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent), seq: sentGeneration, urgent, office: handoffOffice });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -2056,7 +2099,7 @@ export function createAzulSchedulingAgent(
               ...(transferObligations.get(handoffCallId) ?? []),
               {
                 handoff: handoffContext, resultRaw: result, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey,
-                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined,
+                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: handoffOffice,
               },
             ]);
           }
@@ -2067,7 +2110,7 @@ export function createAzulSchedulingAgent(
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
           if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
-            settleCoveredObligations(handoffCallId, coveringSeq, urgent);
+            settleCoveredObligations(handoffCallId, coveringSeq, urgent, handoffOffice);
           }
           return filed;
         };
@@ -2310,6 +2353,7 @@ export function createAzulSchedulingAgent(
           // already past the target lookup must still be barred from filing a
           // failure ticket when its own dial times out.
           markAzulTransferAccepted(callId);
+          connectedOffices.set(callId, target.office);
           transferTargets.delete(callId);
           // The attempt was recorded up front so a mid-dial teardown could
           // still find it; a connected transfer is the one case where no

@@ -848,6 +848,59 @@ describe('urgent, not recorded', () => {
 });
 
 describe('round 10: urgent duty is never superseded', () => {
+  const urgentTransfer = (office: string, callbackId: number) => ({ body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: office + ' OCS', callbackId } } });
+  const URGENT_AT = (office: string, reason: string) => ({ ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', locationName: office, reasonForCall: reason });
+
+  it('a newer urgent transfer for a different office keeps the earlier urgent obligation: both are filed', async () => {
+    const c = newCall();
+    replies.sage_handoff = [urgentTransfer('Oceanside', 201), urgentTransfer('Encinitas', 202)];
+    await c.run('sage_handoff', URGENT_AT('Oceanside', 'oceanside urgent'));
+    await c.run('sage_handoff', URGENT_AT('Encinitas', 'encinitas urgent'));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/oceanside urgent/);
+    expect(text).toMatch(/encinitas urgent/);
+  });
+
+  it('a newer urgent transfer for the same office still merges: one ticket', async () => {
+    const c = newCall();
+    replies.sage_handoff = [urgentTransfer('Oceanside', 203), urgentTransfer('Oceanside', 204)];
+    await c.run('sage_handoff', URGENT_AT('Oceanside', 'first urgent'));
+    await c.run('sage_handoff', URGENT_AT('oceanside ', 'second urgent'));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/second urgent/);
+  });
+
+  it('a transfer connected to one office settles only that office\'s urgent obligation', async () => {
+    const c = newCall();
+    replies.sage_handoff = [urgentTransfer('Oceanside', 205), urgentTransfer('Encinitas', 206)];
+    await c.run('sage_handoff', URGENT_AT('Oceanside', 'oceanside urgent'));
+    await c.run('sage_handoff', URGENT_AT('Encinitas', 'encinitas urgent'));
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/oceanside urgent/);
+    expect(text).not.toMatch(/encinitas urgent/);
+  });
+
+  it('an urgent ticket for one office does not settle another office\'s urgent obligation', async () => {
+    const c = newCall();
+    replies.sage_handoff = [urgentTransfer('Oceanside', 207), { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 208 } } }];
+    await c.run('sage_handoff', URGENT_AT('Oceanside', 'oceanside urgent'));
+    await c.run('sage_handoff', { ...URGENT, locationName: 'Encinitas', reasonForCall: 'encinitas urgent callback' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/encinitas urgent callback/);
+    expect(text).toMatch(/oceanside urgent/);
+  });
+
   const URGENT = { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', method: 'urgent_escalation', reasonForCall: 'sudden vision loss' };
   const urgentRecorded = { ok: true, method: 'urgent_escalation', callbackId: 91, next_action: 'urgent_escalation', say: 'Connecting you now.' };
   const callbackRecorded = { ok: true, method: 'callback', callbackId: 92, next_action: 'promise_callback', say: 'We will call you.' };
@@ -1196,7 +1249,7 @@ describe('round 10: urgent duty is never superseded', () => {
     ]);
   });
 
-  it('when a merged post fails, the next obligation merges under its own key, never the first one\'s', async () => {
+  it('when a merged post fails, the rebook is never sent again under another key: the next obligation files on its own', async () => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const d = newCall();
     replies.sage_handoff = [
@@ -1215,10 +1268,23 @@ describe('round 10: urgent duty is never superseded', () => {
       vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
     }
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await sweepAzulUnresolvedCall(d.callId);
-    const keys = (await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys).toContain('azul-sweep-' + d.callId + '-r1');
-    expect(keys).toContain('azul-sweep-' + d.callId + '-r2');
+    errors.mockRestore();
+    const filed = await ticketCalls(d.callId);
+    const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    // One merged key, with the same payload on every attempt (each urgent
+    // attempt posts After Hours, then the location queue).
+    const merged = filed.filter((f) => /RESCHEDULE LEFT INCOMPLETE/.test(JSON.stringify(f)));
+    expect(merged).toHaveLength(6);
+    for (const f of merged) {
+      expect((f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey).toBe('azul-sweep-' + d.callId + '-r1');
+      expect(JSON.stringify(f)).toMatch(/sudden vision loss/);
+    }
+    expect(keys).not.toContain('azul-sweep-' + d.callId + '-r2');
+    expect(keys).not.toContain('azul-sweep-' + d.callId);
+    // The next obligation still files, under its own obligation key.
+    expect(JSON.stringify(filed)).toMatch(/routine oceanside question/);
   });
 
   it('an obligation registered by a hand-off urgent only by its request method stays urgent', async () => {
@@ -1777,7 +1843,7 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92-r2']);
   });
 
-  it('if the merged transfer-plus-rebook ticket fails, the sweep still files a standalone urgent rebook ticket', async () => {
+  it('if the merged transfer-plus-rebook ticket fails, no standalone rebook goes out under another key; the failure line reports it', async () => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const d = newCall();
     replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 146 } } }];
@@ -1791,10 +1857,37 @@ describe('round 10: urgent duty is never superseded', () => {
     for (let i = 0; i < 3; i++) {
       vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
     }
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await sweepAzulUnresolvedCall(d.callId);
+    const lines = errors.mock.calls.map((a) => String(a[0])).filter((l) => l.includes('SWEEP_TICKET_UNFILED'));
+    errors.mockRestore();
     const filed = await ticketCalls(d.callId);
     const standalone = filed.filter((f) => /RESCHEDULE LEFT INCOMPLETE/.test(JSON.stringify(f)) && !/transfer question/.test(JSON.stringify(f)));
-    expect(standalone.length).toBeGreaterThan(0);
+    expect(standalone).toHaveLength(0);
+    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual(Array(3).fill('azul-sweep-' + d.callId + '-r1'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/"rebookMerged":true/);
+  });
+
+  it('the empty-timeline duration is measured to the sweep start, not past its waits', async () => {
+    const { callMetadataForDB } = await import('../services/callMetadataStore');
+    const keysFor = async (id: string) => (await ticketCalls(id)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    // 44.2 s on the line at hang-up (the floor is 45 s); the sweep then waits
+    // about a second on a queued filing.
+    const short = 'rtc_handoff_test_short_' + Date.now();
+    callMetadataForDB.set(short, { twilioCallSid: 'CAshort', startTime: new Date(Date.now() - 44_200) } as never);
+    void azulSweepInternals.enqueueTicket(short, () => new Promise((r) => setTimeout(r, 1_000)));
+    await sweepAzulUnresolvedCall(short);
+    expect(await keysFor(short)).toEqual([]);
+    // A real dead end (past the floor at hang-up) still files.
+    const long = 'rtc_handoff_test_long_' + Date.now();
+    callMetadataForDB.set(long, { twilioCallSid: 'CAlong', startTime: new Date(Date.now() - 46_000) } as never);
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await sweepAzulUnresolvedCall(long);
+    warns.mockRestore();
+    expect((await keysFor(long)).length).toBeGreaterThan(0);
+    callMetadataForDB.delete(short);
+    callMetadataForDB.delete(long);
   });
 
   it('a retry that joins the same recorded call-back reuses its key; a hand-off with no callbackId is keyed by sequence', async () => {
