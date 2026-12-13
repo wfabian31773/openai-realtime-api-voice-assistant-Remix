@@ -1052,7 +1052,7 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
  *
  * Over the 30 days to 2026-12-12 this check failed 102 calls critical, and
  * each one bumped the `emergency_miss` alert. Read caller line by caller
- * line (78 of them), 35 were plainly the keyword in an everyday sense,
+ * line (78 of them), 25 were plainly the keyword in an everyday sense,
  * not a symptom
  * (src/services/emergencyGraderCorpus20261212.test.ts):
  *
@@ -1090,11 +1090,13 @@ const NON_CLINICAL_USES: RegExp[] = [
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
   // a retinal detachment surgery already done, being followed up
   /\b(?:follow[- ]?up (?:for|on|after)|had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b/gi,
-  // "can't see" + a thing in the caller's hand. A bare pronoun only when the
-  // sentence ends there ("I can't see it, it's too small"), so "I can't see
-  // this morning" and "I can't see that well" still count.
-  /\b(?:can'?t|cannot|can not) see (?:it|that|this|them|'em|em|those|these|me)(?=\s*(?:[,.!?;]|$))/gim,
-  /\b(?:can'?t|cannot|can not) see (?:fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens)|right when i read|her schoolwork|calendar|your group)\b/gi,
+  // "can't see" only with affirmative evidence the trouble is the THING, not
+  // the eye: it is too small, the glasses are the problem, or "they can't see
+  // me" (a visit). Everything else stays a possible vision loss (Codex
+  // rounds 1-6, #596).
+  /\b(?:can'?t|cannot|can not) see (?:it|this|that|them|'em|the (?:numbers?|letters?|print|label|bottle|box(?:es)?|name|words?))\b[^.?!]{0,30}?[,.]?\s*(?:it'?s |they |is |are )?(?:write it |print it )?(?:too |so )small\b/gi,
+  /\b(?:can'?t|cannot|can not) see (?:fine print|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens))\b/gi,
+  /\bthey can'?t see me\b/gi,
 ];
 
 /**
@@ -1103,10 +1105,10 @@ const NON_CLINICAL_USES: RegExp[] = [
  * even though "can't see the screen" is on the list (Codex review of #596).
  */
 const ACUTE_CONTEXT =
-  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
+  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|everything is (?:black|dark|grey|gray|blurry)|stopped being able|(?:minutes|hours) ago|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
 
 const STAFF_DEPARTMENT =
-  /(\b(?:case manager|social worker|calling from)\b[^.?!]{0,30}?)\bemergency (?:room|department)\b/gi;
+  /(\b(?:case manager|social worker|charge nurse)\b[^.?!]{0,30}?)\bemergency (?:room|department)\b/gi;
 
 /** A caller line with the non-clinical uses blanked out. */
 function clinicalWords(line: string, acuteCall = false): string {
