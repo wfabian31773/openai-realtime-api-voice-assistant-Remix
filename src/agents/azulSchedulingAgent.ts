@@ -402,6 +402,48 @@ async function drainTicketChain(callId: string): Promise<void> {
   }
 }
 
+// sage_handoff requests in flight per call, from the request until it has
+// registered its transfer target or queued its ticket. A hand-off still waiting
+// on its routing answer at hangup can register an obligation after teardown,
+// so the sweep waits for these (bounded) before it reads the obligations.
+const inFlightHandoffs = new Map<string, Set<Promise<void>>>();
+function trackInFlightHandoff<T>(callId: string | undefined, run: Promise<T>): Promise<T> {
+  if (!callId) return run;
+  let set = inFlightHandoffs.get(callId);
+  if (!set) inFlightHandoffs.set(callId, (set = new Set()));
+  const owner = set;
+  const settled = run.then(() => undefined, () => undefined);
+  owner.add(settled);
+  void settled.then(() => {
+    owner.delete(settled);
+    if (owner.size === 0 && inFlightHandoffs.get(callId) === owner) inFlightHandoffs.delete(callId);
+  });
+  return run;
+}
+/** Wait for the call's in-flight hand-offs, including ones started meanwhile. False on timeout. */
+async function waitForInFlightHandoffs(callId: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (let set = inFlightHandoffs.get(callId); set && set.size > 0; set = inFlightHandoffs.get(callId)) {
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all([...set]),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, left); }),
+    ]);
+    clearTimeout(timer);
+  }
+  return true;
+}
+
+/**
+ * Sweep timing. Mutable for tests only.
+ * - handoffWaitMs: how long the sweep waits for in-flight sage_handoff requests.
+ * - retryDelaysMs: backoff between a failed sweep filing's attempts (3 attempts,
+ *   about 10 s of backoff in all).
+ */
+export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000] };
+
 // The covering sequence of each ticket key, reserved by its FIRST post
 // (whatever that post's outcome: a lost response may still have saved the
 // ticket). The service replays a key's first ticket, so a retry under the same
@@ -962,15 +1004,40 @@ async function fileOutstandingObligations(
       ? { ...o.handoff, callContext: { ...o.handoff.callContext, reasonForCall: rebookNote + ' Earlier request: ' + (o.handoff.callContext.reasonForCall ?? 'not recorded') } }
       : o.handoff;
     const urgent = merge || o.urgent;
-    const filed = await fileLocationQueueTicket(
-      handoff,
-      o.resultRaw,
-      // A merged ticket's key is specific to its obligation, so a merged post
-      // whose response was lost is never replayed for a different obligation.
-      { callId, callSid, ticketKey: merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o) },
-      o.dialed,
-      urgent ? 'urgent' : undefined,
-    );
+    // A merged ticket's key is specific to its obligation, so a merged post
+    // whose response was lost is never replayed for a different obligation.
+    const ticketKey = merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o);
+    // A failed filing is retried with bounded backoff under the same key (a
+    // post that did land is replayed, never doubled). Location-queue tickets
+    // have no durable outbox (TicketOutboxService holds createTicket payloads
+    // only), so after the last attempt the obligation is reported on the
+    // structured error line below and dropped from memory.
+    const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
+    let filed = false;
+    let attempts = 0;
+    while (!filed && attempts < maxAttempts) {
+      if (attempts > 0) await new Promise((r) => setTimeout(r, azulSweepTiming.retryDelaysMs[attempts - 1]));
+      attempts += 1;
+      filed = await fileLocationQueueTicket(handoff, o.resultRaw, { callId, callSid, ticketKey }, o.dialed, urgent ? 'urgent' : undefined);
+    }
+    if (!filed) {
+      // No PHI: ids, key and flags only. One JSON line ops alerting can match on.
+      console.error(
+        '[AZUL-SCHED] SWEEP_TICKET_UNFILED ' +
+          JSON.stringify({
+            event: 'azul_sweep_ticket_unfiled',
+            severity: 'critical',
+            callId,
+            callSid: callSid ?? null,
+            ticketKey,
+            attempts,
+            urgent,
+            failedTransfer: o.dialed,
+            rebookMerged: merge,
+            durableFallback: 'none',
+          }),
+      );
+    }
     if (merge && filed) rebookFiled = true;
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
     if (rest.length > 0) transferObligations.set(callId, rest);
@@ -988,6 +1055,11 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
     // Drain until stable: a filing queued while we waited is waited for too.
+    // A hand-off still awaiting its routing answer may yet register a transfer
+    // or queue a ticket: wait for it (bounded), then for the filing queue.
+    if (!(await waitForInFlightHandoffs(callId, azulSweepTiming.handoffWaitMs))) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' still had a hand-off in flight after ' + azulSweepTiming.handoffWaitMs + ' ms; sweeping without it');
+    }
     await drainTicketChain(callId);
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
@@ -1529,7 +1601,8 @@ export function createAzulSchedulingAgent(
       urgencyScreenResult: z.string().optional().describe('ALWAYS write in English regardless of the caller\'s language.'),
       patientResponse: z.string().optional().describe('ALWAYS write in English regardless of the caller\'s language — summarize/translate what the caller said.'),
     }),
-    execute: async (args) => {
+    // Tracked from the request until it has registered or queued what it owes.
+    execute: (args) => trackInFlightHandoff(metadata?.callId, (async () => {
       const { patientName, patientDob, patientPhone,
         reasonForCall, requestedLocation, requestedTimeframe,
         urgencyScreenResult, patientResponse, schedulableHere, ...rest } = args;
@@ -1869,7 +1942,7 @@ export function createAzulSchedulingAgent(
         }
       }
       return modelResult;
-    },
+    })()),
   });
 
   const transferToOfficeTool = tool({

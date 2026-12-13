@@ -4642,7 +4642,10 @@ async function observeCall(
       ? import('./agents/azulSchedulingAgent').then(({ sweepAzulUnresolvedCall }) =>
           Promise.race([
             sweepAzulUnresolvedCall(callId),
-            new Promise((resolve) => setTimeout(resolve, 25_000)),
+            // 45 s: the sweep may wait up to ~10 s for an in-flight hand-off and
+            // retry a failed filing over ~10 s of backoff; the transcript the
+            // ticket carries is released only after this.
+            new Promise((resolve) => setTimeout(resolve, 45_000)),
           ]),
         )
       : runLaneTeardownFloor({
