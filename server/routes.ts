@@ -288,9 +288,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // replayed in text against the live agent; read tools real, the rest simulated.
   app.get('/api/observatory/proofs', isAuthenticated, async (_req, res) => {
     try {
-      const { latestProofs, proofConfigured } = await import('./observatory/proof');
+      const { latestProofs, proofConfigured, phoneProofConfigured } = await import('./observatory/proof');
       const cfg = proofConfigured();
-      res.json({ configured: cfg.ok, off: cfg.ok ? null : cfg.why, byKind: await latestProofs() });
+      const phone = phoneProofConfigured();
+      res.json({
+        configured: cfg.ok, off: cfg.ok ? null : cfg.why,
+        phoneConfigured: phone.ok, phoneOff: phone.ok ? null : phone.why,
+        byKind: await latestProofs(),
+      });
     } catch (error) {
       res.status(500).json({ message: 'Proofs read failed', error: error instanceof Error ? error.message : String(error) });
     }
@@ -321,6 +326,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     } catch (error) {
       res.status(500).json({ message: 'Text proof failed to start', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // Phone proof: the operator line dials the finding's lane and repeats one of
+  // its conversations. The lane treats it as a test (no ticket, no page).
+  app.post('/api/observatory/proofs/call', isAuthenticated, async (req, res) => {
+    try {
+      const key = typeof req.body?.categoryKey === 'string' ? req.body.categoryKey : '';
+      const { startPhoneProof, phoneProofConfigured, reserveProof, releaseProof } = await import('./observatory/proof');
+      const cfg = phoneProofConfigured();
+      if (!cfg.ok) return res.status(409).json({ message: `Proof calls are off: ${cfg.why}` });
+      const lock = `call:${key}`;
+      if (!reserveProof(lock)) return res.status(409).json({ message: 'A proof call for this finding is already being placed.' });
+      let started = false;
+      try {
+        const { rows } = await pool.query(
+          `SELECT c->'exampleCallIds' AS ids
+             FROM observatory_daily_briefs b, jsonb_array_elements(b.payload->'categories') c
+            WHERE c->>'key' = $1 ORDER BY b.brief_date DESC LIMIT 1`,
+          [key],
+        );
+        const ids: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
+        if (!ids.length) return res.status(404).json({ message: 'No example calls for this finding' });
+        started = true;
+        const placed = await startPhoneProof(key, ids);
+        if (!placed.ok) return res.status(503).json({ message: `Proof call not placed: ${placed.error}` });
+        res.status(202).json({
+          message: placed.uncertain
+            ? 'The call may be underway (Twilio did not confirm). It is graded if it connects; do not press again.'
+            : 'Proof call placed. The result shows once the call is graded.',
+        });
+      } finally {
+        if (!started) releaseProof(lock);
+      }
+    } catch (error) {
+      res.status(500).json({ message: 'Proof call failed to start', error: error instanceof Error ? error.message : String(error) });
     }
   });
 
