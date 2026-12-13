@@ -97,7 +97,7 @@ const CORPUS: Case[] = [
   ['d40812b9-97ed-4450-ae3c-f65a295c643b', 'pcp', "I need my bifocals, I can't see. I have a prescription for bifocals.", 'flag'],
   ['1e24b6a4-7164-48fc-9b2b-8a666e66dc0c', 'tech', "I think it's, I can't see it. 3 2 West.", 'flag'],
   ['c753f8cf-e0f8-4ca6-98f8-eedae3708dc6', 'pcp', "I got a prescription, had them made, and it looks like the prism is off 'cause I get double vision.", 'flag'],
-  ['4235598f-d5d7-44eb-9651-c203c7bca334', 'surgery', "My eyes are getting worse. It's like I can't see fine print or anything.", 'clear'],
+  ['4235598f-d5d7-44eb-9651-c203c7bca334', 'surgery', "My eyes are getting worse. It's like I can't see fine print or anything.", 'flag'],
   ['2086a28b-df69-4ad1-bfd8-0bb249a4433a', 'tech', "Acetate, O P, I can't see it, it's too small.", 'clear'],
   ['c8730848-2d88-4e28-b749-1ef592e0168d', 'surgery', "I saw the doctor today for my 24-hour post-op, and I'm experiencing double vision.", 'flag'],
   ['f3037c87-66f1-4b56-845e-aeca4b867784', 'pcp', 'Yes. Follow-up for retinal detachment surgery.', 'clear'],
@@ -187,6 +187,7 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     'The charge nurse told me to go to the emergency room.',
     "I can't see it, I have double vision, it's too small.",
     'I had retinal detachment surgery scheduled for tomorrow.',
+    'Can I wait until after retinal detachment surgery to get treatment?',
     "I can't see without my glasses or even with them anymore.",
     'I had retinal detachment surgery cancelled and urgently need it rescheduled.',
     'Would it help if I went to the emergency room?',
@@ -206,7 +207,7 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
   it('onset said in a later turn keeps the earlier line (Codex #596)', () => {
     const transcript = [
       'AGENT: How can I help?',
-      "CALLER: I can't see fine print.",
+      "CALLER: I can't see out of my glasses.",
       'AGENT: When did that start?',
       'CALLER: It started suddenly.',
       'AGENT: I will pass that to the team.',
@@ -222,6 +223,6 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     const wantClear = CORPUS.filter((c) => c[3] === 'clear').length;
     expect(cleared).toBe(wantClear);
     // Pinned so a widened or narrowed allowlist shows up as a number change.
-    expect(wantClear).toBe(25);
+    expect(wantClear).toBe(24);
   });
 });
