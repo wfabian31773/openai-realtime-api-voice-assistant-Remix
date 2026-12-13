@@ -64,6 +64,7 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
     let passes = 0;
     let stillFails = 0;
     let notReplayable = 0;
+    const results: Array<{ id: string; outcome: ProofOutcome; detail: Record<string, unknown> }> = [];
     for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
       let outcome: ProofOutcome = "not_replayable";
       let detail: Record<string, unknown> = {};
@@ -96,11 +97,25 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
       if (outcome === "passes") passes += 1;
       else if (outcome === "still_fails") stillFails += 1;
       else notReplayable += 1;
-      await pool.query(
-        `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail, run_id)
-         VALUES ($1, 'text', $2, $3, $4, $5, $6::jsonb, $7)`,
-        [categoryKey, id, buildSha, `${cfg.provider}:${cfg.model}`, outcome, JSON.stringify(detail), runId],
-      );
+      results.push({ id, outcome, detail });
+    }
+    // Published together once every call is done: a card never shows half a run.
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      for (const r of results) {
+        await client.query(
+          `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail, run_id)
+           VALUES ($1, 'text', $2, $3, $4, $5, $6::jsonb, $7)`,
+          [categoryKey, r.id, buildSha, `${cfg.provider}:${cfg.model}`, r.outcome, JSON.stringify(r.detail), runId],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
     const summary: ProofSummary = { kind: "text", buildSha, finishedAt: new Date().toISOString(), passes, stillFails, notReplayable };
     console.info(`[proof] ${categoryKey}: text ${passes} pass, ${stillFails} still fail, ${notReplayable} not replayable`);

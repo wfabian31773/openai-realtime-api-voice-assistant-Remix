@@ -270,11 +270,16 @@ function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
   return `${how}${build}: passes ${p.passes} of ${graded}`
 }
 /** Evaluate, adjust, PROVE (Wayne 2026-12-13): the finding's own calls replayed against the live agent. */
-function ProofLine({ categoryKey, proofs }: { categoryKey: string; proofs: ProofsResponse | undefined }) {
+function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; proofs: ProofsResponse | undefined; hasCalls: boolean }) {
   const qc = useQueryClient()
   const run = useMutation({
     mutationFn: async () => (await apiClient.post('/observatory/proofs/text', { categoryKey })).data,
-    onSettled: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['obs-proofs'] }), 90_000),
+    // A replay takes a few minutes: refresh then, and give the button back.
+    onSettled: () =>
+      setTimeout(() => {
+        void qc.invalidateQueries({ queryKey: ['obs-proofs'] })
+        run.reset()
+      }, 3 * 60 * 1000),
   })
   if (!proofs) return null
   const text = proofs.byKind[`${categoryKey}|text`]
@@ -286,7 +291,7 @@ function ProofLine({ categoryKey, proofs }: { categoryKey: string; proofs: Proof
       <span className={ok(text)}>{proofText(text, 'text')}</span>
       <span className="text-muted-foreground">·</span>
       <span className={ok(call)}>{proofText(call, 'call')}</span>
-      {proofs.configured ? (
+      {!hasCalls ? null : proofs.configured ? (
         <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={run.isPending || run.isSuccess} onClick={() => run.mutate()}>
           {run.isPending ? 'Starting…' : run.isSuccess ? 'Replaying…' : 'Replay in text'}
         </Button>
@@ -2352,7 +2357,7 @@ function DailyBriefTab() {
                   {c.proposal}
                 </p>
                 <FixLine fix={fixes.data?.byCategory[c.key]} tracker={fixes.data} />
-                <ProofLine categoryKey={c.key} proofs={proofs.data} />
+                <ProofLine categoryKey={c.key} proofs={proofs.data} hasCalls={c.exampleCallIds.length > 0} />
                 {c.sampleReasons.length > 0 && (
                   <div className="mt-1.5 text-xs text-muted-foreground">
                     {c.sampleReasons.map((r, i) => (
