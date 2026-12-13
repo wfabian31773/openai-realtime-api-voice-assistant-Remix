@@ -39,6 +39,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { isProofCall, proofSafeAgent } from "./proofCall";
 import type { TeardownContext } from './pcpFloor';
 import { bindAgent, type BorrowableAgent, type BoundAgent } from "./agentBinding";
 import { buildKnowledgePack } from "./knowledgePack";
@@ -113,6 +114,9 @@ export interface LaneConfig {
   /** The lane's teardown filer (PCP and after-hours floors), from the same module as
    * `factory`. See src/runtime/pcpFloor.ts. */
   teardownSweep?: (callId: string, ctx?: TeardownContext) => Promise<void>;
+  /** Frees the lane's per-call state WITHOUT filing: a proof call skips the
+   * teardown filer but must not leak state. Same module as `factory`. */
+  releaseCallState?: (callId: string) => void;
 }
 
 /**
@@ -412,9 +416,12 @@ export async function resolveLane(
   const env = deps.env ?? process.env;
   const voice = loadGrokRuntimeVoiceConfig(env, slug);
   const envLanguage = pickLaneEnv(env, "XAI_VOICE_LANGUAGE", slug);
+  // Wayne 2026-12-13: a call FROM the operator line is a proof call, a test.
+  // The agent behaves as for a patient; nothing it does reaches staff.
+  const proof = slug !== OPERATOR_SLUG && !metadata.operatorInbound && isProofCall(metadata.callerPhone, env);
   return {
     slug,
-    agent: bound,
+    agent: proof ? proofSafeAgent(bound).agent : bound,
     voice: {
       ...voice,
       // The registry's `voice` is deliberately NOT consulted. It holds an

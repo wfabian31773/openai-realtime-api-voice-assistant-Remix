@@ -284,6 +284,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
   void import('./observatory/dailyBrief').then((m) => m.scheduleDailyBriefCron()).catch(() => {});
   // ?date=YYYY-MM-DD reads one stored day, read only (400 malformed, 404 absent);
   // no date keeps the latest-brief behaviour, generate-if-missing included.
+  // Proof (Wayne 2026-12-13: evaluate, adjust, prove). A finding's own calls
+  // replayed in text against the live agent; read tools real, the rest simulated.
+  app.get('/api/observatory/proofs', isAuthenticated, async (_req, res) => {
+    try {
+      const { latestProofs, proofConfigured } = await import('./observatory/proof');
+      const cfg = proofConfigured();
+      res.json({ configured: cfg.ok, off: cfg.ok ? null : cfg.why, byKind: await latestProofs() });
+    } catch (error) {
+      res.status(500).json({ message: 'Proofs read failed', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.post('/api/observatory/proofs/text', isAuthenticated, async (req, res) => {
+    try {
+      const key = typeof req.body?.categoryKey === 'string' ? req.body.categoryKey : '';
+      const { runTextProof, proofConfigured, reserveProof, releaseProof } = await import('./observatory/proof');
+      const cfg = proofConfigured();
+      if (!cfg.ok) return res.status(409).json({ message: `Proofs are off: ${cfg.why}` });
+      if (!reserveProof(key)) return res.status(409).json({ message: 'A replay for this finding is already running.' });
+      let started = false;
+      try {
+      // The calls come from the stored brief, never from the request body.
+      const { rows } = await pool.query(
+        `SELECT c->'exampleCallIds' AS ids
+           FROM observatory_daily_briefs b, jsonb_array_elements(b.payload->'categories') c
+          WHERE c->>'key' = $1 ORDER BY b.brief_date DESC LIMIT 1`,
+        [key],
+      );
+      const ids: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
+      if (!ids.length) return res.status(404).json({ message: 'No example calls for this finding' });
+      started = true;
+      void runTextProof(key, ids).catch((err) => console.warn('[proof] text proof failed:', err));
+      res.status(202).json({ message: `Replaying ${Math.min(ids.length, 5)} call(s) in text; results in a few minutes.` });
+      } finally {
+        if (!started) releaseProof(key);
+      }
+    } catch (error) {
+      res.status(500).json({ message: 'Text proof failed to start', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
   // Fix tracker: per work-list category, the PR fixing it and how far along it
   // is (Codex majors, conflicts, CI, merged, live). Wayne 2026-12-13: every
   // finding gets a fix PR with a live status. Needs OBSERVATORY_GITHUB_TOKEN.

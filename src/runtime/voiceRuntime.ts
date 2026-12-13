@@ -281,6 +281,7 @@ import { identityStoreProbe, rememberVerifiedIdentity } from "../tools/verifiedI
 import { logRuntimeIdentity } from "./identityTelemetry";
 import { logTicketToolOutcomes } from "./ticketToolTelemetry";
 import { runProductionSweep } from "./sweepRunner";
+import { isProofCall } from "./proofCall";
 import { runLaneTeardownFloor } from "./pcpFloor";
 import { persistRuntimeTurns } from "./runtimeTurns";
 import { makeRecordingStarter } from "./callRecording";
@@ -821,6 +822,8 @@ export function mountVoiceRuntime(
       options.persistBeforeSweepMs ?? PERSIST_BEFORE_SWEEP_MS,
     );
     if (record.slug === OPERATOR_SLUG) return;
+    // A proof call is a test: its setup failure files nothing either.
+    if (isProofCall(record.callerPhone, env)) return;
     await fileSetupFailure(record, ctx).catch(() => undefined);
   };
   /** Lanes proven available at least once, so the webhook's own check does
@@ -2244,7 +2247,11 @@ export function mountVoiceRuntime(
               persistCall(record, identity),
               options.persistBeforeSweepMs ?? PERSIST_BEFORE_SWEEP_MS,
             );
-            await sweepCall(record).catch(() => undefined);
+            // A proof call (FROM the operator line) is a test: no teardown
+            // filer runs (Wayne, card 2026-12-13, src/runtime/proofCall.ts).
+            const proofCall = record.slug !== OPERATOR_SLUG && isProofCall(record.callerPhone, env);
+            if (proofCall) console.info(`[proof-call] ${record.callSid}: test call, teardown filers skipped`);
+            if (!proofCall) await sweepCall(record).catch(() => undefined);
             /**
              * AND THE REGISTERED FLOORS (PCP and after-hours), which the
              * sweep above declines by design.
@@ -2266,7 +2273,14 @@ export function mountVoiceRuntime(
              * needs an `ok` from OpenAI's SIP hangup endpoint and got 400 on 94
              * of 94 PCP calls on 2026-09-22.
              */
-            await sweepPcpFloor(record).catch(() => undefined);
+            if (!proofCall) await sweepPcpFloor(record).catch(() => undefined);
+            // The floor's cleanup still has to happen on a proof call, through
+            // the registration (never an import() of the agent module).
+            else {
+              await laneSource()
+                .then((s) => s.getAgentConfig(record.slug)?.releaseCallState?.(record.callSid))
+                .catch(() => undefined);
+            }
             /**
              * AND THE SETUP-FAILURE FLOOR (v91). A call that never reached
              * a configured session used to persist provider_failure and
@@ -2274,7 +2288,7 @@ export function mountVoiceRuntime(
              * runs when they do not. Gated inside the helper — a call
              * that already spoke or hung up during the factory is a no-op.
              */
-            await fileSetupFailure(record).catch(() => undefined);
+            if (!proofCall) await fileSetupFailure(record).catch(() => undefined);
             // v297: every teardown filer above has read the call's language.
             releaseCallLanguage(entry.callSid);
             // Telemetry last: the per-turn record lights up the Observatory's

@@ -127,6 +127,8 @@ export interface RegressionCallResult {
   oldCritical: string[];
   verdict: "better" | "same" | "worse";
   modelTurns: number;
+  /** Caller turns where the agent never gave a plain reply (tool loop or cap). */
+  unfinishedTurns: number;
   approximations: string[];
 }
 
@@ -152,6 +154,7 @@ export async function runRegressionCall(input: {
   const messages: RegressionMessage[] = [];
   const newLines: string[] = [];
   let modelCalls = 0;
+  let unfinishedTurns = 0;
 
   for (const turn of callerTurns) {
     if (modelCalls >= maxModelCalls) break;
@@ -161,6 +164,7 @@ export async function runRegressionCall(input: {
     // Let the model speak and use tools until it yields a plain reply —
     // the text-loop equivalent of one response cycle per caller turn.
     let guard = 0;
+    let answered = false;
     while (modelCalls < maxModelCalls && guard < 8) {
       guard += 1;
       modelCalls += 1;
@@ -175,7 +179,11 @@ export async function runRegressionCall(input: {
         toolCalls: reply.toolCalls.length ? reply.toolCalls : undefined,
       });
       if (reply.content) newLines.push(`AGENT: ${reply.content}`);
-      if (reply.toolCalls.length === 0) break;
+      if (reply.toolCalls.length === 0) {
+        // Silence (no tools, no words) is not an answer.
+        answered = Boolean(reply.content && reply.content.trim());
+        break;
+      }
       for (const call of reply.toolCalls) {
         let args: Record<string, unknown> = {};
         try {
@@ -187,6 +195,7 @@ export async function runRegressionCall(input: {
         messages.push({ role: "tool", toolCallId: call.id, content: result.output });
       }
     }
+    if (!answered) unfinishedTurns += 1;
   }
 
   const newTranscript = newLines.join("\n");
@@ -251,6 +260,7 @@ export async function runRegressionCall(input: {
           ? "same"
           : "worse",
     modelTurns: modelCalls,
+    unfinishedTurns,
     approximations: [
       "recorded caller turns answered the old core's questions; they are replayed in order against the new agent's questions",
       "text model with the runtime's instructions and tools — tool selection and conversation shape are comparable, voice latency and prosody are not measured",

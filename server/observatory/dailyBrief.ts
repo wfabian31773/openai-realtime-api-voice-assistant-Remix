@@ -123,6 +123,9 @@ function priorBusinessDayLA(): string {
 
 export async function generateDailyBrief(briefDate?: string): Promise<DailyBriefPayload> {
   const date = briefDate ?? priorBusinessDayLA();
+  // Proof calls (FROM the operator line) are tests, not patient calls: they
+  // never count in the brief (Wayne, card 2026-12-13).
+  const proofFrom = process.env.OPERATOR_LINE_FROM_NUMBER?.trim() || '';
 
   const agents = await pool.query(
     `
@@ -133,10 +136,11 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
     FROM agents a
     LEFT JOIN call_logs cl ON cl.agent_id = a.id
       AND ((cl.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Los_Angeles')::date = $1::date
+      AND cl."from" IS DISTINCT FROM NULLIF($2, '')
     WHERE a.status = 'active'
     GROUP BY a.id, a.slug, a.name
     `,
-    [date],
+    [date, proofFrom],
   );
 
   const checks = await pool.query(
@@ -153,11 +157,12 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
     CROSS JOIN LATERAL jsonb_array_elements((cl.grader_results::jsonb)->'graders') g
     WHERE ((cl.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Los_Angeles')::date = $1::date
       AND cl.grader_results IS NOT NULL
+      AND cl."from" IS DISTINCT FROM NULLIF($2, '')
     GROUP BY a.slug, a.name, g->>'grader'
     HAVING COUNT(*) FILTER (WHERE (g->>'pass')::boolean = false AND g->>'severity' = 'critical') > 0
     ORDER BY fails DESC
     `,
-    [date],
+    [date, proofFrom],
   );
 
   let sage: DailyBriefPayload['sage'];
