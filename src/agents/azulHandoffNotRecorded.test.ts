@@ -1617,6 +1617,27 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92']);
   });
 
+  it('an urgent hand-off answered while the sweep waits for it does not page on-call after hangup', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    let release: (() => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'sage_handoff') await new Promise<void>((r) => { release = r; });
+      return new Response(JSON.stringify({ tool, result: tool === 'sage_handoff' ? { ...callbackRecorded, callbackId: 166 } : {} }));
+    }));
+    const running = c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'urgent during teardown' });
+    while (!release) await new Promise((r) => setImmediate(r));
+    c.end();
+    const sweeping = sweepAzulUnresolvedCall(c.callId);
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await running;
+    await sweeping;
+    expect(page).not.toHaveBeenCalled();
+    expect(JSON.stringify(await ticketCalls(c.callId))).toMatch(/urgent during teardown/);
+  });
+
   it('a partial reschedule never merges into a hand-off ticket that may have saved: its key is retried and the rebook files on its own', async () => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const d = newCall();

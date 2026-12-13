@@ -406,13 +406,15 @@ function enqueueTicket<T>(callId: string, run: () => Promise<T>): Promise<T> {
   return next;
 }
 /** Wait until no filing is queued for the call, including ones queued while waiting. */
-async function drainTicketChain(callId: string): Promise<void> {
+async function drainTicketChain(callId: string, onStable?: () => void): Promise<void> {
   for (let chain = ticketChains.get(callId); chain; ) {
     await chain;
     const next = ticketChains.get(callId);
     if (next === chain) break;
     chain = next;
   }
+  // In the same tick as the final check: nothing can be queued in between.
+  onStable?.();
 }
 
 // Calls whose sweep has stopped waiting for hand-offs. A hand-off answered
@@ -1164,11 +1166,10 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     if (!(await waitForInFlightHandoffs(callId, azulSweepTiming.handoffWaitMs))) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' still had a hand-off in flight after ' + azulSweepTiming.handoffWaitMs + ' ms; sweeping without it');
     }
-    await drainTicketChain(callId);
-    // From here (no await since the drain ended) a late hand-off answer files
-    // its own ticket instead of registering a transfer or queueing a filing
-    // this sweep might not see.
-    markCallSwept(callId);
+    // Marked swept in the same tick the drain finds the queue stable: from
+    // then on a late hand-off answer files its own ticket instead of
+    // registering a transfer or queueing a filing this sweep might not see.
+    await drainTicketChain(callId, () => markCallSwept(callId));
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -2043,7 +2044,8 @@ export function createAzulSchedulingAgent(
       // transfer was not registered pages on-call, once per call within the
       // page window.
       // The caller is gone once the call is past its sweep: nobody to page into.
-      if (urgent && !registersTarget && !callOver && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
+      // Nor once teardown has started the sweep.
+      if (urgent && !registersTarget && !callOver && !(metadata?.callId && activeSweeps.has(metadata.callId)) && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,

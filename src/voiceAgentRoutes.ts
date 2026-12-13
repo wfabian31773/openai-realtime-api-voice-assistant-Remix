@@ -4639,15 +4639,19 @@ async function observeCall(
      * 27-second ticket the blocking was introduced to prevent.
      */
     void (agentConfig?.id === 'azul-scheduling'
-      ? import('./agents/azulSchedulingAgent').then(({ sweepAzulUnresolvedCall }) =>
-          Promise.race([
-            sweepAzulUnresolvedCall(callId),
+      ? import('./agents/azulSchedulingAgent').then(({ sweepAzulUnresolvedCall }) => {
+          const sweep = sweepAzulUnresolvedCall(callId);
+          // A sweep that outlives the deadline (retries) flushes again when it
+          // actually finishes, so its ticket outcomes reach the stored timeline.
+          void sweep.then(() => flushAzulTimeline(callId)).catch(() => {});
+          return Promise.race([
+            sweep,
             // 45 s: the sweep may wait up to ~10 s for an in-flight hand-off and
             // retry a failed filing over ~10 s of backoff; the transcript the
             // ticket carries is released only after this.
             new Promise((resolve) => setTimeout(resolve, 45_000)),
-          ]),
-        )
+          ]);
+        })
       : runLaneTeardownFloor({
           slug: effectiveSlug,
           callSid: callId,
