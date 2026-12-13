@@ -3207,4 +3207,30 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(exp.mock.calls.filter((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === ah).length).toBeGreaterThan(0);
     });
   });
+
+  describe('round 13b: symptoms reported during a routine post that fails', () => {
+    it('a failed routine post leaves After Hours duty for the sweep', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      let release: ((v: unknown) => void) | undefined;
+      loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 471 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      release({ ok: false, status: 0, text: 'timeout' });
+      await new Promise((r) => setTimeout(r, 300));
+      releaseCallerSpeech(c.callId);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb471';
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      expect(exp.mock.calls.filter((a) => key(a) === base + '-ah').length).toBeGreaterThan(0);
+      // The After Hours ticket carries the same payload and covers the routine retry.
+      expect(JSON.stringify(exp.mock.calls.filter((a) => key(a) === base + '-ah'))).toMatch(/routine question/);
+    });
+  });
 });
