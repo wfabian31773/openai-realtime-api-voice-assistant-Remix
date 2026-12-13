@@ -4966,4 +4966,56 @@ describe('round 10: urgent duty is never superseded', () => {
       }
     });
   });
+
+  describe('round 18b: a call-back dropped for a connected transfer still registers its office for After Hours', () => {
+    it('a queued routine call-back for another office, dropped once a transfer connects, is paged After Hours when a symptom follows', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const { markAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      const OK = { ok: true, status: 200, text: '{}' };
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      exp.mockResolvedValue(OK as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const c = newCall();
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, queueTeam: 'Encinitas OCS', callbackId: 1100 } } },
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, queueTeam: 'Oceanside OCS', callbackId: 1101 } } },
+          { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 1102 } } },
+        ];
+        // Office A's call-back post stalls: office B's filing queues behind it.
+        let release: (() => void) | undefined;
+        loc.mockImplementationOnce(() => new Promise((r) => { release = () => r(OK); }) as never);
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
+        while (!release) await new Promise((r) => setTimeout(r, 5));
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+        // A live transfer to office A connects while office B's filing waits.
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'transfer question' });
+        expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+        markAzulTransferAccepted(c.callId);
+        release();
+        await new Promise((r) => setTimeout(r, 200));
+        // Office B's routine ticket is no longer owed, and was not filed.
+        const posts = () => [...loc.mock.calls, ...exp.mock.calls]
+          .map((a) => a[0] as { body?: { idempotencyKey?: string } })
+          .filter((b) => String(b?.body?.idempotencyKey ?? '').includes(c.callId));
+        expect(posts().filter((b) => JSON.stringify(b).includes('oceanside question'))).toEqual([]);
+        // The caller then reports an urgent symptom.
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        c.end();
+        await sweepAzulUnresolvedCall(c.callId);
+        releaseCallerSpeech(c.callId);
+        const oceansideAh = exp.mock.calls
+          .map((a) => a[0] as { body?: { idempotencyKey?: string } })
+          .filter((b) => String(b?.body?.idempotencyKey ?? '').includes(c.callId) && String(b?.body?.idempotencyKey).endsWith('-ah'))
+          .filter((b) => JSON.stringify(b).includes('oceanside question'));
+        expect(oceansideAh.length).toBeGreaterThan(0);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+  });
 });
