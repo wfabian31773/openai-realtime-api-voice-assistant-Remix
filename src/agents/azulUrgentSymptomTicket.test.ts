@@ -62,7 +62,8 @@ describe('urgent: the explicit After Hours triple, no queue', () => {
       requestTypeId: 34,
       requestReasonId: 159,
       priority: 'urgent',
-      idempotencyKey: 'azul-handoff-c1',
+      // The After Hours route is in the key (see afterHoursTicketKey).
+      idempotencyKey: 'azul-handoff-c1-ah',
       patientFirstName: 'Test',
       patientLastName: 'Patient',
       patientPhone: '+15550000000',
@@ -136,7 +137,7 @@ describe('a refused explicit post still files, on the location queue, urgent', (
     ['a thrown error', new Error('socket hang up')],
     ['a timeout', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })],
   ] as const) {
-    it(`${label} from the explicit post still files on the location queue, same idempotency key`, async () => {
+    it(`${label} from the explicit post still files on the location queue, under its own fallback key, never the After Hours key`, async () => {
       createTicketExplicit.mockRejectedValue(err);
       await fileLocationQueueTicket(handoff('urgent_symptom', 'caller has eye pain'), PACKET, {
         callId: 'c-throw',
@@ -146,8 +147,9 @@ describe('a refused explicit post still files, on the location queue, urgent', (
       expect(createLocationQueueTicket).toHaveBeenCalledTimes(1);
       const explicitKey = createTicketExplicit.mock.calls[0][0].body.idempotencyKey;
       const { body } = createLocationQueueTicket.mock.calls[0][0];
-      expect(body).toMatchObject({ queue: 'location', priority: 'urgent', idempotencyKey: 'azul-handoff-c-throw' });
-      expect(body.idempotencyKey).toBe(explicitKey);
+      expect(body).toMatchObject({ queue: 'location', priority: 'urgent', idempotencyKey: 'azul-handoff-c-throw-fb' });
+      expect(explicitKey).toBe('azul-handoff-c-throw-ah');
+      expect(body.idempotencyKey).not.toBe(explicitKey);
     });
   }
 

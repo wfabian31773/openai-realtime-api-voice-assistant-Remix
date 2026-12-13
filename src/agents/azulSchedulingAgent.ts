@@ -387,6 +387,25 @@ function handoffTicketKey(callId: string, suffix: string): string {
   return `azul-handoff-${callId}-${suffix}`;
 }
 /**
+ * THE ROUTE IS PART OF THE KEY, decided at the last moment. Every key above is
+ * a base key; the filer posts the After Hours (explicit) ticket under
+ * `<base>-ah`, a routine location-queue ticket under the base key, and the
+ * location-queue fallback after a refused After Hours post under
+ * `<base>-fb`. The routes never
+ * share a key, so a replay can never report After Hours for a ticket that went
+ * to the location queue, and an upgrade at filing time never replays a
+ * location ticket.
+ */
+const AFTER_HOURS_KEY_SUFFIX = '-ah';
+/** The location-queue fallback after a refused After Hours post: its own key, never the After Hours one. */
+const FALLBACK_KEY_SUFFIX = '-fb';
+function afterHoursTicketKey(base: string): string {
+  return base + AFTER_HOURS_KEY_SUFFIX;
+}
+function isAfterHoursKey(key: string | undefined): boolean {
+  return key !== undefined && key.endsWith(AFTER_HOURS_KEY_SUFFIX);
+}
+/**
  * An obligation's own key carries its registration sequence (-r<seq>), so it
  * never collides with a call-back ticket already filed under the same
  * callbackId, and the sweep's retries of the same obligation stay stable.
@@ -401,7 +420,7 @@ function obligationTicketKey(callId: string, o: TransferObligation): string {
  * that joins the same call-back (same callbackId) dedupes onto the same
  * ticket; without a callbackId, by the hand-off's per-call sequence.
  */
-function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false, office?: string, symptomRoute = false): string {
+function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false, office?: string): string {
   const id = answer?.callbackId;
   const base = id !== undefined && id !== null && String(id).trim() !== '' ? `cb${String(id)}` : String(seq);
   // An urgent hand-off that joins an already-ticketed call-back gets its own
@@ -410,9 +429,9 @@ function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, 
   // request for another office that shares the call-back is a ticket of its
   // own, while a same-office retry still dedupes.
   const officeSlug = office?.replace(/[^a-z0-9]/g, '');
-  // A symptom-routed (After Hours) ticket is its own key too: it never replays
-  // an earlier urgent location ticket for the same call-back and office.
-  return urgent ? `${base}-u${officeSlug ? '-' + officeSlug : ''}${symptomRoute ? '-s' : ''}` : base;
+  // The route is not in this base key: the filer adds it at the last moment
+  // (routeTicketKey), once the route is final.
+  return urgent ? `${base}-u${officeSlug ? '-' + officeSlug : ''}` : base;
 }
 /** The sweep's own unresolved-call ticket (the rebook has its own key: rebookTicketKey). */
 function sweepTicketKey(callId: string): string {
@@ -683,8 +702,8 @@ function coveringFor(callId: string, key: string, first: KeyCovering): KeyCoveri
 function needsAfterHours(callId: string, o: TransferObligation): boolean {
   return o.handoff.handoffReason === 'urgent_symptom' || o.symptomUrgent === true || symptomHeard.has(callId);
 }
-/** Out-parameter: the route the filer actually took (After Hours when set true). */
-type FilingRoute = { afterHours?: boolean };
+/** Out-parameter: the key the filer's successful post went under (its route is in the key). */
+type FilingRoute = { filedKey?: string };
 function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string, afterHoursTicket = false): void {
   // An obligation owed on the After Hours route is covered only by a ticket
   // that took that route: an urgent location-queue ticket is not the escalation.
@@ -1123,12 +1142,11 @@ export async function fileLocationQueueTicket(
       reason === 'urgent_symptom' ||
       meta?.symptomUrgent === true ||
       (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? '']));
-    // The route this post actually took, for settlement (never inferred
-    // later): After Hours only once the explicit post succeeded; a location
-    // fallback is not the escalation.
-    if (meta?.route) meta.route.afterHours = false;
+    // The route is final here: the key is chosen now (see afterHoursTicketKey).
+    if (meta?.route) meta.route.filedKey = undefined;
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
+      if (rest.idempotencyKey) rest.idempotencyKey = afterHoursTicketKey(rest.idempotencyKey);
       // A throw or timeout here must not skip the location-queue post: the
       // outer catch would record an error and file nothing. Same body, same
       // idempotency key, so a post that did land server-side is not doubled.
@@ -1140,12 +1158,14 @@ export async function fileLocationQueueTicket(
         })
         .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
-        if (meta?.route) meta.route.afterHours = true;
+        if (meta?.route && rest.idempotencyKey) meta.route.filedKey = rest.idempotencyKey;
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
         return true;
       }
       console.warn(`[AZUL-SCHED] urgent After Hours ticket refused (${explicit.status}) — filing to the location queue`);
       body.priority = 'urgent';
+      // The fallback's own key: a replay of it is never After Hours coverage.
+      if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
     }
     const filed = await ticketingApiClient.createLocationQueueTicket({
       locationName,
@@ -1161,6 +1181,9 @@ export async function fileLocationQueueTicket(
       ...(filed.refiled ? { refiledTo: DEFAULT_QUEUE_LOCATION } : {}),
       response: filed.text.slice(0, 250),
     });
+    // A location-queue ticket (routine under the base key, or the fallback
+    // under its -fb key) is never After Hours coverage.
+    if (filed.ok && meta?.route) meta.route.filedKey = body.idempotencyKey;
     return Boolean(filed.ok);
   } catch (e) {
     console.error('[AZUL-SCHED] tier-3 ticket error (call unaffected):', e);
@@ -1372,7 +1395,7 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     }
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, route.afterHours === true);
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, isAfterHoursKey(route.filedKey));
   }
 }
 
@@ -2159,9 +2182,6 @@ export function createAzulSchedulingAgent(
         symptomBeforeRouting ||
         (await symptomUrgentFor(metadata?.callId, metadata?.callSid, [handoffContext.callContext.reasonForCall ?? '', handoffContext.callContext.patientResponse ?? '']));
       const filingUrgent = urgent || symptomUrgent;
-      // The filer's After Hours route (urgent_symptom, or the caller's words):
-      // its own key, so it never replays an urgent location ticket.
-      const afterHoursRoute = (args as { handoffReason?: unknown }).handoffReason === 'urgent_symptom' || symptomUrgent;
       // What the model reads. An answer that recorded nothing never carries a
       // transfer number, and gets the voice app's own instruction on top.
       // A hand-off a newer one replaced while it was in flight gives the model
@@ -2238,7 +2258,7 @@ export function createAzulSchedulingAgent(
         });
         // The newest target's packet replaces any older office's obligation
         // (an urgent one only for the same office).
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice, afterHoursRoute), seq: sentGeneration, urgent: filingUrgent, office: handoffOffice, symptomUrgent });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice), seq: sentGeneration, urgent: filingUrgent, office: handoffOffice, symptomUrgent });
       } else if (!superseded || filingUrgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -2250,7 +2270,7 @@ export function createAzulSchedulingAgent(
         // ticket of an earlier call-back that shared its callbackId.
         const lateTransfer = callOver && transferAnswer;
         const ticketKey = handoffCallId
-          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice, afterHoursRoute) + (lateTransfer ? `-r${sentGeneration}` : ''))
+          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice) + (lateTransfer ? `-r${sentGeneration}` : ''))
           : undefined;
         const file = async () => {
           // Queued behind another filing: a routine ticket whose caller has since
@@ -2269,13 +2289,20 @@ export function createAzulSchedulingAgent(
           // Past the sweep there is nothing left to settle, and the per-call maps
           // are gone: a late filing must not recreate them.
           // A replayed key returns its first ticket, for the first post's office.
-          const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent };
-          const covering = handoffCallId && ticketKey && !callOver ? coveringFor(handoffCallId, ticketKey, own) : own;
+          // The route is decided here, at the last moment before the post (an
+          // After Hours upgrade while this filing waited included), and the
+          // key's first payload is reserved under the ROUTED key: an After
+          // Hours ticket never takes a location ticket's payload or replay.
+          const afterHoursNow =
+            handoffContext.handoffReason === 'urgent_symptom' || symptomUrgent || (handoffCallId ? symptomHeard.has(handoffCallId) : false);
+          const routedKey = ticketKey && afterHoursNow ? afterHoursTicketKey(ticketKey) : ticketKey;
+          const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent: afterHoursNow };
+          const covering = handoffCallId && routedKey && !callOver ? coveringFor(handoffCallId, routedKey, own) : own;
           const coveringSeq = covering.seq;
           const route: FilingRoute = {};
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
-            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, filingUrgent, undefined, covering.symptomUrgent, route)
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, filingUrgent, undefined, afterHoursNow || covering.symptomUrgent, route)
             : await boundedFiling((signal) => {
                 if (handoffCallId) holdSweepTranscript(handoffCallId);
                 return fileLocationQueueTicket(
@@ -2285,7 +2312,7 @@ export function createAzulSchedulingAgent(
                   callId: metadata?.callId,
                   callSid: metadata?.callSid,
                   ...(ticketKey ? { ticketKey } : {}),
-                  ...(covering.symptomUrgent !== undefined ? { symptomUrgent: covering.symptomUrgent } : {}),
+                  ...(afterHoursNow || covering.symptomUrgent ? { symptomUrgent: true } : {}),
                   route,
                   signal,
                 },
@@ -2301,7 +2328,7 @@ export function createAzulSchedulingAgent(
           if (!filed) latchHeardSymptom(handoffCallId, metadata?.callSid);
           if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || symptomHeard.has(handoffCallId) || !hasAzulTransferAccepted(handoffCallId))) {
             notePendingFiling(handoffCallId, {
-              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: covering.symptomUrgent,
+              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: afterHoursNow || covering.symptomUrgent === true,
               coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
             });
           }
@@ -2314,7 +2341,7 @@ export function createAzulSchedulingAgent(
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
           if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
-            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office, route.afterHours === true);
+            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office, isAfterHoursKey(route.filedKey));
           }
           return filed;
         };
