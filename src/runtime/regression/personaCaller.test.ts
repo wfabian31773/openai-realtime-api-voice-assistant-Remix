@@ -185,6 +185,17 @@ describe("a persona call", () => {
     });
     expect(r.toolCalls[0]).toEqual({ name: "file_tech_ticket", args: {}, invalid: true });
   });
+  it("an agent stuck calling tools never finishes its turn and cannot pass", async () => {
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "{}" }] }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader: noGrader,
+    });
+    expect(r.endedBy).toBe("tool_loop");
+    expect(r.pass).toBe(false);
+  });
   it("an empty caller completion is not a hang-up and cannot pass", async () => {
     const r = await runPersonaCall({
       persona,

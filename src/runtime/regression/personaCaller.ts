@@ -169,7 +169,7 @@ export interface PersonaCallResult {
   pass: boolean;
   callerTurns: number;
   modelCalls: number;
-  endedBy: "hangup" | "turn_cap" | "model_cap" | "caller_empty";
+  endedBy: "hangup" | "turn_cap" | "model_cap" | "caller_empty" | "tool_loop";
 }
 
 function callerSystem(persona: Persona): string {
@@ -217,13 +217,17 @@ export async function runPersonaCall(input: {
 
     const spoken: string[] = [];
     let guard = 0;
+    let settled = false;
     while (modelCalls < maxModelCalls && guard < 8) {
       guard += 1;
       modelCalls += 1;
       const reply = await agentModel.chat({ system: agent.instructions, tools: agent.tools, messages: agentMsgs });
       agentMsgs.push({ role: "assistant", content: reply.content, toolCalls: reply.toolCalls.length ? reply.toolCalls : undefined });
       if (reply.content) spoken.push(reply.content);
-      if (reply.toolCalls.length === 0) break;
+      if (reply.toolCalls.length === 0) {
+        settled = true;
+        break;
+      }
       for (const call of reply.toolCalls) {
         let args: Record<string, unknown> = {};
         try {
@@ -240,6 +244,11 @@ export async function runPersonaCall(input: {
     for (const s of spoken) {
       lines.push(`AGENT: ${s}`);
       agentLines.push(s);
+    }
+    // Eight tool rounds without a plain reply: the agent never finished its turn.
+    if (!settled && guard >= 8) {
+      endedBy = "tool_loop";
+      break;
     }
     // Keep one request for the agent: a caller line it can never answer is not a turn.
     if (modelCalls >= maxModelCalls - 1) {
@@ -292,7 +301,7 @@ export async function runPersonaCall(input: {
   const keyMisses = checkAnswerKey(persona.key, calls, agentLines);
   // A call cut off by a cap never reached its end: it cannot pass.
   if (endedBy !== "hangup") {
-    keyMisses.push({ check: "call_unresolved", detail: endedBy === "caller_empty" ? "the caller model returned nothing before hanging up" : `stopped at the ${endedBy === "model_cap" ? "model-call" : "caller-turn"} cap before the caller hung up` });
+    keyMisses.push({ check: "call_unresolved", detail: endedBy === "caller_empty" ? "the caller model returned nothing before hanging up" : endedBy === "tool_loop" ? "the agent kept calling tools for 8 rounds without answering" : `stopped at the ${endedBy === "model_cap" ? "model-call" : "caller-turn"} cap before the caller hung up` });
   }
   return {
     personaId: persona.id,
