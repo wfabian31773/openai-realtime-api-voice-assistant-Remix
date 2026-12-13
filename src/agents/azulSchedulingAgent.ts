@@ -331,8 +331,13 @@ function noteTransferDialed(callId: string, packet: { handoff: TransferObligatio
   if (o && o.handoff === packet.handoff) o.dialed = true;
 }
 
-/** A live transfer connected, or a ticket was filed for the call's hand-off: nothing is owed. */
-function settleTransferObligation(callId: string): void {
+/**
+ * A live transfer connected, or a ticket was filed for the call's hand-off:
+ * nothing is owed. With "expected", only that record is settled, so a newer
+ * registration that replaced it in the meantime stays owed.
+ */
+function settleTransferObligation(callId: string, expected?: TransferObligation): void {
+  if (expected && transferObligations.get(callId) !== expected) return;
   transferObligations.delete(callId);
 }
 
@@ -593,7 +598,7 @@ export async function fileLocationQueueTicket(
   handoffResultRaw: string,
   meta: { callId?: string; callSid?: string } | undefined,
   failedTransfer = false,
-): Promise<void> {
+): Promise<boolean> {
   // Every filing attempt lands in the azul tool timeline — 'did the ticket
   // fire, and what came back?' must be answerable from the dashboard, not
   // Replit console logs (two POSTs went unaccounted-for on 2026-07-22).
@@ -615,7 +620,7 @@ export async function fileLocationQueueTicket(
     if (failedTransfer && meta?.callId && transferredCalls.has(meta.callId)) {
       console.warn(`[AZUL-SCHED] suppressed failed-transfer ticket for ${meta.callId} — transfer already accepted`);
       record({ skipped: 'transfer already accepted' });
-      return;
+      return true; // nothing is owed
     }
     /**
      * NO LOCAL ENV CHECK — removed 2026-08-14 with the raw fetch.
@@ -743,7 +748,7 @@ export async function fileLocationQueueTicket(
         .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
-        return;
+        return true;
       }
       console.warn(`[AZUL-SCHED] urgent After Hours ticket refused (${explicit.status}) — filing to the location queue`);
       body.priority = 'urgent';
@@ -761,9 +766,11 @@ export async function fileLocationQueueTicket(
       ...(filed.refiled ? { refiledTo: DEFAULT_QUEUE_LOCATION } : {}),
       response: filed.text.slice(0, 250),
     });
+    return Boolean(filed.ok);
   } catch (e) {
     console.error('[AZUL-SCHED] tier-3 ticket error (call unaffected):', e);
     record({ error: e instanceof Error ? e.message.slice(0, 250) : String(e).slice(0, 250) });
+    return false;
   }
 }
 
@@ -1596,12 +1603,15 @@ export function createAzulSchedulingAgent(
         // never delays the live call. A superseded non-urgent hand-off files
         // nothing: the newer one files its own ticket (or transfers). Urgent
         // duty is never superseded, so an urgent one always files its own.
+        const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
         void fileLocationQueueTicket(handoffContext, result, {
           callId: metadata?.callId,
           callSid: metadata?.callSid,
+        }).then((filed) => {
+          // The newest hand-off's ticket covers what an older transfer owed,
+          // but only once it is actually filed, and only that same obligation.
+          if (filed && !superseded && handoffCallId && owed) settleTransferObligation(handoffCallId, owed);
         });
-        // The newest hand-off's ticket covers whatever an older transfer owed.
-        if (!superseded && handoffCallId) settleTransferObligation(handoffCallId);
       }
 
       // Urgent escalations additionally dial the on-call human into the

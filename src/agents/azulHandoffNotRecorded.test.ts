@@ -1038,6 +1038,28 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(await ticketCalls(c.callId)).toHaveLength(0);
   });
 
+  it('a newer hand-off whose ticket fails does NOT settle the older obligation: booked, failed dial, 503, hangup still files one more', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'confirmed' } } }];
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 109 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'unavailable' } as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'newer callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(2);
+    expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside question/);
+  });
+
   it('a ticket filed by a newer hand-off settles an older transfer obligation: no second ticket at the sweep', async () => {
     const c = newCall();
     replies.sage_handoff = [
