@@ -331,6 +331,10 @@ function noteTransferDialed(callId: string, packet: { handoff: TransferObligatio
   if (o && o.handoff === packet.handoff) o.dialed = true;
 }
 
+// Hand-off tickets still being filed, per call. The sweep waits for them
+// before deciding whether a transfer obligation is still owed.
+const pendingHandoffTickets = new Map<string, Promise<unknown>>();
+
 /**
  * A live transfer connected, or a ticket was filed for the call's hand-off:
  * nothing is owed. With "expected", only that record is settled, so a newer
@@ -842,6 +846,9 @@ const ZERO_TOOL_DEAD_END_SECONDS = 45;
 
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   try {
+    // A hand-off ticket still being filed must land (on the timeline and in the
+    // obligation) before the sweep decides what is still owed.
+    await pendingHandoffTickets.get(callId);
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -967,7 +974,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
     const obligation = transferObligations.get(callId);
-    if (obligation && !transferred) {
+    // A cancelled-but-not-rebooked reschedule is the worse state and files its
+    // own urgent ticket below, so it takes precedence over a transfer ticket.
+    if (obligation && !transferred && !reschedulePartial) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer unresolved — filing the newest hand-off's ticket now");
       const meta = callMetadataForDB.get(callId);
       await fileLocationQueueTicket(
@@ -1013,6 +1022,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);
+    pendingHandoffTickets.delete(callId);
   }
 }
 
@@ -1604,7 +1614,7 @@ export function createAzulSchedulingAgent(
         // nothing: the newer one files its own ticket (or transfers). Urgent
         // duty is never superseded, so an urgent one always files its own.
         const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
-        void fileLocationQueueTicket(handoffContext, result, {
+        const filing = fileLocationQueueTicket(handoffContext, result, {
           callId: metadata?.callId,
           callSid: metadata?.callSid,
         }).then((filed) => {
@@ -1612,6 +1622,9 @@ export function createAzulSchedulingAgent(
           // but only once it is actually filed, and only that same obligation.
           if (filed && !superseded && handoffCallId && owed) settleTransferObligation(handoffCallId, owed);
         });
+        if (handoffCallId) {
+          pendingHandoffTickets.set(handoffCallId, Promise.all([pendingHandoffTickets.get(handoffCallId), filing]));
+        }
       }
 
       // Urgent escalations additionally dial the on-call human into the

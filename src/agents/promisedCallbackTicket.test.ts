@@ -140,7 +140,7 @@ describe('the sweep still refuses to file when the patient WAS helped', () => {
   it('a connected transfer suppresses the failure ticket', () => {
     // The opposite error, and it has its own history: 9 of 12 spurious tickets
     // on 2026-07-28 were callbacks for patients who had already been helped.
-    expect(code).toMatch(/if \(obligation && !transferred\)/);
+    expect(code).toMatch(/if \(obligation && !transferred && !reschedulePartial\)/);
     expect(src).toMatch(/had a failed dial but a later attempt connected — no ticket/);
   });
 });

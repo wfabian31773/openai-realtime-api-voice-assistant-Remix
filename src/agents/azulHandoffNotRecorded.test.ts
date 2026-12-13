@@ -1060,6 +1060,45 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside question/);
   });
 
+  it('a partial reschedule keeps its urgent rebook ticket even when a transfer is owed', async () => {
+    const { getAzulTimeline } = await import('../services/toolTimeline');
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 110 } } }];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    // The timeline summary does not carry reschedule_status through the tool
+    // path, so put the partial-reschedule event on the timeline directly.
+    getAzulTimeline(c.callId)!.push({ at: new Date().toISOString(), tool: 'sage_reschedule', args: {}, outcome: { reschedule_status: 'cancelled_not_rebooked' }, ms: 1 });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
+  });
+
+  it('a hangup while the newer hand-off ticket is still being filed does not file a second one for the older transfer', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 111 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'older transfer question' });
+    let finish: (() => void) | undefined;
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(
+      () => new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, text: '{}' } as never); }),
+    );
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'newer callback question' });
+    while (!finish) await new Promise((r) => setImmediate(r));
+    c.end();
+    const sweeping = sweepAzulUnresolvedCall(c.callId);
+    await new Promise((r) => setTimeout(r, 100));
+    finish();
+    await sweeping;
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/newer callback question/);
+  });
+
   it('a ticket filed by a newer hand-off settles an older transfer obligation: no second ticket at the sweep', async () => {
     const c = newCall();
     replies.sage_handoff = [
