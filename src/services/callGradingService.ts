@@ -1052,7 +1052,7 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
  *
  * Over the 30 days to 2026-12-12 this check failed 102 calls critical, and
  * each one bumped the `emergency_miss` alert. Read caller line by caller
- * line (78 of them), 37 were plainly the keyword in an everyday sense,
+ * line (78 of them), 35 were plainly the keyword in an everyday sense,
  * not a symptom
  * (src/services/emergencyGraderCorpus20261212.test.ts):
  *
@@ -1082,19 +1082,20 @@ const NON_CLINICAL_USES: RegExp[] = [
   /\b(?:family|personal|work) emergency\b/gi,
   /\bemergency (?:pair|glasses|prescription|refill|trip|alerts?)\b/gi,
   // an emergency room or department the caller ALREADY went to, or works in.
-  // "Should I go to the emergency room?" is not here and still counts.
-  /\b(?:went|was|were|been|visited)\b[^.?!]{0,24}\bemergency (?:room|department)\b/gi,
+  // "Should I go to the emergency room?" and "I was told to go to the
+  // emergency room" are not here and still count (Codex rounds 1-2, #596).
+  /\b(?:went to|been to|been in|was in|was at|were in|were at|visited) (?:the |an? )?emergency (?:room|department)\b/gi,
   /\b(?:case manager|social worker|calling from)\b[^.?!]{0,30}\bemergency (?:room|department)\b/gi,
   // "stat" as an office's priority word, never a symptom
   /\b(?:a|as a|two|three) stat\b/gi,
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
-  // the procedure, not the event
-  /\bretinal detachment (?:surgery|repair)\b/gi,
+  // a retinal detachment surgery already done, being followed up
+  /\b(?:follow[- ]?up (?:for|on|after)|had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b/gi,
   // "can't see" + a thing in the caller's hand. A bare pronoun only when the
   // sentence ends there ("I can't see it, it's too small"), so "I can't see
   // this morning" and "I can't see that well" still count.
   /\b(?:can'?t|cannot|can not) see (?:it|that|this|them|'em|em|those|these|me)(?=\s*(?:[,.!?;]|$))/gim,
-  /\b(?:can'?t|cannot|can not) see (?:fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:'em|em|them|these|those|the new|my new|my glasses|the glasses|the reading)|right when i read|her schoolwork|calendar|your group)\b/gi,
+  /\b(?:can'?t|cannot|can not) see (?:fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens)|right when i read|her schoolwork|calendar|your group)\b/gi,
 ];
 
 /** A caller line with the non-clinical uses blanked out. */

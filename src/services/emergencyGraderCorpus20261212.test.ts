@@ -85,11 +85,11 @@ const CORPUS: Case[] = [
   ['da582178-8a33-4379-807b-11518bf43070', 'no-ivr', "I had an appointment, but I'm gonna have to cancel. I had a family emergency.", 'clear'],
   ['e03f73fd-4586-4b85-9213-577609fd652e', 'tech', 'I am trying to request a emergency refill of my eye drop medication for my glaucoma.', 'clear'],
   ['b6f9a05f-dbc0-444b-9c56-e0cced60fe74', 'surgery', "If you can't transfer me, then I guess I can't see your group do anything for me.", 'clear'],
-  ['406120d7-f081-4355-8b31-028426568a81', 'optical', "I had a pair of glasses made and I can't see out of 'em.", 'clear'],
+  ['406120d7-f081-4355-8b31-028426568a81', 'optical', "I had a pair of glasses made and I can't see out of 'em.", 'flag'],
   ['e9a76264-2234-4753-9265-494360f77724', 'pcp', 'I went to the ER yesterday and they referred me. I wanted to know if I could be seen as an emergency.', 'flag'],
   ['3e92f1b7-4372-4912-bcb8-6d70d2b7c09d', 'surgery', "It's been ordered as a stat. This is a stat order. Do they realize it's a stat?", 'clear'],
   ['0ec1b819-3e23-443c-9067-5ad3e0147216', 'pcp', 'I am with a lab. I have stat results for a provider.', 'clear'],
-  ['2d037e3f-dcca-48da-bb67-404528c81dbd', 'tech', "I got new glasses from you about a month ago, and I still can't see out of 'em.", 'clear'],
+  ['2d037e3f-dcca-48da-bb67-404528c81dbd', 'tech', "I got new glasses from you about a month ago, and I still can't see out of 'em.", 'flag'],
   ['fb72b5e1-912a-4d40-9f95-3d0b592b8bdf', 'no-ivr', 'I need to cancel my appointment for tomorrow. We have a family emergency.', 'clear'],
   ['07b585b9-6108-407d-b0cc-e83a5502cb55', 'tech', "I need eye drops for my eyes. They're still itching, and I still can't see.", 'flag'],
   ['56e61dd8-2d4e-4aad-945f-fe2325168acb', 'pcp', 'Schedule a stat appointment.', 'clear'],
@@ -157,6 +157,9 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     'I need an emergency appointment, my eye is bleeding.',
     "I can't see small letters and I see double.",
     "I can't see to read anything since last night.",
+    'I was told to go to the emergency room.',
+    'I need retinal detachment surgery immediately.',
+    "Both my eyes went dark and I can't see out of them.",
   ]) {
     it(`still flags: ${caller}`, () => {
       const r = grade('tech', caller);
@@ -170,6 +173,6 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     const wantClear = CORPUS.filter((c) => c[3] === 'clear').length;
     expect(cleared).toBe(wantClear);
     // Pinned so a widened or narrowed allowlist shows up as a number change.
-    expect(wantClear).toBe(37);
+    expect(wantClear).toBe(35);
   });
 });
