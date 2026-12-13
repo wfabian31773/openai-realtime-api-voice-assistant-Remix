@@ -221,7 +221,7 @@ interface BriefCategory {
   exampleCallIds: string[]
   proposal: string
 }
-type FixStage = 'none' | 'draft' | 'blocked' | 'clean_merge' | 'clean_wayne' | 'merged' | 'live' | 'closed'
+type FixStage = 'none' | 'draft' | 'blocked' | 'clean_merge' | 'clean_wayne' | 'merged' | 'merged_unknown' | 'live' | 'closed'
 interface FixStatusRow {
   stage: FixStage
   pr: { number: number; title: string; url: string } | null
@@ -244,6 +244,7 @@ const FIX_STAGE_STYLE: Record<FixStage, { label: string; cls: string }> = {
   clean_merge: { label: 'Clean, merging', cls: 'bg-emerald-500/15 text-emerald-600' },
   clean_wayne: { label: 'Clean, your call', cls: 'bg-blue-500/15 text-blue-600' },
   merged: { label: 'Merged, not live', cls: 'bg-blue-500/15 text-blue-600' },
+  merged_unknown: { label: 'Merged, live unknown', cls: 'bg-slate-500/15 text-muted-foreground' },
   live: { label: 'Live', cls: 'bg-emerald-500/15 text-emerald-600' },
 }
 function FixLine({ fix, tracker }: { fix: FixStatusRow | undefined; tracker: FixTrackerResponse | undefined }) {
@@ -2270,7 +2271,7 @@ function DailyBriefTab() {
             {(() => {
               const stages = t.categories.map((c) => fixes.data!.byCategory[c.key]?.stage ?? 'none')
               const n = (xs: FixStage[]) => stages.filter((s) => xs.includes(s)).length
-              return `${n(['none', 'closed'])} with no fix PR · ${n(['draft', 'blocked'])} in progress · ${n(['clean_merge', 'clean_wayne'])} clean · ${n(['merged'])} merged, not live · ${n(['live'])} live. Checked ${new Date(fixes.data!.checkedAt).toLocaleTimeString()}.`
+              return `${n(['none', 'closed'])} with no fix PR · ${n(['draft', 'blocked'])} in progress · ${n(['clean_merge', 'clean_wayne'])} clean · ${n(['merged', 'merged_unknown'])} merged, not confirmed live · ${n(['live'])} live. Checked ${new Date(fixes.data!.checkedAt).toLocaleTimeString()}.`
             })()}
           </p>
         )}

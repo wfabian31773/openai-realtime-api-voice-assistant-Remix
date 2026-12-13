@@ -91,6 +91,7 @@ export type FixStage =
   | 'clean_merge' // clean: the loop merges it
   | 'clean_wayne' // clean: waiting on Wayne's decision
   | 'merged' // merged, not in the running build yet
+  | 'merged_unknown' // merged; the running build could not be checked
   | 'live' // in the running build
   | 'closed'; // closed without merging
 
@@ -142,7 +143,7 @@ export function fixStatusFor(pr: PrFacts | null): FixStatus {
   const ref = { number: pr.number, title: pr.title, url: pr.url };
 
   if (pr.merged) {
-    const stage: FixStage = pr.live ? 'live' : 'merged';
+    const stage: FixStage = pr.live ? 'live' : pr.live === false ? 'merged' : 'merged_unknown';
     const summary = pr.live
       ? `PR #${pr.number} is merged and live.`
       : pr.live === false
@@ -184,10 +185,13 @@ export function fixStatusFor(pr: PrFacts | null): FixStatus {
         : '';
     return { ...base, stage: 'blocked', summary: `PR #${pr.number}: ${blockers.join(', ')}.${repeat}` };
   }
+  // P2/P3 do not block (Wayne: "codex major findings"), even under VERDICT: CHANGES,
+  // but the card says they are there so nobody reads clean as "no findings".
+  const minorNote = minors > 0 ? ` (${minors} minor Codex finding${minors === 1 ? '' : 's'} open, not blocking)` : '';
   if (pr.labels.includes(NEEDS_WAYNE_LABEL)) {
-    return { ...base, stage: 'clean_wayne', summary: `PR #${pr.number} is fully clean and waiting on Wayne's decision.` };
+    return { ...base, stage: 'clean_wayne', summary: `PR #${pr.number} is fully clean and waiting on Wayne's decision${minorNote}.` };
   }
-  return { ...base, stage: 'clean_merge', summary: `PR #${pr.number} is fully clean: ready to merge.` };
+  return { ...base, stage: 'clean_merge', summary: `PR #${pr.number} is fully clean: ready to merge${minorNote}.` };
 }
 
 /**

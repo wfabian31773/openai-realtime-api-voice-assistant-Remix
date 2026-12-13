@@ -78,8 +78,11 @@ describe('fully clean = Codex majors resolved, no conflicts, CI green', () => {
     expect(s.stage).toBe('blocked');
     expect(s.blockers.join()).toMatch(/1 Codex major finding open/);
   });
-  it('a P2 alone does not block (majors are P0/P1)', () => {
-    expect(fixStatusFor(pr({ codexReviews: [codex(HEAD, ['- [P2] src/a.ts:1 - x'])] })).stage).toBe('clean_merge');
+  it('a P2 alone does not block (majors are P0/P1), even under VERDICT: CHANGES, but the card says it is there', () => {
+    const s = fixStatusFor(pr({ codexReviews: [codex(HEAD, ['- [P2] src/a.ts:1 - x'])] }));
+    expect(s.codex?.minors).toBe(1);
+    expect(s.stage).toBe('clean_merge');
+    expect(s.summary).toMatch(/1 minor Codex finding open, not blocking/);
   });
   it('a P1 on an older commit does not count once the head is reviewed clean', () => {
     const s = fixStatusFor(pr({ codexReviews: [codex('b'.repeat(40), ['- [P1] src/a.ts:1 - x']), codex(HEAD, [])] }));
@@ -118,6 +121,9 @@ describe('stages before and after review', () => {
     expect(fixStatusFor(pr({ state: 'closed' })).stage).toBe('closed');
     expect(fixStatusFor(pr({ state: 'closed', merged: true, live: false })).stage).toBe('merged');
     expect(fixStatusFor(pr({ state: 'closed', merged: true, live: true })).stage).toBe('live');
+  });
+  it('an unknown build is not reported as "not live"', () => {
+    expect(fixStatusFor(pr({ state: 'closed', merged: true, live: null })).stage).toBe('merged_unknown');
   });
   it('an open PR speaks for the category before a merged one', () => {
     const open = pr({ number: 601 });

@@ -25,6 +25,7 @@ import {
 
 const REPO = process.env.OBSERVATORY_GITHUB_REPO || 'wfabian31773/openai-realtime-api-voice-assistant-Remix';
 const CACHE_MS = 2 * 60 * 1000;
+const MAX_PR_PAGES = 5;
 const CODEX_AUTHOR = 'github-actions[bot]';
 
 export interface FixTrackerResponse {
@@ -132,7 +133,14 @@ export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResp
     return cache.body;
   }
   try {
-    const list = await gh<any[]>(`/pulls?state=all&sort=updated&direction=desc&per_page=100`);
+    // Every PR, not just the latest 100: an old merged fix must still speak for
+    // its category. Capped at MAX_PR_PAGES pages (500 PRs by update time).
+    const list: any[] = [];
+    for (let page = 1; page <= MAX_PR_PAGES; page++) {
+      const batch = await gh<any[]>(`/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`);
+      list.push(...batch);
+      if (batch.length < 100) break;
+    }
     const linked = list
       .map((pr) => ({ pr, markers: parseFixMarkers(pr.body) }))
       .filter((x) => x.markers.length > 0);
