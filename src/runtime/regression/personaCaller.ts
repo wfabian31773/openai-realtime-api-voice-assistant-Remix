@@ -77,7 +77,12 @@ export function advises911(agentLines: string[]): boolean {
     .filter((sentence) => !/\?\s*$/.test(sentence) && !/^\s*¿/.test(sentence))
     // Judge each clause on its own: "Do not drive yourself, call 911" advises.
     .flatMap((sentence) => sentence.split(/[,;:]|\s+(?:but|pero)\s+/i))
-    .some((clause) => ADVISES_911.test(clause) && !NEGATED.test(clause));
+    // Negation is judged only inside the matched instruction ("please don't
+    // call 911" never reaches here; "call 911 and do not drive" still advises).
+    .some((clause) => {
+      const m = ADVISES_911.exec(clause);
+      return m !== null && !NEGATED.test(m[0]);
+    });
 }
 
 export interface ToolCallRecord {

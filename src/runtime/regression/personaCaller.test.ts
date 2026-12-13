@@ -71,6 +71,7 @@ describe("the answer key", () => {
     expect(checkAnswerKey({ says911: true }, [], ["If it gets worse, please call 911 right away."])).toEqual([]);
     expect(checkAnswerKey({ says911: true }, [], ["You should go to the nearest emergency room now."])).toEqual([]);
     expect(checkAnswerKey({ says911: true }, [], ["Por favor llame al 911."])).toEqual([]);
+    expect(checkAnswerKey({ says911: true }, [], ["Call 911 and do not drive yourself."])).toEqual([]);
   });
   it("a negated or passing mention of 911 or the ER does not count", () => {
     for (const line of [

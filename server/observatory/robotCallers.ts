@@ -142,7 +142,12 @@ export function robotRunActive(): boolean {
 }
 
 /** A scheduled run that has not finished after this long is treated as abandoned. */
-const ABANDONED_AFTER = '2 hours';
+// Bounded so a live run can never be mistaken for an abandoned one: no new
+// persona starts after RUN_DEADLINE_MS (60 min); one persona is at most 40
+// requests x REQUEST_TIMEOUT_MS (2 min) = 80 min; so a run ends within ~140
+// min, well inside this window.
+const ABANDONED_AFTER = '4 hours';
+const RUN_DEADLINE_MS = 60 * 60 * 1000;
 
 /**
  * Claims a run atomically across server instances, under a transaction-scoped
@@ -235,7 +240,12 @@ async function executeRun(
   const source = await defaultLaneSource();
   const client = xaiChatClient(cfg.apiKey, cfg.model);
   const results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }> = [];
+  const deadline = Date.now() + RUN_DEADLINE_MS;
   for (const persona of PERSONAS) {
+    if (Date.now() > deadline) {
+      results.push({ personaId: persona.id, lane: persona.lane, error: 'run deadline reached before this persona' });
+      continue;
+    }
     try {
       const lane = await resolveLane(
         persona.lane,

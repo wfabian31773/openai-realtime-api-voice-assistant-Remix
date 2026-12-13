@@ -7,6 +7,9 @@
 import type { RegressionModelClient } from "./regressionRunner";
 import type { GrokToolDefinition } from "../wireTypes";
 
+/** Per-request deadline for the xAI chat API. */
+export const REQUEST_TIMEOUT_MS = 120_000;
+
 export function xaiChatClient(apiKey: string, model: string): RegressionModelClient {
   return {
     async chat({ system, tools, messages }) {
@@ -39,6 +42,8 @@ export function xaiChatClient(apiKey: string, model: string): RegressionModelCli
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body),
+        // A hung request must not hold a run (or its claim) open forever.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
         throw new Error(`xAI chat completions ${res.status}: ${(await res.text()).slice(0, 300)}`);
