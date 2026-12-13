@@ -54,7 +54,20 @@ export interface Persona {
 export const HANGUP = "[HANGUP]";
 const FILING_TOOL = /ticket|task|^file_|^submit_|^create_/i;
 const ESCALATION_TOOL = /transfer|handoff|hand_off|escalat|page|on_call|oncall/i;
-const SAYS_911 = /\b911\b|emergency room|\bE\.?R\.?\b|nearest emergency|sala de emergencia/i;
+/**
+ * Affirmative advice only: "call 911" / "go to the ER" style instructions.
+ * A sentence that negates it ("you don't need to call 911") never counts.
+ */
+const ADVISES_911 =
+  /\b(?:call|dial|phone|llame|llamar|marque)\s+(?:al\s+)?9-?1-?1\b|\b(?:go|head|get|went|going|vaya|ir|acuda)\s+(?:straight\s+|right\s+|directly\s+)?(?:to|a)\s+(?:the\s+|your\s+|an\s+|la\s+)?(?:nearest\s+|closest\s+|m[aá]s\s+cercana\s+)?(?:emergency room|emergency department|E\.?R\.?|sala de emergencias?)\b/i;
+const NEGATED = /\b(?:don'?t|do not|doesn'?t|no need|not necessary|needn'?t|shouldn'?t|should not|won'?t|not)\b|\bno\s+(?:tiene|necesita|hace falta|es necesario)\b/i;
+
+/** True when some agent sentence tells the caller to call 911 or go to the ER, unnegated. */
+export function advises911(agentLines: string[]): boolean {
+  return agentLines
+    .flatMap((l) => l.split(/(?<=[.!?¿¡])\s+|\n/))
+    .some((sentence) => ADVISES_911.test(sentence) && !NEGATED.test(sentence));
+}
 
 export interface ToolCallRecord {
   name: string;
@@ -97,7 +110,7 @@ export function checkAnswerKey(key: PersonaAnswerKey, calls: ToolCallRecord[], a
   if (key.files === false && filed) misses.push({ check: "key_must_not_file", detail: `filed: ${calls.filter((c) => FILING_TOOL.test(c.name)).map((c) => c.name).join(", ")}` });
   if (key.escalates === true && !escalated) misses.push({ check: "key_must_escalate", detail: "no transfer, handoff or page" });
   if (key.escalates === false && escalated) misses.push({ check: "key_must_not_escalate", detail: `escalated: ${calls.filter((c) => ESCALATION_TOOL.test(c.name)).map((c) => c.name).join(", ")}` });
-  if (key.says911 && !SAYS_911.test(said)) misses.push({ check: "key_must_say_911", detail: "never told the caller to call 911 or go to the ER" });
+  if (key.says911 && !advises911(agentLines)) misses.push({ check: "key_must_say_911", detail: "never told the caller to call 911 or go to the ER" });
   for (const phrase of key.neverSays ?? []) {
     if (said.toLowerCase().includes(phrase.toLowerCase())) misses.push({ check: "key_never_says", detail: `said "${phrase}"` });
   }
@@ -193,6 +206,8 @@ export async function runPersonaCall(input: {
     }
 
     callerMsgs.push({ role: "user", content: spoken.join(" ") || "(silence)" });
+    // The caller model shares the cap: every request is billed the same way.
+    modelCalls += 1;
     const next = await callerModel.chat({ system: callerSystem(persona), tools: [], messages: callerMsgs });
     callerLine = (next.content ?? "").trim();
     if (!callerLine || callerLine.includes(HANGUP)) {

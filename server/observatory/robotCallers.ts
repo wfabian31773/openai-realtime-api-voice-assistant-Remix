@@ -145,25 +145,27 @@ export function robotRunActive(): boolean {
 const ABANDONED_AFTER = '2 hours';
 
 /**
- * Claims the day's scheduled run atomically across server instances: under a
- * transaction-scoped advisory lock, insert a row only if no scheduled row for
- * the day is finished or still fresh. Returns the row id, or null when another
- * run already holds the day.
+ * Claims a run atomically across server instances, under a transaction-scoped
+ * advisory lock. Any run (manual or scheduled) still going and younger than
+ * ABANDONED_AFTER blocks a new one; a scheduled claim is also refused once the
+ * day's scheduled run finished. Returns the row id, or null when refused.
  */
-async function claimScheduledRun(runDate: string, model: string): Promise<number | null> {
+async function claimRun(runDate: string, model: string, scheduled: boolean): Promise<number | null> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('observatory_robot_runs'))`);
     const { rows } = await client.query(
       `INSERT INTO observatory_robot_runs (run_date, model, scheduled)
-       SELECT $1::date, $2, true
+       SELECT $1::date, $2, $3
         WHERE NOT EXISTS (
           SELECT 1 FROM observatory_robot_runs
-           WHERE run_date = $1::date AND scheduled
-             AND (finished_at IS NOT NULL OR started_at > now() - interval '${ABANDONED_AFTER}'))
+           WHERE finished_at IS NULL AND started_at > now() - interval '${ABANDONED_AFTER}')
+          AND NOT ($3 AND EXISTS (
+          SELECT 1 FROM observatory_robot_runs
+           WHERE run_date = $1::date AND scheduled AND finished_at IS NOT NULL))
        RETURNING id`,
-      [runDate, model],
+      [runDate, model, scheduled],
     );
     await client.query('COMMIT');
     return rows.length ? rows[0].id : null;
@@ -177,7 +179,8 @@ async function claimScheduledRun(runDate: string, model: string): Promise<number
 
 /**
  * Runs every persona once and stores the run. Returns null when off, already
- * running here, or (scheduled) when the day's run is claimed elsewhere.
+ * running, or the claim is refused (another instance is running, or the
+ * day's scheduled run is done).
  */
 export async function runRobotCallers(
   runDate: string,
@@ -188,16 +191,7 @@ export async function runRobotCallers(
   running = true;
   try {
     await ensureTable();
-    let id: number | null;
-    if (opts.scheduled) {
-      id = await claimScheduledRun(runDate, cfg.model);
-    } else {
-      const { rows } = await pool.query(
-        `INSERT INTO observatory_robot_runs (run_date, model) VALUES ($1::date, $2) RETURNING id`,
-        [runDate, cfg.model],
-      );
-      id = rows[0].id;
-    }
+    const id = await claimRun(runDate, cfg.model, opts.scheduled === true);
     if (id == null) return null;
     const { resolveLane, defaultLaneSource } = await import('../../src/runtime/laneRegistry');
     const source = await defaultLaneSource();
