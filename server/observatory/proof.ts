@@ -1,0 +1,142 @@
+/**
+ * Text proof (Wayne 2026-12-13: "first you run the text style tests and then
+ * you place a call and repeat the conversation that triggered the fix").
+ *
+ * For a work-list finding, replay its example calls' caller lines against the
+ * agent live now, grade the replay with the same graders, and store the result
+ * in observatory_fix_proofs. Run it before a fix (it should still fail: the
+ * finding reproduces) and after the fix is live (it should pass).
+ *
+ * Read tools run for real; every other tool is simulated (proof.logic.ts).
+ * Transcripts stay in this database, as call_logs already do.
+ */
+import { pool } from "../db";
+import { getBuildInfo } from "../buildInfo";
+import { runRegressionCall } from "../../src/runtime/regression/regressionRunner";
+import { toCorpusRow, type RawCallLogRow } from "../../src/runtime/regression/corpusBuilder";
+import { proofModelClient, proofModelConfig } from "../../src/runtime/regression/chatClient";
+import { parseCategoryKey, proofOutcome, readOnlyAgent, type ProofOutcome, type ProofSummary } from "./proof.logic";
+
+const MAX_CALLS = 5;
+
+let tableReady = false;
+async function ensureTable(): Promise<void> {
+  if (tableReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS observatory_fix_proofs (
+      id serial PRIMARY KEY,
+      category_key text NOT NULL,
+      kind text NOT NULL,
+      call_log_id text NOT NULL,
+      build_sha text,
+      model text,
+      outcome text NOT NULL,
+      detail jsonb,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS observatory_fix_proofs_key ON observatory_fix_proofs (category_key, created_at DESC)`);
+  tableReady = true;
+}
+
+const running = new Set<string>();
+
+export function proofConfigured(): { ok: true } | { ok: false; why: string } {
+  const cfg = proofModelConfig();
+  return "off" in cfg ? { ok: false, why: cfg.off } : { ok: true };
+}
+
+/** Replays up to five of the finding's calls. Null when off or already running for this key. */
+export async function runTextProof(categoryKey: string, callLogIds: string[]): Promise<ProofSummary | null> {
+  const cfg = proofModelConfig();
+  const parsed = parseCategoryKey(categoryKey);
+  if ("off" in cfg || !parsed || running.has(categoryKey)) return null;
+  running.add(categoryKey);
+  try {
+    await ensureTable();
+    const build = getBuildInfo();
+    const buildSha = build.gitShaFull ?? null;
+    const model = proofModelClient(cfg);
+    const { resolveLane, defaultLaneSource } = await import("../../src/runtime/laneRegistry");
+    const source = await defaultLaneSource();
+    let passes = 0;
+    let stillFails = 0;
+    let notReplayable = 0;
+    for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
+      let outcome: ProofOutcome = "not_replayable";
+      let detail: Record<string, unknown> = {};
+      try {
+        const { rows } = await pool.query<RawCallLogRow>(
+          `SELECT id::text, transcript, ticket_number, transferred_to_human, total_turns, duration, grader_results
+             FROM call_logs WHERE id::text = $1`,
+          [id],
+        );
+        if (!rows.length || !rows[0].transcript) throw new Error("call not found or no transcript");
+        const lane = await resolveLane(
+          parsed.slug,
+          { callSid: `proof-${id}`, callId: `proof-${id}`, callerPhone: "", dialedNumber: "" },
+          // Transfer lanes need a handoff to resolve; tools are simulated, so it is never reached.
+          { source, env: process.env, handoff: () => refuseTransfer },
+        );
+        if (!lane) throw new Error(`lane '${parsed.slug}' is not replayable`);
+        const { agent, stubbed } = readOnlyAgent(lane.agent);
+        const r = await runRegressionCall({ row: toCorpusRow(rows[0]), bound: agent, slug: parsed.slug, model });
+        outcome = proofOutcome(parsed.check, r.newGraders);
+        detail = {
+          transcript: r.newTranscript,
+          failed: r.newGraders.filter((g) => !g.pass).map((g) => g.grader),
+          simulatedTools: stubbed,
+          modelTurns: r.modelTurns,
+        };
+      } catch (err) {
+        detail = { error: err instanceof Error ? err.message : String(err) };
+      }
+      if (outcome === "passes") passes += 1;
+      else if (outcome === "still_fails") stillFails += 1;
+      else notReplayable += 1;
+      await pool.query(
+        `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail)
+         VALUES ($1, 'text', $2, $3, $4, $5, $6::jsonb)`,
+        [categoryKey, id, buildSha, `${cfg.provider}:${cfg.model}`, outcome, JSON.stringify(detail)],
+      );
+    }
+    const summary: ProofSummary = { kind: "text", buildSha, finishedAt: new Date().toISOString(), passes, stillFails, notReplayable };
+    console.info(`[proof] ${categoryKey}: text ${passes} pass, ${stillFails} still fail, ${notReplayable} not replayable`);
+    return summary;
+  } finally {
+    running.delete(categoryKey);
+  }
+}
+
+async function refuseTransfer(): Promise<never> {
+  throw new Error("proof replays never transfer: tools are simulated");
+}
+
+/** Latest proof run per category and kind (the rows of the newest batch). */
+export async function latestProofs(): Promise<Record<string, ProofSummary>> {
+  try {
+    await ensureTable();
+    const { rows } = await pool.query(`
+      WITH last AS (
+        SELECT category_key, kind, max(created_at) AS at FROM observatory_fix_proofs GROUP BY 1, 2
+      )
+      SELECT p.category_key, p.kind, p.build_sha, max(p.created_at) AS finished_at,
+             count(*) FILTER (WHERE outcome = 'passes')::int AS passes,
+             count(*) FILTER (WHERE outcome = 'still_fails')::int AS still_fails,
+             count(*) FILTER (WHERE outcome = 'not_replayable')::int AS not_replayable
+        FROM observatory_fix_proofs p JOIN last l
+          ON l.category_key = p.category_key AND l.kind = p.kind AND p.created_at > l.at - interval '30 minutes'
+       GROUP BY 1, 2, 3`);
+    const out: Record<string, ProofSummary> = {};
+    for (const r of rows) {
+      const k = `${r.category_key}|${r.kind}`;
+      const s: ProofSummary = {
+        kind: r.kind, buildSha: r.build_sha, finishedAt: new Date(r.finished_at).toISOString(),
+        passes: r.passes, stillFails: r.still_fails, notReplayable: r.not_replayable,
+      };
+      if (!out[k] || out[k].finishedAt < s.finishedAt) out[k] = s;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}

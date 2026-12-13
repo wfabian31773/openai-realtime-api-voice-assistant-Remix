@@ -248,6 +248,55 @@ const FIX_STAGE_STYLE: Record<FixStage, { label: string; cls: string }> = {
   merged_unknown: { label: 'Merged, live unknown', cls: 'bg-slate-500/15 text-muted-foreground' },
   live: { label: 'Live', cls: 'bg-emerald-500/15 text-emerald-600' },
 }
+interface ProofSummary {
+  kind: 'text' | 'call'
+  buildSha: string | null
+  finishedAt: string
+  passes: number
+  stillFails: number
+  notReplayable: number
+}
+interface ProofsResponse {
+  configured: boolean
+  off: string | null
+  byKind: Record<string, ProofSummary>
+}
+function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
+  const how = kind === 'text' ? 'Text replay' : 'Proof call'
+  if (!p) return `${how}: not run yet`
+  const graded = p.passes + p.stillFails
+  const build = p.buildSha ? ` (live ${p.buildSha.slice(0, 7)}, ${new Date(p.finishedAt).toLocaleDateString()})` : ''
+  if (!graded) return `${how}${build}: calls could not be replayed`
+  return `${how}${build}: passes ${p.passes} of ${graded}`
+}
+/** Evaluate, adjust, PROVE (Wayne 2026-12-13): the finding's own calls replayed against the live agent. */
+function ProofLine({ categoryKey, proofs }: { categoryKey: string; proofs: ProofsResponse | undefined }) {
+  const qc = useQueryClient()
+  const run = useMutation({
+    mutationFn: async () => (await apiClient.post('/observatory/proofs/text', { categoryKey })).data,
+    onSettled: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['obs-proofs'] }), 90_000),
+  })
+  if (!proofs) return null
+  const text = proofs.byKind[`${categoryKey}|text`]
+  const call = proofs.byKind[`${categoryKey}|call`]
+  const ok = (p: ProofSummary | undefined) => (p && p.passes + p.stillFails > 0 ? (p.stillFails ? 'text-red-600' : 'text-green-700') : 'text-muted-foreground')
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      <span className="font-medium">Proof:</span>
+      <span className={ok(text)}>{proofText(text, 'text')}</span>
+      <span className="text-muted-foreground">·</span>
+      <span className={ok(call)}>{proofText(call, 'call')}</span>
+      {proofs.configured ? (
+        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={run.isPending || run.isSuccess} onClick={() => run.mutate()}>
+          {run.isPending ? 'Starting…' : run.isSuccess ? 'Replaying…' : 'Replay in text'}
+        </Button>
+      ) : (
+        <span className="text-muted-foreground">(off: {proofs.off})</span>
+      )}
+      {run.isError && <span className="text-red-600">could not start</span>}
+    </p>
+  )
+}
 function FixLine({ fix, tracker }: { fix: FixStatusRow | undefined; tracker: FixTrackerResponse | undefined }) {
   if (!tracker) return null
   if (!tracker.configured)
@@ -2130,6 +2179,11 @@ function DailyBriefTab() {
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,
   })
+  const proofs = useQuery<ProofsResponse>({
+    queryKey: ['obs-proofs'],
+    queryFn: async () => (await apiClient.get('/observatory/proofs')).data,
+    refetchInterval: 2 * 60 * 1000,
+  })
   const fixes = useQuery<FixTrackerResponse>({
     queryKey: ['obs-fix-tracker'],
     queryFn: async () => (await apiClient.get('/observatory/fix-tracker')).data,
@@ -2298,6 +2352,7 @@ function DailyBriefTab() {
                   {c.proposal}
                 </p>
                 <FixLine fix={fixes.data?.byCategory[c.key]} tracker={fixes.data} />
+                <ProofLine categoryKey={c.key} proofs={proofs.data} />
                 {c.sampleReasons.length > 0 && (
                   <div className="mt-1.5 text-xs text-muted-foreground">
                     {c.sampleReasons.map((r, i) => (
