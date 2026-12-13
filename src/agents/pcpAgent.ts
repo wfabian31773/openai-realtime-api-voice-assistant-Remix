@@ -3369,6 +3369,16 @@ const pcpCallMetadata = new Map<string, PcpAgentMetadata>();
  */
 const endedPcpCalls = new Set<string>();
 
+/**
+ * A proof call (from the operator line) runs no teardown filer, so the PCP
+ * sweep's cleanup does not run either: release the call's state here instead
+ * (src/runtime/proofCall.ts).
+ */
+export function releasePcpCallState(callId: string): void {
+  pcpDirector.clear(callId);
+  endedPcpCalls.delete(callId);
+}
+
 /** Record that this PCP call is over. Call it synchronously, first thing. */
 export function markPcpCallEnded(callId: string): void {
   if (!callId) return;

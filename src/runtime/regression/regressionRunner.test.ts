@@ -140,6 +140,7 @@ describe("the conversation loop", () => {
     expect(result.newTranscript).toContain("AGENT: Your request is filed.");
     expect(result.writes.map((w) => w.name)).toEqual(["create_ticket"]);
     expect(result.modelTurns).toBe(3);
+    expect(result.unfinishedTurns).toBe(0);
   });
 
   it("scores both sides with the same referee and derives the verdict", async () => {
@@ -178,6 +179,23 @@ describe("the conversation loop", () => {
       maxModelCalls: 5,
     });
     expect(result.modelTurns).toBe(5);
+    expect(result.unfinishedTurns).toBeGreaterThan(0);
+  });
+
+  it("reports a caller turn the agent never answered (tool loop hits the per-turn guard)", async () => {
+    const looping = scriptedModel([
+      { toolCalls: [{ id: "t", name: "lookup_patient", argumentsJson: "{}" }] },
+    ]);
+    const result = await runRegressionCall({
+      row: ROW,
+      bound: boundAgent(),
+      slug: "x",
+      model: looping,
+      grader: grader(0, 0),
+      maxModelCalls: 40,
+    });
+    expect(result.modelTurns).toBeLessThan(40);
+    expect(result.unfinishedTurns).toBeGreaterThan(0);
   });
 
   it("dispatches malformed tool arguments as empty rather than crashing the run", async () => {

@@ -282,7 +282,7 @@ import { logRuntimeIdentity } from "./identityTelemetry";
 import { logTicketToolOutcomes } from "./ticketToolTelemetry";
 import { runProductionSweep } from "./sweepRunner";
 import { isProofCall } from "./proofCall";
-import { runLaneTeardownFloor } from "./pcpFloor";
+import { runLaneTeardownFloor, PCP_FLOOR_LANE } from "./pcpFloor";
 import { persistRuntimeTurns } from "./runtimeTurns";
 import { makeRecordingStarter } from "./callRecording";
 import { gradeRuntimeCall } from "./runtimeGrading";
@@ -2274,6 +2274,10 @@ export function mountVoiceRuntime(
              * of 94 PCP calls on 2026-09-22.
              */
             if (!proofCall) await sweepPcpFloor(record).catch(() => undefined);
+            // The floor's cleanup still has to happen on a proof call.
+            else if (record.slug === PCP_FLOOR_LANE) {
+              await import("../agents/pcpAgent").then((m) => m.releasePcpCallState(record.callSid)).catch(() => undefined);
+            }
             /**
              * AND THE SETUP-FAILURE FLOOR (v91). A call that never reached
              * a configured session used to persist provider_failure and
