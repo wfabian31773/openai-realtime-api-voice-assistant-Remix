@@ -2793,4 +2793,77 @@ describe('round 10: urgent duty is never superseded', () => {
       c.end();
     });
   });
+
+  describe('round 11e: queued filings reassess; the rebook reads speech at detection; one office resolver', () => {
+    const explicitFor = async (match: (key: string) => boolean) => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      return vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls.filter((a) => match(String((a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '')));
+    };
+    const locBodies = async (callId: string) => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      return vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls
+        .map((a) => (a[0] as { body: { idempotencyKey?: string; locationName?: string } }).body)
+        .filter((b) => String(b.idempotencyKey ?? '').includes('-' + callId));
+    };
+
+    it('a queued filing whose caller reports urgent symptoms before its post routes After Hours', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      let release: ((v: unknown) => void) | undefined;
+      loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 412 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 413 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first routine question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second routine question' });
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      release({ ok: true, status: 200, text: '{}' });
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await explicitFor((k) => k.includes('-' + c.callId + '-cb413'))).length).toBeGreaterThan(0);
+      releaseCallerSpeech(c.callId);
+      c.end();
+    });
+
+    it('the rebook reads the caller\'s speech at detection: released before the sweep, it still routes After Hours', async () => {
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const d = newCall();
+      recordCallerSpeech(d.callId, 'I have sudden vision loss in my right eye');
+      replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+      replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+      await d.run('get_patient_appointments', {});
+      await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+      releaseCallerSpeech(d.callId);
+      d.end();
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await sweepAzulUnresolvedCall(d.callId);
+      warns.mockRestore();
+      expect((await explicitFor((k) => k === 'azul-rebook-' + d.callId)).length).toBeGreaterThan(0);
+    });
+
+    it('a queueTeam with a team word ("Oceanside Front") files to Oceanside, the office settlement uses', async () => {
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, queueTeam: 'Oceanside Front', callbackId: 414 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'front desk question' });
+      await new Promise((r) => setTimeout(r, 300));
+      const bodies = await locBodies(c.callId);
+      expect(bodies.length).toBeGreaterThan(0);
+      for (const b of bodies) expect(b.locationName).toBe('Oceanside');
+      c.end();
+    });
+
+    it('with no routing in the answer, the ticket files to the request\'s office, not the default', async () => {
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 415 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Redlands', reasonForCall: 'redlands question' });
+      await new Promise((r) => setTimeout(r, 300));
+      const bodies = await locBodies(c.callId);
+      expect(bodies.length).toBeGreaterThan(0);
+      for (const b of bodies) expect(b.locationName).toBe('Redlands');
+      c.end();
+    });
+  });
 });

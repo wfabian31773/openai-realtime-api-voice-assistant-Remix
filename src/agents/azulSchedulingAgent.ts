@@ -348,8 +348,9 @@ type TransferObligation = {
   /**
    * The filer's symptom routing (caller words on the signed-off list, so the
    * legacy explicit After Hours triple), decided once with the key's first
-   * payload: every retry under the key takes that route, even after teardown
-   * released the caller's speech. Undefined: the filer assesses each post.
+   * payload: once true, every retry under the key takes that route, even after
+   * teardown released the caller's speech. Otherwise the filer assesses each
+   * post (new words can still upgrade it).
    */
   symptomUrgent?: boolean;
 };
@@ -359,9 +360,17 @@ function officeKey(v: unknown): string | undefined {
   const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
   return s || undefined;
 }
-/** An office from a routing team name ('Oceanside OCS', 'Encinitas Front'). */
-function officeFromTeam(v: unknown): string | undefined {
-  return typeof v === 'string' ? officeKey(v.replace(/\s+(ocs|front|team|queue|desk|office)\s*$/i, '')) : undefined;
+/**
+ * The office a hand-off's ticket routes to, ONE resolver for filing and
+ * settlement: the routing answer's locationName, then its queueTeam with the
+ * team word dropped ('Oceanside OCS', 'Encinitas Front'), then the request's
+ * own locationName. Undefined only when none says.
+ */
+function routedLocationName(answer: { locationName?: unknown; queueTeam?: unknown } | null | undefined, requested: unknown): string | undefined {
+  const named = typeof answer?.locationName === 'string' ? answer.locationName.trim() : '';
+  const team = typeof answer?.queueTeam === 'string' ? answer.queueTeam.replace(/\s+(ocs|front|team|queue|desk|office)\s*$/i, '').trim() : '';
+  const asked = typeof requested === 'string' ? requested.trim() : '';
+  return named || team || asked || undefined;
 }
 /** Same office, or one side unknown (then the old per-call rule applies). */
 function sameOffice(a: string | undefined, b: string | undefined): boolean {
@@ -935,6 +944,8 @@ const DEFAULT_QUEUE_LOCATION = process.env.AZUL_DEFAULT_QUEUE_LOCATION || 'Encin
 export async function fileLocationQueueTicket(
   handoff: {
     handoffReason: string;
+    /** The request's own locationName: the filer's last routing fallback before the default. */
+    locationName?: string;
     patient: { name?: string; dob?: string; phone?: string };
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
@@ -991,10 +1002,7 @@ export async function fileLocationQueueTicket(
     // (service ≥ this deploy), else the queue-team heuristic, else pilot
     // default.
     const queueTeam = String(handoffResult?.queueTeam ?? '');
-    const locationName =
-      String(handoffResult?.locationName ?? '').trim() ||
-      queueTeam.replace(/\s+(OCS|queue|team)$/i, '').trim() ||
-      DEFAULT_QUEUE_LOCATION;
+    const locationName = routedLocationName(handoffResult, handoff.locationName) ?? DEFAULT_QUEUE_LOCATION;
     const reason = handoff.handoffReason;
     const description = [
       failedTransfer
@@ -1076,7 +1084,7 @@ export async function fileLocationQueueTicket(
     const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
     const urgent =
       reason === 'urgent_symptom' ||
-      (meta?.symptomUrgent ??
+      (meta?.symptomUrgent === true ||
       assessUrgentSymptom({
         callSid: meta?.callSid,
         callId: meta?.callId,
@@ -1261,11 +1269,16 @@ function rebookTicketKey(callId: string): string {
 }
 type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean>; expired?: boolean; symptomUrgent?: boolean };
 const rebooks = new Map<string, RebookReservation>();
-function reserveRebook(callId: string, patient: { name?: string; phone?: string }, callSid: string | undefined): void {
-  if (rebooks.has(callId)) return;
+function reserveRebook(callId: string, patient: { name?: string; phone?: string }, callSid: string | undefined, symptomUrgent = false): void {
+  const held = rebooks.get(callId);
+  if (held) {
+    if (symptomUrgent) held.symptomUrgent = true;
+    return;
+  }
   rebooks.set(callId, {
     filed: false,
     callSid,
+    ...(symptomUrgent ? { symptomUrgent } : {}),
     handoff: { handoffReason: 'booking_status_unknown', patient, callContext: { reasonForCall: REBOOK_REASON + REBOOK_CHECK_NOTE } },
   });
 }
@@ -1277,12 +1290,13 @@ function fileRebook(callId: string): Promise<boolean> {
   if (r.filing) return r.filing;
   const handoff = r.handoff;
   if (!handoff) return Promise.resolve(false);
-  // Its symptom routing is decided once, at its first filing, and kept with
-  // the reserved payload for every retry (speech may be released meanwhile).
+  // Its symptom routing, read at detection and at each filing start, only
+  // ever upgrades: once urgent it is kept with the reserved payload for every
+  // retry (speech may be released meanwhile).
   r.filing = (async () => {
-    if (r.symptomUrgent === undefined) {
+    if (!r.symptomUrgent) {
       const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
-      r.symptomUrgent = assessUrgentSymptom({ callSid: r.callSid, callId, texts: [handoff.callContext.reasonForCall ?? ''] }).status === 'urgent';
+      if (assessUrgentSymptom({ callSid: r.callSid, callId, texts: [handoff.callContext.reasonForCall ?? ''] }).status === 'urgent') r.symptomUrgent = true;
     }
     return fileTicketWithRetry(callId, r.callSid, handoff, '{}', rebookTicketKey(callId), false, true, undefined, r.symptomUrgent);
   })()
@@ -1394,7 +1408,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // The rebook ticket first: its own key, whatever else the call needs.
     if (events?.some((e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked')) {
       const m = callMetadataForDB.get(callId) ?? metaAtEntry;
-      reserveRebook(callId, { name: m?.callerName, phone: m?.from }, m?.twilioCallSid);
+      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
+      reserveRebook(callId, { name: m?.callerName, phone: m?.from }, m?.twilioCallSid,
+        assessUrgentSymptom({ callSid: m?.twilioCallSid, callId, texts: [] }).status === 'urgent');
     }
     const rebookOwed = rebooks.has(callId);
     if (rebookOwed) {
@@ -1853,7 +1869,10 @@ export function createAzulSchedulingAgent(
         const callId = metadata?.callId;
         if (callId && isPartialReschedule(result)) {
           const meta = callMetadataForDB.get(callId);
-          reserveRebook(callId, { name: meta?.callerName, phone: meta?.from ?? metadata?.callerPhone }, meta?.twilioCallSid ?? metadata?.callSid);
+          const sid = meta?.twilioCallSid ?? metadata?.callSid;
+          const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
+          const symptomAtDetection = assessUrgentSymptom({ callSid: sid, callId, texts: [] }).status === 'urgent';
+          reserveRebook(callId, { name: meta?.callerName, phone: meta?.from ?? metadata?.callerPhone }, sid, symptomAtDetection);
           if (sweptCalls.has(callId)) {
             console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule after the sweep; filing its rebook ticket');
             await fileRebook(callId);
@@ -2078,6 +2097,7 @@ export function createAzulSchedulingAgent(
 
       const handoffContext = {
         handoffReason: args.handoffReason,
+        ...(typeof (args as { locationName?: unknown }).locationName === 'string' ? { locationName: (args as { locationName: string }).locationName } : {}),
         patient: { name: effectiveName, dob: effectiveDob, phone: patientPhone ?? metadata?.callerPhone },
         callContext: { reasonForCall, patientResponse, requestedLocation },
       };
@@ -2091,10 +2111,8 @@ export function createAzulSchedulingAgent(
       // The office this hand-off is for: the routing answer's locationName,
       // then its queueTeam (its team suffix dropped), then the request's own
       // locationName. Unknown only when none says.
-      const handoffOffice =
-        officeKey(parsed.locationName) ??
-        officeFromTeam(parsed.queueTeam) ??
-        officeKey((args as { locationName?: unknown }).locationName);
+      const requestedOffice = (args as { locationName?: unknown }).locationName;
+      const handoffOffice = officeKey(routedLocationName(parsed, requestedOffice));
       // Fail closed: only an ok: true answer with nothing contrary is a
       // recorded hand-off. See azulHandoffOutcome.ts.
       const outcome = classifyHandoffAnswer(answer);
