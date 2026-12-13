@@ -399,6 +399,8 @@ function handoffTicketKey(callId: string, suffix: string): string {
 const AFTER_HOURS_KEY_SUFFIX = '-ah';
 /** The location-queue fallback after a refused After Hours post: its own key, never the After Hours one. */
 const FALLBACK_KEY_SUFFIX = '-fb';
+/** After Hours responses that confirm the ticket was rejected (never saved): only these fall back. */
+const AFTER_HOURS_REJECTED: ReadonlySet<number> = new Set([400, 403, 404, 422]);
 function afterHoursTicketKey(base: string): string {
   return base + AFTER_HOURS_KEY_SUFFIX;
 }
@@ -1172,11 +1174,12 @@ export async function fileLocationQueueTicket(
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
         return true;
       }
-      // Only a definitive refusal (a 4xx) falls back. A timeout, a thrown
-      // error or a 5xx may have saved the After Hours ticket: it is retried
-      // under its own -ah key (the sweep reconciles it), never re-filed under
-      // another key, so one urgent request never becomes two tickets.
-      if (!(explicit.status >= 400 && explicit.status < 500)) {
+      // Only a confirmed rejection (AFTER_HOURS_REJECTED: 400/403/404/422)
+      // falls back. Anything else (a timeout, a thrown error, a 5xx, a 409
+      // still-processing, a 408/429) may have saved the After Hours ticket:
+      // it is retried under its own -ah key (the sweep reconciles it), never
+      // re-filed under another key, so one urgent request never becomes two.
+      if (!AFTER_HOURS_REJECTED.has(explicit.status)) {
         console.warn(`[AZUL-SCHED] urgent After Hours ticket outcome unknown (${explicit.status}) — retrying under its own key, no fallback`);
         record({ status: explicit.status, ok: false, urgentAfterHours: true, ambiguous: true, response: explicit.text.slice(0, 250) });
         return false;

@@ -139,6 +139,8 @@ describe('a refused explicit post still files, on the location queue, urgent', (
     ['a thrown error', () => createTicketExplicit.mockRejectedValue(new Error('socket hang up'))],
     ['a timeout', () => createTicketExplicit.mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))],
     ['a 500', () => createTicketExplicit.mockResolvedValue(fail(500))],
+    ['a 409 (still processing)', () => createTicketExplicit.mockResolvedValue(fail(409))],
+    ['a 429', () => createTicketExplicit.mockResolvedValue(fail(429))],
   ] as const) {
     it(`${label} from the explicit post files no location fallback: not filed, retried under its own -ah key`, async () => {
       arrange();
