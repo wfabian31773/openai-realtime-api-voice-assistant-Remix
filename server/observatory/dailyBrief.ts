@@ -297,9 +297,14 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
   // failure they find gets a fix PR and a badge like a real-call finding.
   try {
     const { latestRobotRun, robotBriefCategories, personasPerLane } = await import('./robotCallers');
-    const run = await latestRobotRun();
-    const fresh = run && Date.now() - new Date(run.finishedAt).getTime() < 36 * 3600 * 1000;
-    if (fresh) categories.push(...robotBriefCategories(run.summary, personasPerLane()));
+    // Only the current brief carries robot results, and only from tonight's
+    // run (run_date = today in Pacific); a regenerated past brief, or a night
+    // the run did not happen, shows none rather than stale ones.
+    if (!briefDate || date === priorBusinessDayLA()) {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+      const run = await latestRobotRun(today);
+      if (run) categories.push(...robotBriefCategories(run.summary, personasPerLane()));
+    }
   } catch {
     /* robot callers are best-effort in the brief */
   }

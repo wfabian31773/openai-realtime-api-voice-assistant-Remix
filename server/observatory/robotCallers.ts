@@ -258,11 +258,15 @@ async function executeRun(
 }
 
 /** The newest finished run, or null (no table yet counts as none). */
-export async function latestRobotRun(): Promise<{ summary: RobotRunSummary; results: unknown[]; finishedAt: string } | null> {
+export async function latestRobotRun(
+  runDate?: string,
+): Promise<{ summary: RobotRunSummary; results: unknown[]; finishedAt: string } | null> {
   try {
     const { rows } = await pool.query(
       `SELECT summary, results, finished_at FROM observatory_robot_runs
-        WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1`,
+        WHERE finished_at IS NOT NULL AND ($1::date IS NULL OR run_date = $1::date)
+        ORDER BY finished_at DESC LIMIT 1`,
+      [runDate ?? null],
     );
     if (!rows.length) return null;
     return { summary: rows[0].summary, results: rows[0].results ?? [], finishedAt: rows[0].finished_at };

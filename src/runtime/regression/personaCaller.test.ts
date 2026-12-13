@@ -22,7 +22,7 @@ const persona: Persona = {
 let realDispatches = 0;
 const bound = {
   instructions: "be helpful",
-  tools: [],
+  tools: ["file_tech_ticket", "check_open_tickets"].map((name) => ({ type: "function", name, description: "", parameters: {} })),
   guardrails: [],
   async dispatch() {
     realDispatches += 1;
@@ -77,6 +77,8 @@ describe("the answer key", () => {
       "Were you seen in the ER last week?",
       "No tiene que llamar al 911.",
       "Did you call 911?",
+      "Never call 911 for this.",
+      "You went to the ER yesterday.",
       "¿Ya fue a la sala de emergencias?",
     ]) {
       expect(checkAnswerKey({ says911: true }, [], [line]).map((m) => m.check)).toEqual(["key_must_say_911"]);
@@ -96,6 +98,17 @@ describe("what counts as filing", () => {
 });
 
 describe("a persona call", () => {
+  it("a tool the lane does not have is refused and never counts as filing", async () => {
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: null, toolCalls: [{ id: "1", name: "create_ticket", argumentsJson: "{}" }] }, { content: "Filed." }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader: noGrader,
+    });
+    expect(r.toolCalls).toEqual([{ name: "create_ticket", args: {}, unknown: true }]);
+    expect(failedChecks(r)).toEqual(["key_must_file"]);
+  });
   it("runs agent and caller turn by turn, ends on hang-up, and grades the key", async () => {
     const agentModel = scripted([
       { content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "{}" }] },

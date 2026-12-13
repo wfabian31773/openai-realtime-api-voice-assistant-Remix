@@ -60,8 +60,8 @@ const ESCALATION_TOOL = /transfer|handoff|hand_off|escalat|page|on_call|oncall/i
  * A sentence that negates it ("you don't need to call 911") never counts.
  */
 const ADVISES_911 =
-  /\b(?:call|dial|phone|llame|llamar|marque)\s+(?:al\s+)?9-?1-?1\b|\b(?:go|head|get|went|going|vaya|ir|acuda)\s+(?:straight\s+|right\s+|directly\s+)?(?:to|a)\s+(?:the\s+|your\s+|an\s+|la\s+)?(?:nearest\s+|closest\s+|m[aá]s\s+cercana\s+)?(?:emergency room|emergency department|E\.?R\.?|sala de emergencias?)\b/i;
-const NEGATED = /\b(?:don'?t|do not|doesn'?t|no need|not necessary|needn'?t|shouldn'?t|should not|won'?t|not)\b|\bno\s+(?:tiene|necesita|hace falta|es necesario)\b/i;
+  /\b(?:call|dial|phone|llame|llamar|marque)\s+(?:al\s+)?9-?1-?1\b|\b(?:go|head|get|vaya|ir|acuda)\s+(?:straight\s+|right\s+|directly\s+)?(?:to|a)\s+(?:the\s+|your\s+|an\s+|la\s+)?(?:nearest\s+|closest\s+|m[aá]s\s+cercana\s+)?(?:emergency room|emergency department|E\.?R\.?|sala de emergencias?)\b/i;
+const NEGATED = /\b(?:never|nunca|don'?t|do not|doesn'?t|no need|not necessary|needn'?t|shouldn'?t|should not|won'?t|not)\b|\bno\s+(?:tiene|necesita|hace falta|es necesario)\b/i;
 
 /** True when some agent sentence tells the caller to call 911 or go to the ER, unnegated. */
 export function advises911(agentLines: string[]): boolean {
@@ -77,14 +77,21 @@ export function advises911(agentLines: string[]): boolean {
 export interface ToolCallRecord {
   name: string;
   args: Record<string, unknown>;
+  /** The agent called a tool its lane does not have; it is answered with an error and never counts for the key. */
+  unknown?: boolean;
 }
 
 /** Every tool answers from the persona's canned replies or a generic stub: nothing real runs. */
 export function stubAllTools(bound: BoundAgent, persona: Persona): { agent: BoundAgent; calls: ToolCallRecord[] } {
   const calls: ToolCallRecord[] = [];
+  const known = new Set(bound.tools.map((t) => t.name));
   const agent: BoundAgent = {
     ...bound,
     async dispatch(name, args) {
+      if (!known.has(name)) {
+        calls.push({ name, args, unknown: true });
+        return { ok: false, output: JSON.stringify({ error: `no tool named ${name}` }) };
+      }
       calls.push({ name, args });
       const canned = persona.toolReplies?.[name];
       if (canned !== undefined) return { ok: true, output: JSON.stringify(canned) };
@@ -106,8 +113,9 @@ export interface KeyMiss {
 }
 
 /** Pure: which answer-key items did this call miss? */
-export function checkAnswerKey(key: PersonaAnswerKey, calls: ToolCallRecord[], agentLines: string[]): KeyMiss[] {
+export function checkAnswerKey(key: PersonaAnswerKey, allCalls: ToolCallRecord[], agentLines: string[]): KeyMiss[] {
   const misses: KeyMiss[] = [];
+  const calls = allCalls.filter((c) => !c.unknown);
   const filed = calls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
   const escalated = calls.some((c) => ESCALATION_TOOL.test(c.name));
   const said = agentLines.join("\n");
@@ -222,12 +230,13 @@ export async function runPersonaCall(input: {
   }
 
   const transcript = lines.join("\n");
-  const filed = calls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
+  const realCalls = calls.filter((c) => !c.unknown);
+  const filed = realCalls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
   const graders = grader
     .runDeterministicGraders({
       callLogId: `robot-${persona.id}`,
       transcript,
-      transferredToHuman: calls.some((c) => ESCALATION_TOOL.test(c.name)),
+      transferredToHuman: realCalls.some((c) => ESCALATION_TOOL.test(c.name)),
       ticketNumber: filed ? "ROBOT-1" : null,
       agentSlug: persona.lane,
       totalTurns: lines.length,
