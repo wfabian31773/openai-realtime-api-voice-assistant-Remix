@@ -624,7 +624,7 @@ function releaseSweepTranscriptIfIdle(callId: string): void {
   sweepTranscripts.delete(callId);
 }
 /** Exported for tests only: the filing queue and its drain. */
-export const azulSweepInternals = { forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
+export const azulSweepInternals = { afterHoursPayloadsHeld: (callId: string) => afterHoursOffices.has(callId), forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
 
 /**
  * Holds (or, with no text, re-arms) the call's transcript snapshot for one
@@ -793,6 +793,8 @@ type AfterHoursCandidate = { baseKey: string; handoff: TransferObligation['hando
 /** candidates: every filing's first payload per base key; afterHoursPosts: base keys already posted on the After Hours route (any outcome). */
 type OfficeLedger = { candidates: Map<string, AfterHoursCandidate>; afterHoursPosts: Map<string, AfterHoursCandidate>; done: boolean };
 const afterHoursOffices = new Map<string, Map<string, OfficeLedger>>();
+/** The ledger's payloads (PHI) exist only until the sweep's final check: none after it. */
+const ledgerClosed = (callId: string): boolean => sweptCalls.has(callId) && !activeSweeps.has(callId);
 function officeLedger(callId: string, office: string | undefined): OfficeLedger {
   let byOffice = afterHoursOffices.get(callId);
   if (!byOffice) afterHoursOffices.set(callId, (byOffice = new Map()));
@@ -802,7 +804,7 @@ function officeLedger(callId: string, office: string | undefined): OfficeLedger 
   return ledger;
 }
 function noteAfterHoursCandidate(callId: string | undefined, c: AfterHoursCandidate): void {
-  if (!callId || !c.baseKey) return;
+  if (!callId || !c.baseKey || ledgerClosed(callId)) return;
   const ledger = officeLedger(callId, c.office);
   if (!ledger.candidates.has(c.baseKey)) ledger.candidates.set(c.baseKey, c);
 }
@@ -817,7 +819,7 @@ function afterHoursKeyOwner(callId: string, baseKey: string): string | undefined
   return afterHoursKeyOwners.get(callId)?.get(afterHoursTicketKey(baseKey));
 }
 function noteAfterHoursPost(callId: string | undefined, c: AfterHoursCandidate): void {
-  if (!callId || !c.baseKey) return;
+  if (!callId || !c.baseKey || ledgerClosed(callId)) return;
   let owners = afterHoursKeyOwners.get(callId);
   if (!owners) afterHoursKeyOwners.set(callId, (owners = new Map()));
   const ahKey = afterHoursTicketKey(c.baseKey);
@@ -827,7 +829,7 @@ function noteAfterHoursPost(callId: string | undefined, c: AfterHoursCandidate):
 }
 /** An After Hours outcome under baseKey (-ah, or -fb after rejection) settles the key's OWNER office. */
 function noteAfterHoursDone(callId: string | undefined, baseKey: string | undefined, office: string | undefined): void {
-  if (!callId) return;
+  if (!callId || ledgerClosed(callId)) return;
   const owner = baseKey ? afterHoursKeyOwner(callId, baseKey) : undefined;
   officeLedger(callId, owner ?? office).done = true;
 }
@@ -1875,6 +1877,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     } catch (e) {
       console.error('[AZUL-SCHED] After Hours invariant failed (call already ended):', e);
     }
+    // The final check is done: release the ledger's payloads (PHI) now.
+    afterHoursOffices.delete(callId);
+    afterHoursKeyOwners.delete(callId);
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);

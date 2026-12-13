@@ -3828,6 +3828,26 @@ describe('round 10: urgent duty is never superseded', () => {
     }
   });
 
+  describe('round 16b: the After Hours ledger holds no payload after the sweep', () => {
+    it('payloads are released at sweep end, and a late filing after the sweep adds none', async () => {
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 750 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 751 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first question' });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(azulSweepInternals.afterHoursPayloadsHeld(c.callId)).toBe(true);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect(azulSweepInternals.afterHoursPayloadsHeld(c.callId)).toBe(false);
+      // A hand-off answered after the sweep files late; it must not refill the ledger.
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late question' });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(azulSweepInternals.afterHoursPayloadsHeld(c.callId)).toBe(false);
+    });
+  });
+
   describe('round 13b: symptoms reported during a routine post that fails', () => {
     it('a failed routine post leaves After Hours duty for the sweep', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
