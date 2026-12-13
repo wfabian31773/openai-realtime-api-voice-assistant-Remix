@@ -307,10 +307,11 @@ const failedTransferAttempts = new Map<string, {
   resultRaw: string;
 }>();
 
-// Transfers a later hand-off WITHDREW before they were dialled. Only the end-of-
-// call sweep reads this: if the call ends with nothing filed, it files for the
-// withdrawn hand-off's own office and context instead of a generic ticket.
-const withdrawnTransfers = new Map<string, {
+// The newest transfer packet registered on each call, kept even after a later
+// hand-off withdraws the target. Only the end-of-call sweep reads it: if the
+// call ends with nothing filed, it files for that hand-off's own office and
+// context instead of a generic ticket.
+const lastTransferPackets = new Map<string, {
   handoff: Parameters<typeof fileLocationQueueTicket>[0];
   resultRaw: string;
 }>();
@@ -346,7 +347,7 @@ export function unregisterAzulOfficeTransferCallback(callId: string): void {
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
   onCallPages.delete(callId);
-  // NOT failedTransferAttempts / withdrawnTransfers — teardown calls this BEFORE
+  // NOT failedTransferAttempts / lastTransferPackets — teardown calls this BEFORE
   // sweepAzulUnresolvedCall (voiceAgentRoutes.ts:2574 vs :2582), and the sweep
   // is now the only thing that files a failed-transfer ticket. Clearing here
   // would delete the record it reads and silently file nothing at all. The
@@ -961,10 +962,10 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // nothing on the schedule.
     if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
     const meta = callMetadataForDB.get(callId);
-    const withdrawn = withdrawnTransfers.get(callId);
-    if (withdrawn && !reschedulePartial) {
-      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended after its transfer was withdrawn — filing the withdrawn hand-off's ticket");
-      await fileLocationQueueTicket(withdrawn.handoff, withdrawn.resultRaw, { callId, callSid: meta?.twilioCallSid });
+    const packet = lastTransferPackets.get(callId);
+    if (packet && !reschedulePartial) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer never completed — filing the hand-off's own ticket");
+      await fileLocationQueueTicket(packet.handoff, packet.resultRaw, { callId, callSid: meta?.twilioCallSid });
       return;
     }
     console.warn(
@@ -991,7 +992,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     failedTransferAttempts.delete(callId);
-    withdrawnTransfers.delete(callId);
+    lastTransferPackets.delete(callId);
   }
 }
 
@@ -1350,11 +1351,7 @@ export function createAzulSchedulingAgent(
       // a later callback-only answer, a refusal or a failure leaves nothing for
       // transfer_to_office to dial. A recorded cold_transfer below registers
       // its own replacement.
-      if (metadata?.callId) {
-        const prior = transferTargets.get(metadata.callId);
-        if (prior) withdrawnTransfers.set(metadata.callId, { handoff: prior.handoff, resultRaw: prior.resultRaw });
-        transferTargets.delete(metadata.callId);
-      }
+      if (metadata?.callId) transferTargets.delete(metadata.callId);
 
       /**
        * THE HANDOFF LADDER — gather the intent, then offer once.
@@ -1566,7 +1563,8 @@ export function createAzulSchedulingAgent(
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
       const handoffCallId = metadata?.callId;
-      if (handoffCallId && transferAnswer && !transferWithdrawn && !superseded) {
+      const registersTarget = Boolean(handoffCallId) && transferAnswer && !transferWithdrawn && !superseded;
+      if (handoffCallId && registersTarget) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
@@ -1578,6 +1576,7 @@ export function createAzulSchedulingAgent(
           handoff: handoffContext,
           resultRaw: result,
         });
+        lastTransferPackets.set(handoffCallId, { handoff: handoffContext, resultRaw: result });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -1592,9 +1591,10 @@ export function createAzulSchedulingAgent(
       // Urgent escalations additionally dial the on-call human into the
       // conference. The platform's handoff gate requires escalation details
       // with an allowed callerType — set them BEFORE invoking the callback.
-      // Urgent duty is never superseded: every urgent hand-off that is not a
-      // live transfer pages on-call, once per call within the page window.
-      if (urgent && !transferAnswer && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
+      // Urgent duty is never superseded: every urgent hand-off whose live
+      // transfer was not registered pages on-call, once per call within the
+      // page window.
+      if (urgent && !registersTarget && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,
