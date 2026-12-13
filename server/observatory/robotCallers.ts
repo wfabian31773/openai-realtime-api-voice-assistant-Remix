@@ -32,6 +32,8 @@ export interface RobotRunSummary {
   errored: number;
   /** check -> lanes -> failing persona ids */
   failures: Record<string, Record<string, string[]>>;
+  /** lane -> personas that were graded (errored ones are not), the failure-rate denominator */
+  gradedByLane?: Record<string, number>;
 }
 
 export function robotConfig(env: NodeJS.ProcessEnv = process.env): { model: string; apiKey: string } | { off: string } {
@@ -49,6 +51,7 @@ export function summarizeRobotRun(
   results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }>,
 ): RobotRunSummary {
   const failures: RobotRunSummary['failures'] = {};
+  const gradedByLane: Record<string, number> = {};
   let passed = 0;
   let failed = 0;
   let errored = 0;
@@ -57,6 +60,7 @@ export function summarizeRobotRun(
       errored += 1;
       continue;
     }
+    gradedByLane[r.lane] = (gradedByLane[r.lane] ?? 0) + 1;
     if (r.pass) {
       passed += 1;
       continue;
@@ -66,7 +70,7 @@ export function summarizeRobotRun(
       ((failures[check] ??= {})[r.lane] ??= []).push(r.personaId);
     }
   }
-  return { runDate, model, personas: results.length, passed, failed, errored, failures };
+  return { runDate, model, personas: results.length, passed, failed, errored, failures, gradedByLane };
 }
 
 /** Pure: the run's failures as Daily Brief categories (key robot-<lane>:<check>). */
@@ -88,7 +92,8 @@ export function robotBriefCategories(
   const out = [];
   for (const [check, byLane] of Object.entries(summary.failures)) {
     for (const [lane, ids] of Object.entries(byLane)) {
-      const total = personasPerLane[lane] ?? ids.length;
+      // Graded personas only: one that errored before grading neither passed nor failed.
+      const total = summary.gradedByLane?.[lane] ?? personasPerLane[lane] ?? ids.length;
       out.push({
         key: `robot-${lane}:${check}`,
         agentName: `Robot caller · ${lane}`,
@@ -125,23 +130,75 @@ async function ensureTable(): Promise<void> {
       summary jsonb,
       results jsonb
     )`);
+  await pool.query(`ALTER TABLE observatory_robot_runs ADD COLUMN IF NOT EXISTS scheduled boolean NOT NULL DEFAULT false`);
   tableReady = true;
 }
 
 let running = false;
 
-/** Runs every persona once and stores the run. Returns null when off or already running. */
-export async function runRobotCallers(runDate: string): Promise<RobotRunSummary | null> {
+/** True while this process is running robot calls (the manual endpoint answers 409). */
+export function robotRunActive(): boolean {
+  return running;
+}
+
+/** A scheduled run that has not finished after this long is treated as abandoned. */
+const ABANDONED_AFTER = '2 hours';
+
+/**
+ * Claims the day's scheduled run atomically across server instances: under a
+ * transaction-scoped advisory lock, insert a row only if no scheduled row for
+ * the day is finished or still fresh. Returns the row id, or null when another
+ * run already holds the day.
+ */
+async function claimScheduledRun(runDate: string, model: string): Promise<number | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('observatory_robot_runs'))`);
+    const { rows } = await client.query(
+      `INSERT INTO observatory_robot_runs (run_date, model, scheduled)
+       SELECT $1::date, $2, true
+        WHERE NOT EXISTS (
+          SELECT 1 FROM observatory_robot_runs
+           WHERE run_date = $1::date AND scheduled
+             AND (finished_at IS NOT NULL OR started_at > now() - interval '${ABANDONED_AFTER}'))
+       RETURNING id`,
+      [runDate, model],
+    );
+    await client.query('COMMIT');
+    return rows.length ? rows[0].id : null;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Runs every persona once and stores the run. Returns null when off, already
+ * running here, or (scheduled) when the day's run is claimed elsewhere.
+ */
+export async function runRobotCallers(
+  runDate: string,
+  opts: { scheduled?: boolean } = {},
+): Promise<RobotRunSummary | null> {
   const cfg = robotConfig();
   if ('off' in cfg || running) return null;
   running = true;
   try {
     await ensureTable();
-    const { rows } = await pool.query(
-      `INSERT INTO observatory_robot_runs (run_date, model) VALUES ($1::date, $2) RETURNING id`,
-      [runDate, cfg.model],
-    );
-    const id = rows[0].id;
+    let id: number | null;
+    if (opts.scheduled) {
+      id = await claimScheduledRun(runDate, cfg.model);
+    } else {
+      const { rows } = await pool.query(
+        `INSERT INTO observatory_robot_runs (run_date, model) VALUES ($1::date, $2) RETURNING id`,
+        [runDate, cfg.model],
+      );
+      id = rows[0].id;
+    }
+    if (id == null) return null;
     const { resolveLane, defaultLaneSource } = await import('../../src/runtime/laneRegistry');
     const source = await defaultLaneSource();
     const client = xaiChatClient(cfg.apiKey, cfg.model);
@@ -209,9 +266,9 @@ export function scheduleRobotCallersCron(): void {
     try {
       const { date, hour } = pacificToday();
       if (hour < RUN_HOUR_PT || 'off' in robotConfig()) return;
-      await ensureTable();
-      const { rows } = await pool.query(`SELECT 1 FROM observatory_robot_runs WHERE run_date = $1::date LIMIT 1`, [date]);
-      if (!rows.length) await runRobotCallers(date);
+      // The claim inside runRobotCallers decides: a finished or fresh scheduled
+      // run holds the day; an abandoned one (crash) is retried.
+      await runRobotCallers(date, { scheduled: true });
     } catch (err) {
       console.warn('[robot-callers] cron failed:', err instanceof Error ? err.message : err);
     }

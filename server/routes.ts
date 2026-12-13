@@ -298,9 +298,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
   app.post('/api/observatory/robot-callers/run', isAuthenticated, async (_req, res) => {
-    const { runRobotCallers, robotConfig } = await import('./observatory/robotCallers');
+    const { runRobotCallers, robotConfig, robotRunActive } = await import('./observatory/robotCallers');
     const cfg = robotConfig();
     if ('off' in cfg) return res.status(409).json({ message: `Robot callers are off: ${cfg.off}` });
+    if (robotRunActive()) return res.status(409).json({ message: 'A robot call run is already in progress.' });
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
     void runRobotCallers(today).catch((err) => console.warn('[robot-callers] manual run failed:', err));
     res.status(202).json({ message: 'Robot call run started; results appear in a few minutes.' });

@@ -39,6 +39,14 @@ describe('robot failures join the Daily Brief work list', () => {
       ['robot-records:question_repetition', 1, 1],
     ]);
   });
+  it('a persona that errored before grading is not in the failure-rate denominator', () => {
+    const s2 = summarizeRobotRun('2026-12-13', 'm', [
+      result({ personaId: 'x', lane: 'tech', pass: false, keyMisses: [{ check: 'key_must_file', detail: '' }] }),
+      { personaId: 'y', lane: 'tech', error: 'model timeout' },
+    ]);
+    const [cat] = robotBriefCategories(s2, { tech: 2 });
+    expect([cat.fails, cat.totalGraded, cat.failRate]).toEqual([1, 1, 1]);
+  });
   it('no run, no categories', () => {
     expect(robotBriefCategories(null, {})).toEqual([]);
   });
