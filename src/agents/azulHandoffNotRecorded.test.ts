@@ -3715,6 +3715,28 @@ describe('round 10: urgent duty is never superseded', () => {
       errors.mockRestore();
     });
 
+    it('speech released by another teardown path before the sweep still leaves the symptom latched', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      let release: ((v: unknown) => void) | undefined;
+      loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 730 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      // The telemetry flush releases the speech while the routine post is in flight.
+      releaseCallerSpeech(c.callId);
+      release({ ok: true, status: 200, text: '{}' });
+      await new Promise((r) => setTimeout(r, 300));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect(exp.mock.calls.map(key)).toContain('azul-handoff-' + c.callId + '-cb730-ah');
+      errors.mockRestore();
+    });
+
     it('the ten-minute cleanup never fires mid-sweep: a long sweep keeps the latch for its final check', async () => {
       const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});

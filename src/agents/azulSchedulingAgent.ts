@@ -32,6 +32,7 @@ import { escalationDetailsMap } from '../services/escalationStore';
 import { markCallConcluded, getCallConclusion } from '../services/callConclusion';
 import { recordAzulToolEvent, getAzulTimeline, classifyAzulCall, type AzulToolEvent } from '../services/toolTimeline';
 import { callMetadataForDB } from '../services/callMetadataStore';
+import { onCallerSpeechRelease } from '../services/symptomCorroboration';
 import { callerSpeech, guardIdentityArgs, surnameDisagrees, lastIdentityAttempt } from '../services/identityArgGuard';
 // The prompt lives in its own module so a test can load it without a database.
 // See the header of azulSchedulingPrompt.ts for why that matters.
@@ -552,6 +553,21 @@ const SWEPT_CALL_MEMORY_MS = 10 * 60_000;
 type AssessUrgentSymptom = (typeof import('../services/urgentSymptomOnLine'))['assessUrgentSymptom'];
 let assessSymptomFn: AssessUrgentSymptom | undefined;
 void import('../services/urgentSymptomOnLine').then((m) => { assessSymptomFn ??= m.assessUrgentSymptom; }).catch(() => {});
+/**
+ * Caller speech can be released by any teardown path (the telemetry flush
+ * runs independently of the sweep): an Azul call's symptom is latched just
+ * before its speech goes, keyed by call id or by Twilio call SID.
+ */
+onCallerSpeechRelease((key) => {
+  const azul = (id: string) => officeTransferCallbacks.has(id) || activeSweeps.has(id) || (inFlightHandoffs.get(id)?.size ?? 0) > 0;
+  if (azul(key)) {
+    latchHeardSymptom(key, callMetadataForDB.get(key)?.twilioCallSid);
+    return;
+  }
+  for (const [id, meta] of callMetadataForDB) {
+    if (meta?.twilioCallSid === key && azul(id)) latchHeardSymptom(id, key);
+  }
+});
 const symptomHeard = new Set<string>();
 function latchHeardSymptom(callId: string | undefined, callSid: string | undefined): void {
   if (!callId || !assessSymptomFn || symptomHeard.has(callId)) return;
