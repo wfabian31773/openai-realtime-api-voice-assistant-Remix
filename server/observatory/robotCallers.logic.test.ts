@@ -51,3 +51,14 @@ describe('robot failures join the Daily Brief work list', () => {
     expect(robotBriefCategories(null, {})).toEqual([]);
   });
 });
+
+describe('the current brief shows the newest robot results', () => {
+  it('replaces stored robot-* categories and keeps the rest', async () => {
+    const { withRobotCategories } = await import('./dailyBrief.logic');
+    const stored = { categories: [{ key: 'tech:question_repetition' }, { key: 'robot-tech:key_must_file' }] };
+    expect(withRobotCategories(stored, [{ key: 'robot-records:key_must_file' }]).categories.map((c) => c.key)).toEqual([
+      'tech:question_repetition',
+      'robot-records:key_must_file',
+    ]);
+  });
+});

@@ -115,3 +115,12 @@ export function sageToolCategories(rows: SageToolRow[]): SageToolCategory[] {
   }
   return out;
 }
+
+/** Pure: replace the brief's robot-* categories with a fresh set. */
+export function withRobotCategories<T extends { categories?: Array<{ key: string }> }>(
+  payload: T,
+  robot: Array<{ key: string }>,
+): T {
+  const kept = (payload.categories ?? []).filter((c) => !c.key.startsWith('robot-'));
+  return { ...payload, categories: [...kept, ...robot] } as T;
+}

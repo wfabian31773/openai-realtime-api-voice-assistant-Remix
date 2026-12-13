@@ -12,7 +12,7 @@
  */
 import { pool } from '../db';
 import { fivestarQuery } from './fivestarDb';
-import { BriefNotFoundError, parseBriefDateParam, pickYesterday, sageToolCategories } from './dailyBrief.logic';
+import { BriefNotFoundError, parseBriefDateParam, pickYesterday, sageToolCategories, withRobotCategories } from './dailyBrief.logic';
 
 export { BriefNotFoundError } from './dailyBrief.logic';
 
@@ -373,6 +373,16 @@ export async function getBriefBundle(selectedDate?: string): Promise<BriefBundle
     );
     today = existing.rows.length ? existing.rows[0].payload : await generateDailyBrief(wantDate);
     shownDate = wantDate;
+    // A stored brief can predate tonight's robot run or a manual rerun: the
+    // current brief always shows the newest robot results for today.
+    try {
+      const { latestRobotRun, robotBriefCategories, personasPerLane } = await import('./robotCallers');
+      const todayPT = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+      const run = await latestRobotRun(todayPT);
+      if (run) today = withRobotCategories(today, robotBriefCategories(run.summary, personasPerLane()));
+    } catch {
+      /* robot callers are best-effort in the brief */
+    }
   }
 
   const rows = await pool.query(

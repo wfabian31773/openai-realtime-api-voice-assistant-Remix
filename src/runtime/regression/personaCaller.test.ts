@@ -78,6 +78,7 @@ describe("the answer key", () => {
       "No tiene que llamar al 911.",
       "Did you call 911?",
       "Never call 911 for this.",
+      "I cannot call 911 for you.",
       "You went to the ER yesterday.",
       "¿Ya fue a la sala de emergencias?",
     ]) {
@@ -153,6 +154,8 @@ describe("a persona call", () => {
     });
     expect(r.endedBy).toBe("turn_cap");
     expect(r.callerTurns).toBe(3);
+    // 3 agent replies + 2 caller replies: no caller request after the last turn.
+    expect(r.modelCalls).toBe(5);
   });
   it("caller-model requests count against the shared model-call cap", async () => {
     const r = await runPersonaCall({
