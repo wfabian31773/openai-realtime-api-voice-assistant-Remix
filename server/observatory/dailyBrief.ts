@@ -379,7 +379,8 @@ export async function getBriefBundle(selectedDate?: string): Promise<BriefBundle
       const { latestRobotRun, robotBriefCategories, personasPerLane } = await import('./robotCallers');
       const todayPT = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
       const run = await latestRobotRun(todayPT);
-      if (run) today = withRobotCategories(today, robotBriefCategories(run.summary, personasPerLane()));
+      // No run today means no robot findings shown, never yesterday's.
+      today = withRobotCategories(today, run ? robotBriefCategories(run.summary, personasPerLane()) : []);
     } catch {
       /* robot callers are best-effort in the brief */
     }
