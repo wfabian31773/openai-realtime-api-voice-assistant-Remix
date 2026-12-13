@@ -114,6 +114,9 @@ export interface LaneConfig {
   /** The lane's teardown filer (PCP and after-hours floors), from the same module as
    * `factory`. See src/runtime/pcpFloor.ts. */
   teardownSweep?: (callId: string, ctx?: TeardownContext) => Promise<void>;
+  /** Frees the lane's per-call state WITHOUT filing: a proof call skips the
+   * teardown filer but must not leak state. Same module as `factory`. */
+  releaseCallState?: (callId: string) => void;
 }
 
 /**

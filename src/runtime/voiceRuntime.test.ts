@@ -1621,6 +1621,23 @@ describe("one whole call, end to end, offline", () => {
     expect(filers).toEqual([]);
   });
 
+  it("a proof call skips the filer but still frees the lane's per-call state", async () => {
+    const released: string[] = [];
+    const filers: string[] = [];
+    const h = await harness({
+      env: { ...ENV, OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+      laneSource: laneSource({ releaseCallState: (id: string) => { released.push(id); } }),
+      sweepPcpFloor: async () => { filers.push("floor"); },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CA-proof-free", From: "+15550100000", To: "+2" });
+    const { ws } = await openStream(h, "CA-proof-free", tokenFrom(answered.text));
+    await settle(2);
+    ws.close();
+    await settle(8);
+    expect(filers).toEqual([]);
+    expect(released).toEqual(["CA-proof-free"]);
+  });
+
   it("finishes teardown even when the sweep rejects", async () => {
     // Rule 1 of sweepRunner, enforced from the outside as well as the inside:
     // a sweep that blows up must not cost the call its record.

@@ -88,6 +88,8 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
     for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
       let outcome: ProofOutcome = "not_replayable";
       let detail: Record<string, unknown> = {};
+      // Unique per run, and freed after: a replay never inherits another's state.
+      const replayCallId = `proof-${runId}-${id}`;
       try {
         const { rows } = await pool.query<RawCallLogRow>(
           `SELECT id::text, transcript, ticket_number, transferred_to_human, total_turns, duration, grader_results
@@ -97,7 +99,7 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
         if (!rows.length || !rows[0].transcript) throw new Error("call not found or no transcript");
         const lane = await resolveLane(
           parsed.slug,
-          { callSid: `proof-${id}`, callId: `proof-${id}`, callerPhone: "", dialedNumber: "" },
+          { callSid: replayCallId, callId: replayCallId, callerPhone: "", dialedNumber: "" },
           // Transfer lanes need a handoff to resolve; tools are simulated, so it is never reached.
           { source, env: process.env, handoff: () => refuseTransfer },
         );
@@ -120,6 +122,12 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
         };
       } catch (err) {
         detail = { error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        try {
+          source.getAgentConfig(parsed.slug)?.releaseCallState?.(replayCallId);
+        } catch {
+          /* best effort */
+        }
       }
       if (outcome === "passes") passes += 1;
       else if (outcome === "still_fails") stillFails += 1;

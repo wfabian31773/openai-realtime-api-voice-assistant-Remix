@@ -267,7 +267,8 @@ function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
   const graded = p.passes + p.stillFails
   const build = p.buildSha ? ` (live ${p.buildSha.slice(0, 7)}, ${new Date(p.finishedAt).toLocaleDateString()})` : ''
   if (!graded) return `${how}${build}: calls could not be replayed`
-  return `${how}${build}: passes ${p.passes} of ${graded}`
+  const missed = p.notReplayable ? `, ${p.notReplayable} could not be replayed` : ''
+  return `${how}${build}: passes ${p.passes} of ${graded}${missed}`
 }
 /** Evaluate, adjust, PROVE (Wayne 2026-12-13): the finding's own calls replayed against the live agent. */
 function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; proofs: ProofsResponse | undefined; hasCalls: boolean }) {
@@ -284,7 +285,7 @@ function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; pro
   if (!proofs) return null
   const text = proofs.byKind[`${categoryKey}|text`]
   const call = proofs.byKind[`${categoryKey}|call`]
-  const ok = (p: ProofSummary | undefined) => (p && p.passes + p.stillFails > 0 ? (p.stillFails ? 'text-red-600' : 'text-green-700') : 'text-muted-foreground')
+  const ok = (p: ProofSummary | undefined) => (p && p.passes + p.stillFails > 0 ? (p.stillFails ? 'text-red-600' : p.notReplayable ? 'text-amber-600' : 'text-green-700') : 'text-muted-foreground')
   return (
     <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
       <span className="font-medium">Proof:</span>

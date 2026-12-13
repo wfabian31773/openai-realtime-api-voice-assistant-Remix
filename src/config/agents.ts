@@ -14,7 +14,7 @@ import { createFantasyFootballAgent } from '../agents/fantasyFootballAgent';
 import { createNoIvrAgent, noIvrAgentConfig, sweepAfterHoursUnfiledCall, type NoIvrAgentMetadata } from '../agents/noIvrAgent';
 import { createNoIvrAgentV2, noIvrAgentV2Config } from '../agents/noIvrAgentV2';
 import { createAzulSchedulingAgent, azulSchedulingAgentConfig } from '../agents/azulSchedulingAgent';
-import { createPcpAgent, pcpAgentConfig, sweepPcpUnfiledCall } from '../agents/pcpAgent';
+import { createPcpAgent, pcpAgentConfig, releasePcpCallState, sweepPcpUnfiledCall } from '../agents/pcpAgent';
 import { createOpticalAgent, opticalAgentConfig } from '../agents/opticalAgent';
 import { createSurgeryAgent, surgeryAgentConfig } from '../agents/surgeryAgent';
 import { createTechAgent, techAgentConfig } from '../agents/techAgent';
@@ -47,6 +47,8 @@ export interface AgentConfig {
    * src/runtime/pcpFloor.ts for the Node 20 double evaluation this prevents.
    */
   teardownSweep?: (callId: string, ctx?: TeardownContext) => Promise<void>;
+  /** Frees per-call state without filing (proof calls skip the sweep). */
+  releaseCallState?: (callId: string) => void;
   /**
    * On an `agentType: 'outbound'` lane the voice runtime DIALS: its calling
    * window, caps, caller ID, greeting and voicemail (src/runtime/outbound/).
@@ -332,6 +334,7 @@ export class AgentRegistry {
       language: pcpAgentConfig.language,
       greeting: pcpAgentConfig.greeting,
       teardownSweep: sweepPcpUnfiledCall,
+      releaseCallState: releasePcpCallState,
     });
 
     // Outbound agents
