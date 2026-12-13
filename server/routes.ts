@@ -298,9 +298,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/observatory/proofs/text', isAuthenticated, async (req, res) => {
     try {
       const key = typeof req.body?.categoryKey === 'string' ? req.body.categoryKey : '';
-      const { runTextProof, proofConfigured } = await import('./observatory/proof');
+      const { runTextProof, proofConfigured, proofRunning } = await import('./observatory/proof');
       const cfg = proofConfigured();
       if (!cfg.ok) return res.status(409).json({ message: `Proofs are off: ${cfg.why}` });
+      if (proofRunning(key)) return res.status(409).json({ message: 'A replay for this finding is already running.' });
       // The calls come from the stored brief, never from the request body.
       const { rows } = await pool.query(
         `SELECT c->'exampleCallIds' AS ids

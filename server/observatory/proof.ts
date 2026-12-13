@@ -12,7 +12,7 @@
  */
 import { pool } from "../db";
 import { getBuildInfo } from "../buildInfo";
-import { runRegressionCall } from "../../src/runtime/regression/regressionRunner";
+import { callerTurnsOf, runRegressionCall } from "../../src/runtime/regression/regressionRunner";
 import { toCorpusRow, type RawCallLogRow } from "../../src/runtime/regression/corpusBuilder";
 import { proofModelClient, proofModelConfig } from "../../src/runtime/regression/chatClient";
 import { parseCategoryKey, proofOutcome, readOnlyAgent, type ProofOutcome, type ProofSummary } from "./proof.logic";
@@ -40,6 +40,11 @@ async function ensureTable(): Promise<void> {
 }
 
 const running = new Set<string>();
+
+/** True while a text proof for this finding is running in this process. */
+export function proofRunning(categoryKey: string): boolean {
+  return running.has(categoryKey);
+}
 
 export function proofConfigured(): { ok: true } | { ok: false; why: string } {
   const cfg = proofModelConfig();
@@ -83,13 +88,18 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
         );
         if (!lane) throw new Error(`lane '${parsed.slug}' is not replayable`);
         const { agent, stubbed } = readOnlyAgent(lane.agent);
-        const r = await runRegressionCall({ row: toCorpusRow(rows[0]), bound: agent, slug: parsed.slug, model });
-        outcome = proofOutcome(parsed.check, r.newGraders);
+        const row = toCorpusRow(rows[0]);
+        const r = await runRegressionCall({ row, bound: agent, slug: parsed.slug, model });
+        // A replay cut off before the caller's last line proves nothing.
+        const replayed = r.newTranscript.split("\n").filter((l) => l.startsWith("CALLER: ")).length;
+        const recorded = callerTurnsOf(row).length;
+        outcome = replayed < recorded ? "not_replayable" : proofOutcome(parsed.check, r.newGraders);
         detail = {
           transcript: r.newTranscript,
           failed: r.newGraders.filter((g) => !g.pass).map((g) => g.grader),
           simulatedTools: stubbed,
           modelTurns: r.modelTurns,
+          callerLines: { replayed, recorded },
         };
       } catch (err) {
         detail = { error: err instanceof Error ? err.message : String(err) };
