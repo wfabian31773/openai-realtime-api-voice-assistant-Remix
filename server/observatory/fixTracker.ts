@@ -73,19 +73,26 @@ async function allPages<T>(path: string): Promise<{ items: T[]; complete: boolea
 
 async function isLive(mergeSha: string, ref: GithubRef | null): Promise<boolean | null> {
   if (!ref) return null;
-  const buildSha = ref.sha;
-  const key = `${mergeSha}..${buildSha}..${ref.exact}`;
+  const first = await liveAgainst(mergeSha, ref.sha, ref.exact);
+  if (first !== 'unresolvable' || !ref.fallback) return first === 'unresolvable' ? null : first;
+  const second = await liveAgainst(mergeSha, ref.fallback.sha, false);
+  return second === 'unresolvable' ? null : second;
+}
+
+/** 'unresolvable' = GitHub could not compare (e.g. a Replit workspace commit it never saw). */
+async function liveAgainst(mergeSha: string, buildSha: string, exact: boolean): Promise<boolean | null | 'unresolvable'> {
+  const key = `${mergeSha}..${buildSha}..${exact}`;
   if (liveCache.has(key)) return liveCache.get(key)!;
   try {
     const c = await gh<{ status: string }>(`/compare/${mergeSha}...${buildSha}`);
     const contained = c.status === 'ahead' || c.status === 'identical';
     // A base the build sits on proves containment, never absence: the workspace
     // may hold the fix on top of a stale origin/main (Codex, #597).
-    const live = contained ? true : ref.exact ? false : null;
+    const live = contained ? true : exact ? false : null;
     if (live !== null) liveCache.set(key, live);
     return live;
   } catch {
-    return null;
+    return 'unresolvable';
   }
 }
 

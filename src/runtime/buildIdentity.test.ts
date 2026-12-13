@@ -208,11 +208,12 @@ describe("the build SHA is written at build time, never committed", () => {
     expect(info.traceable).toBe(false);
     expect(info.gitShaFull).not.toBe(onMain);
     expect(info.mainBaseShaFull).toBe(onMain);
-    expect(githubRefFrom(info)).toEqual({ sha: onMain, exact: false });
+    // The build SHA first (a stale origin/main may not know it yet), the base as fallback.
+    expect(githubRefFrom(info)).toEqual({ sha: info.gitShaFull, exact: true, fallback: { sha: onMain, exact: false } });
     // On main itself, the build SHA is the reference, exactly.
     expect(githubRefFrom({ ...info, traceable: true })).toEqual({ sha: info.gitShaFull, exact: true });
-    // Nothing known: unknown.
-    expect(githubRefFrom({ traceable: false, gitShaFull: "a".repeat(40), mainBaseShaFull: null })).toBeNull();
+    // No base: the build SHA alone (GitHub decides; a 404 reads unknown).
+    expect(githubRefFrom({ traceable: false, gitShaFull: "a".repeat(40), mainBaseShaFull: null })).toEqual({ sha: "a".repeat(40), exact: true });
     // A dirty tree may have reverted the fix: unknown, even with a base.
     expect(githubRefFrom({ dirty: true, reason: "dirty", gitShaFull: null, traceable: false, mainBaseShaFull: onMain })).toBeNull();
   });

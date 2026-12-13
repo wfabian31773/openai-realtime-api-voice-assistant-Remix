@@ -69,6 +69,8 @@ export interface GithubRef {
   sha: string;
   /** true: the build IS this commit. false: the build contains it (base), so "not contained" proves nothing. */
   exact: boolean;
+  /** When the build SHA itself may be unknown to GitHub: the origin/main base to fall back on. */
+  fallback?: { sha: string; exact: false };
 }
 export function deployedGithubRef(read: () => Partial<BuildInfo> = getBuildInfo): GithubRef | null {
   return githubRefFrom(buildSnapshot(read));
@@ -78,7 +80,11 @@ export function githubRefFrom(b: Partial<BuildInfo>): GithubRef | null {
   if (b.dirty === true || (b.reason != null && b.reason !== undefined)) return null;
   if (typeof b.gitShaFull !== "string") return null;
   if (b.traceable === false) {
-    return typeof b.mainBaseShaFull === "string" ? { sha: b.mainBaseShaFull, exact: false } : null;
+    // The local origin/main may just be stale: try the build SHA first (GitHub
+    // may know it), and fall back to the base when GitHub cannot resolve it.
+    return typeof b.mainBaseShaFull === "string"
+      ? { sha: b.gitShaFull, exact: true, fallback: { sha: b.mainBaseShaFull, exact: false } }
+      : { sha: b.gitShaFull, exact: true };
   }
   return { sha: b.gitShaFull, exact: true };
 }
