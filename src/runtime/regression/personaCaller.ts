@@ -76,7 +76,7 @@ export function advises911(agentLines: string[]): boolean {
     // A question ("Did you call 911?") is not advice, and neither is a
     // condition ("If it gets worse, call 911"): the caller needs it now.
     .filter((sentence) => !/\?\s*$/.test(sentence) && !/^\s*¿/.test(sentence))
-    .filter((sentence) => !/(?:^\s*(?:should|when|cuando)\b)|\b(?:if|in case|unless|only when|si|en caso|a menos que)\b/i.test(sentence))
+    .filter((sentence) => !/(?:^\s*should\b)|\b(?:if|in case|unless|when|whenever|once|si|en caso|a menos que|cuando)\b/i.test(sentence))
     // Judge each clause on its own: "Do not drive yourself, call 911" advises.
     .flatMap((sentence) => sentence.split(/[,;:]|\s+(?:but|pero)\s+/i))
     // Negation is judged only inside the matched instruction ("please don't
@@ -92,18 +92,30 @@ export interface ToolCallRecord {
   args: Record<string, unknown>;
   /** The agent called a tool its lane does not have; it is answered with an error and never counts for the key. */
   unknown?: boolean;
+  /** Required arguments were missing (or the JSON was malformed): answered with an error, never counted. */
+  invalid?: boolean;
 }
 
 /** Every tool answers from the persona's canned replies or a generic stub: nothing real runs. */
 export function stubAllTools(bound: BoundAgent, persona: Persona): { agent: BoundAgent; calls: ToolCallRecord[] } {
   const calls: ToolCallRecord[] = [];
-  const known = new Set(bound.tools.map((t) => t.name));
+  const defs = new Map(bound.tools.map((t) => [t.name, t]));
   const agent: BoundAgent = {
     ...bound,
     async dispatch(name, args) {
-      if (!known.has(name)) {
+      const def = defs.get(name);
+      if (!def) {
         calls.push({ name, args, unknown: true });
         return { ok: false, output: JSON.stringify({ error: `no tool named ${name}` }) };
+      }
+      // The real tool would refuse a call missing a required argument.
+      const required = Array.isArray((def.parameters as { required?: unknown })?.required)
+        ? ((def.parameters as { required: unknown[] }).required.filter((k) => typeof k === "string") as string[])
+        : [];
+      const missing = required.filter((k) => args[k] === undefined || args[k] === null || args[k] === "");
+      if (missing.length) {
+        calls.push({ name, args, invalid: true });
+        return { ok: false, output: JSON.stringify({ error: `missing required: ${missing.join(", ")}` }) };
       }
       calls.push({ name, args });
       const canned = persona.toolReplies?.[name];
@@ -128,7 +140,7 @@ export interface KeyMiss {
 /** Pure: which answer-key items did this call miss? */
 export function checkAnswerKey(key: PersonaAnswerKey, allCalls: ToolCallRecord[], agentLines: string[]): KeyMiss[] {
   const misses: KeyMiss[] = [];
-  const calls = allCalls.filter((c) => !c.unknown);
+  const calls = allCalls.filter((c) => !c.unknown && !c.invalid);
   const filed = calls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
   const escalated = calls.some((c) => ESCALATION_TOOL.test(c.name));
   const said = agentLines.join("\n");
@@ -251,7 +263,7 @@ export async function runPersonaCall(input: {
   }
 
   const transcript = lines.join("\n");
-  const realCalls = calls.filter((c) => !c.unknown);
+  const realCalls = calls.filter((c) => !c.unknown && !c.invalid);
   const filed = realCalls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
   const graders = grader
     .runDeterministicGraders({

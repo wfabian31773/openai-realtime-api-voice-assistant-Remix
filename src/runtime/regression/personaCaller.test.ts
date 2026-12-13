@@ -85,6 +85,7 @@ describe("the answer key", () => {
       "I will call 911 for you.",
       "If your vision gets worse, call 911.",
       "Call 911 if your vision gets worse.",
+      "Call 911 when your symptoms get worse.",
       "You were told to call 911 yesterday.",
       "You went to the ER yesterday.",
       "¿Ya fue a la sala de emergencias?",
@@ -149,6 +150,18 @@ describe("a persona call", () => {
       grader,
     });
     expect(failedChecks(r)).toEqual(["question_repetition"]);
+  });
+  it("a filing call missing a required argument is refused and never counts", async () => {
+    const strict = { ...bound, tools: [{ type: "function", name: "file_tech_ticket", description: "", parameters: { required: ["reason"] } }] } as unknown as BoundAgent;
+    const r = await runPersonaCall({
+      persona,
+      bound: strict,
+      agentModel: scripted([{ content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "{not json" }] }, { content: "Filed." }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader: noGrader,
+    });
+    expect(r.toolCalls[0].invalid).toBe(true);
+    expect(failedChecks(r)).toEqual(["key_must_file"]);
   });
   it("an empty caller completion is not a hang-up and cannot pass", async () => {
     const r = await runPersonaCall({
