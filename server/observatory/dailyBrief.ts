@@ -161,6 +161,9 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
   );
 
   let sage: DailyBriefPayload['sage'];
+  // Every SAGE tool that ran, clean ones included, so the categories'
+  // totalGraded is the day's real call count (Codex review of #595).
+  let sageTools: Array<{ tool: string; calls: number; errors: number; rejected: number }> = [];
   try {
     const core = await fivestarQuery<any>(
       `
@@ -200,11 +203,12 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
              COUNT(*) FILTER (WHERE outcome = 'report_rejected')::int AS rejected
       FROM sage_tool_calls
       WHERE ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Los_Angeles')::date=$1::date
-      GROUP BY 1 HAVING COUNT(*) FILTER (WHERE outcome <> 'success' OR error_message IS NOT NULL) > 0
+      GROUP BY 1
       ORDER BY 3 DESC, 4 DESC
       `,
       [date],
     );
+    sageTools = tools.rows.map((r: any) => ({ tool: r.tool_name, calls: r.calls, errors: r.errors, rejected: r.rejected }));
     const c = core.rows[0];
     sage = {
       calls: c.calls,
@@ -212,7 +216,10 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
       entered: c.entered,
       hallucinations: c.halluc,
       directorReasons: Object.fromEntries(director.rows.map((r: any) => [r.klass, r.n])),
-      toolErrorRates: tools.rows.map((r: any) => ({ tool: r.tool_name, errors: r.errors, calls: r.calls, rejected: r.rejected })),
+      toolErrorRates: tools.rows
+        .filter((r: any) => r.errors > 0 || r.rejected > 0)
+        .slice(0, 8)
+        .map((r: any) => ({ tool: r.tool_name, errors: r.errors, calls: r.calls, rejected: r.rejected })),
     };
   } catch (err) {
     sage = { error: err instanceof Error ? err.message : String(err) };
@@ -258,9 +265,7 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
         proposal: proposalFor('sage:reasoning_timeout'),
       });
     }
-    for (const c of sageToolCategories(
-      sage.toolErrorRates.map((t) => ({ tool: t.tool, calls: t.calls, errors: t.errors, rejected: t.rejected ?? 0 })),
-    )) {
+    for (const c of sageToolCategories(sageTools)) {
       categories.push({
         key: c.key,
         agentName: 'SAGE',

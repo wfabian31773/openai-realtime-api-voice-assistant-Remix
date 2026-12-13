@@ -60,6 +60,14 @@ describe('a report the core refused is not a tool error', () => {
     expect(cats.find((c) => c.key === 'sage:report_rejected')!.fails).toBe(300);
   });
 
+  it('clean tools count in the denominator (Codex #595 round 2)', () => {
+    const cats = sageToolCategories([
+      { tool: 'report_confirmation', calls: 20, errors: 0, rejected: 7 },
+      { tool: 'report_dob', calls: 180, errors: 0, rejected: 0 },
+    ]);
+    expect(cats[0].totalGraded).toBe(200);
+  });
+
   it('a clean day has no SAGE tool category at all', () => {
     expect(sageToolCategories([{ tool: 'report_dob', calls: 50, errors: 0, rejected: 0 }])).toEqual([]);
   });
