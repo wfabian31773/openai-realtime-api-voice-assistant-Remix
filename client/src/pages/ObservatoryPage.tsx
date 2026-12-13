@@ -281,6 +281,11 @@ function RobotCallersPanel() {
     mutationFn: async () => (await apiClient.post('/observatory/robot-callers/run')).data,
     onSettled: () => qc.invalidateQueries({ queryKey: ['obs-robot-callers'] }),
   })
+  // When a new run lands, the work list (Daily Brief) carries its robot cards: refresh it too.
+  const finishedAt = q.data?.latest?.finishedAt
+  useEffect(() => {
+    if (finishedAt) void qc.invalidateQueries({ queryKey: ['obs-daily-brief'] })
+  }, [finishedAt, qc])
   if (!q.data) return null
   const d = q.data
   const s = d.latest?.summary
