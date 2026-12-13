@@ -253,3 +253,11 @@ describe('a caller cancel reaches both legs and skips the writeback', () => {
     expect(signal?.aborted).toBe(true);
   });
 });
+
+describe('the writeback passes the cancel to the call-log update', () => {
+  it('so a DB retry after the cancel makes no UPDATE (see server/updateCallLogCancel.test.ts)', async () => {
+    const abort = new AbortController();
+    await call({ signal: abort.signal });
+    expect(updateCallLog).toHaveBeenCalledWith('log-1', { ticketNumber: 'VA-53000' }, { signal: abort.signal });
+  });
+});

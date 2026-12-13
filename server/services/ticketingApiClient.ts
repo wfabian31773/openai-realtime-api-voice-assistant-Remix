@@ -1116,7 +1116,9 @@ export class TicketingApiClient {
         // A caller that cancelled during the lookup gets no write.
         signal?.throwIfAborted();
         if (log && !log.ticketNumber) {
-          await storage.updateCallLog(log.id, { ticketNumber: String(ticketNumber) });
+          const update = { ticketNumber: String(ticketNumber) };
+          if (signal) await storage.updateCallLog(log.id, update, { signal });
+          else await storage.updateCallLog(log.id, update);
         }
       } catch (e) {
         if (signal?.aborted) throw e;
