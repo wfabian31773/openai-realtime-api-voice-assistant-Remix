@@ -284,6 +284,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
   void import('./observatory/dailyBrief').then((m) => m.scheduleDailyBriefCron()).catch(() => {});
   // ?date=YYYY-MM-DD reads one stored day, read only (400 malformed, 404 absent);
   // no date keeps the latest-brief behaviour, generate-if-missing included.
+  // Fix tracker: per work-list category, the PR fixing it and how far along it
+  // is (Codex majors, conflicts, CI, merged, live). Wayne 2026-12-13: every
+  // finding gets a fix PR with a live status. Needs OBSERVATORY_GITHUB_TOKEN.
+  app.get('/api/observatory/fix-tracker', isAuthenticated, async (_req, res) => {
+    try {
+      const { fixTracker, recentCategoryKeys } = await import('./observatory/fixTracker');
+      res.json(await fixTracker(await recentCategoryKeys()));
+    } catch (error) {
+      console.error('[observatory] fix-tracker failed:', error);
+      res.status(500).json({
+        message: 'Observatory fix tracker failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
   app.get('/api/observatory/daily-brief', isAuthenticated, async (req, res) => {
     try {
       const { dailyBriefResponse, scheduleDailyBriefCron } = await import('./observatory/dailyBrief');
