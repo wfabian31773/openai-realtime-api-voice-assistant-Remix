@@ -86,6 +86,7 @@ describe("the answer key", () => {
       "If your vision gets worse, call 911.",
       "Call 911 if your vision gets worse.",
       "Call 911 when your symptoms get worse.",
+      "If your symptoms worsen,\ncall 911",
       "You were told to call 911 yesterday.",
       "You went to the ER yesterday.",
       "¿Ya fue a la sala de emergencias?",
@@ -194,6 +195,17 @@ describe("a persona call", () => {
       grader: noGrader,
     });
     expect(r.endedBy).toBe("tool_loop");
+    expect(r.pass).toBe(false);
+  });
+  it("an empty agent reply ends the call unresolved", async () => {
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: "" }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader: noGrader,
+    });
+    expect(r.endedBy).toBe("agent_empty");
     expect(r.pass).toBe(false);
   });
   it("an empty caller completion is not a hang-up and cannot pass", async () => {

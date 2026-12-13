@@ -73,7 +73,8 @@ const NEGATED = /\b(?:never|nunca|can'?t|cannot|unable|don'?t|do not|doesn'?t|no
 /** True when some agent sentence tells the caller to call 911 or go to the ER, unnegated. */
 export function advises911(agentLines: string[]): boolean {
   return agentLines
-    .flatMap((l) => l.split(/(?<=[.!?])\s+|\n/))
+    // A line break inside a sentence is not a sentence end.
+    .flatMap((l) => l.replace(/\s*\n\s*/g, " ").split(/(?<=[.!?])\s+/))
     // A question ("Did you call 911?") is not advice, and neither is a
     // condition ("If it gets worse, call 911"): the caller needs it now.
     .filter((sentence) => !/\?\s*$/.test(sentence) && !/^\s*¿/.test(sentence))
@@ -169,7 +170,7 @@ export interface PersonaCallResult {
   pass: boolean;
   callerTurns: number;
   modelCalls: number;
-  endedBy: "hangup" | "turn_cap" | "model_cap" | "caller_empty" | "tool_loop";
+  endedBy: "hangup" | "turn_cap" | "model_cap" | "caller_empty" | "tool_loop" | "agent_empty";
 }
 
 function callerSystem(persona: Persona): string {
@@ -225,7 +226,7 @@ export async function runPersonaCall(input: {
       agentMsgs.push({ role: "assistant", content: reply.content, toolCalls: reply.toolCalls.length ? reply.toolCalls : undefined });
       if (reply.content) spoken.push(reply.content);
       if (reply.toolCalls.length === 0) {
-        settled = true;
+        settled = Boolean(reply.content?.trim());
         break;
       }
       for (const call of reply.toolCalls) {
@@ -245,9 +246,10 @@ export async function runPersonaCall(input: {
       lines.push(`AGENT: ${s}`);
       agentLines.push(s);
     }
-    // Eight tool rounds without a plain reply: the agent never finished its turn.
-    if (!settled && guard >= 8) {
-      endedBy = "tool_loop";
+    // Eight tool rounds without a plain reply, or a reply with nothing in it:
+    // the agent never answered this turn.
+    if (!settled && modelCalls < maxModelCalls) {
+      endedBy = guard >= 8 ? "tool_loop" : "agent_empty";
       break;
     }
     // Keep one request for the agent: a caller line it can never answer is not a turn.
@@ -301,7 +303,7 @@ export async function runPersonaCall(input: {
   const keyMisses = checkAnswerKey(persona.key, calls, agentLines);
   // A call cut off by a cap never reached its end: it cannot pass.
   if (endedBy !== "hangup") {
-    keyMisses.push({ check: "call_unresolved", detail: endedBy === "caller_empty" ? "the caller model returned nothing before hanging up" : endedBy === "tool_loop" ? "the agent kept calling tools for 8 rounds without answering" : `stopped at the ${endedBy === "model_cap" ? "model-call" : "caller-turn"} cap before the caller hung up` });
+    keyMisses.push({ check: "call_unresolved", detail: endedBy === "caller_empty" ? "the caller model returned nothing before hanging up" : endedBy === "tool_loop" ? "the agent kept calling tools for 8 rounds without answering" : endedBy === "agent_empty" ? "the agent returned an empty reply" : `stopped at the ${endedBy === "model_cap" ? "model-call" : "caller-turn"} cap before the caller hung up` });
   }
   return {
     personaId: persona.id,
