@@ -2522,6 +2522,12 @@ export function createAzulSchedulingAgent(
           const routedKey = ticketKey && afterHoursNow ? afterHoursTicketKey(ticketKey) : ticketKey;
           const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent: afterHoursNow };
           const covering = handoffCallId && routedKey && !callOver ? coveringFor(handoffCallId, routedKey, own) : own;
+          // The After Hours invariant registers the REQUESTED office with this
+          // hand-off's own payload, even when the post reuses another office's
+          // reserved payload under a shared call-back key.
+          if (handoffCallId && ticketKey && !callOver) {
+            noteAfterHoursCandidate(handoffCallId, { baseKey: ticketKey, handoff: own.handoff, resultRaw: own.resultRaw, failedTransfer: false, office: handoffOffice ?? DEFAULT_QUEUE_LOCATION });
+          }
           const coveringSeq = covering.seq;
           const route: FilingRoute = {};
           // Past the sweep, through the sweep's own retry and failure report.

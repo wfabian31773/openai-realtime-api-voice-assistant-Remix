@@ -3690,6 +3690,31 @@ describe('round 10: urgent duty is never superseded', () => {
       });
     }
 
+    it('a second office reusing the first office\'s reserved payload is still registered and gets its own -ah ticket', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 720, locationName: 'Encinitas' } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 720, locationName: 'Oceanside' } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'encinitas question' });
+      await new Promise((r) => setTimeout(r, 200));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+      await new Promise((r) => setTimeout(r, 200));
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb720';
+      const ah = exp.mock.calls.filter((a) => key(a)?.startsWith(base) && key(a)!.endsWith('-ah'));
+      expect(new Set(ah.map(key)).size).toBe(2);
+      expect(JSON.stringify(ah)).toMatch(/oceanside question/);
+      errors.mockRestore();
+    });
+
     it('the ten-minute cleanup never fires mid-sweep: a long sweep keeps the latch for its final check', async () => {
       const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
