@@ -4907,5 +4907,63 @@ describe('round 10: urgent duty is never superseded', () => {
         warns.mockRestore();
       }
     });
+
+    it('an end while a sweep filing awaits its response leaves the report to the sweep\'s reconciliation, once', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const FAIL = { ok: false, status: 503, text: 'x' };
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const raceTheCap = async (callbackId: number, heldAnswer: typeof OK | typeof FAIL) => {
+        const d = newCall();
+        const isK = (k: string) => k.includes(d.callId) && k.includes('cb' + callbackId);
+        // A recorded transfer never dialed: the sweep owes its ticket (K).
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId } } }];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        // The sweep's first POST for K awaits its response; every other attempt at K fails.
+        let releaseHeld: (() => void) | undefined;
+        let posts = 0;
+        const post = (async (arg: unknown) => {
+          const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+          if (!isK(k)) return OK;
+          if (++posts === 1) return new Promise((r) => { releaseHeld = () => r(heldAnswer); });
+          return FAIL;
+        }) as never;
+        loc.mockImplementation(post);
+        exp.mockImplementation(post);
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        for (let i = 0; i < 100 && !releaseHeld; i++) await sleep(10);
+        expect(releaseHeld).toBeDefined();
+        // The hard cap's end gives K its concurrent last attempt, and it fails.
+        for (let i = 0; i < 100 && posts < 2; i++) await sleep(10);
+        expect(posts).toBe(2);
+        await sleep(50);
+        // The sweep has not reconciled yet: nothing is reported.
+        expect(unfiledKeys(errors, d.callId).filter(isK)).toEqual([]);
+        releaseHeld!();
+        await sweep;
+        const atSweepEnd = posts;
+        await sleep(150);
+        // K already had its last attempt: the call's later end does not replay it.
+        expect(posts).toBe(atSweepEnd);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+        return unfiledKeys(errors, d.callId).filter(isK);
+      };
+      try {
+        // The held POST files: K is never reported.
+        expect(await raceTheCap(1000, OK)).toEqual([]);
+        // The held POST fails too: K is reported exactly once.
+        expect(await raceTheCap(1001, FAIL)).toHaveLength(1);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        exp.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
   });
 });

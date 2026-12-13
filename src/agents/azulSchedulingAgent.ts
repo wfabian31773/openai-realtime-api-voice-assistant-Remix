@@ -1894,11 +1894,13 @@ async function fileTicketAttempts(
     else {
       // The end of the call's lifetime replays it once: the same key, payload
       // and route (a lost post that saved is then a replay, never a second
-      // ticket). A last attempt is not replayed again.
+      // ticket). A last attempt is not replayed again, nor is a key an end
+      // already gave its last attempt (a sweep filing that outlasted it).
       const pinned: FilingRoute = { afterHoursRouted: seen.afterHoursRouted, ...(seen.afterHoursRejected ? { afterHoursRejected: true } : {}) };
+      const prior = book.unfiled.get(routedKey);
       book.unfiled.set(routedKey, {
         ...report,
-        ...(finalAttempt ? {} : {
+        ...(finalAttempt || (prior !== undefined && !prior.replay) ? {} : {
           replay: () => fileTicketWithRetry(callId, callSid, handoff, resultRaw, ticketKey, failedTransfer, urgent, office, symptomUrgent, pinned, afterHours,
             afterHoursRejected || seen.afterHoursRejected, true),
         }),
@@ -1993,6 +1995,10 @@ function reportUnfiledAtLifetimeEnd(callId: string): boolean {
   const rebookOwed = rebook !== undefined && rebookOwesLastAttempt(rebook);
   const carried = new Map([...book.unfiled].filter(([key, r]) =>
     r.replay && stillUnfiled(callId, key) && (r.ticketKey !== rebookTicketKey(callId) || rebookOwed)));
+  // A sweep still running has filings outstanding that may yet file these
+  // keys: the whole book stays for its reconciliation (reportSweepUnfiled),
+  // which reports what is still unfiled, once. Only a replay is carried.
+  if (activeSweeps.has(callId)) return carried.size > 0;
   for (const [key, r] of book.unfiled) {
     if (!carried.has(key) && stillUnfiled(callId, key)) emitTicketUnfiled(r);
   }
