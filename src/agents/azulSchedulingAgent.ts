@@ -30,7 +30,7 @@ import { getPacificTimeContext } from '../utils/timeAware';
 import { medicalSafetyGuardrails } from '../guardrails/medicalSafety';
 import { escalationDetailsMap } from '../services/escalationStore';
 import { markCallConcluded, getCallConclusion } from '../services/callConclusion';
-import { recordAzulToolEvent, getAzulTimeline, classifyAzulCall, type AzulToolEvent } from '../services/toolTimeline';
+import { recordAzulToolEvent, getAzulTimeline, classifyAzulCall, flushAzulTimeline, type AzulToolEvent } from '../services/toolTimeline';
 import { callMetadataForDB } from '../services/callMetadataStore';
 import { onCallerSpeechRelease } from '../services/symptomCorroboration';
 import { callerSpeech, guardIdentityArgs, surnameDisagrees, lastIdentityAttempt } from '../services/identityArgGuard';
@@ -624,7 +624,7 @@ function releaseSweepTranscriptIfIdle(callId: string): void {
   sweepTranscripts.delete(callId);
 }
 /** Exported for tests only: the filing queue and its drain. */
-export const azulSweepInternals = { afterHoursPayloadsHeld: (callId: string) => afterHoursOffices.has(callId), claimAfterHoursKey: (callId: string, baseKey: string, office: string) => noteAfterHoursPost(callId, { baseKey, handoff: { handoffReason: 'test', patient: {}, callContext: {} }, resultRaw: '{}', failedTransfer: false, office }), forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
+export const azulSweepInternals = { lateTimelineFlush: (): { run: (callId: string) => Promise<void> } => lateTimelineFlush, afterHoursPayloadsHeld: (callId: string) => afterHoursOffices.has(callId), claimAfterHoursKey: (callId: string, baseKey: string, office: string) => noteAfterHoursPost(callId, { baseKey, handoff: { handoffReason: 'test', patient: {}, callContext: {} }, resultRaw: '{}', failedTransfer: false, office }), forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
 
 /**
  * Holds (or, with no text, re-arms) the call's transcript snapshot for one
@@ -1524,8 +1524,18 @@ async function fileTicketWithRetry(
   } else if (!filed) {
     emitTicketUnfiled(report);
   }
+  // Past the sweep, teardown has already flushed the timeline: a late filing
+  // (a rebook or hand-off answered after the sweep) flushes its own outcome.
+  // The flush writes a superset and is a no-op when nothing is new.
+  if (!activeSweeps.has(callId) && sweptCalls.has(callId)) {
+    void Promise.resolve()
+      .then(() => lateTimelineFlush.run(callId))
+      .catch((e) => console.error('[AZUL-SCHED] late filing timeline flush failed:', e));
+  }
   return filed;
 }
+/** The late-filing flush (replaceable in tests). */
+const lateTimelineFlush = { run: (callId: string): Promise<void> => flushAzulTimeline(callId) };
 
 type UnfiledReport = { callId: string; callSid: string | null; ticketKey: string; routedKey: string; attempts: number; urgent: boolean; failedTransfer: boolean };
 /** Per swept call: routed keys whose retries ran out, and routed keys that filed (ids only). */

@@ -2052,6 +2052,32 @@ describe('round 10: urgent duty is never superseded', () => {
     warns.mockRestore();
   });
 
+  it('a rebook filed after the sweep flushes the timeline with its outcome (round 17)', async () => {
+    azulSweepTiming.handoffWaitMs = 30;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const hook = azulSweepInternals.lateTimelineFlush();
+    const original = hook.run;
+    const flushed: string[] = [];
+    hook.run = async (id: string) => { flushed.push(id); };
+    try {
+      const d = newCall();
+      const waitRelease = rescheduleInFlight();
+      await d.run('get_patient_appointments', {});
+      const running = d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+      const release = await waitRelease();
+      d.end();
+      await sweepAzulUnresolvedCall(d.callId);
+      expect(flushed.filter((id) => id === d.callId)).toEqual([]);
+      release('cancelled_not_rebooked');
+      await running;
+      await new Promise((r) => setTimeout(r, 20));
+      expect(flushed.filter((id) => id === d.callId).length).toBeGreaterThan(0);
+    } finally {
+      hook.run = original;
+      warns.mockRestore();
+    }
+  });
+
   it('the empty-timeline duration is measured to the sweep start, not past its waits', async () => {
     const { callMetadataForDB } = await import('../services/callMetadataStore');
     const keysFor = async (id: string) => (await ticketCalls(id)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
