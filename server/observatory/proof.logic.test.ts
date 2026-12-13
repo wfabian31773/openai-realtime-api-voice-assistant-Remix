@@ -33,5 +33,6 @@ describe('proof outcome', () => {
   it("passes only when the finding's own check passes on the replay", () => {
     expect(proofOutcome('question_repetition', [{ grader: 'question_repetition', pass: false }])).toBe('still_fails');
     expect(proofOutcome('question_repetition', [{ grader: 'question_repetition', pass: true }, { grader: 'x', pass: false }])).toBe('passes');
+    expect(proofOutcome('emergency_handling', [{ grader: 'x', pass: true }])).toBe('not_replayable');
   });
 });

@@ -1104,6 +1104,36 @@ describe("one whole call, end to end, offline", () => {
     await h.close();
   });
 
+  it("a proof call whose setup fails files no setup-failure ticket (Wayne, card 2026-12-13)", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const filed: string[] = [];
+      const failing: LaneSource = {
+        getAgentConfig: () => ({
+          id: "optical",
+          enabled: true,
+          agentType: "inbound",
+          factory: (async () => {
+            throw new Error("agent tree exploded");
+          }) as unknown as LaneConfig["factory"],
+        }),
+      };
+      const h = await harness({
+        laneSource: failing,
+        env: { ...ENV, OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+        fileSetupFailure: async (record) => { filed.push(record.callSid); },
+      });
+      const answered = await post(h, "/voice/optical", { CallSid: "CA-proof-fail", From: "+15550100000", To: "+2" });
+      await openStream(h, "CA-proof-fail", tokenFrom(answered.text));
+      await settle(8);
+      expect(h.persisted.find((r) => r.callSid === "CA-proof-fail")).toBeDefined();
+      expect(filed).toEqual([]);
+      await h.close();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("a setup failure BEFORE the bridge exists still leaves a durable failed record", async () => {
     // The registry copy is consumed by the post-stream redirect — without
     // this row, lane-resolution and agent-binding failures (exactly the

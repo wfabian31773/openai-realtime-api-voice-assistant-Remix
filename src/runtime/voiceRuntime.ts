@@ -822,6 +822,8 @@ export function mountVoiceRuntime(
       options.persistBeforeSweepMs ?? PERSIST_BEFORE_SWEEP_MS,
     );
     if (record.slug === OPERATOR_SLUG) return;
+    // A proof call is a test: its setup failure files nothing either.
+    if (isProofCall(record.callerPhone, env)) return;
     await fileSetupFailure(record, ctx).catch(() => undefined);
   };
   /** Lanes proven available at least once, so the webhook's own check does

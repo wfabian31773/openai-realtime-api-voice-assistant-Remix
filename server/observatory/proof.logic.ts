@@ -38,12 +38,16 @@ export function parseCategoryKey(key: string): { slug: string; check: string } |
 
 export type ProofOutcome = "passes" | "still_fails" | "not_replayable";
 
-/** Did the finding's own check pass on the replay? A check that did not run counts as passing only if it never failed. */
+/**
+ * Did the finding's own check pass on the replay? A check that did not run on
+ * the replay (not a replayable grader) proves nothing: not_replayable.
+ */
 export function proofOutcome(
   check: string,
   graders: Array<{ grader: string; pass: boolean }> | null,
-): Exclude<ProofOutcome, "not_replayable"> {
+): ProofOutcome {
   const g = (graders ?? []).filter((x) => x.grader === check);
+  if (!g.length) return "not_replayable";
   return g.some((x) => !x.pass) ? "still_fails" : "passes";
 }
 

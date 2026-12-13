@@ -34,6 +34,7 @@ async function ensureTable(): Promise<void> {
       detail jsonb,
       created_at timestamptz NOT NULL DEFAULT now()
     )`);
+  await pool.query(`ALTER TABLE observatory_fix_proofs ADD COLUMN IF NOT EXISTS run_id text`);
   await pool.query(`CREATE INDEX IF NOT EXISTS observatory_fix_proofs_key ON observatory_fix_proofs (category_key, created_at DESC)`);
   tableReady = true;
 }
@@ -55,6 +56,8 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
     await ensureTable();
     const build = getBuildInfo();
     const buildSha = build.gitShaFull ?? null;
+    // One id per run: the card shows the latest run's calls, never a mix of runs.
+    const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const model = proofModelClient(cfg);
     const { resolveLane, defaultLaneSource } = await import("../../src/runtime/laneRegistry");
     const source = await defaultLaneSource();
@@ -94,9 +97,9 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
       else if (outcome === "still_fails") stillFails += 1;
       else notReplayable += 1;
       await pool.query(
-        `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail)
-         VALUES ($1, 'text', $2, $3, $4, $5, $6::jsonb)`,
-        [categoryKey, id, buildSha, `${cfg.provider}:${cfg.model}`, outcome, JSON.stringify(detail)],
+        `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail, run_id)
+         VALUES ($1, 'text', $2, $3, $4, $5, $6::jsonb, $7)`,
+        [categoryKey, id, buildSha, `${cfg.provider}:${cfg.model}`, outcome, JSON.stringify(detail), runId],
       );
     }
     const summary: ProofSummary = { kind: "text", buildSha, finishedAt: new Date().toISOString(), passes, stillFails, notReplayable };
@@ -116,16 +119,20 @@ export async function latestProofs(): Promise<Record<string, ProofSummary>> {
   try {
     await ensureTable();
     const { rows } = await pool.query(`
-      WITH last AS (
-        SELECT category_key, kind, max(created_at) AS at FROM observatory_fix_proofs GROUP BY 1, 2
+      WITH runs AS (
+        SELECT category_key, kind, run_id, max(created_at) AS at
+          FROM observatory_fix_proofs WHERE run_id IS NOT NULL GROUP BY 1, 2, 3
+      ), last AS (
+        SELECT DISTINCT ON (category_key, kind) category_key, kind, run_id, at
+          FROM runs ORDER BY category_key, kind, at DESC
       )
-      SELECT p.category_key, p.kind, p.build_sha, max(p.created_at) AS finished_at,
+      SELECT p.category_key, p.kind, max(p.build_sha) AS build_sha, max(l.at) AS finished_at,
              count(*) FILTER (WHERE outcome = 'passes')::int AS passes,
              count(*) FILTER (WHERE outcome = 'still_fails')::int AS still_fails,
              count(*) FILTER (WHERE outcome = 'not_replayable')::int AS not_replayable
         FROM observatory_fix_proofs p JOIN last l
-          ON l.category_key = p.category_key AND l.kind = p.kind AND p.created_at > l.at - interval '30 minutes'
-       GROUP BY 1, 2, 3`);
+          ON l.category_key = p.category_key AND l.kind = p.kind AND l.run_id = p.run_id
+       GROUP BY 1, 2`);
     const out: Record<string, ProofSummary> = {};
     for (const r of rows) {
       const k = `${r.category_key}|${r.kind}`;
@@ -133,7 +140,7 @@ export async function latestProofs(): Promise<Record<string, ProofSummary>> {
         kind: r.kind, buildSha: r.build_sha, finishedAt: new Date(r.finished_at).toISOString(),
         passes: r.passes, stillFails: r.still_fails, notReplayable: r.not_replayable,
       };
-      if (!out[k] || out[k].finishedAt < s.finishedAt) out[k] = s;
+      out[k] = s;
     }
     return out;
   } catch {
