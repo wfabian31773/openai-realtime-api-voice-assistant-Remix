@@ -443,12 +443,16 @@ async function drainTicketChain(callId: string, onStable?: () => void): Promise<
 // The marker (an id, no PHI) is kept a while for such late answers.
 const sweptCalls = new Set<string>();
 const SWEPT_CALL_MEMORY_MS = 10 * 60_000;
+/** The swept marker expired: forget it, and the call's rebook reservation (when a filing is running, as it ends). */
+function forgetSweptCall(callId: string): void {
+  sweptCalls.delete(callId);
+  const r = rebooks.get(callId);
+  if (r?.filing) r.expired = true;
+  else rebooks.delete(callId);
+}
 function markCallSwept(callId: string): void {
   sweptCalls.add(callId);
-  const timer = setTimeout(() => {
-    sweptCalls.delete(callId);
-    if (!rebooks.get(callId)?.filing) rebooks.delete(callId);
-  }, SWEPT_CALL_MEMORY_MS);
+  const timer = setTimeout(() => forgetSweptCall(callId), SWEPT_CALL_MEMORY_MS);
   (timer as { unref?: () => void }).unref?.();
 }
 
@@ -463,7 +467,7 @@ function releaseSweepTranscriptIfIdle(callId: string): void {
   sweepTranscripts.delete(callId);
 }
 /** Exported for tests only: the filing queue and its drain. */
-export const azulSweepInternals = { enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
+export const azulSweepInternals = { forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
 
 /**
  * Holds (or, with no text, re-arms) the call's transcript snapshot for one
@@ -1204,7 +1208,7 @@ async function fileTicketWithRetry(
 function rebookTicketKey(callId: string): string {
   return 'azul-rebook-' + callId;
 }
-type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean> };
+type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean>; expired?: boolean };
 const rebooks = new Map<string, RebookReservation>();
 function reserveRebook(callId: string, patient: { name?: string; phone?: string }, callSid: string | undefined): void {
   if (rebooks.has(callId)) return;
@@ -1232,6 +1236,8 @@ function fileRebook(callId: string): Promise<boolean> {
     })
     .finally(() => {
       r.filing = undefined;
+      // The swept marker expired while this filing ran: drop it now.
+      if (r.expired && rebooks.get(callId) === r) rebooks.delete(callId);
     });
   return r.filing;
 }

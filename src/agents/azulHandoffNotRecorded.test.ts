@@ -1888,6 +1888,42 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(lines[0]).not.toMatch(/Test Patient|RESCHEDULE|555/);
   });
 
+  it('an unfiled rebook reservation (name, phone) is dropped when the swept marker expires, even mid-filing', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const d = newCall();
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [
+      { body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } },
+      { body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } },
+    ];
+    await d.run('get_patient_appointments', {});
+    await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    d.end();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (let i = 0; i < 3; i++) vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+    try {
+      await sweepAzulUnresolvedCall(d.callId);
+      expect(azulSweepInternals.rebookHeld(d.callId)).toBe(true);
+      // A late partial starts a retry that is still running when the marker expires.
+      let finish: (() => void) | undefined;
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(
+        () => new Promise((r) => { finish = () => r({ ok: false, status: 503, text: 'x' } as never); }) as never,
+      );
+      for (let i = 0; i < 2; i++) vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+      const late = d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+      while (!finish) await new Promise((r) => setImmediate(r));
+      azulSweepInternals.forgetSweptCall(d.callId);
+      expect(azulSweepInternals.rebookHeld(d.callId)).toBe(true);
+      finish();
+      await late;
+      expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+    } finally {
+      errors.mockRestore();
+      warns.mockRestore();
+    }
+  });
+
   it('a filed rebook is settled: a later partial result on the same call posts nothing more', async () => {
     const d = newCall();
     replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
