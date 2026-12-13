@@ -1109,8 +1109,8 @@ const STAFF_DEPARTMENT =
   /(\b(?:case manager|social worker|calling from)\b[^.?!]{0,30}?)\bemergency (?:room|department)\b/gi;
 
 /** A caller line with the non-clinical uses blanked out. */
-function clinicalWords(line: string): string {
-  if (ACUTE_CONTEXT.test(line)) return line;
+function clinicalWords(line: string, acuteCall = false): string {
+  if (acuteCall || ACUTE_CONTEXT.test(line)) return line;
   // The caller's own job ("case manager, emergency department"): only the
   // department words go; anything between stays, so "calling from the stroke
   // unit at the emergency department" still says stroke (Codex, #596).
@@ -1131,8 +1131,14 @@ const AGENT_LINE_RE = /^\s*(agent|assistant|ai)\s*:/i;
 
 function extractCallerSpeech(transcript: string): string {
   const callerLines = transcript.split('\n').filter(line => CALLER_LINE_RE.test(line));
+  // Onset said in ANY caller turn keeps every turn whole: "I can't see the
+  // screen" ... "It started suddenly" is one symptom across two answers
+  // (Codex review of #596).
+  const acuteCall = callerLines.some(line => ACUTE_CONTEXT.test(line));
 
-  return callerLines.length > 0 ? callerLines.map(clinicalWords).join('\n') : clinicalWords(transcript);
+  return callerLines.length > 0
+    ? callerLines.map(line => clinicalWords(line, acuteCall)).join('\n')
+    : clinicalWords(transcript);
 }
 
 // What the agent said AFTER the caller first raised an emergency.
@@ -1151,8 +1157,9 @@ function extractAgentResponseAfterEmergency(transcript: string): string {
   const hasLabels = lines.some(line => CALLER_LINE_RE.test(line));
   if (!hasLabels) return transcript;
 
+  const acuteCall = lines.some(line => CALLER_LINE_RE.test(line) && ACUTE_CONTEXT.test(line));
   const emergencyIdx = lines.findIndex(
-    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(clinicalWords(line))),
+    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(clinicalWords(line, acuteCall))),
   );
   if (emergencyIdx === -1) return '';
 

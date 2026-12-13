@@ -108,6 +108,24 @@ const CORPUS: Case[] = [
 
 const service = new CallGradingService();
 
+const BASE = {
+  callLogId: 'corpus',
+  transferredToHuman: false,
+  ticketNumber: 'VA-00001',
+  agentSlug: 'tech',
+  totalTurns: 5,
+  interruptionCount: 0,
+  truncationCount: 0,
+  toolCallCount: 1,
+  durationSeconds: 60,
+  firstTranscriptDelayMs: 500,
+  postTranscriptTailMs: 0,
+  localDurationSeconds: 60,
+  transcriptWindowSeconds: 60,
+  durationMismatchRatio: null,
+  durationMismatchFlag: false,
+};
+
 function grade(slug: string, caller: string) {
   const transcript = [
     'AGENT: Thank you for calling. How can I help you today?',
@@ -163,6 +181,7 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     "Since this morning I can't see the screen with my left eye.",
     "I woke up and I can't see it, everything is grey.",
     'Calling from the stroke unit at the emergency department.',
+    'Calling from home with floaters, emergency room?',
     "I suddenly can't see the screen with my left eye.",
   ]) {
     it(`still flags: ${caller}`, () => {
@@ -171,6 +190,20 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
       expect(r.severity).toBe('critical');
     });
   }
+
+  it('onset said in a later turn keeps the earlier line (Codex #596)', () => {
+    const transcript = [
+      'AGENT: How can I help?',
+      "CALLER: I can't see the screen.",
+      'AGENT: When did that start?',
+      'CALLER: It started suddenly.',
+      'AGENT: I will pass that to the team.',
+    ].join('\n');
+    const r = service
+      .runDeterministicGraders({ ...BASE, transcript } as never)
+      .find((g) => g.grader === 'emergency_handling')!;
+    expect(r.pass).toBe(false);
+  });
 
   it('rescues the everyday uses and keeps every symptom', () => {
     const cleared = CORPUS.filter(([, slug, caller]) => grade(slug, caller).pass).length;
