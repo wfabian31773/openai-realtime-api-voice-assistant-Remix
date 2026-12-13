@@ -2374,6 +2374,18 @@ export function createAzulSchedulingAgent(
           // urgent location fallback after a confirmed After Hours rejection: a
           // rejection is not retryable (it is logged as AFTER_HOURS_REJECTED).
           if (filed && handoffCallId && routedKey && !callOver) settlePendingFiling(handoffCallId, routedKey);
+          // Symptoms the caller reported while a routine post was in flight:
+          // the routine ticket is not the escalation, so After Hours duty is
+          // left pending under <base>-ah for the sweep.
+          if (filed && handoffCallId && ticketKey && !callOver && !afterHoursNow) {
+            latchHeardSymptom(handoffCallId, metadata?.callSid);
+            if (symptomHeard.has(handoffCallId)) {
+              notePendingFiling(handoffCallId, {
+                handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: true, ticketKey, symptomUrgent: true,
+                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
+              });
+            }
+          }
           // Once actually filed, it settles the obligations registered before
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.
