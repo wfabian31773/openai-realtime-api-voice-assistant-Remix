@@ -321,7 +321,7 @@ describe('superseded urgent hand-offs', () => {
   const urgentRecorded = { ok: true, method: 'urgent_escalation', callbackId: 51, next_action: 'urgent_escalation', say: 'Connecting you now.' };
   const callbackRecorded = { ...recordedTransfer, method: 'callback', transferNumberE164: null, next_action: 'promise_callback', callbackId: 52 };
 
-  it('an older urgent answer arriving after a newer hand-off does not dial on-call and gives nothing to act on, but keeps 911 / ER', async () => {
+  it('an older urgent answer arriving after a newer non-urgent hand-off still dials on-call, gives nothing to act on, and keeps 911 / ER', async () => {
     const page = vi.fn(async () => {});
     const c = newCall(page);
     let releaseFirst: (() => void) | undefined;
@@ -344,7 +344,8 @@ describe('superseded urgent hand-offs', () => {
     await c.run('sage_handoff', HANDOFF_ARGS);
     releaseFirst();
     const out = await older;
-    expect(page).not.toHaveBeenCalled();
+    // A non-urgent hand-off never takes over the urgent page (round 8).
+    expect(page).toHaveBeenCalledTimes(1);
     expect(out.result.superseded).toBe(true);
     expect(out.result.agent_instruction).toMatch(/nearest emergency room or call 911/);
     c.end();
@@ -515,6 +516,80 @@ describe('round 6: a locally refused hand-off takes over nothing', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(await ticketsFor(c.callId)).toBeGreaterThan(0);
     c.end();
+  });
+});
+
+describe('round 8: urgent duties survive a newer non-urgent or refused hand-off', () => {
+  const URGENT = { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', method: 'urgent_escalation', reasonForCall: 'sudden vision loss' };
+  const urgentRecorded = { ok: true, method: 'urgent_escalation', callbackId: 81, next_action: 'urgent_escalation', say: 'Connecting you now.' };
+  function deferFirstThen(first: unknown, rest: unknown) {
+    let release: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        count += 1;
+        if (count === 1) {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return new Response(JSON.stringify({ tool, result: first }));
+        }
+        return new Response(JSON.stringify({ tool, result: rest }));
+      }),
+    );
+    return async () => { while (!release) await new Promise((r) => setImmediate(r)); return release; };
+  }
+  const ticketsFor = async (callId: string) => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const mine = (calls: unknown[][]) =>
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + callId);
+    return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
+  };
+
+  for (const [label, newer] of [
+    ['a newer service identity refusal', { ok: false, error: 'identity_required', agent_instruction: 'Verify first.' }],
+    ['a newer failed hand-off', { ok: false, callback_recorded: false, next_action: ASK_CALLER_TO_CALL_OFFICE, say: HANDOFF_NOT_RECORDED_SCRIPT }],
+  ] as const) {
+    it('urgent escalation in flight, then ' + label + ': on-call is still paged and the urgent ticket filed', async () => {
+      const page = vi.fn(async () => {});
+      const c = newCall(page);
+      const waitRelease = deferFirstThen(urgentRecorded, newer);
+      const older = c.run('sage_handoff', URGENT);
+      const release = await waitRelease();
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      release();
+      const out = await older;
+      expect(page).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(out)).toMatch(/nearest emergency room or call 911/);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(await ticketsFor(c.callId)).toBeGreaterThan(0);
+      c.end();
+    });
+  }
+
+  it('a newer urgent hand-off takes the duties over: the older one does not page as well', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    const waitRelease = deferFirstThen(urgentRecorded, urgentRecorded);
+    const older = c.run('sage_handoff', URGENT);
+    const release = await waitRelease();
+    await c.run('sage_handoff', URGENT);
+    expect(page).toHaveBeenCalledTimes(1);
+    release();
+    await older;
+    expect(page).toHaveBeenCalledTimes(1);
+    c.end();
+  });
+
+  it('with no call id, a recorded transfer reaches the model as a call-back', async () => {
+    const agent = createAzulSchedulingAgent(undefined, { callSid: 'CAhandoffnoid', callerPhone: '+17605550199' } as never);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: recordedTransfer } }];
+    const handoff = (agent.tools as any[]).find((x) => x.name === 'sage_handoff');
+    const raw = await handoff.invoke({}, JSON.stringify(HANDOFF_ARGS));
+    const out = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    expect(out.result).toMatchObject({ method: 'callback', next_action: 'promise_callback', say: RECORDED_CALLBACK_SCRIPT });
+    expect(JSON.stringify(out)).not.toContain('+17605550100');
   });
 });
 
