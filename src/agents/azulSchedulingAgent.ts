@@ -1292,6 +1292,7 @@ async function fileTicketWithRetry(
   office?: string,
   symptomUrgent?: boolean,
   route?: FilingRoute,
+  afterHours?: boolean,
 ): Promise<boolean> {
   const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
   let filed = false;
@@ -1301,7 +1302,7 @@ async function fileTicketWithRetry(
     attempts += 1;
     holdSweepTranscript(callId);
     filed = await boundedFiling((signal) =>
-      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}), ...(route ? { route } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}), ...(route ? { route } : {}), ...(afterHours !== undefined ? { afterHours } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
   }
   if (!filed) {
@@ -1396,7 +1397,9 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
   for (let list = outstandingObligations(callId); list.length > 0; list = outstandingObligations(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
     const route: FilingRoute = {};
-    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent, route);
+    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent, route,
+      // A pending filing keeps the route its key was reserved under.
+      o.ticketKey ? o.symptomUrgent === true : undefined);
     if (o.ticketKey) settlePendingFiling(callId, pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }));
     else {
       const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);

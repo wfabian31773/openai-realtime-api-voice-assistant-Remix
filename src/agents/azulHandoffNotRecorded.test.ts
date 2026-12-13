@@ -3162,4 +3162,37 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(mine()).toBeGreaterThan(before);
     });
   });
+
+  describe('round 12c: a pending filing keeps its decided route', () => {
+    it('a pending location filing is retried on the location route, never under the -ah key reserved for a newer symptom filing', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 460 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 460 } } },
+      ];
+      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
+      await new Promise((r) => setTimeout(r, 300));
+      exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 300));
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      releaseCallerSpeech(c.callId);
+      const ah = 'azul-handoff-' + c.callId + '-cb460-u-encinitas-ah';
+      const before = exp.mock.calls.length;
+      await sweepAzulUnresolvedCall(c.callId);
+      const swept = exp.mock.calls.slice(before).filter((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === ah);
+      expect(swept.length).toBeGreaterThan(0);
+      for (const f of swept) {
+        expect(JSON.stringify(f)).toMatch(/sudden vision loss/);
+        expect(JSON.stringify(f)).not.toMatch(/needs a call back today/);
+      }
+    });
+  });
 });
