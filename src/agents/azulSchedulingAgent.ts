@@ -1123,8 +1123,10 @@ export async function fileLocationQueueTicket(
       reason === 'urgent_symptom' ||
       meta?.symptomUrgent === true ||
       (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? '']));
-    // The route this post actually takes, for settlement (never inferred later).
-    if (meta?.route) meta.route.afterHours = urgent;
+    // The route this post actually took, for settlement (never inferred
+    // later): After Hours only once the explicit post succeeded; a location
+    // fallback is not the escalation.
+    if (meta?.route) meta.route.afterHours = false;
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
       // A throw or timeout here must not skip the location-queue post: the
@@ -1138,6 +1140,7 @@ export async function fileLocationQueueTicket(
         })
         .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
+        if (meta?.route) meta.route.afterHours = true;
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
         return true;
       }

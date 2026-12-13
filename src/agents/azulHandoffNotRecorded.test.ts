@@ -3045,4 +3045,30 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(mine()).toBeGreaterThan(before);
     });
   });
+
+  describe('round 11i: a location fallback is not After Hours coverage', () => {
+    it('a newer symptom ticket whose After Hours post failed but location fallback filed does not settle an older After Hours filing', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 432 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 433 } } },
+      ];
+      exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 300));
+      exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'name gate' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss again' });
+      await new Promise((r) => setTimeout(r, 300));
+      const key = 'azul-handoff-' + c.callId + '-cb432-u-encinitas-s';
+      const mine = () => exp.mock.calls.filter((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === key).length;
+      const before = mine();
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect(mine()).toBeGreaterThan(before);
+    });
+  });
 });
