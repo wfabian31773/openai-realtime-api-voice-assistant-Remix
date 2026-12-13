@@ -12,7 +12,7 @@
  */
 import { pool } from '../db';
 import { fivestarQuery } from './fivestarDb';
-import { BriefNotFoundError, parseBriefDateParam, pickYesterday } from './dailyBrief.logic';
+import { BriefNotFoundError, parseBriefDateParam, pickYesterday, sageToolCategories } from './dailyBrief.logic';
 
 export { BriefNotFoundError } from './dailyBrief.logic';
 
@@ -50,6 +50,8 @@ const PROPOSALS: Record<string, string> = {
     'Director circuit breaker: after N consecutive reasoning timeouts, bypass the director for M minutes instead of dumping every caller to coordinators (documented in voice-lane findings 14).',
   'sage:tool_errors':
     'Retry-once on eyecare service timeouts; alert when any tool\'s daily error rate exceeds 10% (the July 401 outage ran four days unseen).',
+  'sage:report_rejected':
+    'The model reported a step the scheduling core was not on (the guard refused it). Read the calls by call_sid in sage_tool_calls: a burst on one call is the model talking past the caller; a steady rate across calls is a prompt or tool-description gap in 5Star.',
   'sage:hallucination':
     'Every guard hit gets its transcript reviewed in the Guards tab; recurring guard → tighten the specific slot/claim validation that fired.',
 };
@@ -94,7 +96,8 @@ export interface DailyBriefPayload {
     booked: number;
     entered: number;
     directorReasons: Record<string, number>;
-    toolErrorRates: Array<{ tool: string; errors: number; calls: number }>;
+    /** errors = real failures; rejected = reports the core refused out of turn (not errors). */
+    toolErrorRates: Array<{ tool: string; errors: number; calls: number; rejected?: number }>;
     hallucinations: number;
   } | { error: string };
   syncReds: Array<{ name: string; ageHours: number | null; detail: string | null }>;
@@ -158,6 +161,9 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
   );
 
   let sage: DailyBriefPayload['sage'];
+  // Every SAGE tool that ran, clean ones included, so the categories'
+  // totalGraded is the day's real call count (Codex review of #595).
+  let sageTools: Array<{ tool: string; calls: number; errors: number; rejected: number }> = [];
   try {
     const core = await fivestarQuery<any>(
       `
@@ -192,14 +198,17 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
     const tools = await fivestarQuery<any>(
       `
       SELECT tool_name, COUNT(*)::int AS calls,
-             COUNT(*) FILTER (WHERE outcome <> 'success' OR error_message IS NOT NULL)::int AS errors
+             COUNT(*) FILTER (WHERE outcome IS DISTINCT FROM 'report_rejected'
+                                AND (outcome <> 'success' OR error_message IS NOT NULL))::int AS errors,
+             COUNT(*) FILTER (WHERE outcome = 'report_rejected')::int AS rejected
       FROM sage_tool_calls
       WHERE ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Los_Angeles')::date=$1::date
-      GROUP BY 1 HAVING COUNT(*) FILTER (WHERE outcome <> 'success' OR error_message IS NOT NULL) > 0
-      ORDER BY 3 DESC LIMIT 8
+      GROUP BY 1
+      ORDER BY 3 DESC, 4 DESC
       `,
       [date],
     );
+    sageTools = tools.rows.map((r: any) => ({ tool: r.tool_name, calls: r.calls, errors: r.errors, rejected: r.rejected }));
     const c = core.rows[0];
     sage = {
       calls: c.calls,
@@ -207,7 +216,10 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
       entered: c.entered,
       hallucinations: c.halluc,
       directorReasons: Object.fromEntries(director.rows.map((r: any) => [r.klass, r.n])),
-      toolErrorRates: tools.rows.map((r: any) => ({ tool: r.tool_name, errors: r.errors, calls: r.calls })),
+      toolErrorRates: tools.rows
+        .filter((r: any) => r.errors > 0 || r.rejected > 0)
+        .slice(0, 8)
+        .map((r: any) => ({ tool: r.tool_name, errors: r.errors, calls: r.calls, rejected: r.rejected })),
     };
   } catch (err) {
     sage = { error: err instanceof Error ? err.message : String(err) };
@@ -253,18 +265,17 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
         proposal: proposalFor('sage:reasoning_timeout'),
       });
     }
-    const toolErrs = sage.toolErrorRates.reduce((a, t) => a + t.errors, 0);
-    if (toolErrs > 0) {
+    for (const c of sageToolCategories(sageTools)) {
       categories.push({
-        key: 'sage:tool_errors',
+        key: c.key,
         agentName: 'SAGE',
-        grader: 'tool errors',
-        fails: toolErrs,
-        totalGraded: sage.toolErrorRates.reduce((a, t) => a + t.calls, 0),
+        grader: c.grader,
+        fails: c.fails,
+        totalGraded: c.totalGraded,
         failRate: null,
-        sampleReasons: sage.toolErrorRates.map((t) => `${t.tool}: ${t.errors}/${t.calls}`),
+        sampleReasons: c.sampleReasons,
         exampleCallIds: [],
-        proposal: proposalFor('sage:tool_errors'),
+        proposal: proposalFor(c.key),
       });
     }
     if (sage.hallucinations > 0) {
