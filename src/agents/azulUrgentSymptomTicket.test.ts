@@ -116,7 +116,7 @@ describe('urgent: the explicit After Hours triple, no queue', () => {
 });
 
 describe('a refused explicit post still files, on the location queue, urgent', () => {
-  for (const status of [422, 500]) {
+  for (const status of [422, 404]) {
     it(`falls back to queue:'location' at priority urgent on ${status}`, async () => {
       createTicketExplicit.mockResolvedValue(fail(status));
       await fileLocationQueueTicket(handoff('urgent_symptom', 'sudden vision loss'), PACKET, {
@@ -133,23 +133,23 @@ describe('a refused explicit post still files, on the location queue, urgent', (
     });
   }
 
-  for (const [label, err] of [
-    ['a thrown error', new Error('socket hang up')],
-    ['a timeout', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' })],
+  // A timeout, a thrown error or a 5xx may have saved the After Hours ticket:
+  // no fallback under another key; the caller retries under the -ah key.
+  for (const [label, arrange] of [
+    ['a thrown error', () => createTicketExplicit.mockRejectedValue(new Error('socket hang up'))],
+    ['a timeout', () => createTicketExplicit.mockRejectedValue(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))],
+    ['a 500', () => createTicketExplicit.mockResolvedValue(fail(500))],
   ] as const) {
-    it(`${label} from the explicit post still files on the location queue, under its own fallback key, never the After Hours key`, async () => {
-      createTicketExplicit.mockRejectedValue(err);
-      await fileLocationQueueTicket(handoff('urgent_symptom', 'caller has eye pain'), PACKET, {
+    it(`${label} from the explicit post files no location fallback: not filed, retried under its own -ah key`, async () => {
+      arrange();
+      const filed = await fileLocationQueueTicket(handoff('urgent_symptom', 'caller has eye pain'), PACKET, {
         callId: 'c-throw',
         callSid: nextSid(),
       });
+      expect(filed).toBe(false);
       expect(createTicketExplicit).toHaveBeenCalledTimes(1);
-      expect(createLocationQueueTicket).toHaveBeenCalledTimes(1);
-      const explicitKey = createTicketExplicit.mock.calls[0][0].body.idempotencyKey;
-      const { body } = createLocationQueueTicket.mock.calls[0][0];
-      expect(body).toMatchObject({ queue: 'location', priority: 'urgent', idempotencyKey: 'azul-handoff-c-throw-fb' });
-      expect(explicitKey).toBe('azul-handoff-c-throw-ah');
-      expect(body.idempotencyKey).not.toBe(explicitKey);
+      expect(createLocationQueueTicket).not.toHaveBeenCalled();
+      expect(createTicketExplicit.mock.calls[0][0].body.idempotencyKey).toBe('azul-handoff-c-throw-ah');
     });
   }
 

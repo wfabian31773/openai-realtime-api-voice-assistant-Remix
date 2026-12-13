@@ -1172,6 +1172,15 @@ export async function fileLocationQueueTicket(
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
         return true;
       }
+      // Only a definitive refusal (a 4xx) falls back. A timeout, a thrown
+      // error or a 5xx may have saved the After Hours ticket: it is retried
+      // under its own -ah key (the sweep reconciles it), never re-filed under
+      // another key, so one urgent request never becomes two tickets.
+      if (!(explicit.status >= 400 && explicit.status < 500)) {
+        console.warn(`[AZUL-SCHED] urgent After Hours ticket outcome unknown (${explicit.status}) — retrying under its own key, no fallback`);
+        record({ status: explicit.status, ok: false, urgentAfterHours: true, ambiguous: true, response: explicit.text.slice(0, 250) });
+        return false;
+      }
       console.warn(`[AZUL-SCHED] urgent After Hours ticket refused (${explicit.status}) — filing to the location queue`);
       body.priority = 'urgent';
       // The fallback's own key: a replay of it is never After Hours coverage.

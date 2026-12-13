@@ -915,7 +915,6 @@ describe('round 10: urgent duty is never superseded', () => {
     ];
     // The Encinitas call-back's first post fails (its response may have been lost).
     vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
     await c.run('sage_handoff', { ...URGENT, locationName: 'Encinitas', reasonForCall: 'encinitas urgent callback' });
     await new Promise((r) => setTimeout(r, 300));
     // The same call-back for Oceanside: a key of its own, its own payload.
@@ -929,7 +928,7 @@ describe('round 10: urgent duty is never superseded', () => {
     const filed = await ticketCalls(c.callId);
     const enc = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey.replace(/-(ah|fb)$/, '') === 'azul-handoff-' + c.callId + '-cb214-u-encinitas');
     const oce = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey.replace(/-(ah|fb)$/, '') === 'azul-handoff-' + c.callId + '-cb214-u-oceanside');
-    expect(enc.length).toBeGreaterThan(2);
+    expect(enc.length).toBeGreaterThanOrEqual(2);
     for (const f of enc) {
       expect(JSON.stringify(f)).toMatch(/encinitas urgent callback/);
       expect(JSON.stringify(f)).not.toMatch(/encinitas retry wording|oceanside urgent callback/);
@@ -1612,7 +1611,6 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
     // The retry joins call-back 92 again (same key); its post fails.
     vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
     await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss again' });
     await new Promise((r) => setTimeout(r, 300));
     c.end();
@@ -1630,7 +1628,6 @@ describe('round 10: urgent duty is never superseded', () => {
     ];
     await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
     vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
     await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'unrecorded urgent question' });
     await new Promise((r) => setTimeout(r, 300));
     c.end();
@@ -1686,7 +1683,6 @@ describe('round 10: urgent duty is never superseded', () => {
       { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 165 } } },
     ];
     vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
     await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
     await new Promise((r) => setTimeout(r, 300));
     await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
@@ -1694,7 +1690,7 @@ describe('round 10: urgent duty is never superseded', () => {
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys.filter((k) => k.replace(/-(ah|fb)$/, '') === 'azul-handoff-' + c.callId + '-cb92-u-encinitas')).toHaveLength(3);
+    expect(keys.filter((k) => k.replace(/-(ah|fb)$/, '') === 'azul-handoff-' + c.callId + '-cb92-u-encinitas')).toHaveLength(2);
   });
 
   it('a stalled filing is bounded and aborted: the sweep goes on and retries its key', async () => {
@@ -2881,7 +2877,6 @@ describe('round 10: urgent duty is never superseded', () => {
         { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 417 } } },
       ];
       vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
       await new Promise((r) => setTimeout(r, 300));
       await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
@@ -3026,7 +3021,6 @@ describe('round 10: urgent duty is never superseded', () => {
         { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 431 } } },
       ];
       exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
       await new Promise((r) => setTimeout(r, 300));
       let release: ((v: unknown) => void) | undefined;
@@ -3057,7 +3051,6 @@ describe('round 10: urgent duty is never superseded', () => {
         { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 433 } } },
       ];
       exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
       await new Promise((r) => setTimeout(r, 300));
       exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'name gate' } as never);
@@ -3087,7 +3080,6 @@ describe('round 10: urgent duty is never superseded', () => {
         { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 441 } } },
       ];
       exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
       await new Promise((r) => setTimeout(r, 300));
       exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'name gate' } as never);
@@ -3148,7 +3140,6 @@ describe('round 10: urgent duty is never superseded', () => {
         { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 450 } } },
       ];
       exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
       await new Promise((r) => setTimeout(r, 300));
       // The same call-back, urgent by method only: location route, same base key.
@@ -3178,7 +3169,6 @@ describe('round 10: urgent duty is never superseded', () => {
       await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
       await new Promise((r) => setTimeout(r, 300));
       exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
-      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
       await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
       await new Promise((r) => setTimeout(r, 300));
       recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
