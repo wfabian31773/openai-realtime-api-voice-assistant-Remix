@@ -862,7 +862,7 @@ describe('round 10: urgent duty is never superseded', () => {
   const ticketCalls = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + callId);
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.endsWith(callId));
     return [
       ...mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls),
       ...mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls),
@@ -971,6 +971,30 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
     failDial();
     expect((await older).transferred).toBe(false);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/encinitas question/);
+    expect(text).not.toMatch(/oceanside question/);
+  });
+
+  it('an older dial failing AFTER the newer one has failed and cleared its target cannot overwrite the newer failure', async () => {
+    const c = newCall();
+    let failA: (() => void) | undefined;
+    c.dial
+      .mockImplementationOnce(() => new Promise((resolve) => { failA = () => resolve({ ok: false }); }))
+      .mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 103 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Encinitas OCS', callbackId: 104 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+    const a = c.run('transfer_to_office', {});
+    while (!failA) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    failA();
+    expect((await a).transferred).toBe(false);
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     const text = JSON.stringify(await ticketCalls(c.callId));

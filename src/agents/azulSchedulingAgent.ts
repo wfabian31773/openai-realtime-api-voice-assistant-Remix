@@ -1875,9 +1875,10 @@ export function createAzulSchedulingAgent(
         // Recorded, NOT filed. A later attempt on this same call may still
         // connect; the sweep decides once, at the end, when it knows.
         // Unless a newer hand-off registered its own target while this dial was
-        // pending: that target (and its packet) now own the call's next step.
-        const newerTarget = transferTargets.get(callId);
-        if (!newerTarget || newerTarget === target) {
+        // pending: that packet owns the call's next step, whether or not its
+        // target is still active (its own dial may already have failed).
+        const newestPacket = lastTransferPackets.get(callId);
+        if (!newestPacket || newestPacket.handoff === target.handoff) {
           failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
           transferTargets.delete(callId);
         }
