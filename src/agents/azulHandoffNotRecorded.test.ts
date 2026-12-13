@@ -1099,6 +1099,32 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(JSON.stringify(filed)).toMatch(/newer callback question/);
   });
 
+  it('the sweep keeps the call metadata it started with when teardown deletes it during the wait', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const { callMetadataForDB } = await import('../services/callMetadataStore');
+    const c = newCall();
+    callMetadataForDB.set(c.callId, { twilioCallSid: 'CAmetasnapshot' } as never);
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 112 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'older transfer question' });
+    let finish: (() => void) | undefined;
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(
+      () => new Promise((resolve) => { finish = () => resolve({ ok: false, status: 503, text: 'unavailable' } as never); }),
+    );
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'newer callback question' });
+    while (!finish) await new Promise((r) => setImmediate(r));
+    c.end();
+    const sweeping = sweepAzulUnresolvedCall(c.callId);
+    callMetadataForDB.delete(c.callId); // teardown, right after starting the sweep
+    finish();
+    await sweeping;
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(2);
+    expect(JSON.stringify(filed.slice(-1))).toMatch(/CAmetasnapshot/);
+  });
+
   it('a ticket filed by a newer hand-off settles an older transfer obligation: no second ticket at the sweep', async () => {
     const c = newCall();
     replies.sage_handoff = [

@@ -845,6 +845,9 @@ async function readPersistedTimeline(
 const ZERO_TOOL_DEAD_END_SECONDS = 45;
 
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
+  // Teardown deletes the call's metadata right after starting this sweep, so
+  // take it before any await.
+  const metaAtEntry = callMetadataForDB.get(callId);
   try {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
@@ -864,7 +867,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // timeline back off the call log before concluding anything.
     let events = getAzulTimeline(callId);
     if (!events || events.length === 0) {
-      const metaForRead = callMetadataForDB.get(callId);
+      const metaForRead = callMetadataForDB.get(callId) ?? metaAtEntry;
       const persisted = await readPersistedTimeline(metaForRead?.dbCallLogId, metaForRead?.twilioCallSid);
       if (persisted && persisted.length > 0) {
         console.warn(`[AZUL-SCHED] SWEEP: timeline missing from memory for ${callId} — recovered ${persisted.length} event(s) from the call log`);
@@ -890,7 +893,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // between a caller who never engaged and one who was failed. Today's
     // ghost call ran 19 seconds; the two real dead ends ran 125 and 482.
     if (!events || events.length === 0) {
-      const metaForEmpty = callMetadataForDB.get(callId);
+      const metaForEmpty = callMetadataForDB.get(callId) ?? metaAtEntry;
       // A ticket already exists for this call → the caller was NOT left with
       // nothing, whatever the timeline says. On 2026-07-30 this sweep told
       // staff to call Luis Navarro back "because nothing was done", while
@@ -978,7 +981,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // own urgent ticket below, so it takes precedence over a transfer ticket.
     if (obligation && !transferred && !reschedulePartial) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer unresolved — filing the newest hand-off's ticket now");
-      const meta = callMetadataForDB.get(callId);
+      const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
       await fileLocationQueueTicket(
         obligation.handoff,
         obligation.resultRaw,
@@ -997,7 +1000,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // call reads as an appointment question, but the patient is left with
     // nothing on the schedule.
     if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
-    const meta = callMetadataForDB.get(callId);
+    const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
     console.warn(
       reschedulePartial
         ? `[AZUL-SCHED] SWEEP: call ${callId} left a PARTIAL reschedule — patient has no appointment; filing urgent ticket`
