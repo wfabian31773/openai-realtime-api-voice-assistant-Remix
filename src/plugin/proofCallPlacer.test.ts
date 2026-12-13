@@ -23,7 +23,7 @@ async function boot(over: Record<string, string | undefined> = {}) {
   registries.push(sessions);
   const sender = {
     createCall: vi.fn<LiveCallSender["createCall"]>().mockResolvedValue({ sid: "CA-proof" }),
-    voiceUrlFor: vi.fn<LiveCallSender["voiceUrlFor"]>().mockResolvedValue(null),
+    voiceUrlFor: vi.fn<LiveCallSender["voiceUrlFor"]>().mockResolvedValue("https://fleet.example/voice/optical"),
     endCall: vi.fn<LiveCallSender["endCall"]>().mockResolvedValue({}),
   };
   const env: Record<string, string | undefined> = {
@@ -34,7 +34,7 @@ async function boot(over: Record<string, string | undefined> = {}) {
   return { plugin, outbound, sessions, sender, env };
 }
 
-const REQ = { phone: LANE, purpose: "Observatory proof for optical:question_repetition", callerScript: "1. I need my glasses.", openingLine: "I need my glasses." };
+const REQ = { lane: "optical", phone: LANE, purpose: "Observatory proof for optical:question_repetition", callerScript: "1. I need my glasses.", openingLine: "I need my glasses." };
 
 describe("a proof call rides the operator line (Wayne 2026-12-13: evaluate, adjust, prove)", () => {
   it("dials the lane FROM the operator number with the caller script, and commits the approval", async () => {
@@ -60,6 +60,16 @@ describe("a proof call rides the operator line (Wayne 2026-12-13: evaluate, adju
     const r = await placeProofCall(REQ, b.env, NOW, { plugin: b.plugin, outbound: b.outbound, sender: b.sender, sessions: b.sessions });
     expect(r).toMatchObject({ ok: false, mayHaveSent: false });
     expect(b.sender.createCall).not.toHaveBeenCalled();
+  });
+
+  it("never dials a number that does not ring the lane on this deployment today", async () => {
+    for (const url of [null, "https://fleet.example/voice/tech", "https://other.example/voice/optical", "https://webhooks.twilio.com/v1/Flows/FW1"]) {
+      const b = await boot();
+      b.sender.voiceUrlFor.mockResolvedValue(url);
+      const r = await placeProofCall(REQ, b.env, NOW, { plugin: b.plugin, outbound: b.outbound, sender: b.sender, sessions: b.sessions });
+      expect(r).toMatchObject({ ok: false, mayHaveSent: false });
+      expect(b.sender.createCall).not.toHaveBeenCalled();
+    }
   });
 
   it("refuses when the operator line is switched off", async () => {

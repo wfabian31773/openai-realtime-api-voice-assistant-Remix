@@ -16,6 +16,7 @@ import { callerTurnsOf, runRegressionCall } from "../../src/runtime/regression/r
 import { toCorpusRow, type RawCallLogRow } from "../../src/runtime/regression/corpusBuilder";
 import { proofModelClient, proofModelConfig } from "../../src/runtime/regression/chatClient";
 import {
+  PHONE_UNPROVABLE_CHECK,
   buildProofScript,
   callProofOutcome,
   parseCategoryKey,
@@ -203,9 +204,17 @@ export async function startPhoneProof(
   callLogIds: string[],
 ): Promise<{ ok: true; callSid: string | null; uncertain?: boolean } | { ok: false; error: string }> {
   const lock = `call:${categoryKey}`;
+  let laneLock: string | null = null;
   try {
     const parsed = parseCategoryKey(categoryKey);
     if (!parsed) return { ok: false, error: "bad category key" };
+    if (PHONE_UNPROVABLE_CHECK.has(parsed.check)) {
+      return { ok: false, error: `'${parsed.check}' needs a real ticket or transfer, which a test call never makes` };
+    }
+    // The lane, not just the finding, is reserved: lane calls are matched by
+    // number and time, so two overlapping proofs on one lane are refused.
+    if (!reserveProof(`lane:${parsed.slug}`)) return { ok: false, error: `a proof call to the ${parsed.slug} line is being placed` };
+    laneLock = `lane:${parsed.slug}`;
     await ensureTable();
     const dialed = await laneNumber(parsed.slug);
     if (!dialed) return { ok: false, error: `no number reached '${parsed.slug}' in the last 7 days` };
@@ -234,7 +243,7 @@ export async function startPhoneProof(
     }
     if (!source) return { ok: false, error: "none of the finding's calls has caller lines to repeat" };
     const placedAt = new Date();
-    const placed = await placeProofCall({ phone: dialed, ...source.script });
+    const placed = await placeProofCall({ lane: parsed.slug, phone: dialed, ...source.script });
     if (!placed.ok && !placed.mayHaveSent) return { ok: false, error: placed.reason };
     const runId = `${placedAt.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     await pool.query(
@@ -254,6 +263,7 @@ export async function startPhoneProof(
     return placed.ok ? { ok: true, callSid: placed.callSid } : { ok: true, callSid: null, uncertain: true };
   } finally {
     running.delete(lock);
+    if (laneLock) running.delete(laneLock);
   }
 }
 

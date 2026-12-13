@@ -15,6 +15,9 @@ import { createLiveCallSender, placeOperatorCall, type LiveCallSender } from "./
 import { liveCallRegistry, type LiveCallRegistry } from "./liveSessions";
 import { operatorFromProblem, operatorMaxDurationSec } from "./operatorLine";
 import type { PluginStore } from "./store";
+import { resolveAppDomain } from "../config/environment";
+import { callEnvironment } from "../runtime/callRecord";
+import { callbackRoutingProblem } from "../runtime/outbound/dialer";
 import type { OutboundStore } from "../runtime/outbound/store";
 
 /** Owner of proof-call approvals and transcripts (no bot token holds it). */
@@ -23,6 +26,8 @@ export const PROOF_CALL_JTI = "observatory-proof";
 export const PROOF_CALL_MAX_SEC = 10 * 60;
 
 export interface ProofCallRequest {
+  /** The lane the number must ring RIGHT NOW (checked against Twilio). */
+  lane: string;
   phone: string;
   purpose: string;
   callerScript: string;
@@ -60,6 +65,22 @@ export async function placeProofCall(
   const outbound = deps.outbound === undefined ? boundOutboundStore() : deps.outbound;
   const sender = deps.sender === undefined ? createLiveCallSender(env) : deps.sender;
   if (!plugin || !outbound || !sender) return refused("operator line storage or Twilio unavailable");
+
+  // The number must ring this lane on THIS deployment today, per Twilio: a
+  // number reassigned since the calls were logged never hears the script.
+  const domain = resolveAppDomain({
+    domain: env.DOMAIN, replitDomains: env.REPLIT_DOMAINS, replitDevDomain: env.REPLIT_DEV_DOMAIN,
+    isProduction: callEnvironment(env) === "production",
+  });
+  if (domain.source === "fallback") return refused("no_public_host");
+  let voiceUrl: string | null;
+  try {
+    voiceUrl = await sender.voiceUrlFor(req.phone);
+  } catch {
+    return refused("could not read the number's routing from Twilio");
+  }
+  const routing = callbackRoutingProblem(voiceUrl, domain.domain, req.lane);
+  if (routing) return refused(`the number does not ring the ${req.lane} lane: ${routing}`);
 
   const payload = {
     callKind: "operator",
