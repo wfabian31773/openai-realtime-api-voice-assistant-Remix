@@ -14,11 +14,17 @@ const result = (over: Partial<PersonaCallResult>): PersonaCallResult =>
   }) as PersonaCallResult;
 
 describe('robot callers: config', () => {
-  it('is off without a key or a model, and on ROBOT_CALLERS=off', () => {
+  it('defaults to OpenAI with the existing key and gpt-5.6-luna', () => {
+    expect(robotConfig({ OPENAI_API_KEY: 'o' })).toEqual({ provider: 'openai', apiKey: 'o', model: 'gpt-5.6-luna' });
+    expect(robotConfig({ OPENAI_API_KEY: 'o', ROBOT_CALLERS_MODEL: 'm' })).toEqual({ provider: 'openai', apiKey: 'o', model: 'm' });
     expect('off' in robotConfig({})).toBe(true);
-    expect('off' in robotConfig({ XAI_API_KEY: 'k' })).toBe(true);
-    expect(robotConfig({ XAI_API_KEY: 'k', ROBOT_CALLERS_MODEL: 'm' })).toEqual({ apiKey: 'k', model: 'm' });
-    expect('off' in robotConfig({ XAI_API_KEY: 'k', ROBOT_CALLERS_MODEL: 'm', ROBOT_CALLERS: 'off' })).toBe(true);
+  });
+  it('switches to Grok only when asked, and then needs its key and a model', () => {
+    expect('off' in robotConfig({ ROBOT_CALLERS_PROVIDER: 'xai', XAI_API_KEY: 'k' })).toBe(true);
+    expect(robotConfig({ ROBOT_CALLERS_PROVIDER: 'xai', XAI_API_KEY: 'k', ROBOT_CALLERS_MODEL: 'm' })).toEqual({ provider: 'xai', apiKey: 'k', model: 'm' });
+  });
+  it('ROBOT_CALLERS=off wins', () => {
+    expect('off' in robotConfig({ OPENAI_API_KEY: 'o', ROBOT_CALLERS: 'off' })).toBe(true);
   });
 });
 

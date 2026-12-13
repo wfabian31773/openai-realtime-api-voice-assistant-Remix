@@ -7,10 +7,21 @@
 import type { RegressionModelClient } from "./regressionRunner";
 import type { GrokToolDefinition } from "../wireTypes";
 
-/** Per-request deadline for the xAI chat API. */
+/** Per-request deadline for the chat API. */
 export const REQUEST_TIMEOUT_MS = 120_000;
 
 export function xaiChatClient(apiKey: string, model: string): RegressionModelClient {
+  return chatCompletionsClient({ url: "https://api.x.ai/v1/chat/completions", label: "xAI", apiKey, model });
+}
+
+/** The same wire mapping against OpenAI's chat completions (the robot callers' default). */
+export function openAiChatClient(apiKey: string, model: string): RegressionModelClient {
+  return chatCompletionsClient({ url: "https://api.openai.com/v1/chat/completions", label: "OpenAI", apiKey, model });
+}
+
+/** Any OpenAI-compatible chat-completions endpoint (xAI and OpenAI share the format). */
+export function chatCompletionsClient(opts: { url: string; label: string; apiKey: string; model: string }): RegressionModelClient {
+  const { url, label, apiKey, model } = opts;
   return {
     async chat({ system, tools, messages }) {
       const body = {
@@ -38,7 +49,7 @@ export function xaiChatClient(apiKey: string, model: string): RegressionModelCli
           function: { name: t.name, description: t.description, parameters: t.parameters },
         })),
       };
-      const res = await fetch("https://api.x.ai/v1/chat/completions", {
+      const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
         body: JSON.stringify(body),
@@ -46,7 +57,7 @@ export function xaiChatClient(apiKey: string, model: string): RegressionModelCli
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
-        throw new Error(`xAI chat completions ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        throw new Error(`${label} chat completions ${res.status}: ${(await res.text()).slice(0, 300)}`);
       }
       const data = (await res.json()) as {
         choices: Array<{

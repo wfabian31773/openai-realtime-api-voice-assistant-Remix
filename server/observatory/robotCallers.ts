@@ -7,10 +7,9 @@
  * `robot-<lane>:<check>` categories, so the nightly fix loop and the fix
  * badges pick them up like any real-call finding.
  *
- * Cost: one xAI chat model on both sides (agent and caller), capped at 40
- * model calls a persona. Off unless XAI_API_KEY and a model id
- * (ROBOT_CALLERS_MODEL, else XAI_REGRESSION_MODEL) are set; ROBOT_CALLERS=off
- * stops it. Synthetic personas only, so transcripts carry no PHI.
+ * Cost: one chat model on both sides (agent and caller), capped at 40 model
+ * calls a persona. OpenAI by default (OPENAI_API_KEY, gpt-5.6-luna); see
+ * robotConfig for Grok. ROBOT_CALLERS=off stops it. Synthetic personas only, so transcripts carry no PHI.
  *
  * The regression harness's "on demand only" rule predates this: Wayne chose a
  * nightly run on 2026-12-13 (~$3/night estimate).
@@ -18,7 +17,7 @@
 import { pool } from '../db';
 import { failedChecks, runPersonaCall, type PersonaCallResult } from '../../src/runtime/regression/personaCaller';
 import { PERSONAS } from '../../src/runtime/regression/personas';
-import { xaiChatClient } from '../../src/runtime/regression/xaiChatClient';
+import { openAiChatClient, xaiChatClient } from '../../src/runtime/regression/xaiChatClient';
 
 /** Runs after 1 AM Pacific, before the 6:15 ET brief, so the brief can read it. */
 const RUN_HOUR_PT = 1;
@@ -36,12 +35,30 @@ export interface RobotRunSummary {
   gradedByLane?: Record<string, number>;
 }
 
-export function robotConfig(env: NodeJS.ProcessEnv = process.env): { model: string; apiKey: string } | { off: string } {
+/** OpenAI's low-cost text model the app already runs (shadow router's low tier). */
+export const DEFAULT_OPENAI_ROBOT_MODEL = 'gpt-5.6-luna';
+
+export type RobotConfig = { provider: 'openai' | 'xai'; model: string; apiKey: string };
+
+/**
+ * Which model the robots run on (agent side and caller side alike).
+ * Default: OpenAI with the existing OPENAI_API_KEY and gpt-5.6-luna (Wayne
+ * 2026-12-13: the account and credits are already there). ROBOT_CALLERS_MODEL
+ * overrides the model; ROBOT_CALLERS_PROVIDER=xai switches to Grok (needs
+ * XAI_API_KEY and ROBOT_CALLERS_MODEL or XAI_REGRESSION_MODEL).
+ */
+export function robotConfig(env: NodeJS.ProcessEnv = process.env): RobotConfig | { off: string } {
   if ((env.ROBOT_CALLERS ?? '').toLowerCase() === 'off') return { off: 'ROBOT_CALLERS=off' };
-  const model = env.ROBOT_CALLERS_MODEL || env.XAI_REGRESSION_MODEL;
-  if (!env.XAI_API_KEY) return { off: 'XAI_API_KEY not set' };
-  if (!model) return { off: 'ROBOT_CALLERS_MODEL not set' };
-  return { model, apiKey: env.XAI_API_KEY };
+  const provider = (env.ROBOT_CALLERS_PROVIDER ?? 'openai').toLowerCase();
+  if (provider === 'xai') {
+    const model = env.ROBOT_CALLERS_MODEL || env.XAI_REGRESSION_MODEL;
+    if (!env.XAI_API_KEY) return { off: 'XAI_API_KEY not set' };
+    if (!model) return { off: 'ROBOT_CALLERS_MODEL not set' };
+    return { provider: 'xai', model, apiKey: env.XAI_API_KEY };
+  }
+  if (provider !== 'openai') return { off: `ROBOT_CALLERS_PROVIDER '${provider}' is not openai or xai` };
+  if (!env.OPENAI_API_KEY) return { off: 'OPENAI_API_KEY not set' };
+  return { provider: 'openai', model: env.ROBOT_CALLERS_MODEL || DEFAULT_OPENAI_ROBOT_MODEL, apiKey: env.OPENAI_API_KEY };
 }
 
 /** Pure: fold results into the run summary. */
@@ -198,7 +215,7 @@ export async function startRobotCallers(
   let id: number | null = null;
   try {
     await ensureTable();
-    id = await claimRun(runDate, cfg.model, opts.scheduled === true);
+    id = await claimRun(runDate, `${cfg.provider}:${cfg.model}`, opts.scheduled === true);
   } finally {
     if (id == null) running = false;
   }
@@ -234,11 +251,11 @@ export async function robotRunInProgress(): Promise<boolean> {
 async function executeRun(
   id: number,
   runDate: string,
-  cfg: { model: string; apiKey: string },
+  cfg: RobotConfig,
 ): Promise<RobotRunSummary> {
   const { resolveLane, defaultLaneSource } = await import('../../src/runtime/laneRegistry');
   const source = await defaultLaneSource();
-  const client = xaiChatClient(cfg.apiKey, cfg.model);
+  const client = cfg.provider === 'xai' ? xaiChatClient(cfg.apiKey, cfg.model) : openAiChatClient(cfg.apiKey, cfg.model);
   const results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }> = [];
   const deadline = Date.now() + RUN_DEADLINE_MS;
   for (const persona of PERSONAS) {
@@ -258,7 +275,7 @@ async function executeRun(
       results.push({ personaId: persona.id, lane: persona.lane, error: err instanceof Error ? err.message : String(err) });
     }
   }
-  const summary = summarizeRobotRun(runDate, cfg.model, results);
+  const summary = summarizeRobotRun(runDate, `${cfg.provider}:${cfg.model}`, results);
   await pool.query(
     `UPDATE observatory_robot_runs SET finished_at = now(), summary = $2::jsonb, results = $3::jsonb WHERE id = $1`,
     [id, JSON.stringify(summary), JSON.stringify(results)],
