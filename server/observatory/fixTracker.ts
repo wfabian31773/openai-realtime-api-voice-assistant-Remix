@@ -23,7 +23,7 @@ import {
   type PrFacts,
 } from './fixTracker.logic';
 
-const REPO = process.env.OBSERVATORY_GITHUB_REPO || 'wfabian31773/openai-realtime-api-voice-assistant-remix';
+const REPO = process.env.OBSERVATORY_GITHUB_REPO || 'wfabian31773/openai-realtime-api-voice-assistant-Remix';
 const CACHE_MS = 2 * 60 * 1000;
 const CODEX_AUTHOR = 'github-actions[bot]';
 
