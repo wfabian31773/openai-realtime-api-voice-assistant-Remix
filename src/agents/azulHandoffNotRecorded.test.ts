@@ -47,7 +47,7 @@ beforeEach(() => {
   azulSweepTiming.retryDelaysMs = [0, 0];
   azulSweepTiming.handoffWaitMs = 10_000;
   azulSweepTiming.transcriptMarginMs = 15_000;
-  azulSweepTiming.filingTimeoutMs = 35_000;
+  azulSweepTiming.filingTimeoutMs = 60_000;
   replies = {};
   sent = [];
   vi.stubGlobal(
@@ -1631,6 +1631,44 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92']);
     expect(stalledSignal).toBeInstanceOf(AbortSignal);
     expect(abortedBeforeRetry).toBe(true);
+  });
+
+  it('the transcript snapshot is re-armed per filing attempt: a sweep with several slow obligations keeps it to the last attempt', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    azulSweepTiming.handoffWaitMs = 10;
+    azulSweepTiming.filingTimeoutMs = 40;
+    azulSweepTiming.transcriptMarginMs = 10;
+    expect(azulSweepInternals.sweepTranscriptCapMs()).toBe(140);
+    const c = newCall();
+    let live = 'Caller: please move both appointments.';
+    registerAzulTranscriptProvider(c.callId, () => live);
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 181 } } },
+      { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 182 } } },
+    ];
+    const fail = { ok: false, status: 0, text: 'timeout' };
+    const lq = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+    lq.mockResolvedValueOnce(fail as never).mockResolvedValueOnce(fail as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second question' });
+    await new Promise((r) => setTimeout(r, 300));
+    // In the sweep: five slow failures (35 ms each), then the sixth attempt
+    // succeeds about 175 ms in, past one 140 ms cap.
+    const slow = (r: typeof fail) => (async () => { await new Promise((x) => setTimeout(x, 35)); return r; }) as never;
+    for (let i = 0; i < 5; i++) lq.mockImplementationOnce(slow(fail));
+    lq.mockImplementationOnce(slow({ ok: true, status: 200, text: '{}' }));
+    c.end();
+    const sweeping = sweepAzulUnresolvedCall(c.callId);
+    live = ''; // teardown cleared the live transcript
+    await sweeping;
+    unregisterAzulTranscriptProvider(c.callId);
+    const calls = await ticketCalls(c.callId);
+    const last = calls[calls.length - 1][0] as { body: { idempotencyKey: string; callData: { transcript?: string } } };
+    expect(last.body.idempotencyKey).toBe('azul-handoff-' + c.callId + '-cb182');
+    expect(last.body.callData.transcript).toMatch(/move both appointments/);
+    errors.mockRestore();
   });
 
   it('the transfer-connected record outlives teardown: a routine hand-off answered after the sweep files no call-back', async () => {

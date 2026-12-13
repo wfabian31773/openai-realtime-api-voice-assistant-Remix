@@ -227,6 +227,19 @@ describe('a caller cancel reaches both legs and skips the writeback', () => {
     expect(updateCallLog).not.toHaveBeenCalled();
   });
 
+  it('a cancel during the call-log lookup stops the write', async () => {
+    const abort = new AbortController();
+    getCallLogByCallSid.mockImplementation(async () => {
+      abort.abort();
+      return { id: 'log-1', ticketNumber: null };
+    });
+    await expect(call({ signal: abort.signal })).rejects.toThrow();
+    expect(updateCallLog).not.toHaveBeenCalled();
+    await expect(
+      ticketingApiClient.createTicketExplicit({ body: { ...BODY }, callSid: 'CAtest', signal: abort.signal }),
+    ).rejects.toThrow();
+  });
+
   it('the urgent explicit filing takes the same cancel', async () => {
     const abort = new AbortController();
     let signal: AbortSignal | undefined;

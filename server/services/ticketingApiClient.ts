@@ -1052,7 +1052,7 @@ export class TicketingApiClient {
     }
     params.signal?.throwIfAborted();
 
-    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
+    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid, params.signal);
 
     console.log(
       `[TICKETING API] location-queue ticket ${r.ok ? `created${refiled ? ' (re-filed)' : ''}` : `FAILED ${r.status}`}: ${text.slice(0, 200)}`,
@@ -1089,14 +1089,14 @@ export class TicketingApiClient {
     });
     const text = await r.text();
     params.signal?.throwIfAborted();
-    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
+    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid, params.signal);
     console.log(`[TICKETING API] explicit ticket ${r.ok ? 'created' : `FAILED ${r.status}`}: ${text.slice(0, 200)}`);
     if (r.ok) noteTicketFiled();
     return { ok: r.ok, status: r.status, text, ticketNumber };
   }
 
   /** The ticket number off a raw create-ticket response, written onto the call log. */
-  private async writeBackRawTicket(ok: boolean, text: string, callSid?: string): Promise<string | undefined> {
+  private async writeBackRawTicket(ok: boolean, text: string, callSid?: string, signal?: AbortSignal): Promise<string | undefined> {
     let ticketNumber: string | undefined;
     if (ok) {
       try {
@@ -1113,10 +1113,13 @@ export class TicketingApiClient {
       try {
         const { storage } = await import('../storage');
         const log = await storage.getCallLogByCallSid(callSid);
+        // A caller that cancelled during the lookup gets no write.
+        signal?.throwIfAborted();
         if (log && !log.ticketNumber) {
           await storage.updateCallLog(log.id, { ticketNumber: String(ticketNumber) });
         }
       } catch (e) {
+        if (signal?.aborted) throw e;
         console.warn('[TICKETING API] raw-ticket writeback failed:', e);
       }
     }

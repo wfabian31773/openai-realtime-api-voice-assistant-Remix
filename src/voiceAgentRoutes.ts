@@ -4647,7 +4647,7 @@ async function observeCall(
           return Promise.race([
             sweep,
             // 45 s covers the usual sweep; a longer one (an in-flight hand-off,
-            // aborted 35 s attempts and backoff) runs on with its own transcript
+            // aborted 60 s attempts and backoff) runs on with its own transcript
             // snapshot and flushes again above when it finishes.
             new Promise((resolve) => setTimeout(resolve, 45_000)),
           ]);
