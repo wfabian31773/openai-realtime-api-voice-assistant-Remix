@@ -3335,6 +3335,183 @@ describe('round 10: urgent duty is never superseded', () => {
     });
   });
 
+  describe('round 14e: a sweep retry keeps its first route; a later symptom escalates separately', () => {
+    it('a location post lost in flight is retried under the same location key, and the new symptom files its own After Hours ticket', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 484 } } }];
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      // The first location post saves but its response is lost; the caller's
+      // symptom is latched during the backoff.
+      loc.mockImplementationOnce(async () => {
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const prefix = 'azul-handoff-' + c.callId;
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const locKeys = loc.mock.calls.map(key).filter((k) => k?.startsWith(prefix));
+      expect(locKeys.length).toBeGreaterThan(1);
+      expect(new Set(locKeys).size).toBe(1);
+      expect(locKeys[0]).not.toMatch(/-(ah|fb)$/);
+      const ahKeys = exp.mock.calls.map(key).filter((k) => k?.startsWith(prefix));
+      expect(ahKeys).toEqual([locKeys[0] + '-ah']);
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 14f: a symptom heard during a rebook retry escalates separately', () => {
+    it('the rebook retries under its own location key and the new symptom files azul-rebook-<callId>-ah', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      loc.mockImplementationOnce(async () => {
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+      replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+      await c.run('get_patient_appointments', {});
+      await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const rebook = 'azul-rebook-' + c.callId;
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const locKeys = loc.mock.calls.map(key).filter((k) => k?.startsWith(rebook));
+      expect(locKeys.length).toBeGreaterThan(1);
+      expect(new Set(locKeys)).toEqual(new Set([rebook]));
+      expect(exp.mock.calls.map(key).filter((k) => k?.startsWith(rebook))).toEqual([rebook + '-ah']);
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 14g: an escalation posts the After Hours key\'s reserved payload', () => {
+    it('a symptom hand-off\'s reserved -ah payload is the one the escalation posts, not the location filing\'s', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 485 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 485 } } },
+      ];
+      loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'unavailable' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'routine billing question' });
+      await new Promise((r) => setTimeout(r, 200));
+      exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 200));
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockImplementationOnce(async () => {
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const prefix = 'azul-handoff-' + c.callId;
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const ah = exp.mock.calls.filter((a) => key(a)?.startsWith(prefix) && key(a)!.endsWith('-ah'));
+      expect(ah.length).toBeGreaterThan(1);
+      for (const a of ah) {
+        expect(JSON.stringify(a)).toMatch(/sudden vision loss/);
+        expect(JSON.stringify(a)).not.toMatch(/routine billing question/);
+      }
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 14h: escalation coverage and failure', () => {
+    it('a failed rebook escalation keeps the rebook reservation even though its location ticket filed', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      const c = newCall();
+      loc.mockImplementationOnce(async () => {
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+      replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+      await c.run('get_patient_appointments', {});
+      await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const rebook = 'azul-rebook-' + c.callId;
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      expect(loc.mock.calls.map(key)).toContain(rebook);
+      expect(exp.mock.calls.map(key)).toContain(rebook + '-ah');
+      expect(azulSweepInternals.rebookHeld(c.callId)).toBe(true);
+      errors.mockRestore();
+    });
+
+    it('an escalation that replays an older reserved -ah payload settles only what that payload covered', async () => {
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 486 } } },
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 487 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 486 } } },
+      ];
+      // seq 1: a symptom hand-off whose After Hours post is ambiguous (reserved, pending).
+      exp.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 200));
+      // seq 2: a transfer promised to another office, never connected.
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+      // seq 3: an urgent-by-method location filing on seq 1's call-back fails.
+      loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'unavailable' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'routine billing question' });
+      await new Promise((r) => setTimeout(r, 200));
+      // Sweep: seq 1's After Hours retries keep failing; then seq 3's location
+      // retries fail too while the caller's symptom latches, and its
+      // escalation replays seq 1's reserved -ah payload successfully.
+      let locFirst = true;
+      loc.mockImplementation(async (...a: unknown[]) => {
+        if (locFirst && String(key(a)).includes('-cb486')) {
+          locFirst = false;
+          recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        }
+        return (String(key(a)).includes('-cb486') ? { ok: false, status: 503, text: 'unavailable' } : { ok: true, status: 200, text: '{}' }) as never;
+      });
+      let ahCalls = 0;
+      exp.mockImplementation(async () => (++ahCalls > 3 ? { ok: true, status: 200, text: '{}' } : { ok: false, status: 0, text: 'timeout' }) as never);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      // seq 2's own ticket still filed: the replayed seq-1 ticket does not cover it.
+      expect([...loc.mock.calls, ...exp.mock.calls].map(key).some((k) => String(k).includes('-cb487'))).toBe(true);
+      errors.mockRestore();
+    });
+  });
+
   describe('round 13b: symptoms reported during a routine post that fails', () => {
     it('a failed routine post leaves After Hours duty for the sweep', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');

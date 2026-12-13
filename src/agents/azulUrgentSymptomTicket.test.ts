@@ -243,7 +243,7 @@ describe('a rejected After Hours route sticks to its fallback (round 14)', () =>
     const [first, retry] = createLocationQueueTicket.mock.calls.map((a) => a[0].body);
     expect(retry.idempotencyKey).toBe('azul-handoff-c-stick-fb');
     expect(retry).toEqual(first);
-    expect(route).toEqual({ filedKey: 'azul-handoff-c-stick-fb', afterHoursRejected: true });
+    expect(route).toEqual({ filedKey: 'azul-handoff-c-stick-fb', afterHoursRejected: true, afterHoursRouted: true });
     errors.mockRestore();
   });
 });

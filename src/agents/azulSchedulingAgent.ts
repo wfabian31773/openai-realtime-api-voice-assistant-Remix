@@ -722,7 +722,16 @@ function needsAfterHours(callId: string, o: TransferObligation): boolean {
   return o.handoff.handoffReason === 'urgent_symptom' || o.symptomUrgent === true || symptomHeard.has(callId);
 }
 /** Out-parameter: the key the filer's successful post went under (its route is in the key). */
-type FilingRoute = { filedKey?: string; afterHoursRejected?: boolean };
+type FilingRoute = {
+  filedKey?: string;
+  afterHoursRejected?: boolean;
+  /** The route the FIRST post took (After Hours or location): retries keep it. */
+  afterHoursRouted?: boolean;
+  /** Key of a separate After Hours escalation that filed (fileTicketWithRetry). */
+  escalatedKey?: string;
+  /** What that escalation covers: its reserved payload's sequence when it replayed one. */
+  escalatedCovers?: number;
+};
 /**
  * Base keys whose After Hours post was definitively rejected, per call (ids
  * only, kept as long as the swept marker). The route sticks: every later post
@@ -1176,12 +1185,17 @@ export async function fileLocationQueueTicket(
      */
     // A route the caller already decided (and reserved its key's payload
     // under) is final: no reassessment between that reservation and the post.
-    const urgent = meta?.afterHours ??
+    const urgent = meta?.afterHours ?? meta?.route?.afterHoursRouted ??
       (reason === 'urgent_symptom' ||
       meta?.symptomUrgent === true ||
       (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''])));
-    // The route is final here: the key is chosen now (see afterHoursTicketKey).
-    if (meta?.route) meta.route.filedKey = undefined;
+    // The route is final here: the key is chosen now (see afterHoursTicketKey),
+    // and a retry with this route object keeps it (a saved-but-lost post must
+    // not be re-posted under the other route's key).
+    if (meta?.route) {
+      meta.route.filedKey = undefined;
+      meta.route.afterHoursRouted = urgent;
+    }
     // Rejected before under this key: the route sticks to the fallback, under
     // its original -fb key, never back to After Hours.
     // Only an After Hours-routed post is redirected (a location-routed filing
@@ -1361,6 +1375,10 @@ async function fileTicketWithRetry(
   // A rejection seen on one attempt holds for every later attempt, even if the
   // per-call latch is cleared meanwhile.
   const seen: FilingRoute = route ?? {};
+  // Speech already latched was the caller's to route; only a symptom latched
+  // during these attempts escalates separately (below).
+  latchHeardSymptom(callId, callSid);
+  const heardBefore = symptomHeard.has(callId);
   let filed = false;
   let attempts = 0;
   while (!filed && attempts < maxAttempts) {
@@ -1372,6 +1390,29 @@ async function fileTicketWithRetry(
         // A rejected attempt was After Hours-routed: later attempts stay on that route.
         ...(seen.afterHoursRejected ? { afterHours: true } : afterHours !== undefined ? { afterHours } : {}), ...(afterHoursRejected || seen.afterHoursRejected ? { afterHoursRejected: true } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
+  }
+  // Every attempt kept the first route. A symptom latched while a
+  // location-routed filing was retried is a new escalation: filed separately
+  // under its own After Hours key, same payload, never by re-routing the
+  // location key (whose first post may have saved).
+  if (seen.afterHoursRouted === false && !heardBefore) {
+    latchHeardSymptom(callId, callSid);
+    if (symptomHeard.has(callId)) {
+      const ah: FilingRoute = {};
+      // The After Hours key's first payload wins: one already reserved under
+      // it (a symptom hand-off's) is the one posted, never this filing's.
+      const reserved = ticketKeySeqs.get(callId)?.get(afterHoursTicketKey(ticketKey));
+      const ahHandoff = reserved?.handoff ?? handoff;
+      const ahResult = reserved?.resultRaw ?? resultRaw;
+      if (await fileTicketWithRetry(callId, callSid, ahHandoff, ahResult, ticketKey, failedTransfer, true, reserved?.office ?? office, true, ah, true)) {
+        seen.escalatedKey = ah.filedKey;
+        if (reserved) seen.escalatedCovers = reserved.seq;
+      } else {
+        // The escalation is owed: not done, so the caller keeps its duty (a
+        // rebook keeps its reservation) even though the location ticket filed.
+        return false;
+      }
+    }
   }
   if (!filed) {
     console.error(
@@ -1478,7 +1519,12 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     }
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, isAfterHoursKey(route.filedKey));
+    // Settled by what actually filed: the location ticket (route.filedKey, even
+    // when an escalation after it failed) and the escalation, which covers only
+    // what its own (possibly older, replayed) payload covered.
+    if ((filed || route.filedKey) && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, isAfterHoursKey(route.filedKey));
+    const escalatedCovers = route.escalatedCovers ?? covers;
+    if (route.escalatedKey && escalatedCovers !== undefined) settleCoveredObligations(callId, escalatedCovers, true, o.office, isAfterHoursKey(route.escalatedKey));
   }
 }
 
