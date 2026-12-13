@@ -164,7 +164,12 @@ describe('CI state', () => {
 describe('did the fix move the number', () => {
   const trend = ['01', '02', '03', '04', '05', '06', '07', '08'].map((d, i) => ({ d: `2026-12-${d}`, fails: i < 4 ? 6 : 1 }));
   it('compares mean fails before and after the merge day', () => {
-    expect(effectSinceMerge(trend, '2026-12-04T15:00:00Z')).toEqual({ before: 6, after: 1, daysBefore: 3, daysAfter: 4 });
+    expect(effectSinceMerge(trend, '2026-12-04T15:00:00Z')).toEqual({ before: 6, after: 1, daysBefore: 3, daysAfter: 3 });
+  });
+  it('uses equal windows on both sides', () => {
+    const t = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11'].map((d, i) => ({ d: `2026-12-${d}`, fails: i < 4 ? 10 : i < 7 ? 4 : 0 }));
+    // merge on the 8th: 7 days before (10,10,10,10,4,4,4), 3 after (0,0,0); compare the last 3 before.
+    expect(effectSinceMerge(t, '2026-12-08T12:00:00Z')).toEqual({ before: 4, after: 0, daysBefore: 3, daysAfter: 3 });
   });
   it('waits for three days after the merge before saying anything', () => {
     expect(effectSinceMerge(trend, '2026-12-06T15:00:00Z')).toBeNull();

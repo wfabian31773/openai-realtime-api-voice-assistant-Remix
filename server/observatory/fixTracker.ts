@@ -114,8 +114,12 @@ async function hydrate(listed: PrFacts, buildSha: string | null): Promise<PrFact
     return base;
   }
   if (base.state !== 'open') return base;
-  const [detail, runs, reviews] = await Promise.all([
-    gh<any>(`/pulls/${pr.number}`),
+  // Read the head from the detail call and key CI to it, so a push between the
+  // list and this call can't pair a new commit with the old commit's results.
+  const detail = await gh<any>(`/pulls/${pr.number}`);
+  base.headSha = detail.head?.sha ?? base.headSha;
+  base.draft = !!detail.draft;
+  const [runs, reviews] = await Promise.all([
     gh<{ workflow_runs: any[] }>(`/actions/runs?head_sha=${base.headSha}&per_page=50`),
     allPages<any>(`/pulls/${pr.number}/reviews?`).then((r) => r.items),
   ]);
@@ -132,15 +136,21 @@ async function hydrate(listed: PrFacts, buildSha: string | null): Promise<PrFact
 async function categoryTrends(keys: string[]): Promise<Map<string, Array<{ d: string; fails: number }>>> {
   const out = new Map<string, Array<{ d: string; fails: number }>>();
   const { rows } = await pool.query(
-    `SELECT brief_date::text AS d, payload->'categories' AS cats
+    `SELECT brief_date::text AS d, payload->'categories' AS cats,
+            (payload->'sage') ? 'error' AS sage_missing
        FROM observatory_daily_briefs
       WHERE brief_date >= (now() - interval '60 days')::date
       ORDER BY brief_date`,
   );
   for (const k of keys) out.set(k, []);
-  for (const r of rows as Array<{ d: string; cats: Array<{ key: string; fails: number }> | null }>) {
+  for (const r of rows as Array<{ d: string; cats: Array<{ key: string; fails: number }> | null; sage_missing: boolean }>) {
     const byKey = new Map((r.cats ?? []).map((c) => [c.key, c.fails] as const));
-    for (const k of keys) out.get(k)!.push({ d: r.d, fails: byKey.get(k) ?? 0 });
+    for (const k of keys) {
+      // A day the brief could not read SAGE says nothing about sage:* categories:
+      // skip it rather than count it as zero (a false improvement).
+      if (k.startsWith('sage:') && r.sage_missing && !byKey.has(k)) continue;
+      out.get(k)!.push({ d: r.d, fails: byKey.get(k) ?? 0 });
+    }
   }
   return out;
 }
@@ -187,12 +197,11 @@ export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResp
   }
 }
 
-/** Every category key in the stored briefs of the last 30 days. */
+/** Every category key in any stored brief: the day picker can show any of them. */
 export async function recentCategoryKeys(): Promise<string[]> {
   const { rows } = await pool.query(
     `SELECT DISTINCT c->>'key' AS key
-       FROM observatory_daily_briefs b, jsonb_array_elements(b.payload->'categories') c
-      WHERE b.brief_date >= (now() - interval '30 days')::date`,
+       FROM observatory_daily_briefs b, jsonb_array_elements(b.payload->'categories') c`,
   );
   return rows.map((r: any) => r.key).filter(Boolean).sort();
 }

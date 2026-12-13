@@ -235,9 +235,13 @@ export function effectSinceMerge(
   if (!mergedAt) return null;
   const mergeDay = mergedAt.slice(0, 10);
   const sorted = [...trend].sort((a, b) => a.d.localeCompare(b.d));
-  const before = sorted.filter((r) => r.d < mergeDay).slice(-window);
-  const after = sorted.filter((r) => r.d > mergeDay).slice(0, window);
-  if (after.length < minAfter || before.length === 0) return null;
+  const allBefore = sorted.filter((r) => r.d < mergeDay);
+  const allAfter = sorted.filter((r) => r.d > mergeDay);
+  const n = Math.min(window, allBefore.length, allAfter.length);
+  if (allAfter.length < minAfter || n === 0) return null;
+  // Equal windows: the n days just before the merge vs the first n days after.
+  const before = allBefore.slice(-n);
+  const after = allAfter.slice(0, n);
   const mean = (xs: typeof sorted) => Math.round((xs.reduce((a, r) => a + r.fails, 0) / xs.length) * 10) / 10;
   return { before: mean(before), after: mean(after), daysBefore: before.length, daysAfter: after.length };
 }
