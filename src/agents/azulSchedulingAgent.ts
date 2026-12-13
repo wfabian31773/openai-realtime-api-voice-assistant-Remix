@@ -459,9 +459,11 @@ function promiseTransfer(
 ): void {
   // The handler's own urgency is passed in: the stored packet does not carry
   // the request's method, so recomputing it here could read urgent as routine.
-  // An urgent obligation is replaced only by an urgent one for the same office.
+  // An urgent obligation is replaced only by an urgent one for the same office,
+  // and one owed on the After Hours route only by one owed on that route too.
+  const packetAfterHours = packet.handoff.handoffReason === 'urgent_symptom' || packet.symptomUrgent === true || symptomHeard.has(callId);
   const kept = (transferObligations.get(callId) ?? []).filter(
-    (o) => o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office)),
+    (o) => o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office) || (needsAfterHours(callId, o) && !packetAfterHours)),
   );
   transferObligations.set(callId, [...kept, { ...packet, dialed: false }]);
 }
@@ -739,8 +741,9 @@ export function registerAzulOfficeTransferCallback(callId: string, cb: AzulOffic
   officeTransferCallbacks.set(callId, cb);
 }
 export function unregisterAzulOfficeTransferCallback(callId: string): void {
-  // The caller's speech is released after this: latch its symptom route now.
-  latchHeardSymptom(callId, callMetadataForDB.get(callId)?.twilioCallSid);
+  // The caller's speech is released after this: latch its symptom route now
+  // (Azul calls only: their sweep's swept marker clears the latch).
+  if (officeTransferCallbacks.has(callId)) latchHeardSymptom(callId, callMetadataForDB.get(callId)?.twilioCallSid);
   officeTransferCallbacks.delete(callId);
   transferTargets.delete(callId);
   // A queued filing, or a hand-off answered after the sweep, must still see
@@ -2245,7 +2248,7 @@ export function createAzulSchedulingAgent(
           // been connected live is no longer owed. A newer hand-off that was
           // merely sent does not drop it (that request may still fail and
           // leave this recorded call-back with no ticket). Urgent duty always files.
-          if (!filingUrgent && handoffCallId && hasAzulTransferAccepted(handoffCallId)) {
+          if (handoffCallId && !filingUrgent && !symptomHeard.has(handoffCallId) && hasAzulTransferAccepted(handoffCallId)) {
             return false;
           }
           // Reserved BEFORE the first post: a post whose response is lost may
@@ -2281,7 +2284,7 @@ export function createAzulSchedulingAgent(
           // this exact key, never a different one.
           // One entry per key: a repeat failure under it only counts the attempt.
           // A routine one is not owed once a live transfer connected meanwhile.
-          if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || !hasAzulTransferAccepted(handoffCallId))) {
+          if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || symptomHeard.has(handoffCallId) || !hasAzulTransferAccepted(handoffCallId))) {
             notePendingFiling(handoffCallId, {
               handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: covering.symptomUrgent,
               coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,

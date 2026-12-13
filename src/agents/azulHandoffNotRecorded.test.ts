@@ -2945,4 +2945,48 @@ describe('round 10: urgent duty is never superseded', () => {
       }
     });
   });
+
+  describe('round 11g: After Hours duty survives a same-office replacement and a connected transfer', () => {
+    const explicitFor = async (match: (key: string) => boolean) => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      return vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls.filter((a) => match(String((a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '')));
+    };
+
+    it('an urgent_symptom transfer is not replaced by a later same-office transfer urgent only by method', async () => {
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 421 } } },
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 422 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect(JSON.stringify(await explicitFor((k) => k.includes('-' + c.callId + '-cb421')))).toMatch(/sudden vision loss/);
+    });
+
+    it('a queued routine filing is not dropped by a connected transfer once the call is symptom-latched', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      let release: ((v: unknown) => void) | undefined;
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 423 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 424 } } },
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 425 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first routine question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second routine question' });
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
+      expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      releaseCallerSpeech(c.callId);
+      release({ ok: true, status: 200, text: '{}' });
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await explicitFor((k) => k.includes('-' + c.callId + '-cb424'))).length).toBeGreaterThan(0);
+    });
+  });
 });
