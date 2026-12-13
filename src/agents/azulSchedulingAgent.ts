@@ -1874,8 +1874,13 @@ export function createAzulSchedulingAgent(
         console.warn(`[AZUL-SCHED] tier-2 transfer failed: ${detail} — deferring the ticket to the terminal sweep`);
         // Recorded, NOT filed. A later attempt on this same call may still
         // connect; the sweep decides once, at the end, when it knows.
-        failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
-        transferTargets.delete(callId);
+        // Unless a newer hand-off registered its own target while this dial was
+        // pending: that target (and its packet) now own the call's next step.
+        const newerTarget = transferTargets.get(callId);
+        if (!newerTarget || newerTarget === target) {
+          failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
+          transferTargets.delete(callId);
+        }
         return {
           transferred: false,
           error: 'office_no_answer',

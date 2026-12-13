@@ -957,6 +957,27 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(text).not.toMatch(/oceanside question/);
   });
 
+  it('an older dial still pending when a newer target registers cannot restore its failure', async () => {
+    const c = newCall();
+    let failDial: (() => void) | undefined;
+    c.dial.mockImplementationOnce(() => new Promise((resolve) => { failDial = () => resolve({ ok: false }); }));
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 101 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Encinitas OCS', callbackId: 102 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+    const older = c.run('transfer_to_office', {});
+    while (!failDial) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
+    failDial();
+    expect((await older).transferred).toBe(false);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/encinitas question/);
+    expect(text).not.toMatch(/oceanside question/);
+  });
+
   it('the sweep files the NEWEST transfer packet, not an older withdrawn one', async () => {
     const c = newCall();
     replies.sage_handoff = [
