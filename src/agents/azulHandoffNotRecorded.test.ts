@@ -2866,4 +2866,83 @@ describe('round 10: urgent duty is never superseded', () => {
       c.end();
     });
   });
+
+  describe('round 11f: After Hours coverage; the symptom latch', () => {
+    const explicitFor = async (match: (key: string) => boolean) => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      return vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls.filter((a) => match(String((a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '')));
+    };
+
+    it('a failed After Hours symptom ticket is not settled by a later urgent location-queue ticket for the same office', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 416 } } },
+        { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 417 } } },
+      ];
+      vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
+      await new Promise((r) => setTimeout(r, 300));
+      const key = 'azul-handoff-' + c.callId + '-cb416-u-encinitas-s';
+      const before = (await explicitFor((k) => k === key)).length;
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect((await explicitFor((k) => k === key)).length).toBeGreaterThan(before);
+    });
+
+    it('symptoms the caller reports while routing is awaited are latched at teardown, before the speech is released', async () => {
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const c = newCall();
+      const getRelease = deferFirstThen({ ...callbackRecorded, callbackId: 420 }, {});
+      const p = c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'wants an earlier appointment' });
+      const release = await getRelease();
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      releaseCallerSpeech(c.callId);
+      release();
+      await p;
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await explicitFor((k) => k.includes('-' + c.callId + '-cb420'))).length).toBeGreaterThan(0);
+    });
+
+    it('a filing-time symptom upgrade persists: the sweep retries the failed post on the After Hours route after the speech is released', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const [origLoc, origExp] = [loc.getMockImplementation(), exp.getMockImplementation()];
+      const fail = async () => ({ ok: false, status: 503, text: 'x' }) as never;
+      let release: ((v: unknown) => void) | undefined;
+      try {
+        loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+        const c = newCall();
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 418 } } },
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 419 } } },
+        ];
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first routine question' });
+        while (!release) await new Promise((r) => setTimeout(r, 5));
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second routine question' });
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        loc.mockImplementation(fail);
+        exp.mockImplementation(fail);
+        release({ ok: true, status: 200, text: '{}' });
+        await new Promise((r) => setTimeout(r, 300));
+        releaseCallerSpeech(c.callId);
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+        const mine = (k: string) => k.includes('-' + c.callId + '-cb419');
+        const before = (await explicitFor(mine)).length;
+        c.end();
+        await sweepAzulUnresolvedCall(c.callId);
+        expect((await explicitFor(mine)).length).toBeGreaterThan(before);
+      } finally {
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+      }
+    });
+  });
 });

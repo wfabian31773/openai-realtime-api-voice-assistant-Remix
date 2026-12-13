@@ -502,8 +502,32 @@ async function drainTicketChain(callId: string, onStable?: () => void): Promise<
 const sweptCalls = new Set<string>();
 const SWEPT_CALL_MEMORY_MS = 10 * 60_000;
 /** The swept marker expired: forget it, and the call's rebook reservation (when a filing is running, as it ends). */
+/**
+ * SYMPTOM LATCH: once the caller's own speech on a call is on the signed-off
+ * urgent list, the call stays symptom-urgent (upgrade-only) for every filing
+ * routed through the filer, its retries and settlement, even after teardown
+ * releases the speech or while a tool request is awaited. A call id only (no
+ * PHI), kept as long as the swept marker. Taken from the speech ledger alone
+ * (texts: []), so a ticket's own wording upgrades only that ticket.
+ */
+type AssessUrgentSymptom = (typeof import('../services/urgentSymptomOnLine'))['assessUrgentSymptom'];
+let assessSymptomFn: AssessUrgentSymptom | undefined;
+void import('../services/urgentSymptomOnLine').then((m) => { assessSymptomFn ??= m.assessUrgentSymptom; }).catch(() => {});
+const symptomHeard = new Set<string>();
+function latchHeardSymptom(callId: string | undefined, callSid: string | undefined): void {
+  if (!callId || !assessSymptomFn || symptomHeard.has(callId)) return;
+  if (assessSymptomFn({ callSid, callId, texts: [] }).status === 'urgent') symptomHeard.add(callId);
+}
+/** The filer's symptom route for these words on this call (latching the caller's speech). */
+async function symptomUrgentFor(callId: string | undefined, callSid: string | undefined, texts: readonly string[]): Promise<boolean> {
+  assessSymptomFn ??= (await import('../services/urgentSymptomOnLine')).assessUrgentSymptom;
+  latchHeardSymptom(callId, callSid);
+  if (callId && symptomHeard.has(callId)) return true;
+  return assessSymptomFn({ callSid, callId, texts }).status === 'urgent';
+}
 function forgetSweptCall(callId: string): void {
   sweptCalls.delete(callId);
+  symptomHeard.delete(callId);
   const r = rebooks.get(callId);
   if (r?.filing) r.expired = true;
   else rebooks.delete(callId);
@@ -653,8 +677,15 @@ function coveringFor(callId: string, key: string, first: KeyCovering): KeyCoveri
 }
 
 /** A ticket filed: settle every obligation it covers (see THE INVARIANT). */
-function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string): void {
-  const covered = (o: TransferObligation) => o.seq <= coveringSeq && (!o.urgent || (urgentTicket && sameOffice(o.office, office)));
+/** An obligation whose ticket must take the After Hours route (urgent_symptom, or the caller's words). */
+function needsAfterHours(callId: string, o: TransferObligation): boolean {
+  return o.handoff.handoffReason === 'urgent_symptom' || o.symptomUrgent === true || symptomHeard.has(callId);
+}
+function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string, afterHoursTicket = false): void {
+  // An obligation owed on the After Hours route is covered only by a ticket
+  // that took that route: an urgent location-queue ticket is not the escalation.
+  const covered = (o: TransferObligation) =>
+    o.seq <= coveringSeq && (!o.urgent || (urgentTicket && sameOffice(o.office, office))) && (!needsAfterHours(callId, o) || afterHoursTicket);
   const left = (transferObligations.get(callId) ?? []).filter((o) => !covered(o));
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
@@ -676,7 +707,7 @@ function settleOnConnect(callId: string, office = connectedOffices.get(callId)):
   const left = (transferObligations.get(callId) ?? []).filter((o) => o.urgent && !sameOffice(o.office, office));
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
-  keepPendingFilings(callId, (o) => o.urgent);
+  keepPendingFilings(callId, (o) => o.urgent || needsAfterHours(callId, o));
 }
 
 // On-call pages already placed, per call. Urgent duty is never superseded, so
@@ -708,6 +739,8 @@ export function registerAzulOfficeTransferCallback(callId: string, cb: AzulOffic
   officeTransferCallbacks.set(callId, cb);
 }
 export function unregisterAzulOfficeTransferCallback(callId: string): void {
+  // The caller's speech is released after this: latch its symptom route now.
+  latchHeardSymptom(callId, callMetadataForDB.get(callId)?.twilioCallSid);
   officeTransferCallbacks.delete(callId);
   transferTargets.delete(callId);
   // A queued filing, or a hand-off answered after the sweep, must still see
@@ -1081,15 +1114,10 @@ export async function fileLocationQueueTicket(
      * refuses it (its dept-8 name gate can reject 'Unknown Caller'), the
      * location-queue post below still files it, urgent, so nothing is lost.
      */
-    const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
     const urgent =
       reason === 'urgent_symptom' ||
-      (meta?.symptomUrgent === true ||
-      assessUrgentSymptom({
-        callSid: meta?.callSid,
-        callId: meta?.callId,
-        texts: [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''],
-      }).status === 'urgent');
+      meta?.symptomUrgent === true ||
+      (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? '']));
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
       // A throw or timeout here must not skip the location-queue post: the
@@ -1294,10 +1322,7 @@ function fileRebook(callId: string): Promise<boolean> {
   // ever upgrades: once urgent it is kept with the reserved payload for every
   // retry (speech may be released meanwhile).
   r.filing = (async () => {
-    if (!r.symptomUrgent) {
-      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
-      if (assessUrgentSymptom({ callSid: r.callSid, callId, texts: [handoff.callContext.reasonForCall ?? ''] }).status === 'urgent') r.symptomUrgent = true;
-    }
+    if (!r.symptomUrgent && (await symptomUrgentFor(callId, r.callSid, [handoff.callContext.reasonForCall ?? '']))) r.symptomUrgent = true;
     return fileTicketWithRetry(callId, r.callSid, handoff, '{}', rebookTicketKey(callId), false, true, undefined, r.symptomUrgent);
   })()
     .then((ok) => {
@@ -1335,7 +1360,7 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     }
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office);
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, needsAfterHours(callId, o));
   }
 }
 
@@ -1408,9 +1433,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // The rebook ticket first: its own key, whatever else the call needs.
     if (events?.some((e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked')) {
       const m = callMetadataForDB.get(callId) ?? metaAtEntry;
-      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
-      reserveRebook(callId, { name: m?.callerName, phone: m?.from }, m?.twilioCallSid,
-        assessUrgentSymptom({ callSid: m?.twilioCallSid, callId, texts: [] }).status === 'urgent');
+      reserveRebook(callId, { name: m?.callerName, phone: m?.from }, m?.twilioCallSid, await symptomUrgentFor(callId, m?.twilioCallSid, []));
     }
     const rebookOwed = rebooks.has(callId);
     if (rebookOwed) {
@@ -1865,13 +1888,14 @@ export function createAzulSchedulingAgent(
       // reserves the call's rebook ticket here, at first detection; past the
       // sweep, it is filed here too (same key and payload as the sweep's).
       trackInFlightHandoff(metadata?.callId, (async () => {
+        // Latch the caller's speech before the await (teardown may release it).
+        await symptomUrgentFor(metadata?.callId, metadata?.callSid, []);
         const result = await tracked('sage_reschedule', compact({ ...args, callId: metadata?.callId }));
         const callId = metadata?.callId;
         if (callId && isPartialReschedule(result)) {
           const meta = callMetadataForDB.get(callId);
           const sid = meta?.twilioCallSid ?? metadata?.callSid;
-          const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
-          const symptomAtDetection = assessUrgentSymptom({ callSid: sid, callId, texts: [] }).status === 'urgent';
+          const symptomAtDetection = await symptomUrgentFor(callId, sid, []);
           reserveRebook(callId, { name: meta?.callerName, phone: meta?.from ?? metadata?.callerPhone }, sid, symptomAtDetection);
           if (sweptCalls.has(callId)) {
             console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule after the sweep; filing its rebook ticket');
@@ -2068,13 +2092,11 @@ export function createAzulSchedulingAgent(
       const sentGeneration = ++sentHandoffGeneration;
       // The caller's words, read BEFORE routing is awaited: teardown may
       // release the speech while the service answers.
-      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
       const symptomTexts = [
         String((args as { reasonForCall?: unknown }).reasonForCall ?? ''),
         String((args as { patientResponse?: unknown }).patientResponse ?? ''),
       ];
-      const symptomBeforeRouting =
-        assessUrgentSymptom({ callSid: metadata?.callSid, callId: metadata?.callId, texts: symptomTexts }).status === 'urgent';
+      const symptomBeforeRouting = await symptomUrgentFor(metadata?.callId, metadata?.callSid, symptomTexts);
       const result = await tracked('sage_handoff', compact({
         ...rest,
         patient: compact({
@@ -2123,11 +2145,7 @@ export function createAzulSchedulingAgent(
       // and what the model hears stay on the hand-off's own urgency).
       const symptomUrgent =
         symptomBeforeRouting ||
-        assessUrgentSymptom({
-          callSid: metadata?.callSid,
-          callId: metadata?.callId,
-          texts: [handoffContext.callContext.reasonForCall ?? '', handoffContext.callContext.patientResponse ?? ''],
-        }).status === 'urgent';
+        (await symptomUrgentFor(metadata?.callId, metadata?.callSid, [handoffContext.callContext.reasonForCall ?? '', handoffContext.callContext.patientResponse ?? '']));
       const filingUrgent = urgent || symptomUrgent;
       // The filer's After Hours route (urgent_symptom, or the caller's words):
       // its own key, so it never replays an urgent location ticket.
@@ -2278,7 +2296,8 @@ export function createAzulSchedulingAgent(
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
           if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
-            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office);
+            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office,
+              covering.handoff.handoffReason === 'urgent_symptom' || covering.symptomUrgent === true || symptomHeard.has(handoffCallId));
           }
           return filed;
         };
