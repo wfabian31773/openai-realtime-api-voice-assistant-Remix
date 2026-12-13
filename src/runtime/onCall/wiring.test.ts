@@ -6,6 +6,7 @@
  * Every phone is a 555 number.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ackResultOf } from "./providerCall";
 import { buildOnCallWiring } from "./wiring";
 import { createFakeOnCallStore } from "./store.fake";
 import { syntheticRotation } from "./testRotation";
@@ -220,7 +221,7 @@ describe("a chain left open when the rotation is switched off", () => {
     expect(tw.calls).toHaveLength(1);
     const attempt = Number(new URL(String(tw.calls[0].statusCallback)).searchParams.get("attempt"));
     const reply = await off.runner!.onProviderAck(attempt, "1");
-    expect(reply).toBe("accepted");
+    expect(ackResultOf(reply)).toBe("accepted");
     expect((await store.getEscalationByCall(esc!.callSid))!.status).toBe("accepted");
   });
 });
@@ -320,7 +321,7 @@ describe("running", () => {
     const sent = tw.texts.filter((t) => t.to === "+15550002222");
     expect(sent).toHaveLength(1);
     expect(sent[0].from).toBe(CALLER_ID);
-    expect(sent[0].body).toMatch(/\[TEST MODE\]/);
+    expect(sent[0].body).toMatch(/\(TEST MODE\)/);
     expect(sent[0].body).toMatch(/THE ON-CALL ESCALATION COULD NOT START/);
   });
 
@@ -340,7 +341,7 @@ describe("running", () => {
     const sent = tw.texts.filter((t) => t.to === "+15550004441");
     expect(sent).toHaveLength(1);
     expect(sent[0].from).toBe(CALLER_ID);
-    expect(sent[0].body).toMatch(/\[TEST MODE\]/);
+    expect(sent[0].body).toMatch(/\(TEST MODE\)/);
     expect(sent[0].body).toMatch(/THE ON-CALL ESCALATION COULD NOT START/);
   });
 
@@ -362,7 +363,7 @@ describe("running", () => {
     expect(tw.texts.filter((t) => t.to === "+15550002222")).toHaveLength(0);
     const sent = tw.texts.filter((t) => t.to === "+15550007777");
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).not.toMatch(/\[TEST MODE\]/);
+    expect(sent[0].body).not.toMatch(/\(TEST MODE\)/);
     expect(sent[0].body).toMatch(/THE ON-CALL ESCALATION COULD NOT START/);
   });
 

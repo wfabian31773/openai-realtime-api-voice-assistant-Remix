@@ -2794,9 +2794,18 @@ import { callEnvironment } from "./callRecord";
  * chain as a key press does (onCall/providerTakeLink.ts). The text and the
  * warm transfer briefing say when the caller speaks Spanish. Above v324
  * (main). MIGRATION: migrations/add_on_call_take_link.sql (adds kind 'link').
+ *
+ * v327 on-call-text-short (Wayne, 2026-12-13, after Dr. Pabalan got the calls
+ * but none of the texts): every on-call text is plain GSM-7, one short line
+ * per fact, at most 4 segments (onCall/onCallText.ts); Twilio refused all five
+ * of his texts at 11 or more segments (error 30019, AT&T). Each text carries a
+ * delivery-status callback (onCall/smsStatus.ts) and a refused one is followed
+ * by one short fallback text; the provider call reads the callback number
+ * aloud instead of saying the details are in a text. No migration. Above v325
+ * (live); v326 is held by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v325-on-call-taken-link-20261212";
+  "voice-runtime-v327-on-call-text-short-20261213";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

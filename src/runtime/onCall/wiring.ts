@@ -17,11 +17,14 @@ import { e164, onCallHealth, readOnCallConfig, rotationCallerId, type OnCallConf
 import { createRotationCache } from "./routing";
 import { createOnCallRunner, type OnCallRunner, type OnCallRunnerDeps } from "./runner";
 import { createPgOnCallStore, type OnCallStore, type Query } from "./store";
+import { smsStatusUrl } from "./smsStatus";
 
 type Env = Record<string, string | undefined>;
 
 interface MinimalTwilio {
-  messages: { create(opts: { body: string; from: string; to: string }): Promise<{ sid: string }> };
+  messages: {
+    create(opts: { body: string; from: string; to: string; statusCallback?: string }): Promise<{ sid: string }>;
+  };
   calls: {
     (sid: string): { update(opts: { status: "completed" }): Promise<unknown> };
     create(opts: {
@@ -45,6 +48,8 @@ export interface OnCallWiringDeps {
   hubQuery?: Query;
   /** Injected for tests; production uses the Console pool when it is configured. */
   consoleQuery?: Query | null;
+  /** Injected for tests; production reads the call's ticket from the call log. */
+  ticketNumberFor?: (callSid: string) => Promise<string | undefined>;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -87,9 +92,24 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
       return client;
     });
 
+  // Every on-call text asks Twilio to report whether it was delivered
+  // (smsStatus.ts): the API accepting a text is not the phone getting it.
   const sendSms: OnCallRunnerDeps["sendSms"] = async (input) => {
-    const m = await (await twilio()).messages.create({ body: input.body, from: input.from, to: input.to });
+    const statusCallback = smsStatusUrl(host, input.callSid);
+    const m = await (await twilio()).messages.create({
+      body: input.body,
+      from: input.from,
+      to: input.to,
+      ...(statusCallback ? { statusCallback } : {}),
+    });
     return { sid: m.sid };
+  };
+
+  // The ticket the call already holds, for the texts. Loaded on first use (the
+  // storage module validates the database URL when it loads).
+  const ticketNumberFor = async (callSid: string): Promise<string | undefined> => {
+    const { storage } = await import("../../../server/storage");
+    return (await storage.getCallLogBySid(callSid))?.ticketNumber ?? undefined;
   };
 
   // The text that says nobody took the call goes where today's urgent text
@@ -185,6 +205,7 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
     host,
     linkEnv: env,
     sendSms,
+    ticketNumberFor: deps.ticketNumberFor ?? ticketNumberFor,
     placeCall: async (input) => {
       let client: Awaited<ReturnType<typeof twilio>>;
       try {
@@ -222,7 +243,7 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
   return {
     config,
     health: { ...onCallHealth(config), running: true },
-    transfer: { runner, config, store, rotation, consoleQuery, sendSms, now },
+    transfer: { runner, config, store, rotation, consoleQuery, sendSms, ticketNumberFor: deps.ticketNumberFor ?? ticketNumberFor, now },
     runner,
   };
 }

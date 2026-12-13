@@ -242,7 +242,7 @@ describe("an urgent after-hours call with the rotation on", () => {
     expect(order).toEqual([`sms:${TEST_PHONES[0]}`, `dial:${TEST_PHONES[0]}`]);
     expect(built.texts[0].from).toBe(ROTATION_CALLER_ID);
     expect(built.texts[0].body).toContain("Sudden loss of vision in the left eye");
-    expect(built.texts[0].body).toContain("[TEST MODE]");
+    expect(built.texts[0].body).toContain("(TEST MODE)");
 
     transfer.handleAccept(signed(TRANSFER_ACCEPT_PATH, { CallSid: "CAoffice", Digits: "1" }));
     await outcome;
@@ -1232,7 +1232,7 @@ describe("live mode: a level with no phone", () => {
     const director = base.providers.find((p) => p.id === IE_DIRECTOR)!;
     expect(dialed[0].to).toBe(director.phone);
     expect(built.texts[0].to).toBe(director.phone);
-    expect(built.texts[0].body).not.toContain("[TEST MODE]");
+    expect(built.texts[0].body).not.toContain("(TEST MODE)");
     // The first provider's text says who was passed over and why, so they
     // know the chain started with them (review of #514, round 10).
     const skipped = base.providers.find((p) => p.id === 1)!;

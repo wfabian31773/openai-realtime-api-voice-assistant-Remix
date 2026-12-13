@@ -36,7 +36,8 @@ const VOICE = "Polly.Joanna";
 
 export const PROVIDER_CALL_OPENING =
   "This is the Azul Vision answering service. You have an urgent patient who needs a call back. " +
-  "The details are in the text message we just sent you. Press any key to take this patient.";
+  "We also texted you the details, but that text may not reach you. " +
+  "Press any key to take this patient, and we will read you the callback number.";
 /**
  * The opening when no text with the patient's details reached this number on
  * this escalation (every send to it failed). It claims no text, and tells the
@@ -48,10 +49,10 @@ export const PROVIDER_CALL_OPENING_NO_TEXT =
   "We could not text you the details. Press any key to take this patient, and we will read you the callback number.";
 export const PROVIDER_CALL_REPEAT = "Press any key to take this patient.";
 export const PROVIDER_ACCEPTED_LINE =
-  "Thank you. This patient is yours. The callback number is in the text message. Goodbye.";
+  "Thank you. This patient is yours. Please call the patient back now. Goodbye.";
 /** Accepted, no details text reached this number, and there is no callback number to read. */
 export const PROVIDER_ACCEPTED_NO_NUMBER_LINE =
-  "Thank you. This patient is yours. We could not text you the details, and we cannot read you a callback number. Goodbye.";
+  "Thank you. This patient is yours. We have no callback number to read you. Look for the text, or the ticket, and call the patient back now. Goodbye.";
 /**
  * The ack could not be recorded, on a call whose details text was sent.
  * Nothing marks the patient taken, so the chain carries on to the next level;
@@ -60,7 +61,7 @@ export const PROVIDER_ACCEPTED_NO_NUMBER_LINE =
  */
 export const PROVIDER_ACK_FAILED_LINE =
   "We could not record that, so we will keep trying to reach a provider for this patient. " +
-  "If you can, please call the patient from the number in the text message. Goodbye.";
+  "If you can, please call the patient back now. Goodbye.";
 /** The ack could not be recorded, on a call whose details text did not reach the provider. */
 export const PROVIDER_ACK_FAILED_NO_TEXT_LINE =
   "We could not record that, and the text with the patient's details did not reach you. We will keep trying to reach a provider for this patient. Goodbye.";
@@ -72,7 +73,7 @@ export const PROVIDER_ACK_FAILED_NO_TEXT_LINE =
  */
 export const PROVIDER_ACK_FAILED_STOPPED_LINE =
   "We could not record that, and we are no longer calling other providers for this patient. " +
-  "If you can, please call the patient from the number in the text message. Goodbye.";
+  "If you can, please call the patient back now. Goodbye.";
 /** The same, on a call whose details text did not reach the provider. */
 export const PROVIDER_ACK_FAILED_STOPPED_NO_TEXT_LINE =
   "We could not record that, and the text with the patient's details did not reach you. " +
@@ -103,7 +104,7 @@ export function acceptedWithNumberLine(callbackNumber: string): string | null {
   const spoken = spokenDigits(callbackNumber);
   if (!spoken) return null;
   return (
-    `Thank you. This patient is yours. We could not text you the details. ` +
+    `Thank you. This patient is yours. ` +
     `The callback number is ${spoken}. Again, the callback number is ${spoken}. Goodbye.`
   );
 }
@@ -119,7 +120,7 @@ export const PROVIDER_CLOSED_LINE = "This urgent call has already been closed. T
  */
 export const PROVIDER_TOO_LATE_LINE =
   "Thank you. We could not reach a provider in time, so our team has been asked to call this patient back. " +
-  "If you can, please call the patient from the number in the text message. Goodbye.";
+  "If you can, please call the patient back now. Goodbye.";
 /** The same, when no text with the patient's details reached this number. */
 export const PROVIDER_TOO_LATE_NO_TEXT_LINE =
   "Thank you. We could not reach a provider in time, so our team has been asked to call this patient back. Goodbye.";
@@ -204,7 +205,7 @@ export function attemptIdFrom(originalUrl: string): number | null {
   return id > 0 ? id : null;
 }
 
-function field(body: Record<string, unknown>, key: string): string {
+export function field(body: Record<string, unknown>, key: string): string {
   const v = body?.[key];
   if (typeof v === "string") return v;
   if (Array.isArray(v) && typeof v[0] === "string") return v[0];
@@ -212,7 +213,7 @@ function field(body: Record<string, unknown>, key: string): string {
 }
 
 /** The fail-closed entry gate the call webhooks use (voiceWebhook's own rule). */
-function gate(req: WebhookRequest, env: Record<string, string | undefined>): WebhookResponse | null {
+export function gate(req: WebhookRequest, env: Record<string, string | undefined>): WebhookResponse | null {
   const sig = checkTwilioSignature(req, env);
   if (sig === "no_auth_token") return buildUnavailableTwiml(200, RUNTIME_UNAVAILABLE_LINE);
   if (sig === "invalid") return { status: 403, contentType: "text/plain", body: "invalid signature" };
@@ -228,6 +229,8 @@ export interface ProviderCallWebhookDeps {
     onProviderStatus(attemptId: number, callStatus: string): Promise<void>;
     /** The "Taken" link's button (providerTakeLink.ts). */
     onProviderTap?(escalationId: number, levelIndex: number): Promise<TapResult>;
+    /** A text's delivery status (smsStatus.ts). */
+    onSmsStatus?(callSid: string, messageSid: string, status: string, errorCode: string): Promise<void>;
   };
   log?: (line: string) => void;
 }
