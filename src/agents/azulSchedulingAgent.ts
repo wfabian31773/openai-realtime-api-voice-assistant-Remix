@@ -381,12 +381,16 @@ function obligationTicketKey(callId: string, o: TransferObligation): string {
  * that joins the same call-back (same callbackId) dedupes onto the same
  * ticket; without a callbackId, by the hand-off's per-call sequence.
  */
-function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false): string {
+function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false, office?: string): string {
   const id = answer?.callbackId;
   const base = id !== undefined && id !== null && String(id).trim() !== '' ? `cb${String(id)}` : String(seq);
   // An urgent hand-off that joins an already-ticketed call-back gets its own
-  // key, so the service never replays the earlier routine ticket for it.
-  return urgent ? `${base}-u` : base;
+  // key, so the service never replays the earlier routine ticket for it. Its
+  // office is in the key too (urgent duty is never superseded): an urgent
+  // request for another office that shares the call-back is a ticket of its
+  // own, while a same-office retry still dedupes.
+  const officeSlug = office?.replace(/[^a-z0-9]/g, '');
+  return urgent ? `${base}-u${officeSlug ? '-' + officeSlug : ''}` : base;
 }
 /** The sweep's own unresolved-call ticket (the rebook has its own key: rebookTicketKey). */
 function sweepTicketKey(callId: string): string {
@@ -2093,7 +2097,7 @@ export function createAzulSchedulingAgent(
         });
         // The newest target's packet replaces any older office's obligation
         // (an urgent one only for the same office).
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent), seq: sentGeneration, urgent, office: handoffOffice });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent, handoffOffice), seq: sentGeneration, urgent, office: handoffOffice });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -2105,7 +2109,7 @@ export function createAzulSchedulingAgent(
         // ticket of an earlier call-back that shared its callbackId.
         const lateTransfer = callOver && transferAnswer;
         const ticketKey = handoffCallId
-          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent) + (lateTransfer ? `-r${sentGeneration}` : ''))
+          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent, handoffOffice) + (lateTransfer ? `-r${sentGeneration}` : ''))
           : undefined;
         const file = async () => {
           // Queued behind another filing: a routine ticket whose caller has since
