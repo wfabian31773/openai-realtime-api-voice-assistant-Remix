@@ -1395,6 +1395,7 @@ async function fileTicketWithRetry(
   // location-routed filing was retried is a new escalation: filed separately
   // under its own After Hours key, same payload, never by re-routing the
   // location key (whose first post may have saved).
+  let escalationFailed = false;
   if (seen.afterHoursRouted === false && !heardBefore) {
     latchHeardSymptom(callId, callSid);
     if (symptomHeard.has(callId)) {
@@ -1410,7 +1411,8 @@ async function fileTicketWithRetry(
       } else {
         // The escalation is owed: not done, so the caller keeps its duty (a
         // rebook keeps its reservation) even though the location ticket filed.
-        return false;
+        // The original filing's own failure is still reported below.
+        escalationFailed = true;
       }
     }
   }
@@ -1430,7 +1432,7 @@ async function fileTicketWithRetry(
         }),
     );
   }
-  return filed;
+  return filed && !escalationFailed;
 }
 
 /**

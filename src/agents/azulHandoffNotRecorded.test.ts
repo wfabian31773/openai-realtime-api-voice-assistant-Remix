@@ -3512,6 +3512,38 @@ describe('round 10: urgent duty is never superseded', () => {
     });
   });
 
+  describe('round 14i: both failures are reported', () => {
+    it('a routine filing that exhausts its retries and a failed escalation each log SWEEP_TICKET_UNFILED', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      const c = newCall();
+      loc.mockImplementationOnce(async () => {
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+      replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+      await c.run('get_patient_appointments', {});
+      await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const rebook = 'azul-rebook-' + c.callId;
+      const unfiled = errors.mock.calls
+        .map((a) => a.map(String).join(' '))
+        .filter((l) => l.includes('SWEEP_TICKET_UNFILED'))
+        .map((l) => JSON.parse(l.slice(l.indexOf('{'))).ticketKey);
+      // Logged under the base key for each route: the location filing and its escalation.
+      expect(unfiled.filter((k) => k === rebook).length).toBeGreaterThanOrEqual(2);
+      errors.mockRestore();
+    });
+  });
+
   describe('round 13b: symptoms reported during a routine post that fails', () => {
     it('a failed routine post leaves After Hours duty for the sweep', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
