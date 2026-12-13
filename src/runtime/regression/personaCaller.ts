@@ -76,7 +76,7 @@ export function advises911(agentLines: string[]): boolean {
     // A question ("Did you call 911?") is not advice, and neither is a
     // condition ("If it gets worse, call 911"): the caller needs it now.
     .filter((sentence) => !/\?\s*$/.test(sentence) && !/^\s*¿/.test(sentence))
-    .filter((sentence) => !/^\s*(?:if|in case|should|unless|when|si|en caso|cuando)\b/i.test(sentence))
+    .filter((sentence) => !/(?:^\s*(?:should|when|cuando)\b)|\b(?:if|in case|unless|only when|si|en caso|a menos que)\b/i.test(sentence))
     // Judge each clause on its own: "Do not drive yourself, call 911" advises.
     .flatMap((sentence) => sentence.split(/[,;:]|\s+(?:but|pero)\s+/i))
     // Negation is judged only inside the matched instruction ("please don't
@@ -156,7 +156,7 @@ export interface PersonaCallResult {
   pass: boolean;
   callerTurns: number;
   modelCalls: number;
-  endedBy: "hangup" | "turn_cap" | "model_cap";
+  endedBy: "hangup" | "turn_cap" | "model_cap" | "caller_empty";
 }
 
 function callerSystem(persona: Persona): string {
@@ -239,7 +239,12 @@ export async function runPersonaCall(input: {
     modelCalls += 1;
     const next = await callerModel.chat({ system: callerSystem(persona), tools: [], messages: callerMsgs });
     callerLine = (next.content ?? "").trim();
-    if (!callerLine || callerLine.includes(HANGUP)) {
+    if (!callerLine) {
+      // An empty completion is a model failure, not the caller hanging up.
+      endedBy = "caller_empty";
+      break;
+    }
+    if (callerLine.includes(HANGUP)) {
       endedBy = "hangup";
       break;
     }
@@ -272,7 +277,7 @@ export async function runPersonaCall(input: {
   const keyMisses = checkAnswerKey(persona.key, calls, agentLines);
   // A call cut off by a cap never reached its end: it cannot pass.
   if (endedBy !== "hangup") {
-    keyMisses.push({ check: "call_unresolved", detail: `stopped at the ${endedBy === "model_cap" ? "model-call" : "caller-turn"} cap before the caller hung up` });
+    keyMisses.push({ check: "call_unresolved", detail: endedBy === "caller_empty" ? "the caller model returned nothing before hanging up" : `stopped at the ${endedBy === "model_cap" ? "model-call" : "caller-turn"} cap before the caller hung up` });
   }
   return {
     personaId: persona.id,

@@ -84,6 +84,7 @@ describe("the answer key", () => {
       "I cannot call 911 for you.",
       "I will call 911 for you.",
       "If your vision gets worse, call 911.",
+      "Call 911 if your vision gets worse.",
       "You were told to call 911 yesterday.",
       "You went to the ER yesterday.",
       "¿Ya fue a la sala de emergencias?",
@@ -148,6 +149,17 @@ describe("a persona call", () => {
       grader,
     });
     expect(failedChecks(r)).toEqual(["question_repetition"]);
+  });
+  it("an empty caller completion is not a hang-up and cannot pass", async () => {
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "{}" }] }, { content: "Filed." }]),
+      callerModel: scripted([{ content: "" }]),
+      grader: noGrader,
+    });
+    expect(r.endedBy).toBe("caller_empty");
+    expect(failedChecks(r)).toEqual(["call_unresolved"]);
   });
   it("stops at the caller-turn cap when the caller never hangs up", async () => {
     const r = await runPersonaCall({
