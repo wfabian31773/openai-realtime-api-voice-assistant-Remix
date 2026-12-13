@@ -903,6 +903,8 @@ describe('round 10: urgent duty is never superseded', () => {
     release();
     const out = await older;
     expect(out.result.superseded).toBe(true);
+    // No target was registered, so nothing else connects this caller: the page runs.
+    expect(page).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(out)).toMatch(/nearest emergency room or call 911/);
     await new Promise((r) => setTimeout(r, 300));
     // Newer tickets share the call's idempotency key: the URGENT one must exist.
@@ -910,6 +912,46 @@ describe('round 10: urgent duty is never superseded', () => {
     const t = await c.run('transfer_to_office', {});
     expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
     c.end();
+  });
+
+  it('an urgent cold transfer withdrawn by a later ladder refusal still pages on-call', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    const waitRelease = deferFirstThen({ ...recordedTransfer, callbackId: 95 }, {});
+    const older = c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    const release = await waitRelease();
+    const refused = await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'patient_requested_human', schedulableHere: 'yes' });
+    expect(refused.result.error).toBe('offer_first');
+    release();
+    await older;
+    expect(page).toHaveBeenCalledTimes(1);
+    const t = await c.run('transfer_to_office', {});
+    expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+    c.end();
+  });
+
+  it('an urgent cold transfer that IS registered is a live transfer: no page', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 96 } } }];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    expect(page).not.toHaveBeenCalled();
+    c.end();
+  });
+
+  it('the sweep files the NEWEST transfer packet, not an older withdrawn one', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 97 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Encinitas OCS', callbackId: 98 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Encinitas', reasonForCall: 'encinitas question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/encinitas question/);
+    expect(text).not.toMatch(/oceanside question/);
   });
 
   it('two urgent hand-offs (one routed by the service alone) page on-call only once', async () => {
