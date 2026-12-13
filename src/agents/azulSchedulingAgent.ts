@@ -36,6 +36,21 @@ import { callerSpeech, guardIdentityArgs, surnameDisagrees, lastIdentityAttempt 
 // The prompt lives in its own module so a test can load it without a database.
 // See the header of azulSchedulingPrompt.ts for why that matters.
 import { ladderVerdict } from './azulHandoffLadder';
+import {
+  asksCallerToCallOffice,
+  attemptRefFromBookAnswer,
+  classifyHandoffAnswer,
+  isRecordedOutcome,
+  isUrgentHandoff,
+  modelAnswerForUnrecorded,
+  resolveAttemptRef,
+  unwrapToolAnswer,
+  urgentDialFailedInstruction,
+  URGENT_SAFETY_ADVICE,
+  supersededHandoffAnswer,
+  withdrawnTransferAnswer,
+  callbackOnlyAnswer,
+} from './azulHandoffOutcome';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
 import type { AzulPrecontext, AzulSchedulingMetadata } from './azulSchedulingPrompt';
@@ -292,6 +307,25 @@ const failedTransferAttempts = new Map<string, {
   resultRaw: string;
 }>();
 
+// Transfers a later hand-off WITHDREW before they were dialled. Only the end-of-
+// call sweep reads this: if the call ends with nothing filed, it files for the
+// withdrawn hand-off's own office and context instead of a generic ticket.
+const withdrawnTransfers = new Map<string, {
+  handoff: Parameters<typeof fileLocationQueueTicket>[0];
+  resultRaw: string;
+}>();
+
+// On-call pages already placed, per call. Urgent duty is never superseded, so
+// every urgent hand-off pages; this keeps two of them from dialling twice.
+const ON_CALL_PAGE_WINDOW_MS = 120_000;
+const onCallPages = new Map<string, number>();
+function claimOnCallPage(callId: string): boolean {
+  const last = onCallPages.get(callId);
+  if (last !== undefined && Date.now() - last < ON_CALL_PAGE_WINDOW_MS) return false;
+  onCallPages.set(callId, Date.now());
+  return true;
+}
+
 /** Record that the office ACCEPTED a live transfer for this call. Terminal. */
 export function markAzulTransferAccepted(callId: string): void {
   transferredCalls.add(callId);
@@ -311,7 +345,8 @@ export function unregisterAzulOfficeTransferCallback(callId: string): void {
   transferredCalls.delete(callId);
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
-  // NOT failedTransferAttempts — teardown calls this BEFORE
+  onCallPages.delete(callId);
+  // NOT failedTransferAttempts / withdrawnTransfers — teardown calls this BEFORE
   // sweepAzulUnresolvedCall (voiceAgentRoutes.ts:2574 vs :2582), and the sweep
   // is now the only thing that files a failed-transfer ticket. Clearing here
   // would delete the record it reads and silently file nothing at all. The
@@ -479,7 +514,7 @@ export async function callEyecareTool(
           ? {
               fatal_auth: true,
               agent_instruction:
-                "This is an authentication failure on OUR side, not a hiccup. DO NOT RETRY — a retry cannot fix it. Tell the caller plainly that you're having a system problem on your end, then call sage_handoff (reason api_failure) so a callback is created, and tell them someone will call them back at this number. NEVER tell the caller to phone the office themselves.",
+                "This is an authentication failure on OUR side, not a hiccup. DO NOT RETRY — a retry cannot fix it. Tell the caller plainly that you're having a system problem on your end, then call sage_handoff (reason api_failure) and follow its answer: promise a call-back only if it answers ok: true with promise_callback. NEVER tell the caller to phone the office themselves, EXCEPT when the scheduling service answers next_action ask_caller_to_call_office: then say what it gives you.",
             }
           : {}),
       });
@@ -926,6 +961,12 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // nothing on the schedule.
     if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
     const meta = callMetadataForDB.get(callId);
+    const withdrawn = withdrawnTransfers.get(callId);
+    if (withdrawn && !reschedulePartial) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended after its transfer was withdrawn — filing the withdrawn hand-off's ticket");
+      await fileLocationQueueTicket(withdrawn.handoff, withdrawn.resultRaw, { callId, callSid: meta?.twilioCallSid });
+      return;
+    }
     console.warn(
       reschedulePartial
         ? `[AZUL-SCHED] SWEEP: call ${callId} left a PARTIAL reschedule — patient has no appointment; filing urgent ticket`
@@ -950,6 +991,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     failedTransferAttempts.delete(callId);
+    withdrawnTransfers.delete(callId);
   }
 }
 
@@ -994,6 +1036,25 @@ export function createAzulSchedulingAgent(
     callSid: metadata?.callSid,
     dialedNumber: metadata?.dialedNumber,
   });
+
+  /**
+   * The attemptRef this call's latest sage_book answer carried. The service
+   * issues it; a sage_handoff about that booking sends it back so the hand-off
+   * joins the call-back the booking already recorded instead of making a
+   * second. Held in this call's own closure, so a sage_book answer that lands
+   * after the call is torn down has nothing global to repopulate.
+   */
+  let bookingAttemptRef: string | undefined;
+  /** Counts this call's sage_handoff calls; see the generation check there. */
+  let handoffGeneration = 0;
+  /**
+   * Counts only the hand-offs that reached the scheduling service. Only one of
+   * those can take over another's responsibility (ticket, on-call page, what
+   * the caller hears); a hand-off refused locally (ladder, identity) cannot.
+   */
+  let sentHandoffGeneration = 0;
+  /** Counts this call's sage_book calls, so a slower, older booking cannot overwrite a newer one's attemptRef. */
+  let bookingGeneration = 0;
 
   /** Calls whose identity the SERVER confirmed. Drives the sage_handoff
    *  fallback below; independent of the director, which can be switched off. */
@@ -1078,6 +1139,13 @@ export function createAzulSchedulingAgent(
           heartbeat = setInterval(fire, HOLDING_UPDATE_MS);
         }, HOLDING_FIRST_MS)
       : null;
+    // sage_reschedule counts too: a partial reschedule is handed off as
+    // booking_status_unknown, and must never inherit an earlier booking's ref.
+    const startsWrite = name === 'sage_book' || name === 'sage_reschedule';
+    const bookingCall = startsWrite ? ++bookingGeneration : 0;
+    // A booking in flight replaces whatever ref an earlier one left: a hand-off
+    // during it must not join the earlier booking's call-back.
+    if (startsWrite) bookingAttemptRef = undefined;
     try {
       const result = await callEyecareTool(name, args);
       const ms = Date.now() - started;
@@ -1096,6 +1164,12 @@ export function createAzulSchedulingAgent(
         markDirectorVerified(result);
         void stampVerifiedIdentity(result);
       }
+      // Every sage_book answer replaces the remembered ref, so one without a
+      // ref clears an earlier booking's: a later hand-off must never join the
+      // call-back of a booking it is not about.
+      // Only the newest booking on the call may set it: an older one that
+      // answers late is not the booking a later hand-off is about.
+      if (name === 'sage_book' && bookingCall === bookingGeneration) bookingAttemptRef = attemptRefFromBookAnswer(result);
       return result;
     } finally {
       if (firstBeat) clearTimeout(firstBeat);
@@ -1182,7 +1256,7 @@ export function createAzulSchedulingAgent(
   const sageBookTool = tool({
     name: 'sage_book',
     description:
-      "Rules-gated booking BY OPTION NUMBER: pass the number of the option the caller chose from the LATEST sage_availability offer, plus confirmedTimeSpoken — the time you read back to them. All slot details resolve server-side, and a slot without a live offer cannot be booked. The server REFUSES the booking when confirmedTimeSpoken doesn't match the option you picked ('confirmed_time_mismatch') — that means you offered a time the system never gave you; nothing was written, so re-run sage_availability with that time and offer only what comes back. Books in NextGen, then CONFIRMS the appointment exists before claiming success. The returned booking_status is the ONLY truth: 'confirmed' = booked (speak the returned 'say' confirmation); anything else means DO NOT tell the patient they are booked (on 'unknown' a scheduler callback has already been created — read the returned patient_script; on a token error, re-run sage_availability and offer only what it returns).",
+      "Rules-gated booking BY OPTION NUMBER: pass the number of the option the caller chose from the LATEST sage_availability offer, plus confirmedTimeSpoken — the time you read back to them. All slot details resolve server-side, and a slot without a live offer cannot be booked. The server REFUSES the booking when confirmedTimeSpoken doesn't match the option you picked ('confirmed_time_mismatch') — that means you offered a time the system never gave you; nothing was written, so re-run sage_availability with that time and offer only what comes back. Books in NextGen, then CONFIRMS the appointment exists before claiming success. The returned booking_status is the ONLY truth: 'confirmed' = booked (speak the returned 'say' confirmation); anything else means DO NOT tell the patient they are booked (on 'unknown' read the returned patient_script and follow its agent_instruction, which says whether a call-back was recorded — promise one only if it says so (this app passes the booking's attemptRef to sage_handoff itself); on a token error, re-run sage_availability and offer only what it returns).",
     parameters: z.object({
       optionNumber: z.number().describe('The NUMBER of the option the caller chose from the LATEST availability offer: 1 for the first option, 2 for the second. The server resolves the slot AND the verified patient — you never handle IDs.'),
       confirmedTimeSpoken: z.string().describe("REQUIRED. The clock time you READ BACK to the caller and they agreed to, in 24-hour HH:MM ('10:00', '14:30'). Send what you actually said out loud — not the option's time copied from the result. If those two differ the booking is refused, which is exactly what protects a caller who agreed to 10:00 from being booked at 8:10."),
@@ -1231,7 +1305,7 @@ export function createAzulSchedulingAgent(
   const sageHandoffTool = tool({
     name: 'sage_handoff',
     description:
-      "Create a handoff packet and get routing (queue/team, transfer number, patient script, staff summary). ALWAYS call this before transferring or promising a callback — no transfer without a packet. ALWAYS pass locationName — the office the caller wants or was being scheduled at. The RESULT's method decides what happens next: 'cold_transfer' → tell the caller you're connecting them, then call transfer_to_office; 'callback' → promise the callback. Urgent symptoms use handoffReason 'urgent_symptom' with method 'urgent_escalation'.",
+      "Create a handoff packet and get routing (queue/team, transfer number, patient script, staff summary). ALWAYS call this before transferring or promising a callback — no transfer without a packet. ALWAYS pass locationName — the office the caller wants or was being scheduled at. The RESULT's ok and next_action decide what happens next. Only when it answers ok: true: 'transfer_to_office' → tell the caller you're connecting them, then call transfer_to_office; 'promise_callback' → promise the callback. If it answers next_action 'ask_caller_to_call_office' (callback_recorded false or 'unconfirmed'), NO call-back is confirmed: promise no call-back, do not transfer, do not call sage_handoff again for it, read its say, which asks the caller to call the office, and follow its voice_app_instruction. An identity_required answer is not that: follow its agent_instruction. Urgent symptoms use handoffReason 'urgent_symptom' with method 'urgent_escalation'.",
     parameters: z.object({
       handoffReason: z.enum([
         'patient_requested_human', 'urgent_symptom', 'no_acceptable_availability',
@@ -1266,6 +1340,21 @@ export function createAzulSchedulingAgent(
       const { patientName, patientDob, patientPhone,
         reasonForCall, requestedLocation, requestedTimeframe,
         urgencyScreenResult, patientResponse, schedulableHere, ...rest } = args;
+
+      // This hand-off's place in the call's order. A slower, older hand-off
+      // that answers after a newer one must not register its transfer target.
+      const generation = ++handoffGeneration;
+
+      // Each hand-off starts by withdrawing any transfer target an earlier one
+      // left on this call: only the latest answer may authorize a transfer, so
+      // a later callback-only answer, a refusal or a failure leaves nothing for
+      // transfer_to_office to dial. A recorded cold_transfer below registers
+      // its own replacement.
+      if (metadata?.callId) {
+        const prior = transferTargets.get(metadata.callId);
+        if (prior) withdrawnTransfers.set(metadata.callId, { handoff: prior.handoff, resultRaw: prior.resultRaw });
+        transferTargets.delete(metadata.callId);
+      }
 
       /**
        * THE HANDOFF LADDER — gather the intent, then offer once.
@@ -1382,6 +1471,7 @@ export function createAzulSchedulingAgent(
       });
       if (identityRefusal) return refusalJson('sage_handoff', identityRefusal);
 
+      const sentGeneration = ++sentHandoffGeneration;
       const result = await tracked('sage_handoff', compact({
         ...rest,
         patient: compact({
@@ -1392,7 +1482,13 @@ export function createAzulSchedulingAgent(
         }),
         callContext: compact({
           reasonForCall, requestedLocation, requestedTimeframe,
-          urgencyScreenResult, patientResponse, callId: metadata?.callId,
+          urgencyScreenResult, patientResponse,
+          // Server-issued, never a model argument.
+          callId: metadata?.callId,
+          attemptRef: resolveAttemptRef({
+            handoffReason: args.handoffReason,
+            remembered: bookingAttemptRef,
+          }),
         }),
       }));
 
@@ -1406,11 +1502,56 @@ export function createAzulSchedulingAgent(
       // directly made method/transferNumberE164 read as undefined, so the
       // transfer target was never captured and every cold_transfer
       // instantly fell back to the callback apology).
-      let parsed: any = {};
-      try {
-        const env = JSON.parse(result);
-        parsed = env?.result ?? env;
-      } catch { /* raw text */ }
+      const answer = unwrapToolAnswer(result);
+      const parsed: any = answer ?? {};
+      // Fail closed: only an ok: true answer with nothing contrary is a
+      // recorded hand-off. See azulHandoffOutcome.ts.
+      const outcome = classifyHandoffAnswer(answer);
+      const urgent = isUrgentHandoff(args, answer);
+      // What the model reads. An answer that recorded nothing never carries a
+      // transfer number, and gets the voice app's own instruction on top.
+      // A hand-off a newer one replaced while it was in flight gives the model
+      // nothing to act on: its transfer or promise is no longer the call's.
+      // Superseded only by a newer hand-off that reached the service: that one
+      // owns the ticket, the on-call page and what the caller hears. A later
+      // hand-off refused locally does not take that over; it only withdraws a
+      // live transfer (transferWithdrawn), so this one's recorded call-back
+      // stands and is promised instead.
+      const superseded = sentGeneration !== sentHandoffGeneration;
+      const transferWithdrawn = !superseded && generation !== handoffGeneration;
+      // The dial needs all three: recorded, routed cold_transfer with a number,
+      // AND next_action transfer_to_office. A recorded cold_transfer whose
+      // next_action says anything else is contradictory routing and is never
+      // dialled (it takes the ticket path below, like a callback).
+      const transferAnswer =
+        isRecordedOutcome(outcome) &&
+        parsed?.method === 'cold_transfer' &&
+        parsed?.next_action === 'transfer_to_office' &&
+        Boolean(parsed?.transferNumberE164) &&
+        // No call id, no target can be registered: never tell the model to transfer.
+        Boolean(metadata?.callId);
+      const modelResult = superseded
+        ? JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer(urgent) })
+        : asksCallerToCallOffice(outcome)
+          ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
+          : transferAnswer && transferWithdrawn
+            ? JSON.stringify({ tool: 'sage_handoff', result: withdrawnTransferAnswer(answer ?? {}) })
+            : isRecordedOutcome(outcome) &&
+                (parsed?.method === 'cold_transfer' || parsed?.next_action === 'transfer_to_office') &&
+                !transferAnswer
+              ? // Recorded, but its routing cannot be dialled (next_action not
+                // transfer_to_office, a transfer next_action without cold_transfer,
+                // no number, or no call id): no target was registered,
+                // so the model is told the call-back, never the transfer.
+                JSON.stringify({
+                  tool: 'sage_handoff',
+                  result: callbackOnlyAnswer(
+                    answer ?? {},
+                    'The call-back for this hand-off is recorded, but there is no live transfer for it. ' +
+                      'Do not announce a transfer and do not call transfer_to_office: promise the call-back.',
+                  ),
+                })
+              : result;
 
       // Remember an identity refusal so the next identical attempt is stopped
       // here rather than costing the caller another round trip of silence.
@@ -1421,20 +1562,27 @@ export function createAzulSchedulingAgent(
         );
       }
 
-      if (parsed?.method === 'cold_transfer' && parsed?.transferNumberE164 && metadata?.callId) {
+      // A not-recorded answer still carries the routing's method and number;
+      // the service has said not to transfer, so no target is registered (any
+      // earlier one was withdrawn when this hand-off started).
+      const handoffCallId = metadata?.callId;
+      if (handoffCallId && transferAnswer && !transferWithdrawn && !superseded) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
         // ticket; transfer_to_office files one if the office doesn't answer.
-        transferTargets.set(metadata.callId, {
+        // Only the newest hand-off on the call registers it.
+        transferTargets.set(handoffCallId, {
           number: String(parsed.transferNumberE164),
           team: parsed.queueTeam ? String(parsed.queueTeam) : null,
           handoff: handoffContext,
           resultRaw: result,
         });
-      } else {
+      } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
-        // never delays the live call.
+        // never delays the live call. A superseded non-urgent hand-off files
+        // nothing: the newer one files its own ticket (or transfers). Urgent
+        // duty is never superseded, so an urgent one always files its own.
         void fileLocationQueueTicket(handoffContext, result, {
           callId: metadata?.callId,
           callSid: metadata?.callSid,
@@ -1444,7 +1592,9 @@ export function createAzulSchedulingAgent(
       // Urgent escalations additionally dial the on-call human into the
       // conference. The platform's handoff gate requires escalation details
       // with an allowed callerType — set them BEFORE invoking the callback.
-      if (args.method === 'urgent_escalation' && handoffCallback && metadata?.callId) {
+      // Urgent duty is never superseded: every urgent hand-off that is not a
+      // live transfer pages on-call, once per call within the page window.
+      if (urgent && !transferAnswer && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,
@@ -1455,30 +1605,53 @@ export function createAzulSchedulingAgent(
           callbackNumber: patientPhone ?? metadata?.callerPhone,
           symptomsSummary: urgencyScreenResult ?? patientResponse,
         });
+        let dialFailed = false;
         try {
           await handoffCallback();
         } catch (err) {
           console.error('[AZUL-SCHED] urgent handoff dial failed:', err);
+          dialFailed = true;
+          onCallPages.delete(metadata.callId); // a later urgent hand-off may try again
+        }
+        // A newer hand-off that started during the dial owns what the caller
+        // hears next; this one must not override it, failed dial or not.
+        if (sentGeneration !== sentHandoffGeneration) {
+          return JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer(true) });
+        }
+        if (dialFailed) {
           // Surface the failed dial to the model instead of implying the
           // on-call human is being connected. The tier-3 urgent ticket was
-          // already filed above, so the patient request is not lost.
+          // already filed above, so the patient request is not lost. A
+          // call-back is promised only if the hand-off was recorded.
           return {
-            ...(typeof result === 'object' && result !== null ? result : { result }),
+            result: modelResult,
             urgentEscalationDialed: false,
             error: 'urgent_escalation_dial_failed',
+            instruction: urgentDialFailedInstruction(outcome),
+          };
+        }
+        // The on-call line was dialled; that is all the code knows. Nothing
+        // here may claim a doctor is on the line or that anyone will call.
+        if (!isRecordedOutcome(outcome)) {
+          return {
+            result: modelResult,
+            urgentEscalationDialed: true,
             instruction:
-              'The on-call transfer could NOT be completed. Do not tell the caller they are being transferred. Tell them the on-call doctor will be paged with their message and will call them back, confirm their callback number, and advise calling 911 for emergencies.',
+              'The on-call line has been dialled into this call. Do not say a doctor is on the line until someone speaks, and do not promise a call-back. ' +
+              (outcome === 'identity_refused'
+                ? "Follow the result's agent_instruction (verify the caller, then call sage_handoff again). " + URGENT_SAFETY_ADVICE
+                : 'Follow voice_app_instruction in the result.'),
           };
         }
       }
-      return result;
+      return modelResult;
     },
   });
 
   const transferToOfficeTool = tool({
     name: 'transfer_to_office',
     description:
-      `Connect the caller LIVE to the office queue. Use ONLY after sage_handoff returned method 'cold_transfer'. ` +
+      `Connect the caller LIVE to the office queue. Use ONLY after sage_handoff answered ok: true with next_action 'transfer_to_office'. ` +
       `BEFORE calling this, say EXACTLY: "${HOLD_LADDER.connecting}" THEN call this. ` +
       'The caller hears silence (never ringing) while the office is dialed for 45 seconds. ' +
       'The system will hand you two scripted cut-ins during that wait, at 15 and 30 seconds — say each one EXACTLY as given, then go quiet. Do not improvise a hold line and do not invent your own. ' +
@@ -1521,7 +1694,10 @@ export function createAzulSchedulingAgent(
         return {
           transferred: false,
           error: 'no_transfer_packet',
-          instruction: 'No cold_transfer packet exists for this call. Call sage_handoff first; if its method is callback, promise the callback instead.',
+          instruction:
+            'No recorded transfer exists for this call. Follow sage_handoff\'s answer: if you have not called it, call it first; ' +
+            'promise a call-back only if it answered ok: true with next_action promise_callback; ' +
+            'if it answered ask_caller_to_call_office, promise nothing, read its say and ask the caller to call the office.',
         };
       }
       const dial = officeTransferCallbacks.get(callId);
