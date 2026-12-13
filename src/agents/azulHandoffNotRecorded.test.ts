@@ -2585,7 +2585,7 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(text).toMatch(/routed to oceanside urgent/);
     });
 
-    it('with neither the answer nor the argument naming an office, the old per-call rule applies: any urgent ticket settles it', async () => {
+    it('round 16: an unknown-office urgent obligation is not settled by a named office\'s urgent ticket (positive match only)', async () => {
       const c = newCall();
       replies.sage_handoff = [
         { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: undefined, callbackId: 307 } } },
@@ -2598,7 +2598,7 @@ describe('round 10: urgent duty is never superseded', () => {
       await sweepAzulUnresolvedCall(c.callId);
       const text = JSON.stringify(await ticketCalls(c.callId));
       expect(text).toMatch(/encinitas urgent callback/);
-      expect(text).not.toMatch(/unknown office urgent/);
+      expect(text).toMatch(/unknown office urgent/);
     });
   });
 
@@ -3799,6 +3799,33 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(ah.some((k) => String(k).includes('-cb493'))).toBe(true);
       errors.mockRestore();
     });
+  });
+
+  describe('round 16: a connected transfer never hides a later or earlier symptom from the sweep', () => {
+    for (const when of ['after', 'before'] as const) {
+      it('a symptom heard ' + when + ' a routine transfer connects still gets an After Hours ticket', async () => {
+        const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+        const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+        const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+        const c = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 740 } } }];
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        const { markAzulTransferAccepted } = await import('./azulSchedulingAgent');
+        if (when === 'before') recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+        markAzulTransferAccepted(c.callId);
+        if (when === 'after') recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        c.end();
+        await sweepAzulUnresolvedCall(c.callId);
+        releaseCallerSpeech(c.callId);
+        const ah = exp.mock.calls.map((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey)
+          .filter((k) => k?.startsWith('azul-handoff-' + c.callId + '-') && k.endsWith('-ah'));
+        expect(ah.length).toBeGreaterThan(0);
+        errors.mockRestore();
+      });
+    }
   });
 
   describe('round 13b: symptoms reported during a routine post that fails', () => {

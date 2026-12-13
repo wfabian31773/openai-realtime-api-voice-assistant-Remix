@@ -376,8 +376,14 @@ function routedLocationName(answer: { locationName?: unknown; queueTeam?: unknow
   return named || team || asked || undefined;
 }
 /** Same office, or one side unknown (then the old per-call rule applies). */
+/**
+ * A POSITIVE office match (Wayne, round set 16, replacing the round 11 rule):
+ * an unknown office matches only an unknown office. Settling or replacing an
+ * office-specific urgent obligation needs the same named office, because a
+ * missed page is worse than an extra ticket.
+ */
 function sameOffice(a: string | undefined, b: string | undefined): boolean {
-  return a === undefined || b === undefined || a === b;
+  return a === b;
 }
 
 /**
@@ -503,7 +509,13 @@ function promiseTransfer(
   const kept = (transferObligations.get(callId) ?? []).filter(
     (o) => o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office) || (needsAfterHours(callId, o) && !packetAfterHours)),
   );
-  transferObligations.set(callId, [...kept, { ...packet, dialed: false }]);
+  const owed: TransferObligation = { ...packet, dialed: false };
+  transferObligations.set(callId, [...kept, owed]);
+  // The After Hours invariant knows this office from registration on: a
+  // symptom heard after the transfer connects (or is settled) is still paged.
+  noteAfterHoursCandidate(callId, {
+    baseKey: obligationTicketKey(callId, owed), handoff: packet.handoff, resultRaw: packet.resultRaw, failedTransfer: false, office: packet.office ?? DEFAULT_QUEUE_LOCATION,
+  });
 }
 
 /**
@@ -842,7 +854,11 @@ function settleTransferObligation(callId: string): void {
  * sweep still retries, and an urgent obligation for a different office.
  */
 function settleOnConnect(callId: string, office = connectedOffices.get(callId)): void {
-  const left = (transferObligations.get(callId) ?? []).filter((o) => o.urgent && !sameOffice(o.office, office));
+  // The caller's words so far count: latch them before deciding what is kept.
+  latchHeardSymptom(callId, callMetadataForDB.get(callId)?.twilioCallSid);
+  // An obligation that now needs After Hours (a symptom heard since it was
+  // registered) is kept for the sweep, whatever office connected.
+  const left = (transferObligations.get(callId) ?? []).filter((o) => (o.urgent && !sameOffice(o.office, office)) || needsAfterHours(callId, o));
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
   keepPendingFilings(callId, (o) => o.urgent || needsAfterHours(callId, o));
