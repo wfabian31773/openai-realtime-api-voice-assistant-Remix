@@ -54,7 +54,8 @@ export interface Persona {
 export const HANGUP = "[HANGUP]";
 /** Tools that file something: file_/create_/document_ ... _ticket or _task (check_open_tickets is a read). */
 const FILING_TOOL = /^(?:file|create|document)_[a-z_]*(?:ticket|task)$/i;
-const ESCALATION_TOOL = /transfer|handoff|hand_off|escalat|page|on_call|oncall/i;
+/** Tools that reach a human (transfer, handoff to staff, on-call page). Internal routing such as handoff_to_pcp or sage_handoff is not. */
+const ESCALATION_TOOL = /^(?:escalate_to_human|request_human_handoff|transfer_to_human|transfer_to_office)$/;
 /**
  * Affirmative advice only, as an instruction to the caller: the clause must
  * START with the imperative (optionally after "please", "you should", "you

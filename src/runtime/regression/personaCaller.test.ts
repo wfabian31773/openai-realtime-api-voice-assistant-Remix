@@ -95,6 +95,17 @@ describe("the answer key", () => {
   });
 });
 
+describe("what counts as escalation", () => {
+  it("only tools that reach a human; internal routing is not escalation", () => {
+    for (const name of ["handoff_to_pcp", "sage_handoff"]) {
+      expect(checkAnswerKey({ escalates: false }, [{ name, args: {} }], [])).toEqual([]);
+    }
+    for (const name of ["escalate_to_human", "request_human_handoff", "transfer_to_human", "transfer_to_office"]) {
+      expect(checkAnswerKey({ escalates: true }, [{ name, args: {} }], [])).toEqual([]);
+    }
+  });
+});
+
 describe("what counts as filing", () => {
   it("a lookup is not a filing; file_/create_/document_ tickets and tasks are", () => {
     const keyFiles = { files: true } as const;
