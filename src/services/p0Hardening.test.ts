@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 /**
  * THE TWO LINES THAT MAKE THIS FILE RUNNABLE (added 2026-09-09).
@@ -169,11 +169,20 @@ describe('Deterministic Graders', () => {
       expect(hasAzulTransferAccepted('call-guard-c')).toBe(false);
     });
 
-    it('clears the flag when the call is torn down', () => {
-      markAzulTransferAccepted('call-guard-d');
-      expect(hasAzulTransferAccepted('call-guard-d')).toBe(true);
-      unregisterAzulOfficeTransferCallback('call-guard-d');
-      expect(hasAzulTransferAccepted('call-guard-d')).toBe(false);
+    it('keeps the flag (an id only) after teardown for the call lifetime (10 min after its last work), then clears it', async () => {
+      // A hand-off answered after the sweep must still see the transfer connected.
+      vi.useFakeTimers();
+      try {
+        markAzulTransferAccepted('call-guard-d');
+        unregisterAzulOfficeTransferCallback('call-guard-d');
+        expect(hasAzulTransferAccepted('call-guard-d')).toBe(true);
+        await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+        expect(hasAzulTransferAccepted('call-guard-d')).toBe(true);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(hasAzulTransferAccepted('call-guard-d')).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

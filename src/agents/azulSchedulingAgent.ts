@@ -30,8 +30,9 @@ import { getPacificTimeContext } from '../utils/timeAware';
 import { medicalSafetyGuardrails } from '../guardrails/medicalSafety';
 import { escalationDetailsMap } from '../services/escalationStore';
 import { markCallConcluded, getCallConclusion } from '../services/callConclusion';
-import { recordAzulToolEvent, getAzulTimeline, classifyAzulCall, type AzulToolEvent } from '../services/toolTimeline';
+import { recordAzulToolEvent, getAzulTimeline, classifyAzulCall, flushAzulTimeline, type AzulToolEvent } from '../services/toolTimeline';
 import { callMetadataForDB } from '../services/callMetadataStore';
+import { onCallerSpeechRelease } from '../services/symptomCorroboration';
 import { callerSpeech, guardIdentityArgs, surnameDisagrees, lastIdentityAttempt } from '../services/identityArgGuard';
 // The prompt lives in its own module so a test can load it without a database.
 // See the header of azulSchedulingPrompt.ts for why that matters.
@@ -260,6 +261,7 @@ const transferTargets = new Map<string, {
   team: string | null;
   handoff: Parameters<typeof fileLocationQueueTicket>[0];
   resultRaw: string;
+  office?: string;
 }>();
 // Calls whose live transfer has already been ACCEPTED by the office.
 //
@@ -302,18 +304,934 @@ const transferredCalls = new Set<string>();
 // than patching one direction of it: at teardown we KNOW whether any attempt
 // on this call was accepted. Keeps the full handoff packet too, so the ticket
 // routes to the right office instead of the Encinitas default.
-const failedTransferAttempts = new Map<string, {
+//
+// THE INVARIANT: each call has a list of unresolved transfer obligations, one
+// per registered target still owed, each carrying the sequence number of the
+// hand-off that registered it. A ticket settles exactly the obligations whose
+// sequence is no greater than the filing's covering sequence (and only urgent
+// ones if the ticket is urgent); nothing newer is ever settled by an older
+// filing. A live connect settles everything. The end-of-call sweep files every
+// obligation still outstanding, each under its own key, until none is left.
+//
+// Registration rules: the newest target replaces older ROUTINE obligations (an
+// older office's packet is no longer the call's), an urgent one replaces all
+// older obligations, and a routine target never replaces an urgent one: both
+// stay owed, and both are filed if neither is settled.
+type TransferObligation = {
   handoff: Parameters<typeof fileLocationQueueTicket>[0];
   resultRaw: string;
-}>();
+  /** A dial for this packet started: the ticket says the transfer was not answered. */
+  dialed: boolean;
+  /** The registering hand-off's ticket key suffix (see handoffKeySuffix). */
+  keySuffix: string;
+  /** The registering hand-off's per-call sequence (sentHandoffGeneration). */
+  seq: number;
+  /** The registering hand-off's computed urgency (isUrgentHandoff over its request and answer). */
+  urgent: boolean;
+  /**
+   * Set for a hand-off's own ticket whose post failed (its response may have
+   * been lost after the ticket saved): the sweep retries this exact key, never
+   * a different one. Never replaced by a newer registration.
+   */
+  ticketKey?: string;
+  /**
+   * With ticketKey: what that key's first post covers (its reserved covering
+   * sequence), or undefined when the hand-off was not recorded (its ticket
+   * carries no routing and settles nothing but itself).
+   */
+  coversUpTo?: number;
+  /**
+   * The office this hand-off was for (sage_handoff locationName, normalized),
+   * when known. Urgent duty is never superseded: an urgent obligation is only
+   * merged, settled or connected by the same office (see sameOffice).
+   */
+  office?: string;
+  /** After Hours definitively rejected this filing: every retry goes only to its -fb fallback. */
+  afterHoursRejected?: boolean;
+  /**
+   * The filer's symptom routing (caller words on the signed-off list, so the
+   * legacy explicit After Hours triple), decided once with the key's first
+   * payload: once true, every retry under the key takes that route, even after
+   * teardown released the caller's speech. Otherwise the filer assesses each
+   * post (new words can still upgrade it).
+   */
+  symptomUrgent?: boolean;
+};
 
-// Transfers a later hand-off WITHDREW before they were dialled. Only the end-of-
-// call sweep reads this: if the call ends with nothing filed, it files for the
-// withdrawn hand-off's own office and context instead of a generic ticket.
-const withdrawnTransfers = new Map<string, {
-  handoff: Parameters<typeof fileLocationQueueTicket>[0];
-  resultRaw: string;
-}>();
+/** A hand-off's office as a comparable key, or undefined when not given. */
+function officeKey(v: unknown): string | undefined {
+  const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return s || undefined;
+}
+/**
+ * The office a hand-off's ticket routes to, ONE resolver for filing and
+ * settlement: the routing answer's locationName, then its queueTeam with the
+ * team word dropped ('Oceanside OCS', 'Encinitas Front'), then the request's
+ * own locationName. Undefined only when none says.
+ */
+function routedLocationName(answer: { locationName?: unknown; queueTeam?: unknown } | null | undefined, requested: unknown): string | undefined {
+  const named = typeof answer?.locationName === 'string' ? answer.locationName.trim() : '';
+  const team = typeof answer?.queueTeam === 'string' ? answer.queueTeam.replace(/\s+(ocs|front|team|queue|desk|office)\s*$/i, '').trim() : '';
+  const asked = typeof requested === 'string' ? requested.trim() : '';
+  return named || team || asked || undefined;
+}
+/** Same office, or one side unknown (then the old per-call rule applies). */
+/**
+ * A POSITIVE office match (Wayne, round set 16, replacing the round 11 rule):
+ * an unknown office matches only an unknown office. Settling or replacing an
+ * office-specific urgent obligation needs the same named office, because a
+ * missed page is worse than an extra ticket.
+ */
+function sameOffice(a: string | undefined, b: string | undefined): boolean {
+  return a === b;
+}
+
+/**
+ * Ticket keys. The ticketing service treats idempotencyKey as opaque (255
+ * chars, cached replay), so each hand-off and each obligation gets its own
+ * stable key: retries of the same one dedupe, different ones never collide.
+ * The old prefixes are kept with a per-call sequence suffix.
+ */
+function handoffTicketKey(callId: string, suffix: string): string {
+  return `azul-handoff-${callId}-${suffix}`;
+}
+/**
+ * THE ROUTE IS PART OF THE KEY, decided at the last moment. Every key above is
+ * a base key; the filer posts the After Hours (explicit) ticket under
+ * `<base>-ah`, a routine location-queue ticket under the base key, and the
+ * location-queue fallback after a refused After Hours post under
+ * `<base>-fb`. The routes never
+ * share a key, so a replay can never report After Hours for a ticket that went
+ * to the location queue, and an upgrade at filing time never replays a
+ * location ticket.
+ */
+const AFTER_HOURS_KEY_SUFFIX = '-ah';
+/** The location-queue fallback after a refused After Hours post: its own key, never the After Hours one. */
+const FALLBACK_KEY_SUFFIX = '-fb';
+/** After Hours responses that confirm the ticket was rejected (never saved): only these fall back. */
+const AFTER_HOURS_REJECTED: ReadonlySet<number> = new Set([400, 403, 404, 422]);
+/** The first line of a location fallback after a confirmed After Hours rejection. */
+const AFTER_HOURS_REJECTED_NOTE = 'After Hours rejected; needs on-call follow-up';
+function afterHoursTicketKey(base: string): string {
+  return base + AFTER_HOURS_KEY_SUFFIX;
+}
+function isAfterHoursKey(key: string | undefined): boolean {
+  return key !== undefined && key.endsWith(AFTER_HOURS_KEY_SUFFIX);
+}
+/**
+ * An obligation's own key carries its registration sequence (-r<seq>), so it
+ * never collides with a call-back ticket already filed under the same
+ * callbackId, and the sweep's retries of the same obligation stay stable.
+ */
+function obligationTicketKey(callId: string, o: TransferObligation): string {
+  if (o.ticketKey) return o.ticketKey;
+  const suffix = `${o.keySuffix}-r${o.seq}`;
+  return o.dialed ? `azul-transfer-fail-${callId}-${suffix}` : handoffTicketKey(callId, suffix);
+}
+/**
+ * A hand-off is keyed by the call-back the service recorded for it, so a retry
+ * that joins the same call-back (same callbackId) dedupes onto the same
+ * ticket; without a callbackId, by the hand-off's per-call sequence.
+ */
+function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false, office?: string): string {
+  const id = answer?.callbackId;
+  const base = id !== undefined && id !== null && String(id).trim() !== '' ? `cb${String(id)}` : String(seq);
+  // An urgent hand-off that joins an already-ticketed call-back gets its own
+  // key, so the service never replays the earlier routine ticket for it. Its
+  // office is in the key too (urgent duty is never superseded): an urgent
+  // request for another office that shares the call-back is a ticket of its
+  // own, while a same-office retry still dedupes.
+  const officeSlug = office?.replace(/[^a-z0-9]/g, '');
+  // The route is not in this base key: the filer adds it at the last moment
+  // (routeTicketKey), once the route is final.
+  return urgent ? `${base}-u${officeSlug ? '-' + officeSlug : ''}` : base;
+}
+/** The sweep's own unresolved-call ticket (the rebook has its own key: rebookTicketKey). */
+function sweepTicketKey(callId: string): string {
+  return `azul-sweep-${callId}`;
+}
+const transferObligations = new Map<string, TransferObligation[]>();
+
+/**
+ * PENDING FILINGS: a hand-off's own ticket whose post failed (it may still
+ * have saved), one entry per ticket key, per call. The entry holds the key's
+ * first payload and original coverage; a repeat failure under the same key
+ * only counts the attempt, and a success under the key settles the entry. So
+ * the sweep files each key once (with its retries), never a duplicate.
+ * Registrations (transfer targets) stay in transferObligations.
+ */
+type PendingFiling = TransferObligation & { ticketKey: string; failures: number };
+const pendingFilings = new Map<string, Map<string, PendingFiling>>();
+/**
+ * A pending filing is keyed by its ROUTED key (the route is part of the key):
+ * After Hours duty under <base>-ah, a location-queue ticket under <base>. A
+ * location success never clears pending After Hours duty.
+ */
+function pendingKeyOf(o: { ticketKey: string; symptomUrgent?: boolean }): string {
+  return o.symptomUrgent ? afterHoursTicketKey(o.ticketKey) : o.ticketKey;
+}
+function notePendingFiling(callId: string, o: TransferObligation & { ticketKey: string }): void {
+  let byKey = pendingFilings.get(callId);
+  if (!byKey) pendingFilings.set(callId, (byKey = new Map()));
+  const first = byKey.get(pendingKeyOf(o));
+  if (first) {
+    // A repeat failure only counts the attempt, and records a rejection.
+    first.failures += 1;
+    if (o.afterHoursRejected) first.afterHoursRejected = true;
+  }
+  else byKey.set(pendingKeyOf(o), { ...o, failures: 1 });
+}
+function settlePendingFiling(callId: string, ticketKey: string): void {
+  const byKey = pendingFilings.get(callId);
+  if (!byKey) return;
+  byKey.delete(ticketKey);
+  if (byKey.size === 0) pendingFilings.delete(callId);
+}
+/** Keep only the pending filings that pass the filter. */
+function keepPendingFilings(callId: string, keep: (o: PendingFiling) => boolean): void {
+  for (const [key, o] of pendingFilings.get(callId) ?? []) if (!keep(o)) settlePendingFiling(callId, key);
+}
+/** Everything still owed on the call: registrations and pending filings. */
+function outstandingObligations(callId: string): TransferObligation[] {
+  return [...(transferObligations.get(callId) ?? []), ...(pendingFilings.get(callId)?.values() ?? [])];
+}
+/** One owed filing across re-registration: a pending filing by its routed key, a registration by its hand-off. */
+function obligationId(o: TransferObligation): string {
+  return o.ticketKey ? 'p:' + pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }) : `r:${o.keySuffix}-r${o.seq}`;
+}
+
+/** A transfer was registered (see the registration rules above). */
+function promiseTransfer(
+  callId: string,
+  packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string; seq: number; urgent: boolean; office?: string; symptomUrgent?: boolean },
+): void {
+  // The handler's own urgency is passed in: the stored packet does not carry
+  // the request's method, so recomputing it here could read urgent as routine.
+  // An urgent obligation is replaced only by an urgent one for the same office,
+  // and one owed on the After Hours route only by one owed on that route too.
+  const packetAfterHours = packet.handoff.handoffReason === 'urgent_symptom' || packet.symptomUrgent === true || symptomHeard.has(callId);
+  const kept = (transferObligations.get(callId) ?? []).filter(
+    (o) => o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office) || (needsAfterHours(callId, o) && !packetAfterHours)),
+  );
+  const owed: TransferObligation = { ...packet, dialed: false };
+  transferObligations.set(callId, [...kept, owed]);
+  // The After Hours invariant knows this office from registration on: a
+  // symptom heard after the transfer connects (or is settled) is still paged.
+  noteAfterHoursCandidate(callId, {
+    baseKey: obligationTicketKey(callId, owed), handoff: packet.handoff, resultRaw: packet.resultRaw, failedTransfer: false, office: packet.office ?? DEFAULT_QUEUE_LOCATION,
+  });
+}
+
+/**
+ * A dial for this packet started or failed. Only a packet still owed may be
+ * marked, so an older (replaced) target's dial finishing late changes nothing.
+ */
+function noteTransferDialed(callId: string, packet: { handoff: TransferObligation['handoff'] }): void {
+  for (const o of transferObligations.get(callId) ?? []) if (o.handoff === packet.handoff) o.dialed = true;
+}
+
+// Ticket filings per call run one after another on this chain, so a routine
+// and an urgent filing cannot race, and the sweep waits for the chain before
+// deciding whether a transfer obligation is still owed.
+const ticketChains = new Map<string, Promise<unknown>>();
+function enqueueTicket<T>(callId: string, run: () => Promise<T>): Promise<T> {
+  const next = (ticketChains.get(callId) ?? Promise.resolve()).then(run, run);
+  ticketChains.set(callId, next.catch(() => undefined));
+  return next;
+}
+/** Wait until no filing is queued for the call, including ones queued while waiting. */
+async function drainTicketChain(callId: string, onStable?: () => void): Promise<void> {
+  for (let chain = ticketChains.get(callId); chain; ) {
+    await chain;
+    const next = ticketChains.get(callId);
+    if (next === chain) break;
+    chain = next;
+  }
+  // In the same tick as the final check: nothing can be queued in between.
+  onStable?.();
+}
+
+// Calls whose sweep has stopped waiting for hand-offs. A hand-off answered
+// after that is past the last sweep: it registers no live target (nobody is
+// left to dial, and no later sweep would ticket it) and files its own ticket.
+// The marker (an id, no PHI) is kept for such late answers as long as the
+// call's lifetime (see CALL LIFETIMES).
+const sweptCalls = new Set<string>();
+/**
+ * SYMPTOM LATCH: once the caller's own speech on a call is on the signed-off
+ * urgent list, the call stays symptom-urgent (upgrade-only) for every filing
+ * routed through the filer, its retries and settlement, even after teardown
+ * releases the speech or while a tool request is awaited. A call id only (no
+ * PHI), kept as long as the swept marker. Taken from the speech ledger alone
+ * (texts: []), so a ticket's own wording upgrades only that ticket.
+ */
+type AssessUrgentSymptom = (typeof import('../services/urgentSymptomOnLine'))['assessUrgentSymptom'];
+let assessSymptomFn: AssessUrgentSymptom | undefined;
+void import('../services/urgentSymptomOnLine').then((m) => { assessSymptomFn ??= m.assessUrgentSymptom; }).catch(() => {});
+/**
+ * Caller speech can be released by any teardown path (the telemetry flush
+ * runs independently of the sweep): an Azul call's symptom is latched just
+ * before its speech goes, keyed by call id or by Twilio call SID.
+ */
+onCallerSpeechRelease((key) => {
+  const azul = (id: string) => officeTransferCallbacks.has(id) || activeSweeps.has(id) || (inFlightHandoffs.get(id)?.size ?? 0) > 0;
+  if (azul(key)) {
+    latchHeardSymptom(key, callMetadataForDB.get(key)?.twilioCallSid);
+    return;
+  }
+  for (const [id, meta] of callMetadataForDB) {
+    if (meta?.twilioCallSid === key && azul(id)) latchHeardSymptom(id, key);
+  }
+});
+const symptomHeard = new Set<string>();
+function latchHeardSymptom(callId: string | undefined, callSid: string | undefined): void {
+  if (!callId || !assessSymptomFn || symptomHeard.has(callId)) return;
+  if (assessSymptomFn({ callSid, callId, texts: [] }).status === 'urgent') symptomHeard.add(callId);
+}
+/** The filer's symptom route for these words on this call (latching the caller's speech). */
+async function symptomUrgentFor(callId: string | undefined, callSid: string | undefined, texts: readonly string[]): Promise<boolean> {
+  assessSymptomFn ??= (await import('../services/urgentSymptomOnLine')).assessUrgentSymptom;
+  latchHeardSymptom(callId, callSid);
+  if (callId && symptomHeard.has(callId)) return true;
+  return assessSymptomFn({ callSid, callId, texts }).status === 'urgent';
+}
+/**
+ * The call's lifetime ended: forget the swept marker and what it keeps, and
+ * the call's rebook reservation (when a filing is running, as it ends). A
+ * sweep still running keeps its marker: a late answer must still file at once,
+ * never register what the sweep's end would clear unfiled. Its own end bounds
+ * the call again, and that later end clears the marker.
+ */
+function forgetSweptCall(callId: string): void {
+  forgetCallPayloads(callId);
+  forgetCallMarkers(callId);
+  const r = rebooks.get(callId);
+  if (r?.filing) r.expired = true;
+  else rebooks.delete(callId);
+}
+/** The call's patient data (the After Hours payloads); its ids stay. */
+function forgetCallPayloads(callId: string): void {
+  afterHoursOffices.delete(callId);
+}
+/**
+ * The call's id-only markers (call ids, keys, office names; no PHI): the
+ * swept marker, the symptom latch, After Hours rejections and key owners.
+ * Kept while the call's record is (work still in flight answers by them);
+ * cleared by the end that drops the record.
+ */
+function forgetCallMarkers(callId: string): void {
+  if (!activeSweeps.has(callId)) sweptCalls.delete(callId);
+  symptomHeard.delete(callId);
+  afterHoursRejectedKeys.delete(callId);
+  afterHoursKeyOwners.delete(callId);
+}
+/** Kept until the call's lifetime ends (finalizeCallLifetime), which it is bounded by. */
+function markCallSwept(callId: string): void {
+  sweptCalls.add(callId);
+  boundCallLifetime(callId);
+}
+
+/**
+ * CALL LIFETIMES. What a call keeps after hangup (the swept marker and what
+ * forgetSweptCall clears, the accepted transfer, the rebook reservation, the
+ * obligations and pending filings, the sweep transcript) lives while ANY
+ * tracked operation for the call is in flight (sage_handoff, sage_reschedule,
+ * a filing or its retries) or its sweep runs. It ends idleMemoryMs after the
+ * last of them finishes, and never later than an absolute deadline, hardCapMs
+ * from the sweep's start (from unregister when no sweep starts). At the end,
+ * anything still unfiled gets one last attempt and is reported
+ * SWEEP_TICKET_UNFILED if it still fails. The deadline holds even while the
+ * sweep still runs (it may be stalled): the end does the sweep's After Hours
+ * check itself.
+ *
+ * THE KEEP RULE. After its last attempts, an end deletes nothing while
+ * tracked work for the call is in flight, while anything is carried (a filing
+ * recorded after the end took its replays, a sweep report held for a replay,
+ * a rebook reservation not yet given its last attempt), while anything is
+ * owed that this end did not attempt (left pending or registered while it
+ * ran), or while a sweep that started within the deadline runs. The record
+ * keeps its deadline (never extended) and the next end runs when that work
+ * finishes (at once past the deadline, idleMemoryMs before it), or now when
+ * none runs (a sweep stalled past the deadline is not waited for). Otherwise, if only a sweep stalled past the deadline still runs,
+ * the patient data goes and the record and the id-only markers wait for the
+ * sweep's end, which runs the next end at once. Otherwise everything goes,
+ * the record included. Every end terminates: a last attempt stores no replay,
+ * and an obligation or office given its last attempt at one end that is
+ * still owed after it is reported, never kept for another.
+ *
+ * Retention while tracked work is in flight is bounded by that work's own
+ * timeouts (each filing attempt by filingTimeoutMs through boundedFiling, its
+ * backoff by retryDelaysMs, each tool request by its request timeout), not by
+ * the deadline. When the last of it finishes past the deadline the next end
+ * runs at once, even while a stalled sweep still runs: that end drops the
+ * patient data (payloadsDropped) and keeps only the record and the id-only
+ * markers; a further end, with nothing to drop, waits for new tracked work or
+ * the sweep's end, so a stalled sweep never loops an end.
+ *
+ * A live call (its transfer callback still registered) arms no timer; its
+ * record exists only while work is in flight. Once the call is not live,
+ * every record has a cap or idle timer, or work or a sweep still running.
+ * Past the deadline nothing is retained except by work (or a sweep) still
+ * running, whose end immediately runs a final reconciliation; a record
+ * created after the call's lifetime ended starts past its deadline, and a
+ * late result on such a call files at once (callIsOver).
+ *
+ * The id-only markers (forgetCallMarkers: a late result still files on the
+ * call's symptom route and keys) go only with the record.
+ */
+type CallLifetime = { inFlight: number; ended: boolean; deadline?: number; idle?: ReturnType<typeof setTimeout>; cap?: ReturnType<typeof setTimeout>; finalizedInSweep?: boolean; payloadsDropped?: boolean };
+const callLifetimes = new Map<string, CallLifetime>();
+/**
+ * Whether a late result (a hand-off or reschedule answered now) is past every
+ * sweep and must file at once: the call is swept, or neither live nor being
+ * swept, or past its lifetime (its deadline passed, or its end already ran
+ * while the sweep still runs). A stalled sweep that never marks the call swept
+ * arms no further cap, so nothing it would register could ever be filed.
+ */
+function callIsOver(callId: string): boolean {
+  if (sweptCalls.has(callId) || (!officeTransferCallbacks.has(callId) && !activeSweeps.has(callId))) return true;
+  const rec = callLifetimes.get(callId);
+  return Boolean(rec?.ended && ((rec.deadline !== undefined && rec.deadline <= Date.now()) || rec.finalizedInSweep));
+}
+/** Calls whose lifetime is being finalized (one end at a time). */
+const finalizingCalls = new Set<string>();
+function unrefTimer(t: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
+  (t as { unref?: () => void }).unref?.();
+  return t;
+}
+/** A record created once the call is not live (its lifetime already ended) starts past its deadline. */
+function lifetimeOf(callId: string): CallLifetime {
+  let rec = callLifetimes.get(callId);
+  if (!rec) callLifetimes.set(callId, (rec = { inFlight: 0, ended: false, ...(officeTransferCallbacks.has(callId) ? {} : { deadline: Date.now() }) }));
+  return rec;
+}
+/**
+ * Arms the hard cap for the time left to the record's absolute deadline (a
+ * fresh one, hardCapMs from now, only when asked or when it has none). Past
+ * the deadline no timer is armed: running work's own end runs the next end.
+ */
+function armLifetimeCap(callId: string, rec: CallLifetime, fresh = false): void {
+  if (fresh || rec.deadline === undefined) rec.deadline = Date.now() + azulSweepTiming.hardCapMs;
+  clearTimeout(rec.cap);
+  rec.cap = undefined;
+  const remaining = rec.deadline - Date.now();
+  if (remaining <= 0) return;
+  rec.cap = unrefTimer(setTimeout(() => {
+    // The bound holds even while the sweep still runs (a stalled sweep must
+    // not keep patient data): the end does its After Hours check itself.
+    if (callLifetimes.get(callId) === rec) void finalizeCallLifetime(callId);
+  }, remaining));
+}
+/** The call is not live: make sure its lifetime exists and is bounded (never past its deadline). */
+function boundCallLifetime(callId: string): CallLifetime {
+  const rec = lifetimeOf(callId);
+  rec.ended = true;
+  if (rec.cap === undefined) armLifetimeCap(callId, rec);
+  return rec;
+}
+/**
+ * Whether an end may run now for a record with nothing in flight: no sweep
+ * runs, or only a sweep stalled past the deadline does and the patient data
+ * has not been dropped since the last tracked work (an end then drops it; a
+ * further one would drop nothing, so the sweep's own end runs the next).
+ */
+function lifetimeEndDue(callId: string, rec: CallLifetime): boolean {
+  if (rec.inFlight > 0) return false;
+  if (!activeSweeps.has(callId)) return true;
+  return rec.deadline !== undefined && rec.deadline <= Date.now() && !rec.payloadsDropped;
+}
+/** Arms the idle expiry once the call is over and nothing is in flight (at once past the deadline). */
+function armLifetimeIdle(callId: string): void {
+  const rec = callLifetimes.get(callId);
+  if (!rec || !lifetimeEndDue(callId, rec)) return;
+  if (!rec.ended) {
+    if (officeTransferCallbacks.has(callId)) {
+      // Still live: nothing to time out.
+      if (rec.cap === undefined) callLifetimes.delete(callId);
+      return;
+    }
+    // Work that started after the call's lifetime ended: already past its deadline.
+    rec.ended = true;
+    rec.deadline ??= Date.now();
+    armLifetimeCap(callId, rec);
+  }
+  clearTimeout(rec.idle);
+  const delay = rec.deadline !== undefined && Date.now() >= rec.deadline ? 0 : azulSweepTiming.idleMemoryMs;
+  rec.idle = unrefTimer(setTimeout(() => {
+    if (callLifetimes.get(callId) === rec && lifetimeEndDue(callId, rec)) void finalizeCallLifetime(callId);
+  }, delay));
+}
+/** A tracked operation starts; false when not tracked (no call id). */
+function beginTrackedWork(callId: string | undefined): boolean {
+  if (!callId) return false;
+  const rec = lifetimeOf(callId);
+  rec.inFlight += 1;
+  // It may write patient data again: its end runs an end even past a stalled sweep.
+  rec.payloadsDropped = false;
+  clearTimeout(rec.idle);
+  rec.idle = undefined;
+  return true;
+}
+function endTrackedWork(callId: string): void {
+  // No record: the call's end ran meanwhile. What this work wrote since then
+  // gets an idle expiry (and a cap) of its own.
+  const rec = callLifetimes.get(callId);
+  if (rec) rec.inFlight = Math.max(0, rec.inFlight - 1);
+  else lifetimeOf(callId);
+  armLifetimeIdle(callId);
+}
+/** Runs one tracked operation for the call. */
+async function trackWork<T>(callId: string | undefined, run: () => Promise<T>): Promise<T> {
+  const held = beginTrackedWork(callId);
+  try {
+    return await run();
+  } finally {
+    if (held) endTrackedWork(callId!);
+  }
+}
+/** The call ended (unregister): its deadline runs from now even if no sweep starts. */
+function callLifetimeEnded(callId: string): void {
+  const rec = lifetimeOf(callId);
+  if (!rec.ended) {
+    rec.ended = true;
+    armLifetimeCap(callId, rec, true);
+  }
+  armLifetimeIdle(callId);
+}
+/** The sweep started: its deadline runs from here. */
+function callLifetimeSweepStarted(callId: string): void {
+  const rec = lifetimeOf(callId);
+  rec.ended = true;
+  rec.finalizedInSweep = false;
+  rec.payloadsDropped = false;
+  clearTimeout(rec.idle);
+  rec.idle = undefined;
+  armLifetimeCap(callId, rec, true);
+}
+/** The sweep ended: the call's lifetime is bounded (even if an earlier end dropped it meanwhile) and its idle expiry starts. */
+function callLifetimeSweepEnded(callId: string): void {
+  boundCallLifetime(callId).payloadsDropped = false;
+  armLifetimeIdle(callId);
+}
+/**
+ * The call's lifetime is over: the rebook reservation, any outstanding
+ * obligation (through fileOutstandingObligations, so key choice, the symptom
+ * page and settlement are the sweep's), the After Hours check per office and
+ * every sweep filing still unfiled get one last attempt (an urgent page is
+ * never dropped silently: a failure is reported SWEEP_TICKET_UNFILED), then
+ * what is dropped follows THE KEEP RULE (see CALL LIFETIMES).
+ */
+async function finalizeCallLifetime(callId: string): Promise<void> {
+  if (finalizingCalls.has(callId)) return;
+  const rec = callLifetimes.get(callId);
+  if (rec) {
+    clearTimeout(rec.idle);
+    clearTimeout(rec.cap);
+    rec.idle = rec.cap = undefined;
+  }
+  finalizingCalls.add(callId);
+  // What this end gave its final attempt: one still owed after it is reported, never kept for another.
+  const attempted = new Set<string>();
+  try {
+    const callSid = callMetadataForDB.get(callId)?.twilioCallSid;
+    const r = rebooks.get(callId);
+    if (r?.filing) await r.filing.catch(() => false);
+    if (r && rebookOwesLastAttempt(r) && rebooks.get(callId) === r) await fileRebook(callId, true);
+    // Normally empty once a sweep ran (it files and clears them). A connected
+    // transfer settles what it covers first.
+    if (transferredCalls.has(callId)) settleOnConnect(callId);
+    await fileOutstandingObligations(callId, callSid, true, attempted);
+    // The sweep's final check, for a call whose sweep never ran or is still
+    // running at the cap (each office at most once: its done flag).
+    await fileOwedAfterHours(callId, callSid, true);
+    // Every held replay once: the sweep's reported ones, and the filings
+    // recorded since (a late hand-off's, a sweep still running). The rebook
+    // has its own last attempt (above, and below for one reserved meanwhile).
+    const replays = [...(sweepUnfiled.get(callId)?.values() ?? [])];
+    sweepUnfiled.delete(callId);
+    for (const [key, r] of sweepFilingOutcomes.get(callId)?.unfiled ?? []) {
+      if (!r.replay) continue;
+      if (r.ticketKey !== rebookTicketKey(callId) && stillUnfiled(callId, key)) replays.push(r.replay);
+      r.replay = undefined;
+    }
+    for (const replay of replays) await replay();
+    // Anything a running filing left pending meanwhile, right before the drop.
+    await fileOutstandingObligations(callId, callSid, true, attempted);
+    // A reservation made while this end awaited (a partial answered
+    // meanwhile) gets its last attempt too, once its own filing is over.
+    const late = rebooks.get(callId);
+    if (late?.filing) await late.filing.catch(() => false);
+    const owed = rebooks.get(callId);
+    if (owed && rebookOwesLastAttempt(owed)) await fileRebook(callId, true);
+  } catch (e) {
+    console.error('[AZUL-SCHED] final filing at the end of the call lifetime failed:', e);
+  } finally {
+    finalizingCalls.delete(callId);
+    // This end's reconciliation is over: one report per key still unfiled.
+    // A filing recorded after this end took its replays (a sweep's report, a
+    // running filing's failure) is carried to a later end, and so is a rebook
+    // reservation that has not had its last attempt; one that had it and is
+    // still unfiled was reported through the book.
+    const rebook = rebooks.get(callId);
+    const rebookOwed = rebook !== undefined && rebookOwesLastAttempt(rebook);
+    const carried = reportUnfiledAtLifetimeEnd(callId) || (sweepUnfiled.get(callId)?.size ?? 0) > 0 || rebookOwed;
+    // Owed and not attempted by this end (left pending, or registered, while it ran).
+    const left = outstandingObligations(callId);
+    const owed = left.some((o) => !attempted.has(obligationId(o)));
+    const cur = callLifetimes.get(callId);
+    const sweeping = activeSweeps.has(callId);
+    const pastDeadline = cur?.deadline === undefined || cur.deadline <= Date.now();
+    if ((cur?.inFlight ?? 0) > 0 || carried || owed || (sweeping && !pastDeadline)) {
+      // THE KEEP RULE (see CALL LIFETIMES): nothing is dropped. The record is
+      // kept under its existing deadline, never extended; the work's or
+      // sweep's own end (or, when none runs, right away) arms the idle
+      // expiry, which past the deadline runs the next end at once.
+      const kept = lifetimeOf(callId);
+      kept.ended = true;
+      kept.payloadsDropped = false;
+      if (sweeping) kept.finalizedInSweep = true;
+      clearTimeout(kept.idle);
+      kept.idle = undefined;
+      armLifetimeCap(callId, kept);
+      if (sweeping && pastDeadline && kept.inFlight === 0) {
+        // Only a sweep stalled past the deadline runs: the next end does not wait for it.
+        kept.idle = unrefTimer(setTimeout(() => {
+          if (callLifetimes.get(callId) === kept && kept.inFlight === 0) void finalizeCallLifetime(callId);
+        }, 0));
+      } else armLifetimeIdle(callId);
+    } else {
+      // Whatever is still owed had its final attempt at this end and failed
+      // again since: reported, never kept for another end.
+      for (const o of left) {
+        const ticketKey = obligationTicketKey(callId, o);
+        emitTicketUnfiled({
+          callId, callSid: callMetadataForDB.get(callId)?.twilioCallSid ?? null, ticketKey,
+          routedKey: o.ticketKey ? pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }) : ticketKey,
+          attempts: 'failures' in o && typeof o.failures === 'number' ? o.failures : 0, urgent: o.urgent, failedTransfer: o.dialed,
+        });
+      }
+      // The call's patient data.
+      forgetCallPayloads(callId);
+      if (rebook) {
+        if (rebook.filing) rebook.expired = true;
+        else rebooks.delete(callId);
+      }
+      settleTransferObligation(callId);
+      ticketKeySeqs.delete(callId);
+      sweepUnfiled.delete(callId);
+      clearTimeout(sweepTranscripts.get(callId)?.cap);
+      sweepTranscripts.delete(callId);
+      if (sweeping) {
+        // Only a sweep stalled past the deadline still runs: the record and
+        // the id-only markers wait for it; its end runs the next end at once.
+        // Nothing is left to drop: no further end until tracked work or the sweep's end.
+        const kept = lifetimeOf(callId);
+        kept.ended = true;
+        kept.finalizedInSweep = true;
+        kept.payloadsDropped = true;
+        clearTimeout(kept.idle);
+        kept.idle = undefined;
+        armLifetimeCap(callId, kept);
+      } else {
+        ticketChains.delete(callId);
+        if (!officeTransferCallbacks.has(callId)) {
+          transferredCalls.delete(callId);
+          connectedOffices.delete(callId);
+        }
+        if (cur) {
+          clearTimeout(cur.idle);
+          clearTimeout(cur.cap);
+          callLifetimes.delete(callId);
+        }
+        forgetCallMarkers(callId);
+      }
+    }
+  }
+}
+
+// The sweep's transcript snapshot is PHI: held only while the sweep runs or a
+// late hand-off of the call is still in flight (its ticket may need it), and
+// never longer than sweepTranscriptCapMs().
+const sweepTranscripts = new Map<string, { text: string; cap: ReturnType<typeof setTimeout> }>();
+const activeSweeps = new Set<string>();
+function releaseSweepTranscriptIfIdle(callId: string): void {
+  if (activeSweeps.has(callId) || inFlightHandoffs.get(callId)?.size) return;
+  clearTimeout(sweepTranscripts.get(callId)?.cap);
+  sweepTranscripts.delete(callId);
+}
+/** Exported for tests only: the filing queue and its drain. */
+export const azulSweepInternals = { lateTimelineFlush: (): { run: (callId: string) => Promise<void> } => lateTimelineFlush, afterHoursPayloadsHeld: (callId: string) => afterHoursOffices.has(callId), claimAfterHoursKey: (callId: string, baseKey: string, office: string) => noteAfterHoursPost(callId, { baseKey, handoff: { handoffReason: 'test', patient: {}, callContext: {} }, resultRaw: '{}', failedTransfer: false, office }), forgetSweptCall: (callId: string) => forgetSweptCall(callId), rebookHeld: (callId: string) => rebooks.get(callId)?.handoff !== undefined, obligationsHeld: (callId: string) => outstandingObligations(callId).length > 0, lifetimeHeld: (callId: string) => callLifetimes.has(callId), enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
+
+/**
+ * Holds (or, with no text, re-arms) the call's transcript snapshot for one
+ * more sweepTranscriptCapMs(). Called as each filing attempt starts, so
+ * retention is bounded by the filings actually made.
+ */
+function holdSweepTranscript(callId: string, text = sweepTranscripts.get(callId)?.text): void {
+  if (text === undefined) return;
+  clearTimeout(sweepTranscripts.get(callId)?.cap);
+  const held = {
+    text,
+    cap: setTimeout(() => {
+      if (sweepTranscripts.get(callId) === held) sweepTranscripts.delete(callId);
+    }, sweepTranscriptCapMs()),
+  };
+  (held.cap as { unref?: () => void }).unref?.();
+  sweepTranscripts.set(callId, held);
+}
+
+/** Exported for tests only: whether the sweep still holds the call's transcript snapshot. */
+export function azulSweepTranscriptHeld(callId: string): boolean {
+  return sweepTranscripts.has(callId);
+}
+
+// sage_handoff requests in flight per call, from the request until it has
+// registered its transfer target or queued its ticket. A hand-off still waiting
+// on its routing answer at hangup can register an obligation after teardown,
+// so the sweep waits for these (bounded) before it reads the obligations.
+const inFlightHandoffs = new Map<string, Set<Promise<void>>>();
+function trackInFlightHandoff<T>(callId: string | undefined, run: Promise<T>): Promise<T> {
+  if (!callId) return run;
+  // Also tracked work for the call's lifetime (see CALL LIFETIMES).
+  const held = beginTrackedWork(callId);
+  let set = inFlightHandoffs.get(callId);
+  if (!set) inFlightHandoffs.set(callId, (set = new Set()));
+  const owner = set;
+  const settled = run.then(() => undefined, () => undefined);
+  owner.add(settled);
+  void settled.then(() => {
+    owner.delete(settled);
+    if (owner.size === 0 && inFlightHandoffs.get(callId) === owner) inFlightHandoffs.delete(callId);
+    releaseSweepTranscriptIfIdle(callId);
+    if (held) endTrackedWork(callId);
+  });
+  return run;
+}
+/** Wait for the call's in-flight hand-offs, including ones started meanwhile. False on timeout. */
+async function waitForInFlightHandoffs(callId: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (let set = inFlightHandoffs.get(callId); set && set.size > 0; set = inFlightHandoffs.get(callId)) {
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all([...set]),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, left); }),
+    ]);
+    clearTimeout(timer);
+  }
+  return true;
+}
+
+/**
+ * Sweep timing. Mutable for tests only.
+ * - handoffWaitMs: how long the sweep waits for in-flight sage_handoff requests.
+ * - retryDelaysMs: backoff between a failed sweep filing's attempts (3 attempts,
+ *   about 10 s of backoff in all).
+ * - filingTimeoutMs: bound on one filing attempt, sized for the slowest real one:
+ *   an urgent filing's three 15 s POSTs (After Hours, location queue, its 422
+ *   default re-file) plus two warm-ups (up to ~6.5 s each); see boundedFiling.
+ * - transcriptMarginMs: margin on the transcript cap (see sweepTranscriptCapMs).
+ * - idleMemoryMs / hardCapMs: the call's lifetime after its last tracked
+ *   operation, and its hard cap from the sweep's start (see CALL LIFETIMES).
+ *   Read when each timer is armed.
+ */
+export const azulSweepTiming = {
+  handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000], filingTimeoutMs: 60_000, transcriptMarginMs: 15_000,
+  idleMemoryMs: 10 * 60_000, hardCapMs: 30 * 60_000,
+};
+
+/**
+ * The hard cap on the transcript snapshot: the sweep's worst case for one
+ * ticket (the hand-off wait, every attempt timing out, every backoff) plus a
+ * margin. About 3.6 min with the defaults, restarted as each filing attempt
+ * starts (holdSweepTranscript), so a sweep with several obligations keeps it
+ * until its last attempt. Early release is the normal path.
+ */
+function sweepTranscriptCapMs(): number {
+  const t = azulSweepTiming;
+  const backoff = t.retryDelaysMs.reduce((a, b) => a + b, 0);
+  return t.handoffWaitMs + (1 + t.retryDelaysMs.length) * t.filingTimeoutMs + backoff + t.transcriptMarginMs;
+}
+
+/**
+ * One filing attempt, bounded: a post (or its writeback) that stalls counts as
+ * failed after filingTimeoutMs, so it cannot block the call's filing queue or
+ * the sweep; its key is then retried as for any failed post.
+ */
+function boundedFiling(file: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    file(abort.signal),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        // Cancel the attempt (both legs and the writeback) before any retry.
+        abort.abort();
+        resolve(false);
+      }, azulSweepTiming.filingTimeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+// The covering sequence of each ticket key, reserved by its FIRST post
+// (whatever that post's outcome: a lost response may still have saved the
+// ticket). The service replays a key's first ticket, so a retry under the same
+// key (a call-back retry that reuses its callbackId) covers only what that
+// first post covered, never an obligation registered in between.
+type KeyCovering = { seq: number; office?: string; handoff: TransferObligation["handoff"]; resultRaw: string; symptomUrgent?: boolean };
+const ticketKeySeqs = new Map<string, Map<string, KeyCovering>>();
+/**
+ * The key's first post: its covering sequence, office and payload. Every post
+ * under the key sends that payload, so whether or not the first post saved,
+ * the ticket the key settles is the one it covers.
+ */
+function coveringFor(callId: string, key: string, first: KeyCovering): KeyCovering {
+  let byKey = ticketKeySeqs.get(callId);
+  if (!byKey) ticketKeySeqs.set(callId, (byKey = new Map()));
+  const reserved = byKey.get(key);
+  if (reserved !== undefined) return reserved;
+  const covering = first;
+  byKey.set(key, covering);
+  return covering;
+}
+
+/** A ticket filed: settle every obligation it covers (see THE INVARIANT). */
+/** An obligation whose ticket must take the After Hours route (urgent_symptom, or the caller's words). */
+function needsAfterHours(callId: string, o: TransferObligation): boolean {
+  return o.handoff.handoffReason === 'urgent_symptom' || o.symptomUrgent === true || symptomHeard.has(callId);
+}
+/** Out-parameter: the key the filer's successful post went under (its route is in the key). */
+type FilingRoute = {
+  filedKey?: string;
+  /** The routed key (its route is in the key) of the last post attempted. */
+  attemptedKey?: string;
+  afterHoursRejected?: boolean;
+  /** The route the FIRST post took (After Hours or location): retries keep it. */
+  afterHoursRouted?: boolean;
+};
+/**
+ * Base keys whose After Hours post was definitively rejected, per call (ids
+ * only, kept as long as the swept marker). The route sticks: every later post
+ * under that key, from the hand-off path, the sweep or a retry, goes only to
+ * the location fallback under its original -fb key, never back to After Hours
+ * (a fallback that saved but timed out locally must not become two tickets).
+ */
+const afterHoursRejectedKeys = new Map<string, Set<string>>();
+function noteAfterHoursRejected(callId: string | undefined, baseKey: string | undefined): void {
+  if (!callId || !baseKey) return;
+  let keys = afterHoursRejectedKeys.get(callId);
+  if (!keys) afterHoursRejectedKeys.set(callId, (keys = new Set()));
+  keys.add(baseKey);
+}
+function afterHoursWasRejected(callId: string | undefined, baseKey: string | undefined): boolean {
+  return !!callId && !!baseKey && afterHoursRejectedKeys.get(callId)?.has(baseKey) === true;
+}
+/**
+ * THE AFTER HOURS INVARIANT, per office. Every filing this call attempted is
+ * recorded under its routed office (the first payload per base key), and
+ * every After Hours success (an -ah ticket, or the -fb fallback after a
+ * definitive rejection) marks its office done. At sweep end, a call that ever
+ * latched an urgent symptom gets one After Hours ticket for each office not
+ * yet done (fileOwedAfterHours), whenever the symptom was heard relative to
+ * any filing or retry. Ids, keys and payloads only, cleared with the call.
+ */
+type AfterHoursCandidate = { baseKey: string; handoff: TransferObligation['handoff']; resultRaw: string; failedTransfer: boolean; office?: string };
+/**
+ * candidates: every filing's first payload per base key; afterHoursPosts: base
+ * keys already posted on the After Hours route (any outcome); finalAttempted:
+ * an end of the call's lifetime gave the office its last attempt (a later end
+ * makes none).
+ */
+type OfficeLedger = { candidates: Map<string, AfterHoursCandidate>; afterHoursPosts: Map<string, AfterHoursCandidate>; done: boolean; finalAttempted?: boolean };
+const afterHoursOffices = new Map<string, Map<string, OfficeLedger>>();
+/** The ledger's payloads (PHI) exist only until the sweep's final check: none after it. */
+const ledgerClosed = (callId: string): boolean => sweptCalls.has(callId) && !activeSweeps.has(callId);
+function officeLedger(callId: string, office: string | undefined): OfficeLedger {
+  let byOffice = afterHoursOffices.get(callId);
+  if (!byOffice) afterHoursOffices.set(callId, (byOffice = new Map()));
+  const bucket = officeKey(office) ?? '';
+  let ledger = byOffice.get(bucket);
+  if (!ledger) byOffice.set(bucket, (ledger = { candidates: new Map(), afterHoursPosts: new Map(), done: false }));
+  return ledger;
+}
+function noteAfterHoursCandidate(callId: string | undefined, c: AfterHoursCandidate): void {
+  if (!callId || !c.baseKey || ledgerClosed(callId)) return;
+  const ledger = officeLedger(callId, c.office);
+  if (!ledger.candidates.has(c.baseKey)) ledger.candidates.set(c.baseKey, c);
+}
+/**
+ * The office each -ah key belongs to: the office of its FIRST post (whose
+ * payload the ticket keeps). A replay under that key, whatever office its
+ * retry payload names, is that office's ticket, never another's.
+ */
+const afterHoursKeyOwners = new Map<string, Map<string, string>>();
+const officeBucket = (office: string | undefined): string => officeKey(office) ?? '';
+function afterHoursKeyOwner(callId: string, baseKey: string): string | undefined {
+  return afterHoursKeyOwners.get(callId)?.get(afterHoursTicketKey(baseKey));
+}
+function noteAfterHoursPost(callId: string | undefined, c: AfterHoursCandidate): void {
+  if (!callId || !c.baseKey) return;
+  // Owners (ids and office names, no PHI) outlive the sweep, until the swept
+  // marker expires: a hand-off answered after the sweep must not replay
+  // another office's After Hours ticket either (officeOwnedAfterHoursKey).
+  let owners = afterHoursKeyOwners.get(callId);
+  if (!owners) afterHoursKeyOwners.set(callId, (owners = new Map()));
+  const ahKey = afterHoursTicketKey(c.baseKey);
+  if (!owners.has(ahKey)) owners.set(ahKey, officeBucket(c.office));
+  if (ledgerClosed(callId)) return;
+  const ledger = officeLedger(callId, c.office);
+  if (!ledger.afterHoursPosts.has(c.baseKey)) ledger.afterHoursPosts.set(c.baseKey, c);
+}
+/**
+ * The base key an office's After Hours post goes under: the shared key unless
+ * its -ah ticket already belongs to another office, then this office's own
+ * qualified key (the same scheme as fileOwedAfterHours), so a replay never
+ * stands in for this office's page.
+ */
+function officeOwnedAfterHoursKey(callId: string, baseKey: string, office: string | undefined): string {
+  const bucket = officeBucket(office ?? DEFAULT_QUEUE_LOCATION);
+  const owner = afterHoursKeyOwner(callId, baseKey);
+  return owner === undefined || owner === bucket ? baseKey : baseKey + '-' + (bucket.replace(/[^a-z0-9]+/g, '-') || 'office');
+}
+/** An After Hours outcome under baseKey (-ah, or -fb after rejection) settles the key's OWNER office. */
+function noteAfterHoursDone(callId: string | undefined, baseKey: string | undefined, office: string | undefined): void {
+  if (!callId || ledgerClosed(callId)) return;
+  const owner = baseKey ? afterHoursKeyOwner(callId, baseKey) : undefined;
+  officeLedger(callId, owner ?? office).done = true;
+}
+function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string, afterHoursTicket = false): void {
+  // An obligation owed on the After Hours route is covered only by a ticket
+  // that took that route: an urgent location-queue ticket is not the escalation.
+  const covered = (o: TransferObligation) =>
+    o.seq <= coveringSeq && (!o.urgent || (urgentTicket && sameOffice(o.office, office))) && (!needsAfterHours(callId, o) || afterHoursTicket);
+  const left = (transferObligations.get(callId) ?? []).filter((o) => !covered(o));
+  if (left.length > 0) transferObligations.set(callId, left);
+  else transferObligations.delete(callId);
+  keepPendingFilings(callId, (o) => !covered(o));
+}
+
+/** A live transfer connected, or the call is over: nothing is owed. */
+function settleTransferObligation(callId: string): void {
+  transferObligations.delete(callId);
+  pendingFilings.delete(callId);
+}
+
+/**
+ * A live transfer connected: it covers every obligation except an urgent
+ * hand-off's own failed ticket (urgent duty is never superseded), which the
+ * sweep still retries, and an urgent obligation for a different office.
+ */
+function settleOnConnect(callId: string, office = connectedOffices.get(callId)): void {
+  // The caller's words so far count: latch them before deciding what is kept.
+  latchHeardSymptom(callId, callMetadataForDB.get(callId)?.twilioCallSid);
+  // An obligation that now needs After Hours (a symptom heard since it was
+  // registered) is kept for the sweep, whatever office connected.
+  const left = (transferObligations.get(callId) ?? []).filter((o) => (o.urgent && !sameOffice(o.office, office)) || needsAfterHours(callId, o));
+  if (left.length > 0) transferObligations.set(callId, left);
+  else transferObligations.delete(callId);
+  keepPendingFilings(callId, (o) => o.urgent || needsAfterHours(callId, o));
+}
 
 // On-call pages already placed, per call. Urgent duty is never superseded, so
 // every urgent hand-off pages; this keeps two of them from dialling twice.
@@ -325,6 +1243,10 @@ function claimOnCallPage(callId: string): boolean {
   onCallPages.set(callId, Date.now());
   return true;
 }
+
+// The office a call's live transfer connected to (id and office name only),
+// for settling obligations; kept as long as transferredCalls.
+const connectedOffices = new Map<string, string | undefined>();
 
 /** Record that the office ACCEPTED a live transfer for this call. Terminal. */
 export function markAzulTransferAccepted(callId: string): void {
@@ -340,13 +1262,21 @@ export function registerAzulOfficeTransferCallback(callId: string, cb: AzulOffic
   officeTransferCallbacks.set(callId, cb);
 }
 export function unregisterAzulOfficeTransferCallback(callId: string): void {
+  // The caller's speech is released after this: latch its symptom route now
+  // (Azul calls only: the end of the call's lifetime clears the latch).
+  if (officeTransferCallbacks.has(callId)) latchHeardSymptom(callId, callMetadataForDB.get(callId)?.twilioCallSid);
   officeTransferCallbacks.delete(callId);
   transferTargets.delete(callId);
-  transferredCalls.delete(callId);
+  // A queued filing, or a hand-off answered after the sweep, must still see
+  // that the transfer connected (a routine call-back is then not owed), so the
+  // accepted state (an id, no PHI) lives as long as the call's lifetime: while
+  // any tracked work or the sweep runs, and is dropped at the hard cap even
+  // if no sweep ever starts (see CALL LIFETIMES).
+  callLifetimeEnded(callId);
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
   onCallPages.delete(callId);
-  // NOT failedTransferAttempts / withdrawnTransfers — teardown calls this BEFORE
+  // NOT transferObligations — teardown calls this BEFORE
   // sweepAzulUnresolvedCall (voiceAgentRoutes.ts:2574 vs :2582), and the sweep
   // is now the only thing that files a failed-transfer ticket. Clearing here
   // would delete the record it reads and silently file nothing at all. The
@@ -397,10 +1327,11 @@ function liveTranscriptFor(callId: string | undefined): string | undefined {
   if (!callId) return undefined;
   try {
     const t = transcriptProviders.get(callId)?.();
-    return t && t.trim().length > 0 ? t : undefined;
-  } catch {
-    return undefined;
-  }
+    if (t && t.trim().length > 0) return t;
+  } catch { /* fall through to the sweep's snapshot */ }
+  // Teardown clears the live transcript while the sweep may still be waiting
+  // or retrying; tickets filed after that use the sweep's entry snapshot.
+  return sweepTranscripts.get(callId)?.text;
 }
 
 const TOOL_TIMEOUT_MS: Record<string, number> = {
@@ -566,13 +1497,16 @@ const DEFAULT_QUEUE_LOCATION = process.env.AZUL_DEFAULT_QUEUE_LOCATION || 'Encin
 export async function fileLocationQueueTicket(
   handoff: {
     handoffReason: string;
+    /** The request's own locationName: the filer's last routing fallback before the default. */
+    locationName?: string;
     patient: { name?: string; dob?: string; phone?: string };
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean; route?: FilingRoute; afterHours?: boolean; afterHoursRejected?: boolean } | undefined,
   failedTransfer = false,
-): Promise<void> {
+  priorityOverride?: 'urgent',
+): Promise<boolean> {
   // Every filing attempt lands in the azul tool timeline — 'did the ticket
   // fire, and what came back?' must be answerable from the dashboard, not
   // Replit console logs (two POSTs went unaccounted-for on 2026-07-22).
@@ -591,10 +1525,15 @@ export async function fileLocationQueueTicket(
     // "TRANSFER NOT ANSWERED" ticket, whichever call site asks. The callers
     // check this too; enforcing it here means a future call site cannot
     // reintroduce the defect by forgetting to.
-    if (failedTransfer && meta?.callId && transferredCalls.has(meta.callId)) {
+    // Office-aware: a transfer connected to another office does not cover an
+    // urgent obligation for this one (urgent duty is never superseded).
+    // A post the caller pinned to After Hours (the sweep-end invariant, a
+    // reserved -ah key) is a symptom page, not a "transfer not answered"
+    // callback: a later connection never suppresses it.
+    if (failedTransfer && meta?.afterHours !== true && meta?.callId && transferredCalls.has(meta.callId) && (priorityOverride !== 'urgent' || sameOffice(meta.office, connectedOffices.get(meta.callId)))) {
       console.warn(`[AZUL-SCHED] suppressed failed-transfer ticket for ${meta.callId} — transfer already accepted`);
       record({ skipped: 'transfer already accepted' });
-      return;
+      return true; // nothing is owed
     }
     /**
      * NO LOCAL ENV CHECK — removed 2026-08-14 with the raw fetch.
@@ -619,10 +1558,7 @@ export async function fileLocationQueueTicket(
     // (service ≥ this deploy), else the queue-team heuristic, else pilot
     // default.
     const queueTeam = String(handoffResult?.queueTeam ?? '');
-    const locationName =
-      String(handoffResult?.locationName ?? '').trim() ||
-      queueTeam.replace(/\s+(OCS|queue|team)$/i, '').trim() ||
-      DEFAULT_QUEUE_LOCATION;
+    const locationName = routedLocationName(handoffResult, handoff.locationName) ?? DEFAULT_QUEUE_LOCATION;
     const reason = handoff.handoffReason;
     const description = [
       failedTransfer
@@ -651,7 +1587,7 @@ export async function fileLocationQueueTicket(
       queue: 'location',
       locationName,
       ...(meta?.callId
-        ? { idempotencyKey: failedTransfer ? `azul-transfer-fail-${meta.callId}` : `azul-handoff-${meta.callId}` }
+        ? { idempotencyKey: meta.ticketKey ?? (failedTransfer ? `azul-transfer-fail-${meta.callId}` : `azul-handoff-${meta.callId}`) }
         : {}),
       patientFirstName: first || 'Unknown',
       patientLastName: restName.join(' ') || 'Caller',
@@ -660,7 +1596,7 @@ export async function fileLocationQueueTicket(
         ? { patientBirthYear: dob.slice(0, 4), patientBirthMonth: dob.slice(5, 7), patientBirthDay: dob.slice(8, 10) }
         : {}),
       description,
-      priority: reason === 'urgent_symptom' ? 'urgent' : failedTransfer || reason === 'api_failure' || reason === 'unresolved_call_end' ? 'high' : 'medium',
+      priority: priorityOverride ?? (reason === 'urgent_symptom' ? 'urgent' : failedTransfer || reason === 'api_failure' || reason === 'unresolved_call_end' ? 'high' : 'medium'),
       confirmationType: 'phone',
       callData: {
         callSid: meta?.callSid,
@@ -701,37 +1637,94 @@ export async function fileLocationQueueTicket(
      * refuses it (its dept-8 name gate can reject 'Unknown Caller'), the
      * location-queue post below still files it, urgent, so nothing is lost.
      */
-    const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
-    const urgent =
-      reason === 'urgent_symptom' ||
-      assessUrgentSymptom({
-        callSid: meta?.callSid,
-        callId: meta?.callId,
-        texts: [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''],
-      }).status === 'urgent';
-    if (urgent) {
+    // Recorded for the After Hours invariant before any post (see fileOwedAfterHours).
+    if (body.idempotencyKey) {
+      noteAfterHoursCandidate(meta?.callId, { baseKey: body.idempotencyKey, handoff, resultRaw: handoffResultRaw, failedTransfer, office: locationName });
+    }
+    // A route the caller already decided (and reserved its key's payload
+    // under) is final: no reassessment between that reservation and the post.
+    const urgent = meta?.afterHours ?? meta?.route?.afterHoursRouted ??
+      (reason === 'urgent_symptom' ||
+      meta?.symptomUrgent === true ||
+      (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''])));
+    // The route is final here: the key is chosen now (see afterHoursTicketKey),
+    // and a retry with this route object keeps it (a saved-but-lost post must
+    // not be re-posted under the other route's key).
+    if (meta?.route) {
+      meta.route.filedKey = undefined;
+      meta.route.attemptedKey = undefined;
+      meta.route.afterHoursRouted = urgent;
+    }
+    // Rejected before under this key: the route sticks to the fallback, under
+    // its original -fb key, never back to After Hours.
+    // Only an After Hours-routed post is redirected (a location-routed filing
+    // under the same base key keeps its own key and payload); the latch or the
+    // pending filing's flag carries the rejection. file() keeps a rejected key
+    // on the After Hours route, so a hand-off retry lands here too.
+    if (urgent && (meta?.afterHoursRejected === true || afterHoursWasRejected(meta?.callId, body.idempotencyKey))) {
+      noteAfterHoursRejected(meta?.callId, body.idempotencyKey);
+      if (body.idempotencyKey) noteAfterHoursPost(meta?.callId, { baseKey: body.idempotencyKey, handoff, resultRaw: handoffResultRaw, failedTransfer, office: locationName });
+      if (meta?.route) meta.route.afterHoursRejected = true;
+      body.priority = 'urgent';
+      body.description = AFTER_HOURS_REJECTED_NOTE + '\n' + body.description;
+      if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
+    } else if (urgent) {
+      // An After Hours post whose outcome may be lost: the invariant re-posts
+      // this key (a replay), never another key for the office.
+      if (body.idempotencyKey) noteAfterHoursPost(meta?.callId, { baseKey: body.idempotencyKey, handoff, resultRaw: handoffResultRaw, failedTransfer, office: locationName });
       const { queue: _queue, locationName: _location, ...rest } = body;
-      // A throw or timeout here must not skip the location-queue post: the
-      // outer catch would record an error and file nothing. Same body, same
-      // idempotency key, so a post that did land server-side is not doubled.
+      if (rest.idempotencyKey) rest.idempotencyKey = afterHoursTicketKey(rest.idempotencyKey);
+      // A throw or timeout is caught here (status 0) rather than reaching the
+      // outer catch. It is not a rejection: the After Hours ticket may have
+      // saved, so it is retried under this same -ah key and never falls back
+      // (see AFTER_HOURS_REJECTED below). Only a confirmed rejection files the
+      // location-queue fallback, under its own -fb key.
+      if (meta?.route) meta.route.attemptedKey = rest.idempotencyKey;
       const explicit = await ticketingApiClient
         .createTicketExplicit({
           body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
           ...(meta?.callSid ? { callSid: meta.callSid } : {}),
+          ...(meta?.signal ? { signal: meta.signal } : {}),
         })
         .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
+        if (meta?.route && rest.idempotencyKey) meta.route.filedKey = rest.idempotencyKey;
+        noteAfterHoursDone(meta?.callId, body.idempotencyKey, locationName);
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
-        return;
+        return true;
       }
-      console.warn(`[AZUL-SCHED] urgent After Hours ticket refused (${explicit.status}) — filing to the location queue`);
+      // Only a confirmed rejection (AFTER_HOURS_REJECTED: 400/403/404/422)
+      // falls back. Anything else (a timeout, a thrown error, a 5xx, a 409
+      // still-processing, a 408/429) may have saved the After Hours ticket:
+      // it is retried under its own -ah key (the sweep reconciles it), never
+      // re-filed under another key, so one urgent request never becomes two.
+      if (!AFTER_HOURS_REJECTED.has(explicit.status)) {
+        console.warn(`[AZUL-SCHED] urgent After Hours ticket outcome unknown (${explicit.status}) — retrying under its own key, no fallback`);
+        record({ status: explicit.status, ok: false, urgentAfterHours: true, ambiguous: true, response: explicit.text.slice(0, 250) });
+        return false;
+      }
+      // A confirmed rejection will not succeed on retry: the location fallback
+      // files instead and settles the duty, so the rejection is made visible
+      // (ids, status and key only, no PHI) and the fallback is marked for
+      // on-call follow-up.
+      noteAfterHoursRejected(meta?.callId, body.idempotencyKey);
+      if (meta?.route) meta.route.afterHoursRejected = true;
+      console.error(
+        '[AZUL-SCHED] AFTER_HOURS_REJECTED ' +
+          JSON.stringify({ status: explicit.status, callId: meta?.callId ?? null, routedKey: rest.idempotencyKey ?? null }),
+      );
       body.priority = 'urgent';
+      body.description = AFTER_HOURS_REJECTED_NOTE + '\n' + body.description;
+      // The fallback's own key: a replay of it is never After Hours coverage.
+      if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
     }
+    if (meta?.route) meta.route.attemptedKey = body.idempotencyKey;
     const filed = await ticketingApiClient.createLocationQueueTicket({
       locationName,
       defaultLocationName: DEFAULT_QUEUE_LOCATION,
       body,
       ...(meta?.callSid ? { callSid: meta.callSid } : {}),
+      ...(meta?.signal ? { signal: meta.signal } : {}),
     });
     record({
       status: filed.status,
@@ -740,9 +1733,18 @@ export async function fileLocationQueueTicket(
       ...(filed.refiled ? { refiledTo: DEFAULT_QUEUE_LOCATION } : {}),
       response: filed.text.slice(0, 250),
     });
+    // A location-queue ticket (routine under the base key, or the fallback
+    // under its -fb key) is never After Hours coverage.
+    if (filed.ok && meta?.route) meta.route.filedKey = body.idempotencyKey;
+    // The fallback after a definitive rejection is the After Hours outcome.
+    if (filed.ok && body.idempotencyKey?.endsWith(FALLBACK_KEY_SUFFIX)) {
+      noteAfterHoursDone(meta?.callId, body.idempotencyKey.slice(0, -FALLBACK_KEY_SUFFIX.length), locationName);
+    }
+    return Boolean(filed.ok);
   } catch (e) {
     console.error('[AZUL-SCHED] tier-3 ticket error (call unaffected):', e);
     record({ error: e instanceof Error ? e.message.slice(0, 250) : String(e).slice(0, 250) });
+    return false;
   }
 }
 
@@ -779,6 +1781,11 @@ export async function fileLocationQueueTicket(
  * The operator's rule is absolute: "We never relinquish the patient until
  * either of two things happen, we transfer or we create a ticket."
  */
+const REBOOK_REASON =
+  'URGENT — RESCHEDULE LEFT INCOMPLETE. The original appointment was CANCELLED but the replacement did NOT book, so this patient currently has NO appointment. Please call them back and rebook.';
+// The payload is reserved at first detection, before a later booking on the
+// call can be known, so the note is always there.
+const REBOOK_CHECK_NOTE = ' If a booking was confirmed later on this call, check the transcript: it may be the replacement.';
 const CLEAN_END_REASONS = new Set(['ghost_call', 'robot_call', 'spam']);
 const ANSWERED_PURPOSES = new Set(['Appointment question', 'General information']);
 
@@ -812,8 +1819,394 @@ async function readPersistedTimeline(
  *  ends ran 125s and 482s. */
 const ZERO_TOOL_DEAD_END_SECONDS = 45;
 
+/**
+ * A ticket the call still owes after hangup, retried with bounded backoff under
+ * the same key (a post that did land is replayed, never doubled). Location-
+ * queue tickets have no durable outbox (TicketOutboxService holds createTicket
+ * payloads only), so a filing still unfiled is reported on one structured,
+ * PHI-free error line that ops alerting can match on: at once on a live call,
+ * otherwise once a reconciliation (the sweep's end, the end of the call's
+ * lifetime) finds its key still unfiled. Used by the sweep, by a hand-off
+ * answered after the sweep and by the end of the call's lifetime.
+ */
+async function fileTicketWithRetry(
+  callId: string,
+  callSid: string | undefined,
+  handoff: TransferObligation['handoff'],
+  resultRaw: string,
+  ticketKey: string,
+  failedTransfer: boolean,
+  urgent: boolean,
+  office?: string,
+  symptomUrgent?: boolean,
+  route?: FilingRoute,
+  afterHours?: boolean,
+  afterHoursRejected?: boolean,
+  finalAttempt = false,
+): Promise<boolean> {
+  const run = () => fileTicketAttempts(callId, callSid, handoff, resultRaw, ticketKey, failedTransfer, urgent, office, symptomUrgent, route, afterHours, afterHoursRejected, finalAttempt);
+  // Tracked work: the call's state outlives every attempt (see CALL LIFETIMES).
+  // The end of the call's lifetime makes its own last attempts untracked.
+  return finalAttempt ? run() : trackWork(callId, run);
+}
+async function fileTicketAttempts(
+  callId: string,
+  callSid: string | undefined,
+  handoff: TransferObligation['handoff'],
+  resultRaw: string,
+  ticketKey: string,
+  failedTransfer: boolean,
+  urgent: boolean,
+  office: string | undefined,
+  symptomUrgent: boolean | undefined,
+  route: FilingRoute | undefined,
+  afterHours: boolean | undefined,
+  afterHoursRejected: boolean | undefined,
+  finalAttempt: boolean,
+): Promise<boolean> {
+  // The end of the call's lifetime makes one last attempt (see CALL LIFETIMES).
+  const maxAttempts = finalAttempt ? 1 : 1 + azulSweepTiming.retryDelaysMs.length;
+  // A rejection seen on one attempt holds for every later attempt, even if the
+  // per-call latch is cleared meanwhile.
+  const seen: FilingRoute = route ?? {};
+  let filed = false;
+  let attempts = 0;
+  while (!filed && attempts < maxAttempts) {
+    if (attempts > 0) await new Promise((r) => setTimeout(r, azulSweepTiming.retryDelaysMs[attempts - 1]));
+    attempts += 1;
+    holdSweepTranscript(callId);
+    filed = await boundedFiling((signal) =>
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}), route: seen,
+        // A rejected attempt was After Hours-routed: later attempts stay on that route.
+        ...(seen.afterHoursRejected ? { afterHours: true } : afterHours !== undefined ? { afterHours } : {}), ...(afterHoursRejected || seen.afterHoursRejected ? { afterHoursRejected: true } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
+    );
+  }
+  const routedKey = seen.filedKey ?? seen.attemptedKey ?? ticketKey;
+  const report: UnfiledReport = { callId, callSid: callSid ?? null, ticketKey, routedKey, attempts, urgent, failedTransfer };
+  if (!officeTransferCallbacks.has(callId) || activeSweeps.has(callId) || finalizingCalls.has(callId)) {
+    // Once the call is not live, the outcome is final only after a
+    // reconciliation (the sweep's After Hours check, or the end of the call's
+    // lifetime), which may file this very key: recorded now, reported then,
+    // and only if it is still unfiled.
+    let book = sweepFilingOutcomes.get(callId);
+    if (!book) sweepFilingOutcomes.set(callId, (book = { unfiled: new Map(), filed: new Set() }));
+    if (filed) book.filed.add(routedKey);
+    else {
+      // The end of the call's lifetime replays it once: the same key, payload
+      // and route (a lost post that saved is then a replay, never a second
+      // ticket). A last attempt is not replayed again, nor is a key an end
+      // already gave its last attempt (a sweep filing that outlasted it).
+      const pinned: FilingRoute = { afterHoursRouted: seen.afterHoursRouted, ...(seen.afterHoursRejected ? { afterHoursRejected: true } : {}) };
+      const prior = book.unfiled.get(routedKey);
+      book.unfiled.set(routedKey, {
+        ...report,
+        ...(finalAttempt || (prior !== undefined && !prior.replay) ? {} : {
+          replay: () => fileTicketWithRetry(callId, callSid, handoff, resultRaw, ticketKey, failedTransfer, urgent, office, symptomUrgent, pinned, afterHours,
+            afterHoursRejected || seen.afterHoursRejected, true),
+        }),
+      });
+    }
+  } else if (!filed) {
+    emitTicketUnfiled(report);
+  }
+  // Past the sweep, teardown has already flushed the timeline: a late filing
+  // (a rebook or hand-off answered after the sweep) flushes its own outcome.
+  // The flush writes a superset and is a no-op when nothing is new.
+  if (!activeSweeps.has(callId) && sweptCalls.has(callId)) {
+    void Promise.resolve()
+      .then(() => lateTimelineFlush.run(callId))
+      .catch((e) => console.error('[AZUL-SCHED] late filing timeline flush failed:', e));
+  }
+  return filed;
+}
+/** The late-filing flush (replaceable in tests). */
+const lateTimelineFlush = { run: (callId: string): Promise<void> => flushAzulTimeline(callId) };
+
+type UnfiledReport = { callId: string; callSid: string | null; ticketKey: string; routedKey: string; attempts: number; urgent: boolean; failedTransfer: boolean; replay?: () => Promise<boolean> };
+/** Per call once it is not live: routed keys whose attempts ran out (with their replay, until it runs), and routed keys that filed. */
+const sweepFilingOutcomes = new Map<string, { unfiled: Map<string, UnfiledReport>; filed: Set<string> }>();
+/**
+ * Per call: sweep filings still unfiled after its reconciliation, by routed
+ * key, each with its replay (payload included). Kept for the end of the call's
+ * lifetime, which replays each once and drops them; one held after an end
+ * took its replays is carried to a later end (see CALL LIFETIMES).
+ */
+const sweepUnfiled = new Map<string, Map<string, () => Promise<boolean>>>();
+function emitTicketUnfiled(r: UnfiledReport): void {
+  console.error(
+    '[AZUL-SCHED] SWEEP_TICKET_UNFILED ' +
+      JSON.stringify({
+        event: 'azul_sweep_ticket_unfiled',
+        severity: 'critical',
+        callId: r.callId,
+        callSid: r.callSid,
+        ticketKey: r.ticketKey,
+        routedKey: r.routedKey,
+        attempts: r.attempts,
+        urgent: r.urgent,
+        failedTransfer: r.failedTransfer,
+        durableFallback: 'none',
+      }),
+  );
+}
+/**
+ * After the sweep's final After Hours reconciliation: one SWEEP_TICKET_UNFILED
+ * line per routed key that is still unfiled. A key filed since (a replay) is
+ * not reported; an -ah key whose definitive rejection filed its -fb fallback
+ * is covered by that fallback. What is reported is kept for one last attempt
+ * at the end of the call's lifetime (the rebook has its own reservation).
+ */
+function reportSweepUnfiled(callId: string): void {
+  const book = sweepFilingOutcomes.get(callId);
+  if (!book) return;
+  for (const [key, r] of book.unfiled) {
+    if (!stillUnfiled(callId, key)) continue;
+    emitTicketUnfiled(r);
+    if (r.replay && r.ticketKey !== rebookTicketKey(callId)) {
+      let held = sweepUnfiled.get(callId);
+      if (!held) sweepUnfiled.set(callId, (held = new Map()));
+      held.set(key, r.replay);
+    }
+  }
+  dropFilingBook(callId, book);
+}
+/** A routed key the call's book has not seen filed, directly or (an -ah key) by its -fb fallback. */
+function stillUnfiled(callId: string, key: string): boolean {
+  const filed = sweepFilingOutcomes.get(callId)?.filed;
+  if (!filed) return true;
+  return !filed.has(key) && !(isAfterHoursKey(key) && filed.has(key.slice(0, -AFTER_HOURS_KEY_SUFFIX.length) + FALLBACK_KEY_SUFFIX));
+}
+/** The reported entries are gone; the filed keys stay while work for the call still runs (a later report must see them). */
+function dropFilingBook(callId: string, book: { unfiled: Map<string, UnfiledReport> }): void {
+  book.unfiled.clear();
+  if (!activeSweeps.has(callId) && !((callLifetimes.get(callId)?.inFlight ?? 0) > 0)) sweepFilingOutcomes.delete(callId);
+}
+/**
+ * The end of the call's lifetime, after its last attempts: one
+ * SWEEP_TICKET_UNFILED line per routed key still unfiled. A filing recorded
+ * after this end's replays ran keeps its replay for a later reconciliation
+ * (the sweep's end, or a later end of the call): true when one is carried.
+ */
+function reportUnfiledAtLifetimeEnd(callId: string): boolean {
+  const book = sweepFilingOutcomes.get(callId);
+  if (!book) return false;
+  // The rebook is carried by its reservation, while that still owes its last attempt.
+  const rebook = rebooks.get(callId);
+  const rebookOwed = rebook !== undefined && rebookOwesLastAttempt(rebook);
+  const carried = new Map([...book.unfiled].filter(([key, r]) =>
+    r.replay && stillUnfiled(callId, key) && (r.ticketKey !== rebookTicketKey(callId) || rebookOwed)));
+  // A sweep still running has filings outstanding that may yet file these
+  // keys: the whole book stays for its reconciliation (reportSweepUnfiled),
+  // which reports what is still unfiled, once. Only a replay is carried.
+  if (activeSweeps.has(callId)) return carried.size > 0;
+  for (const [key, r] of book.unfiled) {
+    if (!carried.has(key) && stillUnfiled(callId, key)) emitTicketUnfiled(r);
+  }
+  dropFilingBook(callId, book);
+  if (carried.size === 0) return false;
+  let next = sweepFilingOutcomes.get(callId);
+  if (!next) sweepFilingOutcomes.set(callId, (next = { unfiled: new Map(), filed: book.filed }));
+  for (const [key, r] of carried) next.unfiled.set(key, r);
+  return true;
+}
+
+/**
+ * THE REBOOK TICKET. A reschedule that cancelled the old appointment but did
+ * not book the new one leaves the patient with no appointment. It always
+ * files its own urgent ticket, never merged into another, under one reserved
+ * per-call key (azul-rebook-<callId>) and one payload, both reserved at first
+ * detection. Every path (the sweep, a partial answered after the sweep,
+ * retries) files that same key and payload, so the service's replay dedupes
+ * them. It is settled only when its own ticket files; until then a later path
+ * retries it, and an attempt still unfiled is on SWEEP_TICKET_UNFILED.
+ * The payload (name and phone, no transcript) is dropped once filed, leaving
+ * an id-only filed marker; an unfiled reservation is kept, for a later path's
+ * retry, as long as the call's lifetime, whose end makes one last attempt
+ * (see CALL LIFETIMES). A partial answered once the call is over files at once.
+ */
+function rebookTicketKey(callId: string): string {
+  return 'azul-rebook-' + callId;
+}
+type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean>; expired?: boolean; symptomUrgent?: boolean; finalAttempted?: boolean };
+const rebooks = new Map<string, RebookReservation>();
+/** Unfiled, its payload held, and not yet given the end of the call's lifetime's last attempt. */
+function rebookOwesLastAttempt(r: RebookReservation): boolean {
+  return !r.filed && r.handoff !== undefined && !r.finalAttempted;
+}
+function reserveRebook(callId: string, patient: { name?: string; phone?: string }, callSid: string | undefined, symptomUrgent = false): void {
+  const held = rebooks.get(callId);
+  if (held) {
+    if (symptomUrgent) held.symptomUrgent = true;
+    return;
+  }
+  rebooks.set(callId, {
+    filed: false,
+    callSid,
+    ...(symptomUrgent ? { symptomUrgent } : {}),
+    handoff: { handoffReason: 'booking_status_unknown', patient, callContext: { reasonForCall: REBOOK_REASON + REBOOK_CHECK_NOTE } },
+  });
+}
+/**
+ * File the call's reserved rebook ticket (shared by every path); true once
+ * filed. Tracked work (see CALL LIFETIMES), except the end of the call's
+ * lifetime's own single last attempt (finalAttempt).
+ */
+function fileRebook(callId: string, finalAttempt = false): Promise<boolean> {
+  const r = rebooks.get(callId);
+  if (!r) return Promise.resolve(false);
+  if (r.filed) return Promise.resolve(true);
+  if (r.filing) return r.filing;
+  const handoff = r.handoff;
+  if (!handoff) return Promise.resolve(false);
+  if (finalAttempt) r.finalAttempted = true;
+  // Its symptom routing, read at detection and at each filing start, only
+  // ever upgrades: once urgent it is kept with the reserved payload for every
+  // retry (speech may be released meanwhile).
+  const run = async () => {
+    if (!r.symptomUrgent && (await symptomUrgentFor(callId, r.callSid, [handoff.callContext.reasonForCall ?? '']))) r.symptomUrgent = true;
+    return fileTicketWithRetry(callId, r.callSid, handoff, '{}', rebookTicketKey(callId), false, true, undefined, r.symptomUrgent, undefined, undefined, undefined, finalAttempt);
+  };
+  r.filing = (finalAttempt ? run() : trackWork(callId, run))
+    .then((ok) => {
+      if (ok) {
+        r.filed = true;
+        r.handoff = undefined;
+      }
+      return ok;
+    })
+    .finally(() => {
+      r.filing = undefined;
+      // The call's lifetime ended while this filing ran: drop it now.
+      if (r.expired && rebooks.get(callId) === r) rebooks.delete(callId);
+    });
+  return r.filing;
+}
+const isPartialReschedule = (resultRaw: string): boolean =>
+  (unwrapToolAnswer(resultRaw) as { reschedule_status?: unknown } | null)?.reschedule_status === 'cancelled_not_rebooked';
+
+/**
+ * File every outstanding transfer obligation, each under its own key, until
+ * none is left: the most urgent, then the oldest, first. Each filing settles
+ * what it covers (THE INVARIANT); a record whose filing failed is still
+ * removed, so the loop ends (a sweep's failed filing is kept with its replay
+ * for the end of the call's lifetime: reportSweepUnfiled). finalAttempt: the
+ * end of the call's lifetime, one attempt each, reported once its
+ * reconciliation is over (reportUnfiledAtLifetimeEnd); attempted collects
+ * what that end gave its final attempt (obligationId).
+ */
+async function fileOutstandingObligations(callId: string, callSid: string | undefined, finalAttempt = false, attempted?: Set<string>): Promise<void> {
+  for (let list = outstandingObligations(callId); list.length > 0; list = outstandingObligations(callId)) {
+    const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
+    attempted?.add(obligationId(o));
+    const route: FilingRoute = {};
+    // Kept past a connected transfer only because a symptom was heard or
+    // corroborated (settleOnConnect): that is the office's After Hours page,
+    // not a "transfer not answered" callback. It files under the key the
+    // After Hours ledger registered for it at promise time, pinned to After
+    // Hours, so the connected-transfer guard never suppresses it.
+    const symptomPage = !o.ticketKey && transferredCalls.has(callId) &&
+      !(o.urgent && !sameOffice(o.office, connectedOffices.get(callId))) &&
+      (symptomHeard.has(callId) || o.symptomUrgent === true);
+    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw,
+      obligationTicketKey(callId, symptomPage ? { ...o, dialed: false } : o), symptomPage ? false : o.dialed, o.urgent || symptomPage, o.office,
+      symptomPage ? true : o.symptomUrgent, route,
+      // A pending filing keeps the route its key was reserved under.
+      symptomPage ? true : o.ticketKey ? o.symptomUrgent === true : undefined,
+      // A rejection recorded on the pending filing outlives the per-call latch.
+      'afterHoursRejected' in o && o.afterHoursRejected === true, finalAttempt);
+    if (o.ticketKey) settlePendingFiling(callId, pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }));
+    else {
+      const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
+      if (rest.length > 0) transferObligations.set(callId, rest);
+      else transferObligations.delete(callId);
+    }
+    // A replayed hand-off key covers only what its first post covered.
+    const covers = o.ticketKey ? o.coversUpTo : o.seq;
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, isAfterHoursKey(route.filedKey));
+  }
+}
+
+/**
+ * The After Hours invariant at sweep end: if the call ever latched an urgent
+ * symptom, every office this call filed for gets one After Hours ticket
+ * unless one already succeeded for it. The office's -ah key and its reserved
+ * payload are used when reserved; otherwise its first filing's, reserved now.
+ * A definitive rejection recorded for the office sends it down the -fb path.
+ * finalAttempt: the end of the call's lifetime (see CALL LIFETIMES).
+ */
+async function fileOwedAfterHours(callId: string, callSid: string | undefined, finalAttempt = false): Promise<void> {
+  latchHeardSymptom(callId, callSid);
+  if (!symptomHeard.has(callId)) return;
+  const byOffice = afterHoursOffices.get(callId);
+  if (!byOffice) return;
+  const defaultBucket = officeKey(DEFAULT_QUEUE_LOCATION) ?? '';
+  const reservedFor = (base: string) => ticketKeySeqs.get(callId)?.get(afterHoursTicketKey(base));
+  for (const [bucket, ledger] of byOffice) {
+    if (ledger.done || (finalAttempt && ledger.finalAttempted)) continue;
+    if (finalAttempt) ledger.finalAttempted = true;
+    // A key's -ah ticket is this office's only if its first post (or its
+    // reservation) was for this office: a base key shared across offices (a
+    // routine call-back key) never lets one office replay another's ticket,
+    // rejection or fallback.
+    const ownerOf = (base: string): string | undefined => {
+      const owner = afterHoursKeyOwner(callId, base);
+      if (owner !== undefined) return owner;
+      const r = reservedFor(base);
+      return r ? (r.office ?? defaultBucket) : undefined;
+    };
+    const ownReservation = (base: string) => (ownerOf(base) === bucket ? reservedFor(base) : undefined);
+    const claimedElsewhere = (base: string) => {
+      const owner = ownerOf(base);
+      return owner !== undefined && owner !== bucket;
+    };
+    const all = [...ledger.candidates.values()];
+    const rejected = all.find((c) => afterHoursWasRejected(callId, c.baseKey) && ownerOf(c.baseKey) === bucket);
+    // An -ah key already posted for this office (its outcome may be lost) is
+    // re-posted with its own first payload: a replay, never a second ticket.
+    const posted = [...ledger.afterHoursPosts.values()].find((c) => ownerOf(c.baseKey) === bucket);
+    const withReservation = all.find((c) => ownReservation(c.baseKey) !== undefined);
+    let pick = rejected ?? posted ?? withReservation ?? all[0];
+    if (!pick) continue;
+    if (pick !== rejected && pick !== posted && pick !== withReservation && claimedElsewhere(pick.baseKey)) {
+      // This office's own -ah key, distinct from the other office's.
+      pick = { ...pick, baseKey: pick.baseKey + '-' + (bucket.replace(/[^a-z0-9]+/g, '-') || 'office') };
+    }
+    const payload = ownReservation(pick.baseKey) ??
+      (pick === posted ? { office: officeKey(pick.office), handoff: pick.handoff, resultRaw: pick.resultRaw } : undefined) ??
+      coveringFor(callId, afterHoursTicketKey(pick.baseKey), {
+        seq: 0, office: officeKey(pick.office), handoff: pick.handoff, resultRaw: pick.resultRaw, symptomUrgent: true,
+      });
+    await fileTicketWithRetry(callId, callSid, payload.handoff, payload.resultRaw, pick.baseKey, pick.failedTransfer, true, payload.office ?? pick.office, true, {}, true, rejected !== undefined && pick === rejected, finalAttempt);
+  }
+}
+
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
+  // Teardown deletes the call's metadata right after starting this sweep, so
+  // take it before any await.
+  const metaAtEntry = callMetadataForDB.get(callId);
+  // The call's end, for the empty-timeline duration floor: the sweep's own
+  // waits (in-flight hand-offs, the filing queue) are not the caller's time.
+  const endedAt = Date.now();
+  // And the transcript, which teardown clears while the sweep waits.
+  activeSweeps.add(callId);
+  callLifetimeSweepStarted(callId);
+  const transcriptAtEntry = liveTranscriptFor(callId);
+  if (transcriptAtEntry) {
+    holdSweepTranscript(callId, transcriptAtEntry);
+  }
   try {
+    // A hand-off ticket still being filed must land (on the timeline and in the
+    // obligation) before the sweep decides what is still owed.
+    // Drain until stable: a filing queued while we waited is waited for too.
+    // A hand-off still awaiting its routing answer may yet register a transfer
+    // or queue a ticket: wait for it (bounded), then for the filing queue.
+    if (!(await waitForInFlightHandoffs(callId, azulSweepTiming.handoffWaitMs))) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' still had a hand-off in flight after ' + azulSweepTiming.handoffWaitMs + ' ms; sweeping without it');
+    }
+    // Marked swept in the same tick the drain finds the queue stable: from
+    // then on a late hand-off answer files its own ticket instead of
+    // registering a transfer or queueing a filing this sweep might not see.
+    await drainTicketChain(callId, () => markCallSwept(callId));
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -829,7 +2222,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // timeline back off the call log before concluding anything.
     let events = getAzulTimeline(callId);
     if (!events || events.length === 0) {
-      const metaForRead = callMetadataForDB.get(callId);
+      const metaForRead = callMetadataForDB.get(callId) ?? metaAtEntry;
       const persisted = await readPersistedTimeline(metaForRead?.dbCallLogId, metaForRead?.twilioCallSid);
       if (persisted && persisted.length > 0) {
         console.warn(`[AZUL-SCHED] SWEEP: timeline missing from memory for ${callId} — recovered ${persisted.length} event(s) from the call log`);
@@ -854,8 +2247,33 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // A genuine hangup still files nothing: the floor is the difference
     // between a caller who never engaged and one who was failed. Today's
     // ghost call ran 19 seconds; the two real dead ends ran 125 and 482.
+    // The rebook ticket first: its own key, whatever else the call needs.
+    if (events?.some((e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked')) {
+      const m = callMetadataForDB.get(callId) ?? metaAtEntry;
+      reserveRebook(callId, { name: m?.callerName, phone: m?.from }, m?.twilioCallSid, await symptomUrgentFor(callId, m?.twilioCallSid, []));
+    }
+    const rebookOwed = rebooks.has(callId);
+    if (rebookOwed) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule — patient has no appointment; filing its urgent rebook ticket');
+      await fileRebook(callId);
+    }
     if (!events || events.length === 0) {
-      const metaForEmpty = callMetadataForDB.get(callId);
+      const metaForEmpty = callMetadataForDB.get(callId) ?? metaAtEntry;
+      // An outstanding transfer obligation is owed whatever the timeline says
+      // (a connected transfer would have settled it), so it is filed before
+      // any of the empty-timeline returns below. An accepted transfer still
+      // settles what it covers first (urgent duties stay).
+      if (transferredCalls.has(callId)) settleOnConnect(callId);
+      if (outstandingObligations(callId).length) {
+        console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' has no timeline but an unresolved transfer — filing it');
+        await fileOutstandingObligations(callId, metaForEmpty?.twilioCallSid);
+        return;
+      }
+      // The rebook ticket is this call's follow-up.
+      if (rebookOwed) return;
+      // A live transfer connected: the caller reached a person, so no
+      // generic "nothing was done" ticket.
+      if (transferredCalls.has(callId)) return;
       // A ticket already exists for this call → the caller was NOT left with
       // nothing, whatever the timeline says. On 2026-07-30 this sweep told
       // staff to call Luis Navarro back "because nothing was done", while
@@ -877,14 +2295,16 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       // only to apply the floor, and never quote a number we can't stand
       // behind.
       const wallSeconds = metaForEmpty?.startTime
-        ? (Date.now() - metaForEmpty.startTime.getTime()) / 1000
+        ? (endedAt - metaForEmpty.startTime.getTime()) / 1000
         : 0;
       if (wallSeconds < ZERO_TOOL_DEAD_END_SECONDS) return; // ghost call / immediate hangup
       console.warn(
         `[AZUL-SCHED] SWEEP: call ${callId} called NOTHING — ` +
           `the caller was spoken to and nothing was done for them; filing a ticket`,
       );
-      await fileLocationQueueTicket(
+      await fileTicketWithRetry(
+        callId,
+        metaForEmpty?.twilioCallSid,
         {
           handoffReason: 'unresolved_call_end',
           patient: { name: metaForEmpty?.callerName, phone: metaForEmpty?.from },
@@ -896,7 +2316,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
           },
         },
         '{}',
-        { callId, callSid: metaForEmpty?.twilioCallSid },
+        sweepTicketKey(callId),
+        false,
+        false,
       );
       return;
     }
@@ -910,9 +2332,12 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // it overrides every other "resolved" signal — including the successful
     // cancel event the same operation produces, which would otherwise mark the
     // call handled and suppress the sweep.
-    const reschedulePartial = events.some(
-      (e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked',
-    );
+    // A later confirmed booking cannot be tied to the cancelled appointment
+    // (or even the same patient) from the timeline, so it never clears the
+    // partial state; the ticket tells staff to check instead.
+    // A partial reschedule's own ticket was filed above (rebookOwed); it is
+    // the call's follow-up, so no generic ticket is added for it.
+    const reschedulePartial = rebookOwed;
     /**
      * A DIAL THAT DID NOT CONNECT VETOES "CLEAN END".
      *
@@ -938,60 +2363,72 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // attempt on the same call may still have connected. `transferred` above
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
-    const failedAttempt = failedTransferAttempts.get(callId);
-    if (failedAttempt && !transferred) {
-      console.warn(`[AZUL-SCHED] SWEEP: call ${callId} attempted a transfer that never connected — filing the failure ticket now`);
-      const meta = callMetadataForDB.get(callId);
-      await fileLocationQueueTicket(
-        failedAttempt.handoff,
-        failedAttempt.resultRaw,
-        { callId, callSid: meta?.twilioCallSid },
-        true,
-      );
-      return;
-    }
-    if (failedAttempt && transferred) {
+    const before = outstandingObligations(callId).length;
+    if (transferred) settleOnConnect(callId);
+    const owed = outstandingObligations(callId).length > 0;
+    if (transferred && before > 0 && !owed) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
+    // Every outstanding obligation is filed under its own key (a transfer
+    // ticket and the rebook ticket are separate tickets).
+    if (owed) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
+      const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
+      await fileOutstandingObligations(callId, meta?.twilioCallSid);
+      return;
+    }
 
-    if (!reschedulePartial && (booked || transferred || ticketed || cancelled || rescheduled || cleanEnd)) return;
+    if (reschedulePartial || booked || transferred || ticketed || cancelled || rescheduled || cleanEnd) return;
     const { purpose, result } = classifyAzulCall(events);
     // The tier-1 exemption must not swallow a half-completed reschedule: that
     // call reads as an appointment question, but the patient is left with
     // nothing on the schedule.
-    if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
-    const meta = callMetadataForDB.get(callId);
-    const withdrawn = withdrawnTransfers.get(callId);
-    if (withdrawn && !reschedulePartial) {
-      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended after its transfer was withdrawn — filing the withdrawn hand-off's ticket");
-      await fileLocationQueueTicket(withdrawn.handoff, withdrawn.resultRaw, { callId, callSid: meta?.twilioCallSid });
-      return;
-    }
-    console.warn(
-      reschedulePartial
-        ? `[AZUL-SCHED] SWEEP: call ${callId} left a PARTIAL reschedule — patient has no appointment; filing urgent ticket`
-        : `[AZUL-SCHED] SWEEP: call ${callId} ended unresolved (${purpose} → ${result}) — filing tier-3 ticket`,
-    );
-    await fileLocationQueueTicket(
+    if (ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
+    const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
+    console.warn(`[AZUL-SCHED] SWEEP: call ${callId} ended unresolved (${purpose} → ${result}) — filing tier-3 ticket`);
+    await fileTicketWithRetry(
+      callId,
+      meta?.twilioCallSid,
       {
-        handoffReason: reschedulePartial ? 'booking_status_unknown' : 'unresolved_call_end',
+        handoffReason: 'unresolved_call_end',
         patient: { name: meta?.callerName, phone: meta?.from },
         callContext: {
-          reasonForCall: reschedulePartial
-            ? 'URGENT — RESCHEDULE LEFT INCOMPLETE. The original appointment was CANCELLED but the replacement did NOT book, so this patient currently has NO appointment. Please call them back and rebook.'
-            : `Call ended without a booking, live transfer, or ticket. Last known state: ${purpose} — ${result}. Please call the patient back.`,
+          reasonForCall: `Call ended without a booking, live transfer, or ticket. Last known state: ${purpose} — ${result}. Please call the patient back.`,
         },
       },
       '{}',
-      { callId, callSid: meta?.twilioCallSid },
+      sweepTicketKey(callId),
+      false,
+      false,
     );
   } catch (e) {
     console.error('[AZUL-SCHED] terminal sweep failed (call already ended):', e);
   } finally {
+    try {
+      await fileOwedAfterHours(callId, (callMetadataForDB.get(callId) ?? metaAtEntry)?.twilioCallSid);
+    } catch (e) {
+      console.error('[AZUL-SCHED] After Hours invariant failed (call already ended):', e);
+    }
+    // The settlement below clears the obligations: anything still owed (left
+    // by a failure above) is filed first, never dropped.
+    try {
+      await fileOutstandingObligations(callId, (callMetadataForDB.get(callId) ?? metaAtEntry)?.twilioCallSid);
+    } catch (e) {
+      console.error('[AZUL-SCHED] filing what is still owed failed (call already ended):', e);
+    }
+    // Reconciliation is done: report what is still unfiled, once per key.
+    reportSweepUnfiled(callId);
+    // The final check is done: release the ledger's payloads (PHI) now. The
+    // -ah key owners (no PHI) stay until the call's lifetime ends.
+    afterHoursOffices.delete(callId);
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
-    failedTransferAttempts.delete(callId);
-    withdrawnTransfers.delete(callId);
+    settleTransferObligation(callId);
+    ticketChains.delete(callId);
+    ticketKeySeqs.delete(callId);
+    activeSweeps.delete(callId);
+    releaseSweepTranscriptIfIdle(callId);
+    callLifetimeSweepEnded(callId);
   }
 }
 
@@ -1282,7 +2719,28 @@ export function createAzulSchedulingAgent(
     }),
     execute: async (args) =>
       guardAppointmentOrdinal(metadata?.callId, 'sage_reschedule', args.appointmentOrdinal) ??
-      tracked('sage_reschedule', compact({ ...args, callId: metadata?.callId })),
+      // In flight like a hand-off: the sweep waits for it. A partial result
+      // reserves the call's rebook ticket here, at first detection; past the
+      // sweep, it is filed here too (same key and payload as the sweep's).
+      trackInFlightHandoff(metadata?.callId, (async () => {
+        // Latch the caller's speech before the await (teardown may release it).
+        await symptomUrgentFor(metadata?.callId, metadata?.callSid, []);
+        const result = await tracked('sage_reschedule', compact({ ...args, callId: metadata?.callId }));
+        const callId = metadata?.callId;
+        if (callId && isPartialReschedule(result)) {
+          const meta = callMetadataForDB.get(callId);
+          const sid = meta?.twilioCallSid ?? metadata?.callSid;
+          const symptomAtDetection = await symptomUrgentFor(callId, sid, []);
+          reserveRebook(callId, { name: meta?.callerName, phone: meta?.from ?? metadata?.callerPhone }, sid, symptomAtDetection);
+          // Past the sweep, or past the call's lifetime (callIsOver): no later
+          // sweep will file the reservation, so it files now and never sits unfiled.
+          if (callIsOver(callId)) {
+            console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule after the sweep; filing its rebook ticket');
+            await fileRebook(callId);
+          }
+        }
+        return result;
+      })()),
   });
 
   // Writes the real NextGen "Confirmed" checkbox (appointmentConfirmed) — the
@@ -1336,7 +2794,8 @@ export function createAzulSchedulingAgent(
       urgencyScreenResult: z.string().optional().describe('ALWAYS write in English regardless of the caller\'s language.'),
       patientResponse: z.string().optional().describe('ALWAYS write in English regardless of the caller\'s language — summarize/translate what the caller said.'),
     }),
-    execute: async (args) => {
+    // Tracked from the request until it has registered or queued what it owes.
+    execute: (args) => trackInFlightHandoff(metadata?.callId, (async () => {
       const { patientName, patientDob, patientPhone,
         reasonForCall, requestedLocation, requestedTimeframe,
         urgencyScreenResult, patientResponse, schedulableHere, ...rest } = args;
@@ -1350,11 +2809,7 @@ export function createAzulSchedulingAgent(
       // a later callback-only answer, a refusal or a failure leaves nothing for
       // transfer_to_office to dial. A recorded cold_transfer below registers
       // its own replacement.
-      if (metadata?.callId) {
-        const prior = transferTargets.get(metadata.callId);
-        if (prior) withdrawnTransfers.set(metadata.callId, { handoff: prior.handoff, resultRaw: prior.resultRaw });
-        transferTargets.delete(metadata.callId);
-      }
+      if (metadata?.callId) transferTargets.delete(metadata.callId);
 
       /**
        * THE HANDOFF LADDER — gather the intent, then offer once.
@@ -1472,6 +2927,13 @@ export function createAzulSchedulingAgent(
       if (identityRefusal) return refusalJson('sage_handoff', identityRefusal);
 
       const sentGeneration = ++sentHandoffGeneration;
+      // The caller's words, read BEFORE routing is awaited: teardown may
+      // release the speech while the service answers.
+      const symptomTexts = [
+        String((args as { reasonForCall?: unknown }).reasonForCall ?? ''),
+        String((args as { patientResponse?: unknown }).patientResponse ?? ''),
+      ];
+      const symptomBeforeRouting = await symptomUrgentFor(metadata?.callId, metadata?.callSid, symptomTexts);
       const result = await tracked('sage_handoff', compact({
         ...rest,
         patient: compact({
@@ -1494,6 +2956,7 @@ export function createAzulSchedulingAgent(
 
       const handoffContext = {
         handoffReason: args.handoffReason,
+        ...(typeof (args as { locationName?: unknown }).locationName === 'string' ? { locationName: (args as { locationName: string }).locationName } : {}),
         patient: { name: effectiveName, dob: effectiveDob, phone: patientPhone ?? metadata?.callerPhone },
         callContext: { reasonForCall, patientResponse, requestedLocation },
       };
@@ -1504,10 +2967,23 @@ export function createAzulSchedulingAgent(
       // instantly fell back to the callback apology).
       const answer = unwrapToolAnswer(result);
       const parsed: any = answer ?? {};
+      // The office this hand-off is for: the routing answer's locationName,
+      // then its queueTeam (its team suffix dropped), then the request's own
+      // locationName. Unknown only when none says.
+      const requestedOffice = (args as { locationName?: unknown }).locationName;
+      const handoffOffice = officeKey(routedLocationName(parsed, requestedOffice));
       // Fail closed: only an ok: true answer with nothing contrary is a
       // recorded hand-off. See azulHandoffOutcome.ts.
       const outcome = classifyHandoffAnswer(answer);
       const urgent = isUrgentHandoff(args, answer);
+      // The urgency the ticket itself gets: the filer also files urgent when
+      // the caller's words are on the signed-off list, so the key, the
+      // obligation and its settlement use that same answer (the on-call page
+      // and what the model hears stay on the hand-off's own urgency).
+      const symptomUrgent =
+        symptomBeforeRouting ||
+        (await symptomUrgentFor(metadata?.callId, metadata?.callSid, [handoffContext.callContext.reasonForCall ?? '', handoffContext.callContext.patientResponse ?? '']));
+      const filingUrgent = urgent || symptomUrgent;
       // What the model reads. An answer that recorded nothing never carries a
       // transfer number, and gets the voice app's own instruction on top.
       // A hand-off a newer one replaced while it was in flight gives the model
@@ -1566,7 +3042,12 @@ export function createAzulSchedulingAgent(
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
       const handoffCallId = metadata?.callId;
-      if (handoffCallId && transferAnswer && !transferWithdrawn && !superseded) {
+      // Past the call's last sweep, nothing may be left for a sweep to file.
+      // Past the call's lifetime too (callIsOver, a stalled sweep's hard cap
+      // included): a late answer files now, never only registers.
+      const callOver = Boolean(handoffCallId && callIsOver(handoffCallId));
+      const registersTarget = Boolean(handoffCallId) && transferAnswer && !transferWithdrawn && !superseded && !callOver;
+      if (handoffCallId && registersTarget) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
@@ -1577,24 +3058,145 @@ export function createAzulSchedulingAgent(
           team: parsed.queueTeam ? String(parsed.queueTeam) : null,
           handoff: handoffContext,
           resultRaw: result,
+          office: handoffOffice,
         });
-      } else if (!superseded || urgent) {
+        // The newest target's packet replaces any older office's obligation
+        // (an urgent one only for the same office).
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice), seq: sentGeneration, urgent: filingUrgent, office: handoffOffice, symptomUrgent });
+      } else if (!superseded || filingUrgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
         // nothing: the newer one files its own ticket (or transfers). Urgent
         // duty is never superseded, so an urgent one always files its own.
-        void fileLocationQueueTicket(handoffContext, result, {
-          callId: metadata?.callId,
-          callSid: metadata?.callSid,
+        // This hand-off's own key: never the cached ticket of another one.
+        // A transfer answered past the sweep files in place of its obligation, so
+        // it takes the obligation's registration-specific key: never the cached
+        // ticket of an earlier call-back that shared its callbackId.
+        const lateTransfer = callOver && transferAnswer;
+        const ticketKey = handoffCallId
+          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice) + (lateTransfer ? `-r${sentGeneration}` : ''))
+          : undefined;
+        // Tracked work (see CALL LIFETIMES), whether queued or filed directly.
+        const file = () => trackWork(handoffCallId, async () => {
+          // Queued behind another filing: a routine ticket whose caller has since
+          // been connected live is no longer owed. A newer hand-off that was
+          // merely sent does not drop it (that request may still fail and
+          // leave this recorded call-back with no ticket). Urgent duty always files.
+          // The caller's current speech is latched first: words said while this
+          // filing waited keep it owed.
+          latchHeardSymptom(handoffCallId, metadata?.callSid);
+          // The After Hours invariant registers the REQUESTED office with this
+          // hand-off's own payload, even when the post reuses another office's
+          // reserved payload under a shared call-back key, and even when the
+          // routine ticket is no longer owed: a symptom latched later still
+          // pages this office at sweep end.
+          if (handoffCallId && ticketKey && !callOver) {
+            noteAfterHoursCandidate(handoffCallId, { baseKey: ticketKey, handoff: handoffContext, resultRaw: result, failedTransfer: false, office: handoffOffice ?? DEFAULT_QUEUE_LOCATION });
+          }
+          if (handoffCallId && !filingUrgent && !symptomHeard.has(handoffCallId) && hasAzulTransferAccepted(handoffCallId)) {
+            return false;
+          }
+          // Reserved BEFORE the first post: a post whose response is lost may
+          // still have saved the ticket, and a later retry under the same key
+          // would then get that first ticket back.
+          // Past the sweep there is nothing left to settle, and the per-call maps
+          // are gone: a late filing must not recreate them.
+          // A replayed key returns its first ticket, for the first post's office.
+          // The route is decided here, at the last moment before the post (an
+          // After Hours upgrade while this filing waited included), and the
+          // key's first payload is reserved under the ROUTED key: an After
+          // Hours ticket never takes a location ticket's payload or replay.
+          const afterHoursNow =
+            handoffContext.handoffReason === 'urgent_symptom' || symptomUrgent || (handoffCallId ? symptomHeard.has(handoffCallId) : false) ||
+            // A key whose After Hours post was rejected keeps that route (and so
+            // its reserved payload and -fb fallback), whatever this retry says.
+            afterHoursWasRejected(handoffCallId, ticketKey);
+          const routedKey = ticketKey && afterHoursNow ? afterHoursTicketKey(ticketKey) : ticketKey;
+          const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent: afterHoursNow };
+          const covering = handoffCallId && routedKey && !callOver ? coveringFor(handoffCallId, routedKey, own) : own;
+          const coveringSeq = covering.seq;
+          const route: FilingRoute = {};
+          // Past the sweep, through the sweep's own retry and failure report.
+          // Past the sweep there is no reconciliation: an After Hours post
+          // whose -ah key another office already owns takes its own key.
+          const lateKey = handoffCallId && ticketKey && callOver && afterHoursNow ? officeOwnedAfterHoursKey(handoffCallId, ticketKey, handoffOffice) : ticketKey;
+          const filed = handoffCallId && lateKey && callOver
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, lateKey, false, filingUrgent, undefined, afterHoursNow || covering.symptomUrgent, route)
+            : await boundedFiling((signal) => {
+                if (handoffCallId) holdSweepTranscript(handoffCallId);
+                return fileLocationQueueTicket(
+                covering.handoff,
+                covering.resultRaw,
+                {
+                  callId: metadata?.callId,
+                  callSid: metadata?.callSid,
+                  ...(ticketKey ? { ticketKey } : {}),
+                  afterHours: afterHoursNow,
+                  route,
+                  signal,
+                },
+                false,
+                // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
+                filingUrgent ? 'urgent' : undefined,
+              );
+              });
+          // The post failed, but the ticket may have saved: the sweep retries
+          // this exact key, never a different one.
+          // One entry per key: a repeat failure under it only counts the attempt.
+          // A routine one is not owed once a live transfer connected meanwhile.
+          if (!filed) latchHeardSymptom(handoffCallId, metadata?.callSid);
+          if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || symptomHeard.has(handoffCallId) || !hasAzulTransferAccepted(handoffCallId))) {
+            notePendingFiling(handoffCallId, {
+              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: afterHoursNow,
+              coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
+              ...(route.afterHoursRejected ? { afterHoursRejected: true } : {}),
+            });
+          }
+          // A success under the key settles its pending entry.
+          // A success under the routed key settles its pending entry. So does the
+          // urgent location fallback after a confirmed After Hours rejection: a
+          // rejection is not retryable (it is logged as AFTER_HOURS_REJECTED).
+          if (filed && handoffCallId && routedKey && !callOver) settlePendingFiling(handoffCallId, routedKey);
+          // Symptoms the caller reported while a routine post was in flight,
+          // whether it succeeded or failed: the routine ticket (or its retry,
+          // pending under the original key) is not the escalation, so After
+          // Hours duty is left pending under <base>-ah for the sweep too.
+          if (handoffCallId && ticketKey && !callOver && !afterHoursNow) {
+            latchHeardSymptom(handoffCallId, metadata?.callSid);
+            if (symptomHeard.has(handoffCallId)) {
+              notePendingFiling(handoffCallId, {
+                handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: true, ticketKey, symptomUrgent: true,
+                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
+              });
+            }
+          }
+          // Once actually filed, it settles the obligations registered before
+          // its key's first filing (THE INVARIANT); an urgent obligation only
+          // if this ticket is urgent too.
+          // Only a hand-off the service recorded settles anything: the ticket
+          // of an unrecorded one (a 503, a refusal) carries no routing, so it
+          // must not erase an obligation routed to its own office.
+          if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
+            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office, isAfterHoursKey(route.filedKey));
+          }
+          return filed;
         });
+        // Past the sweep, filed directly (the call's filing queue is gone with
+        // it) and awaited: the caller is gone, and the in-flight tracking then
+        // covers the filing, so the transcript snapshot outlives it.
+        if (callOver) await file();
+        else void (handoffCallId ? enqueueTicket(handoffCallId, file) : file());
       }
 
       // Urgent escalations additionally dial the on-call human into the
       // conference. The platform's handoff gate requires escalation details
       // with an allowed callerType — set them BEFORE invoking the callback.
-      // Urgent duty is never superseded: every urgent hand-off that is not a
-      // live transfer pages on-call, once per call within the page window.
-      if (urgent && !transferAnswer && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
+      // Urgent duty is never superseded: every urgent hand-off whose live
+      // transfer was not registered pages on-call, once per call within the
+      // page window.
+      // The caller is gone once the call is past its sweep: nobody to page into.
+      // Nor once teardown has started the sweep.
+      if (urgent && !registersTarget && !callOver && !(metadata?.callId && activeSweeps.has(metadata.callId)) && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,
@@ -1645,7 +3247,7 @@ export function createAzulSchedulingAgent(
         }
       }
       return modelResult;
-    },
+    })()),
   });
 
   const transferToOfficeTool = tool({
@@ -1702,7 +3304,7 @@ export function createAzulSchedulingAgent(
       }
       const dial = officeTransferCallbacks.get(callId);
       if (!dial) {
-        failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
+        noteTransferDialed(callId, target);
         return {
           transferred: false,
           error: 'transfer_unavailable',
@@ -1725,7 +3327,7 @@ export function createAzulSchedulingAgent(
        * file" means exactly "a dial started and has not been confirmed
        * connected" — which is the condition the sweep actually wants.
        */
-      failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
+      noteTransferDialed(callId, target);
       // THE HOLD IS A SCRIPT NOW, NOT AN IMPROVISATION.
       //
       // Operator, 2026-08-16: "45 seconds total before we give up, like this,
@@ -1818,12 +3420,13 @@ export function createAzulSchedulingAgent(
           // already past the target lookup must still be barred from filing a
           // failure ticket when its own dial times out.
           markAzulTransferAccepted(callId);
+          connectedOffices.set(callId, target.office);
           transferTargets.delete(callId);
           // The attempt was recorded up front so a mid-dial teardown could
           // still find it; a connected transfer is the one case where no
           // callback is owed, so clear it here. The sweep's own
-          // `!transferred` check is the second line of defence.
-          failedTransferAttempts.delete(callId);
+          // `transferred` check is the second line of defence.
+          settleOnConnect(callId);
           // Accepted transfer = the promise is KEPT — resolve the console
           // callback so staff don't also call the patient back (Phase 1.5
           // double-callback fix). Fire-and-forget; the live call moves on.
@@ -1865,14 +3468,16 @@ export function createAzulSchedulingAgent(
           // Clear the up-front record too: the patient IS with a human, and a
           // stale attempt would have the sweep file a callback for someone who
           // was already helped — the exact error this branch exists to prevent.
-          failedTransferAttempts.delete(callId);
+          settleOnConnect(callId);
           return { transferred: true };
         }
         console.warn(`[AZUL-SCHED] tier-2 transfer failed: ${detail} — deferring the ticket to the terminal sweep`);
         // Recorded, NOT filed. A later attempt on this same call may still
-        // connect; the sweep decides once, at the end, when it knows.
-        failedTransferAttempts.set(callId, { handoff: target.handoff, resultRaw: target.resultRaw });
-        transferTargets.delete(callId);
+        // connect; the sweep decides once, at the end, when it knows. A dial
+        // for an older packet finishing late leaves the newest obligation and
+        // its target alone (noteTransferDialed checks the packet).
+        noteTransferDialed(callId, target);
+        if (transferTargets.get(callId) === target) transferTargets.delete(callId);
         return {
           transferred: false,
           error: 'office_no_answer',

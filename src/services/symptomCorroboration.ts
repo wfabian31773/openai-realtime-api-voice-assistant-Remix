@@ -121,8 +121,21 @@ export function noteCallerTranscript(callId: string | undefined, lines: readonly
   else providerAnswers.delete(callId);
 }
 
+const speechReleaseListeners = new Set<(key: string) => void>();
+/**
+ * Runs just before a key's caller speech is released, whichever teardown path
+ * releases it, so a consumer (the Azul symptom latch) can capture what it
+ * needs first. A listener that throws never blocks the release.
+ */
+export function onCallerSpeechRelease(listener: (key: string) => void): void {
+  speechReleaseListeners.add(listener);
+}
+
 export function releaseCallerSpeech(callId: string | undefined): void {
   if (!callId) return;
+  for (const listener of speechReleaseListeners) {
+    try { listener(callId); } catch { /* never block the release */ }
+  }
   callerSpeech.delete(callId);
   providerAnswers.delete(callId);
 }
