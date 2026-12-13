@@ -171,14 +171,15 @@ export function modelAnswerForUnrecorded(
 }
 
 /** What the model reads for a hand-off a newer one on the same call has replaced. */
-export function supersededHandoffAnswer(): ToolAnswer {
+export function supersededHandoffAnswer(urgent: boolean): ToolAnswer {
   return {
     ok: false,
     error: 'superseded',
     superseded: true,
     agent_instruction:
       'A newer sage_handoff on this call has replaced this one. Ignore this answer: do not announce a transfer, ' +
-      'do not call transfer_to_office and do not promise anything because of it. Follow only the newer answer.',
+      'do not call transfer_to_office and do not promise anything because of it. Follow only the newer answer.' +
+      (urgent ? ' The caller described urgent symptoms: whatever the newer answer says, ' + URGENT_SAFETY_ADVICE : ''),
   };
 }
 

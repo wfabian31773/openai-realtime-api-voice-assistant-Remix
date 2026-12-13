@@ -1105,6 +1105,9 @@ export function createAzulSchedulingAgent(
         }, HOLDING_FIRST_MS)
       : null;
     const bookingCall = name === 'sage_book' ? ++bookingGeneration : 0;
+    // A booking in flight replaces whatever ref an earlier one left: a hand-off
+    // during it must not join the earlier booking's call-back.
+    if (name === 'sage_book') bookingAttemptRef = undefined;
     try {
       const result = await callEyecareTool(name, args);
       const ms = Date.now() - started;
@@ -1468,7 +1471,7 @@ export function createAzulSchedulingAgent(
       // nothing to act on: its transfer or promise is no longer the call's.
       const superseded = generation !== handoffGeneration;
       const modelResult = superseded
-        ? JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer() })
+        ? JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer(urgent) })
         : asksCallerToCallOffice(outcome)
           ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
           : result;
@@ -1514,7 +1517,9 @@ export function createAzulSchedulingAgent(
       // Urgent escalations additionally dial the on-call human into the
       // conference. The platform's handoff gate requires escalation details
       // with an allowed callerType — set them BEFORE invoking the callback.
-      if (args.method === 'urgent_escalation' && handoffCallback && metadata?.callId) {
+      // A superseded hand-off dials nothing: the newer one decides the routing,
+      // and an urgent newer one pages on-call itself.
+      if (!superseded && args.method === 'urgent_escalation' && handoffCallback && metadata?.callId) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,
@@ -1525,10 +1530,19 @@ export function createAzulSchedulingAgent(
           callbackNumber: patientPhone ?? metadata?.callerPhone,
           symptomsSummary: urgencyScreenResult ?? patientResponse,
         });
+        let dialFailed = false;
         try {
           await handoffCallback();
         } catch (err) {
           console.error('[AZUL-SCHED] urgent handoff dial failed:', err);
+          dialFailed = true;
+        }
+        // A newer hand-off that started during the dial owns what the caller
+        // hears next; this one must not override it, failed dial or not.
+        if (generation !== handoffGeneration) {
+          return JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer(true) });
+        }
+        if (dialFailed) {
           // Surface the failed dial to the model instead of implying the
           // on-call human is being connected. The tier-3 urgent ticket was
           // already filed above, so the patient request is not lost. A

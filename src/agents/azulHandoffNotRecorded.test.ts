@@ -316,6 +316,89 @@ describe('overlapping bookings: only the newest sets the remembered attemptRef',
   }
 });
 
+describe('superseded urgent hand-offs', () => {
+  const URGENT = { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', method: 'urgent_escalation', reasonForCall: 'sudden vision loss' };
+  const urgentRecorded = { ok: true, method: 'urgent_escalation', callbackId: 51, next_action: 'urgent_escalation', say: 'Connecting you now.' };
+  const callbackRecorded = { ...recordedTransfer, method: 'callback', transferNumberE164: null, next_action: 'promise_callback', callbackId: 52 };
+
+  it('an older urgent answer arriving after a newer hand-off does not dial on-call and gives nothing to act on, but keeps 911 / ER', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    let releaseFirst: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        count += 1;
+        if (count === 1) {
+          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+          return new Response(JSON.stringify({ tool, result: urgentRecorded }));
+        }
+        return new Response(JSON.stringify({ tool, result: callbackRecorded }));
+      }),
+    );
+    const older = c.run('sage_handoff', URGENT);
+    while (!releaseFirst) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    releaseFirst();
+    const out = await older;
+    expect(page).not.toHaveBeenCalled();
+    expect(out.result.superseded).toBe(true);
+    expect(out.result.agent_instruction).toMatch(/nearest emergency room or call 911/);
+    c.end();
+  });
+
+  it('a newer hand-off during the on-call dial: a failed dial returns superseded, not the dial-failed instruction', async () => {
+    let failDial: (() => void) | undefined;
+    const page = vi.fn(() => new Promise<void>((_resolve, reject) => { failDial = () => reject(new Error('handoff_failed:FAILED')); }));
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: urgentRecorded } }, { body: { tool: 'sage_handoff', result: callbackRecorded } }];
+    const older = c.run('sage_handoff', URGENT);
+    while (!failDial) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    failDial();
+    const out = await older;
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(out.result.superseded).toBe(true);
+    expect(out).not.toHaveProperty('error', 'urgent_escalation_dial_failed');
+    expect(JSON.stringify(out)).not.toMatch(/will call them back/);
+    c.end();
+  });
+});
+
+describe('a booking in flight clears the remembered attemptRef', () => {
+  it('a booking_status_unknown hand-off during a newer booking sends no ref from the older one', async () => {
+    const c = newCall();
+    let releaseSecond: (() => void) | undefined;
+    let books = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        if (tool !== 'sage_book') return new Response(JSON.stringify({ tool, result: {} }));
+        books += 1;
+        if (books === 2) {
+          await new Promise<void>((resolve) => { releaseSecond = resolve; });
+          return new Response(JSON.stringify({ tool, result: { booking_status: 'confirmed' } }));
+        }
+        return new Response(JSON.stringify({ tool, result: { booking_status: 'unknown', attemptRef: REF } }));
+      }),
+    );
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    const second = c.run('sage_book', { optionNumber: 2, confirmedTimeSpoken: '11:00' });
+    while (!releaseSecond) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
+    const body = sent.filter((x) => x.tool === 'sage_handoff').slice(-1)[0].body as { callContext: Record<string, unknown> };
+    expect(body.callContext).not.toHaveProperty('attemptRef');
+    releaseSecond();
+    await second;
+    c.end();
+  });
+});
+
 describe('the remembered attemptRef follows the latest booking', () => {
   it('a sage_book answer without an attemptRef clears the previous one', async () => {
     const c = newCall();
