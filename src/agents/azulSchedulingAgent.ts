@@ -483,8 +483,22 @@ async function waitForInFlightHandoffs(callId: string, timeoutMs: number): Promi
  * - retryDelaysMs: backoff between a failed sweep filing's attempts (3 attempts,
  *   about 10 s of backoff in all).
  * - transcriptHoldMaxMs: hard cap on holding the sweep's transcript snapshot.
+ * - filingTimeoutMs: bound on one filing attempt (see boundedFiling).
  */
-export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000], transcriptHoldMaxMs: 60_000 };
+export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000], transcriptHoldMaxMs: 60_000, filingTimeoutMs: 20_000 };
+
+/**
+ * One filing attempt, bounded: a post (or its writeback) that stalls counts as
+ * failed after filingTimeoutMs, so it cannot block the call's filing queue or
+ * the sweep; its key is then retried as for any failed post.
+ */
+function boundedFiling(filing: Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    filing,
+    new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), azulSweepTiming.filingTimeoutMs); }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 // The covering sequence of each ticket key, reserved by its FIRST post
 // (whatever that post's outcome: a lost response may still have saved the
@@ -511,6 +525,17 @@ function settleCoveredObligations(callId: string, coveringSeq: number, urgentTic
 /** A live transfer connected, or the call is over: nothing is owed. */
 function settleTransferObligation(callId: string): void {
   transferObligations.delete(callId);
+}
+
+/**
+ * A live transfer connected: it covers every obligation except an urgent
+ * hand-off's own failed ticket (urgent duty is never superseded), which the
+ * sweep still retries.
+ */
+function settleOnConnect(callId: string): void {
+  const left = (transferObligations.get(callId) ?? []).filter((o) => o.ticketKey !== undefined && o.urgent);
+  if (left.length > 0) transferObligations.set(callId, left);
+  else transferObligations.delete(callId);
 }
 
 // On-call pages already placed, per call. Urgent duty is never superseded, so
@@ -1049,7 +1074,7 @@ async function fileTicketWithRetry(
   while (!filed && attempts < maxAttempts) {
     if (attempts > 0) await new Promise((r) => setTimeout(r, azulSweepTiming.retryDelaysMs[attempts - 1]));
     attempts += 1;
-    filed = await fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey }, failedTransfer, urgent ? 'urgent' : undefined);
+    filed = await boundedFiling(fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey }, failedTransfer, urgent ? 'urgent' : undefined));
   }
   if (!filed) {
     console.error(
@@ -1292,11 +1317,16 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // attempt on the same call may still have connected. `transferred` above
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
+    const before = transferObligations.get(callId)?.length ?? 0;
+    if (transferred) settleOnConnect(callId);
     const owed = (transferObligations.get(callId)?.length ?? 0) > 0;
+    if (transferred && before > 0 && !owed) {
+      console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
+    }
     // Every outstanding obligation is filed under its own key; the urgent
     // rebook note is merged into the first ticket when a reschedule was left
     // incomplete.
-    if (owed && !transferred) {
+    if (owed) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
       const { rebookFiled } = await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
@@ -1305,9 +1335,6 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       // its own key's retries is reported on SWEEP_TICKET_UNFILED, not
       // re-filed under a generic key.
       if (!reschedulePartial || rebookFiled) return;
-    }
-    if (owed && transferred) {
-      console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
 
     if (!reschedulePartial && (booked || transferred || ticketed || cancelled || rescheduled || cleanEnd)) return;
@@ -1968,7 +1995,7 @@ export function createAzulSchedulingAgent(
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
             ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, handoffContext, result, ticketKey, false, urgent)
-            : await fileLocationQueueTicket(
+            : await boundedFiling(fileLocationQueueTicket(
                 handoffContext,
                 result,
                 {
@@ -1979,7 +2006,7 @@ export function createAzulSchedulingAgent(
                 false,
                 // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
                 urgent ? 'urgent' : undefined,
-              );
+              ));
           // The post failed, but the ticket may have saved: the sweep retries
           // this exact key, never a different one.
           if (!filed && handoffCallId && ticketKey && !callOver) {
@@ -2244,8 +2271,8 @@ export function createAzulSchedulingAgent(
           // The attempt was recorded up front so a mid-dial teardown could
           // still find it; a connected transfer is the one case where no
           // callback is owed, so clear it here. The sweep's own
-          // `!transferred` check is the second line of defence.
-          settleTransferObligation(callId);
+          // `transferred` check is the second line of defence.
+          settleOnConnect(callId);
           // Accepted transfer = the promise is KEPT — resolve the console
           // callback so staff don't also call the patient back (Phase 1.5
           // double-callback fix). Fire-and-forget; the live call moves on.
@@ -2287,7 +2314,7 @@ export function createAzulSchedulingAgent(
           // Clear the up-front record too: the patient IS with a human, and a
           // stale attempt would have the sweep file a callback for someone who
           // was already helped — the exact error this branch exists to prevent.
-          settleTransferObligation(callId);
+          settleOnConnect(callId);
           return { transferred: true };
         }
         console.warn(`[AZUL-SCHED] tier-2 transfer failed: ${detail} — deferring the ticket to the terminal sweep`);

@@ -99,13 +99,13 @@ describe('3 — the attempt is on file before the dial can outlive the call', ()
     // which is the error the suppression branch exists to prevent.
     const at = code.indexOf('markAzulTransferAccepted(callId);');
     const block = code.slice(at, at + 500);
-    expect(block).toMatch(/settleTransferObligation\(callId\)/);
+    expect(block).toMatch(/settleOnConnect\(callId\)/);
   });
 
   it('the already-connected error path clears it too', () => {
     const at = code.indexOf('if (transferredCalls.has(callId)) {');
     const block = code.slice(at, at + 400);
-    expect(block).toMatch(/settleTransferObligation\(callId\)/);
+    expect(block).toMatch(/settleOnConnect\(callId\)/);
   });
 });
 
@@ -140,7 +140,7 @@ describe('the sweep still refuses to file when the patient WAS helped', () => {
   it('a connected transfer suppresses the failure ticket', () => {
     // The opposite error, and it has its own history: 9 of 12 spurious tickets
     // on 2026-07-28 were callbacks for patients who had already been helped.
-    expect(code).toMatch(/if \(owed && !transferred\)/);
+    expect(code).toMatch(/if \(transferred\) settleOnConnect\(callId\)/);
     expect(src).toMatch(/had a failed dial but a later attempt connected — no ticket/);
   });
 });

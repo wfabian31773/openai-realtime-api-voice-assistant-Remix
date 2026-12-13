@@ -46,6 +46,7 @@ beforeEach(() => {
   azulSweepTiming.retryDelaysMs = [0, 0];
   azulSweepTiming.handoffWaitMs = 10_000;
   azulSweepTiming.transcriptHoldMaxMs = 60_000;
+  azulSweepTiming.filingTimeoutMs = 20_000;
   replies = {};
   sent = [];
   vi.stubGlobal(
@@ -1582,6 +1583,38 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(merged).toHaveLength(2);
     expect(JSON.stringify(merged[1])).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
     unregisterAzulOfficeTransferCallback(d.callId);
+  });
+
+  it('an urgent hand-off ticket that failed is still retried by the sweep after a routine transfer connects', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 165 } } },
+    ];
+    vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys.filter((k) => k === 'azul-handoff-' + c.callId + '-cb92-u')).toHaveLength(3);
+  });
+
+  it('a stalled filing is bounded: the sweep goes on and retries its key', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    azulSweepTiming.filingTimeoutMs = 50;
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: callbackRecorded } }];
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(() => new Promise(() => {}) as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'stalled question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92']);
   });
 
   it('a partial reschedule never merges into a hand-off ticket that may have saved: its key is retried and the rebook files on its own', async () => {
