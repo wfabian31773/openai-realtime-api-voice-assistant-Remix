@@ -888,6 +888,46 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(text).not.toMatch(/encinitas urgent/);
   });
 
+  it('an urgent dial that failed for one office is still filed after a transfer to another office connects', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [urgentTransfer('Oceanside', 211), urgentTransfer('Encinitas', 212)];
+    await c.run('sage_handoff', URGENT_AT('Oceanside', 'oceanside urgent'));
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    await c.run('sage_handoff', URGENT_AT('Encinitas', 'encinitas urgent'));
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys.some((k) => k.startsWith('azul-transfer-fail-' + c.callId))).toBe(true);
+    expect(JSON.stringify(filed)).toMatch(/oceanside urgent/);
+    expect(JSON.stringify(filed)).not.toMatch(/encinitas urgent/);
+  });
+
+  it('a retry that replays an urgent call-back key settles for the first post\'s office, not the retry\'s', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      urgentTransfer('Oceanside', 213),
+      { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 214 } } },
+      { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 214 } } },
+    ];
+    await c.run('sage_handoff', URGENT_AT('Oceanside', 'oceanside urgent'));
+    // The Encinitas call-back's first post fails (its response may have been lost).
+    vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await c.run('sage_handoff', { ...URGENT, locationName: 'Encinitas', reasonForCall: 'encinitas urgent callback' });
+    await new Promise((r) => setTimeout(r, 300));
+    // A retry naming Oceanside joins the same call-back: same key, replays the Encinitas ticket.
+    await c.run('sage_handoff', { ...URGENT, locationName: 'Oceanside', reasonForCall: 'retry naming oceanside' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(JSON.stringify(filed)).toMatch(/oceanside urgent/);
+  });
+
   it('an urgent ticket for one office does not settle another office\'s urgent obligation', async () => {
     const c = newCall();
     replies.sage_handoff = [urgentTransfer('Oceanside', 207), { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 208 } } }];

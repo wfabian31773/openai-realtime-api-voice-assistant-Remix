@@ -570,14 +570,16 @@ function boundedFiling(file: (signal: AbortSignal) => Promise<boolean>): Promise
 // ticket). The service replays a key's first ticket, so a retry under the same
 // key (a call-back retry that reuses its callbackId) covers only what that
 // first post covered, never an obligation registered in between.
-const ticketKeySeqs = new Map<string, Map<string, number>>();
-function coveringSeqFor(callId: string, key: string, seq: number): number {
+const ticketKeySeqs = new Map<string, Map<string, { seq: number; office?: string }>>();
+/** The key's first post: its covering sequence and its office (a replay carries both). */
+function coveringFor(callId: string, key: string, seq: number, office: string | undefined): { seq: number; office?: string } {
   let byKey = ticketKeySeqs.get(callId);
   if (!byKey) ticketKeySeqs.set(callId, (byKey = new Map()));
   const first = byKey.get(key);
   if (first !== undefined) return first;
-  byKey.set(key, seq);
-  return seq;
+  const covering = { seq, office };
+  byKey.set(key, covering);
+  return covering;
 }
 
 /** A ticket filed: settle every obligation it covers (see THE INVARIANT). */
@@ -876,7 +878,7 @@ export async function fileLocationQueueTicket(
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string } | undefined,
   failedTransfer = false,
   priorityOverride?: 'urgent',
 ): Promise<boolean> {
@@ -898,7 +900,9 @@ export async function fileLocationQueueTicket(
     // "TRANSFER NOT ANSWERED" ticket, whichever call site asks. The callers
     // check this too; enforcing it here means a future call site cannot
     // reintroduce the defect by forgetting to.
-    if (failedTransfer && meta?.callId && transferredCalls.has(meta.callId)) {
+    // Office-aware: a transfer connected to another office does not cover an
+    // urgent obligation for this one (urgent duty is never superseded).
+    if (failedTransfer && meta?.callId && transferredCalls.has(meta.callId) && (priorityOverride !== 'urgent' || sameOffice(meta.office, connectedOffices.get(meta.callId)))) {
       console.warn(`[AZUL-SCHED] suppressed failed-transfer ticket for ${meta.callId} — transfer already accepted`);
       record({ skipped: 'transfer already accepted' });
       return true; // nothing is owed
@@ -1142,6 +1146,7 @@ async function fileTicketWithRetry(
   failedTransfer: boolean,
   urgent: boolean,
   rebookMerged = false,
+  office?: string,
 ): Promise<boolean> {
   const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
   let filed = false;
@@ -1151,7 +1156,7 @@ async function fileTicketWithRetry(
     attempts += 1;
     holdSweepTranscript(callId);
     filed = await boundedFiling((signal) =>
-      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal }, failedTransfer, urgent ? 'urgent' : undefined),
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office }, failedTransfer, urgent ? 'urgent' : undefined),
     );
   }
   if (!filed) {
@@ -1209,7 +1214,7 @@ async function fileOutstandingObligations(
     const ticketKey = merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o);
     // A merged ticket carries the rebook: never suppressed as a failed transfer
     // because a transfer connected meanwhile.
-    const filed = await fileTicketWithRetry(callId, callSid, handoff, o.resultRaw, ticketKey, o.dialed && !merge, urgent, merge);
+    const filed = await fileTicketWithRetry(callId, callSid, handoff, o.resultRaw, ticketKey, o.dialed && !merge, urgent, merge, o.office);
     if (merge && filed) rebookFiled = true;
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
     if (rest.length > 0) transferObligations.set(callId, rest);
@@ -2072,7 +2077,11 @@ export function createAzulSchedulingAgent(
           // would then get that first ticket back.
           // Past the sweep there is nothing left to settle, and the per-call maps
           // are gone: a late filing must not recreate them.
-          const coveringSeq = handoffCallId && ticketKey && !callOver ? coveringSeqFor(handoffCallId, ticketKey, sentGeneration) : sentGeneration;
+          // A replayed key returns its first ticket, for the first post's office.
+          const covering = handoffCallId && ticketKey && !callOver
+            ? coveringFor(handoffCallId, ticketKey, sentGeneration, handoffOffice)
+            : { seq: sentGeneration, office: handoffOffice };
+          const coveringSeq = covering.seq;
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
             ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, handoffContext, result, ticketKey, false, urgent)
@@ -2099,7 +2108,7 @@ export function createAzulSchedulingAgent(
               ...(transferObligations.get(handoffCallId) ?? []),
               {
                 handoff: handoffContext, resultRaw: result, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey,
-                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: handoffOffice,
+                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
               },
             ]);
           }
@@ -2110,7 +2119,7 @@ export function createAzulSchedulingAgent(
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
           if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
-            settleCoveredObligations(handoffCallId, coveringSeq, urgent, handoffOffice);
+            settleCoveredObligations(handoffCallId, coveringSeq, urgent, covering.office);
           }
           return filed;
         };
