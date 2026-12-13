@@ -759,6 +759,8 @@ function needsAfterHours(callId: string, o: TransferObligation): boolean {
 /** Out-parameter: the key the filer's successful post went under (its route is in the key). */
 type FilingRoute = {
   filedKey?: string;
+  /** The routed key (its route is in the key) of the last post attempted. */
+  attemptedKey?: string;
   afterHoursRejected?: boolean;
   /** The route the FIRST post took (After Hours or location): retries keep it. */
   afterHoursRouted?: boolean;
@@ -1289,6 +1291,7 @@ export async function fileLocationQueueTicket(
     // not be re-posted under the other route's key).
     if (meta?.route) {
       meta.route.filedKey = undefined;
+      meta.route.attemptedKey = undefined;
       meta.route.afterHoursRouted = urgent;
     }
     // Rejected before under this key: the route sticks to the fallback, under
@@ -1315,6 +1318,7 @@ export async function fileLocationQueueTicket(
       // saved, so it is retried under this same -ah key and never falls back
       // (see AFTER_HOURS_REJECTED below). Only a confirmed rejection files the
       // location-queue fallback, under its own -fb key.
+      if (meta?.route) meta.route.attemptedKey = rest.idempotencyKey;
       const explicit = await ticketingApiClient
         .createTicketExplicit({
           body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
@@ -1353,6 +1357,7 @@ export async function fileLocationQueueTicket(
       // The fallback's own key: a replay of it is never After Hours coverage.
       if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
     }
+    if (meta?.route) meta.route.attemptedKey = body.idempotencyKey;
     const filed = await ticketingApiClient.createLocationQueueTicket({
       locationName,
       defaultLocationName: DEFAULT_QUEUE_LOCATION,
@@ -1491,23 +1496,57 @@ async function fileTicketWithRetry(
         ...(seen.afterHoursRejected ? { afterHours: true } : afterHours !== undefined ? { afterHours } : {}), ...(afterHoursRejected || seen.afterHoursRejected ? { afterHoursRejected: true } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
   }
-  if (!filed) {
-    console.error(
-      '[AZUL-SCHED] SWEEP_TICKET_UNFILED ' +
-        JSON.stringify({
-          event: 'azul_sweep_ticket_unfiled',
-          severity: 'critical',
-          callId,
-          callSid: callSid ?? null,
-          ticketKey,
-          attempts,
-          urgent,
-          failedTransfer,
-          durableFallback: 'none',
-        }),
-    );
+  const routedKey = seen.filedKey ?? seen.attemptedKey ?? ticketKey;
+  const report: UnfiledReport = { callId, callSid: callSid ?? null, ticketKey, routedKey, attempts, urgent, failedTransfer };
+  if (activeSweeps.has(callId)) {
+    // During a sweep the outcome is final only after the After Hours
+    // reconciliation (fileOwedAfterHours), which may replay this very key:
+    // record it now, report it then, and only if it is still unfiled.
+    let book = sweepFilingOutcomes.get(callId);
+    if (!book) sweepFilingOutcomes.set(callId, (book = { unfiled: new Map(), filed: new Set() }));
+    if (filed) book.filed.add(routedKey);
+    else book.unfiled.set(routedKey, report);
+  } else if (!filed) {
+    emitTicketUnfiled(report);
   }
   return filed;
+}
+
+type UnfiledReport = { callId: string; callSid: string | null; ticketKey: string; routedKey: string; attempts: number; urgent: boolean; failedTransfer: boolean };
+/** Per swept call: routed keys whose retries ran out, and routed keys that filed (ids only). */
+const sweepFilingOutcomes = new Map<string, { unfiled: Map<string, UnfiledReport>; filed: Set<string> }>();
+function emitTicketUnfiled(r: UnfiledReport): void {
+  console.error(
+    '[AZUL-SCHED] SWEEP_TICKET_UNFILED ' +
+      JSON.stringify({
+        event: 'azul_sweep_ticket_unfiled',
+        severity: 'critical',
+        callId: r.callId,
+        callSid: r.callSid,
+        ticketKey: r.ticketKey,
+        routedKey: r.routedKey,
+        attempts: r.attempts,
+        urgent: r.urgent,
+        failedTransfer: r.failedTransfer,
+        durableFallback: 'none',
+      }),
+  );
+}
+/**
+ * After the sweep's final After Hours reconciliation: one SWEEP_TICKET_UNFILED
+ * line per routed key that is still unfiled. A key filed since (a replay) is
+ * not reported; an -ah key whose definitive rejection filed its -fb fallback
+ * is covered by that fallback.
+ */
+function reportSweepUnfiled(callId: string): void {
+  const book = sweepFilingOutcomes.get(callId);
+  sweepFilingOutcomes.delete(callId);
+  if (!book) return;
+  for (const [key, r] of book.unfiled) {
+    if (book.filed.has(key)) continue;
+    if (isAfterHoursKey(key) && book.filed.has(key.slice(0, -AFTER_HOURS_KEY_SUFFIX.length) + FALLBACK_KEY_SUFFIX)) continue;
+    emitTicketUnfiled(r);
+  }
 }
 
 /**
@@ -1583,9 +1622,19 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
   for (let list = outstandingObligations(callId); list.length > 0; list = outstandingObligations(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
     const route: FilingRoute = {};
-    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent, route,
+    // Kept past a connected transfer only because a symptom was heard or
+    // corroborated (settleOnConnect): that is the office's After Hours page,
+    // not a "transfer not answered" callback. It files under the key the
+    // After Hours ledger registered for it at promise time, pinned to After
+    // Hours, so the connected-transfer guard never suppresses it.
+    const symptomPage = !o.ticketKey && transferredCalls.has(callId) &&
+      !(o.urgent && !sameOffice(o.office, connectedOffices.get(callId))) &&
+      (symptomHeard.has(callId) || o.symptomUrgent === true);
+    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw,
+      obligationTicketKey(callId, symptomPage ? { ...o, dialed: false } : o), symptomPage ? false : o.dialed, o.urgent || symptomPage, o.office,
+      symptomPage ? true : o.symptomUrgent, route,
       // A pending filing keeps the route its key was reserved under.
-      o.ticketKey ? o.symptomUrgent === true : undefined,
+      symptomPage ? true : o.ticketKey ? o.symptomUrgent === true : undefined,
       // A rejection recorded on the pending filing outlives the per-call latch.
       'afterHoursRejected' in o && o.afterHoursRejected === true);
     if (o.ticketKey) settlePendingFiling(callId, pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }));
@@ -1880,6 +1929,8 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     } catch (e) {
       console.error('[AZUL-SCHED] After Hours invariant failed (call already ended):', e);
     }
+    // Reconciliation is done: report what is still unfiled, once per key.
+    reportSweepUnfiled(callId);
     // The final check is done: release the ledger's payloads (PHI) now.
     afterHoursOffices.delete(callId);
     afterHoursKeyOwners.delete(callId);

@@ -3848,6 +3848,86 @@ describe('round 10: urgent duty is never superseded', () => {
     });
   });
 
+  describe('round 17: SWEEP_TICKET_UNFILED waits for the After Hours reconciliation', () => {
+    const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+    const unfiledLines = (errors: { mock: { calls: unknown[][] } }, callId: string) => errors.mock.calls
+      .map((a) => a.map(String).join(' '))
+      .filter((l) => l.includes('SWEEP_TICKET_UNFILED') && l.includes(callId))
+      .map((l) => JSON.parse(l.slice(l.indexOf('{'))) as { ticketKey: string; routedKey: string });
+
+    it('a key the reconciliation replays successfully is not reported unfiled', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const c = newCall();
+      const base = 'azul-handoff-' + c.callId + '-cb760-u-encinitas';
+      let sweeping = false;
+      let inSweep = 0;
+      exp.mockImplementation(async (a: unknown) => {
+        const k = String((a as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+        // Every attempt fails until the sweep's own retries (3) have run out:
+        // only the reconciliation's replay succeeds.
+        if (k.startsWith(base) && (!sweeping || ++inSweep <= 3)) return { ok: false, status: 0, text: 'timeout' } as never;
+        return { ok: true, status: 200, text: '{}' } as never;
+      });
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 760 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      await new Promise((r) => setTimeout(r, 200));
+      c.end();
+      sweeping = true;
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      // The reconciliation did replay the -ah key, and it filed.
+      expect(inSweep).toBeGreaterThan(3);
+      expect(exp.mock.calls.map(key).filter((k) => k === base + '-ah').length).toBeGreaterThan(3);
+      expect(unfiledLines(errors, c.callId)).toEqual([]);
+      errors.mockRestore();
+    });
+
+    it('a key still unfiled after the reconciliation is reported once', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      const c = newCall();
+      const base = 'azul-handoff-' + c.callId + '-cb761-u-encinitas';
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 761 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      await new Promise((r) => setTimeout(r, 200));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const lines = unfiledLines(errors, c.callId).filter((l) => l.ticketKey === base);
+      expect(lines.map((l) => l.routedKey)).toEqual([base + '-ah']);
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 17b: a connected transfer keeps an obligation that still needs After Hours', () => {
+    it('a transfer whose hand-off reports a symptom (corroborated, never latched from speech) is still filed After Hours after it connects', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 770 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'I have sudden vision loss in my right eye' });
+      const { markAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+      markAzulTransferAccepted(c.callId);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const ah = exp.mock.calls.map((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey)
+        .filter((k) => k?.includes(c.callId) && k.endsWith('-ah'));
+      expect(ah.length).toBeGreaterThan(0);
+      errors.mockRestore();
+    });
+  });
+
   describe('round 13b: symptoms reported during a routine post that fails', () => {
     it('a failed routine post leaves After Hours duty for the sweep', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
