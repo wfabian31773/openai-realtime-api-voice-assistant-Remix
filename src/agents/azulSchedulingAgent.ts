@@ -347,8 +347,9 @@ type TransferObligation = {
   office?: string;
   /**
    * The filer's symptom routing (caller words on the signed-off list, so the
-   * legacy explicit After Hours triple), decided once with the first payload:
-   * a retry after teardown released the caller's speech keeps that route.
+   * legacy explicit After Hours triple), decided once with the key's first
+   * payload: every retry under the key takes that route, even after teardown
+   * released the caller's speech. Undefined: the filer assesses each post.
    */
   symptomUrgent?: boolean;
 };
@@ -391,7 +392,7 @@ function obligationTicketKey(callId: string, o: TransferObligation): string {
  * that joins the same call-back (same callbackId) dedupes onto the same
  * ticket; without a callbackId, by the hand-off's per-call sequence.
  */
-function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false, office?: string): string {
+function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, urgent = false, office?: string, symptomRoute = false): string {
   const id = answer?.callbackId;
   const base = id !== undefined && id !== null && String(id).trim() !== '' ? `cb${String(id)}` : String(seq);
   // An urgent hand-off that joins an already-ticketed call-back gets its own
@@ -400,7 +401,9 @@ function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, 
   // request for another office that shares the call-back is a ticket of its
   // own, while a same-office retry still dedupes.
   const officeSlug = office?.replace(/[^a-z0-9]/g, '');
-  return urgent ? `${base}-u${officeSlug ? '-' + officeSlug : ''}` : base;
+  // A symptom-routed (After Hours) ticket is its own key too: it never replays
+  // an earlier urgent location ticket for the same call-back and office.
+  return urgent ? `${base}-u${officeSlug ? '-' + officeSlug : ''}${symptomRoute ? '-s' : ''}` : base;
 }
 /** The sweep's own unresolved-call ticket (the rebook has its own key: rebookTicketKey). */
 function sweepTicketKey(callId: string): string {
@@ -1073,12 +1076,12 @@ export async function fileLocationQueueTicket(
     const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
     const urgent =
       reason === 'urgent_symptom' ||
-      meta?.symptomUrgent === true ||
+      (meta?.symptomUrgent ??
       assessUrgentSymptom({
         callSid: meta?.callSid,
         callId: meta?.callId,
         texts: [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''],
-      }).status === 'urgent';
+      }).status === 'urgent');
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
       // A throw or timeout here must not skip the location-queue post: the
@@ -1218,7 +1221,7 @@ async function fileTicketWithRetry(
     attempts += 1;
     holdSweepTranscript(callId);
     filed = await boundedFiling((signal) =>
-      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent ? { symptomUrgent } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
   }
   if (!filed) {
@@ -1256,7 +1259,7 @@ async function fileTicketWithRetry(
 function rebookTicketKey(callId: string): string {
   return 'azul-rebook-' + callId;
 }
-type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean>; expired?: boolean };
+type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean>; expired?: boolean; symptomUrgent?: boolean };
 const rebooks = new Map<string, RebookReservation>();
 function reserveRebook(callId: string, patient: { name?: string; phone?: string }, callSid: string | undefined): void {
   if (rebooks.has(callId)) return;
@@ -1274,7 +1277,15 @@ function fileRebook(callId: string): Promise<boolean> {
   if (r.filing) return r.filing;
   const handoff = r.handoff;
   if (!handoff) return Promise.resolve(false);
-  r.filing = fileTicketWithRetry(callId, r.callSid, handoff, '{}', rebookTicketKey(callId), false, true)
+  // Its symptom routing is decided once, at its first filing, and kept with
+  // the reserved payload for every retry (speech may be released meanwhile).
+  r.filing = (async () => {
+    if (r.symptomUrgent === undefined) {
+      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
+      r.symptomUrgent = assessUrgentSymptom({ callSid: r.callSid, callId, texts: [handoff.callContext.reasonForCall ?? ''] }).status === 'urgent';
+    }
+    return fileTicketWithRetry(callId, r.callSid, handoff, '{}', rebookTicketKey(callId), false, true, undefined, r.symptomUrgent);
+  })()
     .then((ok) => {
       if (ok) {
         r.filed = true;
@@ -2036,6 +2047,15 @@ export function createAzulSchedulingAgent(
       if (identityRefusal) return refusalJson('sage_handoff', identityRefusal);
 
       const sentGeneration = ++sentHandoffGeneration;
+      // The caller's words, read BEFORE routing is awaited: teardown may
+      // release the speech while the service answers.
+      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
+      const symptomTexts = [
+        String((args as { reasonForCall?: unknown }).reasonForCall ?? ''),
+        String((args as { patientResponse?: unknown }).patientResponse ?? ''),
+      ];
+      const symptomBeforeRouting =
+        assessUrgentSymptom({ callSid: metadata?.callSid, callId: metadata?.callId, texts: symptomTexts }).status === 'urgent';
       const result = await tracked('sage_handoff', compact({
         ...rest,
         patient: compact({
@@ -2083,14 +2103,17 @@ export function createAzulSchedulingAgent(
       // the caller's words are on the signed-off list, so the key, the
       // obligation and its settlement use that same answer (the on-call page
       // and what the model hears stay on the hand-off's own urgency).
-      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
       const symptomUrgent =
+        symptomBeforeRouting ||
         assessUrgentSymptom({
           callSid: metadata?.callSid,
           callId: metadata?.callId,
           texts: [handoffContext.callContext.reasonForCall ?? '', handoffContext.callContext.patientResponse ?? ''],
         }).status === 'urgent';
       const filingUrgent = urgent || symptomUrgent;
+      // The filer's After Hours route (urgent_symptom, or the caller's words):
+      // its own key, so it never replays an urgent location ticket.
+      const afterHoursRoute = (args as { handoffReason?: unknown }).handoffReason === 'urgent_symptom' || symptomUrgent;
       // What the model reads. An answer that recorded nothing never carries a
       // transfer number, and gets the voice app's own instruction on top.
       // A hand-off a newer one replaced while it was in flight gives the model
@@ -2167,7 +2190,7 @@ export function createAzulSchedulingAgent(
         });
         // The newest target's packet replaces any older office's obligation
         // (an urgent one only for the same office).
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice), seq: sentGeneration, urgent: filingUrgent, office: handoffOffice, ...(symptomUrgent ? { symptomUrgent } : {}) });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice, afterHoursRoute), seq: sentGeneration, urgent: filingUrgent, office: handoffOffice, symptomUrgent });
       } else if (!superseded || filingUrgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -2179,7 +2202,7 @@ export function createAzulSchedulingAgent(
         // ticket of an earlier call-back that shared its callbackId.
         const lateTransfer = callOver && transferAnswer;
         const ticketKey = handoffCallId
-          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice) + (lateTransfer ? `-r${sentGeneration}` : ''))
+          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice, afterHoursRoute) + (lateTransfer ? `-r${sentGeneration}` : ''))
           : undefined;
         const file = async () => {
           // Queued behind another filing: a routine ticket whose caller has since
@@ -2195,7 +2218,7 @@ export function createAzulSchedulingAgent(
           // Past the sweep there is nothing left to settle, and the per-call maps
           // are gone: a late filing must not recreate them.
           // A replayed key returns its first ticket, for the first post's office.
-          const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, ...(symptomUrgent ? { symptomUrgent } : {}) };
+          const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent };
           const covering = handoffCallId && ticketKey && !callOver ? coveringFor(handoffCallId, ticketKey, own) : own;
           const coveringSeq = covering.seq;
           // Past the sweep, through the sweep's own retry and failure report.
@@ -2210,7 +2233,7 @@ export function createAzulSchedulingAgent(
                   callId: metadata?.callId,
                   callSid: metadata?.callSid,
                   ...(ticketKey ? { ticketKey } : {}),
-                  ...(covering.symptomUrgent ? { symptomUrgent: true } : {}),
+                  ...(covering.symptomUrgent !== undefined ? { symptomUrgent: covering.symptomUrgent } : {}),
                   signal,
                 },
                 false,
@@ -2224,7 +2247,7 @@ export function createAzulSchedulingAgent(
           // A routine one is not owed once a live transfer connected meanwhile.
           if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || !hasAzulTransferAccepted(handoffCallId))) {
             notePendingFiling(handoffCallId, {
-              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, ...(covering.symptomUrgent ? { symptomUrgent: true } : {}),
+              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: covering.symptomUrgent,
               coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
             });
           }

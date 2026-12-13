@@ -281,7 +281,7 @@ describe('a superseded recorded cold_transfer files no staff ticket', () => {
     await new Promise((r) => setTimeout(r, 300));
     // Other tests' fire-and-forget tickets can land late; only this call's count.
     const forThisCall = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,4}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,5}$')));
     expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
     expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
     await c.run('transfer_to_office', {});
@@ -453,7 +453,7 @@ describe('round 5: reschedules and superseded tickets', () => {
     await older;
     await new Promise((r) => setTimeout(r, 300));
     const forThisCall = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,4}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,5}$')));
     expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
     expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
     c.end();
@@ -486,7 +486,7 @@ describe('round 6: a locally refused hand-off takes over nothing', () => {
   const ticketsFor = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,4}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,5}$')));
     return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
   };
 
@@ -554,7 +554,7 @@ describe('round 8: urgent duties survive a newer non-urgent or refused hand-off'
   const ticketsFor = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,4}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,5}$')));
     return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
   };
 
@@ -927,8 +927,8 @@ describe('round 10: urgent duty is never superseded', () => {
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     const filed = await ticketCalls(c.callId);
-    const enc = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey === 'azul-handoff-' + c.callId + '-cb214-u-encinitas');
-    const oce = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey === 'azul-handoff-' + c.callId + '-cb214-u-oceanside');
+    const enc = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey === 'azul-handoff-' + c.callId + '-cb214-u-encinitas-s');
+    const oce = filed.filter((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey === 'azul-handoff-' + c.callId + '-cb214-u-oceanside-s');
     expect(enc.length).toBeGreaterThan(2);
     for (const f of enc) {
       expect(JSON.stringify(f)).toMatch(/encinitas urgent callback/);
@@ -975,7 +975,7 @@ describe('round 10: urgent duty is never superseded', () => {
   const ticketCalls = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,4}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,5}$')));
     return [
       ...mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls),
       ...mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls),
@@ -1431,7 +1431,7 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(c.dial).not.toHaveBeenCalled();
     const filed = await ticketCalls(c.callId);
     expect(JSON.stringify(filed)).toMatch(/late urgent question/);
-    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toContain('azul-handoff-' + c.callId + '-cb155-u-encinitas-r1');
+    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toContain('azul-handoff-' + c.callId + '-cb155-u-encinitas-s-r1');
     expect(page).not.toHaveBeenCalled();
     warns.mockRestore();
   });
@@ -1694,7 +1694,7 @@ describe('round 10: urgent duty is never superseded', () => {
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys.filter((k) => k === 'azul-handoff-' + c.callId + '-cb92-u-encinitas')).toHaveLength(3);
+    expect(keys.filter((k) => k === 'azul-handoff-' + c.callId + '-cb92-u-encinitas-s')).toHaveLength(3);
   });
 
   it('a stalled filing is bounded and aborted: the sweep goes on and retries its key', async () => {
@@ -2105,7 +2105,7 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
     await new Promise((r) => setTimeout(r, 300));
     const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92-u-encinitas']);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92-u-encinitas-s']);
     c.end();
   });
 
@@ -2252,7 +2252,7 @@ describe('round 10: urgent duty is never superseded', () => {
     const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
     expect(filed).toHaveLength(2);
     const byKey = Object.fromEntries(filed.map((f, i) => [keys[i], JSON.stringify(f)]));
-    expect(byKey['azul-handoff-' + c.callId + '-cb115-u-encinitas-r1']).toMatch(/sudden vision loss/);
+    expect(byKey['azul-handoff-' + c.callId + '-cb115-u-encinitas-s-r1']).toMatch(/sudden vision loss/);
     expect(byKey['azul-handoff-' + c.callId + '-cb116-r2']).toMatch(/routine oceanside question/);
   });
 
@@ -2712,6 +2712,85 @@ describe('round 10: urgent duty is never superseded', () => {
         loc.mockImplementation(origLoc!);
         exp.mockImplementation(origExp!);
       }
+    });
+  });
+
+  describe('round 11d: symptom routing is read before routing, kept for the rebook, and keyed', () => {
+    const explicitFor = async (match: (key: string) => boolean) => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      return vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls.filter((a) => match(String((a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '')));
+    };
+
+    it('the caller\'s symptom words are read before routing is awaited: released speech still routes After Hours', async () => {
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const c = newCall();
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      const getRelease = deferFirstThen({ ...callbackRecorded, callbackId: 411 }, {});
+      const p = c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'wants an earlier appointment' });
+      const release = await getRelease();
+      releaseCallerSpeech(c.callId);
+      release();
+      await p;
+      await new Promise((r) => setTimeout(r, 300));
+      expect((await explicitFor((k) => k.includes('-' + c.callId + '-'))).length).toBeGreaterThan(0);
+      c.end();
+    });
+
+    it('the rebook keeps the symptom route decided at its first filing on a retry after the speech is released', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const [origLoc, origExp] = [loc.getMockImplementation(), exp.getMockImplementation()];
+      const fail = async () => ({ ok: false, status: 503, text: 'x' }) as never;
+      try {
+        const d = newCall();
+        replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+        replies.sage_reschedule = [
+          { body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } },
+          { body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } },
+        ];
+        await d.run('get_patient_appointments', {});
+        await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+        d.end();
+        recordCallerSpeech(d.callId, 'I have sudden vision loss in my right eye');
+        loc.mockImplementation(fail);
+        exp.mockImplementation(fail);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await sweepAzulUnresolvedCall(d.callId);
+        const rebookKey = (k: string) => k === 'azul-rebook-' + d.callId;
+        const atSweep = (await explicitFor(rebookKey)).length;
+        expect(atSweep).toBeGreaterThan(0);
+        releaseCallerSpeech(d.callId);
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+        await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+        errors.mockRestore();
+        warns.mockRestore();
+        expect((await explicitFor(rebookKey)).length).toBeGreaterThan(atSweep);
+      } finally {
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+      }
+    });
+
+    it('a call-back first urgent by method, then reporting urgent symptoms, gets an After Hours key of its own', async () => {
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 410 } } },
+        { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 410 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'sudden vision loss in my right eye' });
+      await new Promise((r) => setTimeout(r, 300));
+      const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+      expect(keys).toContain('azul-handoff-' + c.callId + '-cb410-u-encinitas');
+      expect(keys).toContain('azul-handoff-' + c.callId + '-cb410-u-encinitas-s');
+      const s = await explicitFor((k) => k === 'azul-handoff-' + c.callId + '-cb410-u-encinitas-s');
+      expect(JSON.stringify(s)).toMatch(/sudden vision loss in my right eye/);
+      c.end();
     });
   });
 });
