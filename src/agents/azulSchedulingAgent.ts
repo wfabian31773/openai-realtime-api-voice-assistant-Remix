@@ -568,14 +568,21 @@ function forgetSweptCall(callId: string): void {
   sweptCalls.delete(callId);
   symptomHeard.delete(callId);
   afterHoursRejectedKeys.delete(callId);
+  afterHoursOffices.delete(callId);
+  afterHoursKeyOwners.delete(callId);
   const r = rebooks.get(callId);
   if (r?.filing) r.expired = true;
   else rebooks.delete(callId);
 }
 function markCallSwept(callId: string): void {
   sweptCalls.add(callId);
-  const timer = setTimeout(() => forgetSweptCall(callId), SWEPT_CALL_MEMORY_MS);
-  (timer as { unref?: () => void }).unref?.();
+  // Never mid-sweep: a long sweep still needs the latch, the rejections and
+  // the office ledger for its final After Hours check.
+  const arm = (): void => {
+    const timer = setTimeout(() => (activeSweeps.has(callId) ? arm() : forgetSweptCall(callId)), SWEPT_CALL_MEMORY_MS);
+    (timer as { unref?: () => void }).unref?.();
+  };
+  arm();
 }
 
 // The sweep's transcript snapshot is PHI: held only while the sweep runs or a
@@ -727,10 +734,6 @@ type FilingRoute = {
   afterHoursRejected?: boolean;
   /** The route the FIRST post took (After Hours or location): retries keep it. */
   afterHoursRouted?: boolean;
-  /** Key of a separate After Hours escalation that filed (fileTicketWithRetry). */
-  escalatedKey?: string;
-  /** What that escalation covers: its reserved payload's sequence when it replayed one. */
-  escalatedCovers?: number;
 };
 /**
  * Base keys whose After Hours post was definitively rejected, per call (ids
@@ -748,6 +751,57 @@ function noteAfterHoursRejected(callId: string | undefined, baseKey: string | un
 }
 function afterHoursWasRejected(callId: string | undefined, baseKey: string | undefined): boolean {
   return !!callId && !!baseKey && afterHoursRejectedKeys.get(callId)?.has(baseKey) === true;
+}
+/**
+ * THE AFTER HOURS INVARIANT, per office. Every filing this call attempted is
+ * recorded under its routed office (the first payload per base key), and
+ * every After Hours success (an -ah ticket, or the -fb fallback after a
+ * definitive rejection) marks its office done. At sweep end, a call that ever
+ * latched an urgent symptom gets one After Hours ticket for each office not
+ * yet done (fileOwedAfterHours), whenever the symptom was heard relative to
+ * any filing or retry. Ids, keys and payloads only, cleared with the call.
+ */
+type AfterHoursCandidate = { baseKey: string; handoff: TransferObligation['handoff']; resultRaw: string; failedTransfer: boolean; office?: string };
+/** candidates: every filing's first payload per base key; afterHoursPosts: base keys already posted on the After Hours route (any outcome). */
+type OfficeLedger = { candidates: Map<string, AfterHoursCandidate>; afterHoursPosts: Map<string, AfterHoursCandidate>; done: boolean };
+const afterHoursOffices = new Map<string, Map<string, OfficeLedger>>();
+function officeLedger(callId: string, office: string | undefined): OfficeLedger {
+  let byOffice = afterHoursOffices.get(callId);
+  if (!byOffice) afterHoursOffices.set(callId, (byOffice = new Map()));
+  const bucket = officeKey(office) ?? '';
+  let ledger = byOffice.get(bucket);
+  if (!ledger) byOffice.set(bucket, (ledger = { candidates: new Map(), afterHoursPosts: new Map(), done: false }));
+  return ledger;
+}
+function noteAfterHoursCandidate(callId: string | undefined, c: AfterHoursCandidate): void {
+  if (!callId || !c.baseKey) return;
+  const ledger = officeLedger(callId, c.office);
+  if (!ledger.candidates.has(c.baseKey)) ledger.candidates.set(c.baseKey, c);
+}
+/**
+ * The office each -ah key belongs to: the office of its FIRST post (whose
+ * payload the ticket keeps). A replay under that key, whatever office its
+ * retry payload names, is that office's ticket, never another's.
+ */
+const afterHoursKeyOwners = new Map<string, Map<string, string>>();
+const officeBucket = (office: string | undefined): string => officeKey(office) ?? '';
+function afterHoursKeyOwner(callId: string, baseKey: string): string | undefined {
+  return afterHoursKeyOwners.get(callId)?.get(afterHoursTicketKey(baseKey));
+}
+function noteAfterHoursPost(callId: string | undefined, c: AfterHoursCandidate): void {
+  if (!callId || !c.baseKey) return;
+  let owners = afterHoursKeyOwners.get(callId);
+  if (!owners) afterHoursKeyOwners.set(callId, (owners = new Map()));
+  const ahKey = afterHoursTicketKey(c.baseKey);
+  if (!owners.has(ahKey)) owners.set(ahKey, officeBucket(c.office));
+  const ledger = officeLedger(callId, c.office);
+  if (!ledger.afterHoursPosts.has(c.baseKey)) ledger.afterHoursPosts.set(c.baseKey, c);
+}
+/** An After Hours outcome under baseKey (-ah, or -fb after rejection) settles the key's OWNER office. */
+function noteAfterHoursDone(callId: string | undefined, baseKey: string | undefined, office: string | undefined): void {
+  if (!callId) return;
+  const owner = baseKey ? afterHoursKeyOwner(callId, baseKey) : undefined;
+  officeLedger(callId, owner ?? office).done = true;
 }
 function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string, afterHoursTicket = false): void {
   // An obligation owed on the After Hours route is covered only by a ticket
@@ -1183,6 +1237,10 @@ export async function fileLocationQueueTicket(
      * refuses it (its dept-8 name gate can reject 'Unknown Caller'), the
      * location-queue post below still files it, urgent, so nothing is lost.
      */
+    // Recorded for the After Hours invariant before any post (see fileOwedAfterHours).
+    if (body.idempotencyKey) {
+      noteAfterHoursCandidate(meta?.callId, { baseKey: body.idempotencyKey, handoff, resultRaw: handoffResultRaw, failedTransfer, office: locationName });
+    }
     // A route the caller already decided (and reserved its key's payload
     // under) is final: no reassessment between that reservation and the post.
     const urgent = meta?.afterHours ?? meta?.route?.afterHoursRouted ??
@@ -1204,11 +1262,15 @@ export async function fileLocationQueueTicket(
     // on the After Hours route, so a hand-off retry lands here too.
     if (urgent && (meta?.afterHoursRejected === true || afterHoursWasRejected(meta?.callId, body.idempotencyKey))) {
       noteAfterHoursRejected(meta?.callId, body.idempotencyKey);
+      if (body.idempotencyKey) noteAfterHoursPost(meta?.callId, { baseKey: body.idempotencyKey, handoff, resultRaw: handoffResultRaw, failedTransfer, office: locationName });
       if (meta?.route) meta.route.afterHoursRejected = true;
       body.priority = 'urgent';
       body.description = AFTER_HOURS_REJECTED_NOTE + '\n' + body.description;
       if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
     } else if (urgent) {
+      // An After Hours post whose outcome may be lost: the invariant re-posts
+      // this key (a replay), never another key for the office.
+      if (body.idempotencyKey) noteAfterHoursPost(meta?.callId, { baseKey: body.idempotencyKey, handoff, resultRaw: handoffResultRaw, failedTransfer, office: locationName });
       const { queue: _queue, locationName: _location, ...rest } = body;
       if (rest.idempotencyKey) rest.idempotencyKey = afterHoursTicketKey(rest.idempotencyKey);
       // A throw or timeout is caught here (status 0) rather than reaching the
@@ -1225,6 +1287,7 @@ export async function fileLocationQueueTicket(
         .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
         if (meta?.route && rest.idempotencyKey) meta.route.filedKey = rest.idempotencyKey;
+        noteAfterHoursDone(meta?.callId, body.idempotencyKey, locationName);
         record({ status: explicit.status, ok: true, urgentAfterHours: true, response: explicit.text.slice(0, 250) });
         return true;
       }
@@ -1270,6 +1333,10 @@ export async function fileLocationQueueTicket(
     // A location-queue ticket (routine under the base key, or the fallback
     // under its -fb key) is never After Hours coverage.
     if (filed.ok && meta?.route) meta.route.filedKey = body.idempotencyKey;
+    // The fallback after a definitive rejection is the After Hours outcome.
+    if (filed.ok && body.idempotencyKey?.endsWith(FALLBACK_KEY_SUFFIX)) {
+      noteAfterHoursDone(meta?.callId, body.idempotencyKey.slice(0, -FALLBACK_KEY_SUFFIX.length), locationName);
+    }
     return Boolean(filed.ok);
   } catch (e) {
     console.error('[AZUL-SCHED] tier-3 ticket error (call unaffected):', e);
@@ -1375,10 +1442,6 @@ async function fileTicketWithRetry(
   // A rejection seen on one attempt holds for every later attempt, even if the
   // per-call latch is cleared meanwhile.
   const seen: FilingRoute = route ?? {};
-  // Speech already latched was the caller's to route; only a symptom latched
-  // during these attempts escalates separately (below).
-  latchHeardSymptom(callId, callSid);
-  const heardBefore = symptomHeard.has(callId);
   let filed = false;
   let attempts = 0;
   while (!filed && attempts < maxAttempts) {
@@ -1390,31 +1453,6 @@ async function fileTicketWithRetry(
         // A rejected attempt was After Hours-routed: later attempts stay on that route.
         ...(seen.afterHoursRejected ? { afterHours: true } : afterHours !== undefined ? { afterHours } : {}), ...(afterHoursRejected || seen.afterHoursRejected ? { afterHoursRejected: true } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
-  }
-  // Every attempt kept the first route. A symptom latched while a
-  // location-routed filing was retried is a new escalation: filed separately
-  // under its own After Hours key, same payload, never by re-routing the
-  // location key (whose first post may have saved).
-  let escalationFailed = false;
-  if (seen.afterHoursRouted === false && !heardBefore) {
-    latchHeardSymptom(callId, callSid);
-    if (symptomHeard.has(callId)) {
-      const ah: FilingRoute = {};
-      // The After Hours key's first payload wins: one already reserved under
-      // it (a symptom hand-off's) is the one posted, never this filing's.
-      const reserved = ticketKeySeqs.get(callId)?.get(afterHoursTicketKey(ticketKey));
-      const ahHandoff = reserved?.handoff ?? handoff;
-      const ahResult = reserved?.resultRaw ?? resultRaw;
-      if (await fileTicketWithRetry(callId, callSid, ahHandoff, ahResult, ticketKey, failedTransfer, true, reserved?.office ?? office, true, ah, true)) {
-        seen.escalatedKey = ah.filedKey;
-        if (reserved) seen.escalatedCovers = reserved.seq;
-      } else {
-        // The escalation is owed: not done, so the caller keeps its duty (a
-        // rebook keeps its reservation) even though the location ticket filed.
-        // The original filing's own failure is still reported below.
-        escalationFailed = true;
-      }
-    }
   }
   if (!filed) {
     console.error(
@@ -1432,7 +1470,7 @@ async function fileTicketWithRetry(
         }),
     );
   }
-  return filed && !escalationFailed;
+  return filed;
 }
 
 /**
@@ -1521,12 +1559,59 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     }
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    // Settled by what actually filed: the location ticket (route.filedKey, even
-    // when an escalation after it failed) and the escalation, which covers only
-    // what its own (possibly older, replayed) payload covered.
-    if ((filed || route.filedKey) && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, isAfterHoursKey(route.filedKey));
-    const escalatedCovers = route.escalatedCovers ?? covers;
-    if (route.escalatedKey && escalatedCovers !== undefined) settleCoveredObligations(callId, escalatedCovers, true, o.office, isAfterHoursKey(route.escalatedKey));
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, isAfterHoursKey(route.filedKey));
+  }
+}
+
+/**
+ * The After Hours invariant at sweep end: if the call ever latched an urgent
+ * symptom, every office this call filed for gets one After Hours ticket
+ * unless one already succeeded for it. The office's -ah key and its reserved
+ * payload are used when reserved; otherwise its first filing's, reserved now.
+ * A definitive rejection recorded for the office sends it down the -fb path.
+ */
+async function fileOwedAfterHours(callId: string, callSid: string | undefined): Promise<void> {
+  latchHeardSymptom(callId, callSid);
+  if (!symptomHeard.has(callId)) return;
+  const byOffice = afterHoursOffices.get(callId);
+  if (!byOffice) return;
+  const defaultBucket = officeKey(DEFAULT_QUEUE_LOCATION) ?? '';
+  const reservedFor = (base: string) => ticketKeySeqs.get(callId)?.get(afterHoursTicketKey(base));
+  for (const [bucket, ledger] of byOffice) {
+    if (ledger.done) continue;
+    // A key's -ah ticket is this office's only if its first post (or its
+    // reservation) was for this office: a base key shared across offices (a
+    // routine call-back key) never lets one office replay another's ticket,
+    // rejection or fallback.
+    const ownerOf = (base: string): string | undefined => {
+      const owner = afterHoursKeyOwner(callId, base);
+      if (owner !== undefined) return owner;
+      const r = reservedFor(base);
+      return r ? (r.office ?? defaultBucket) : undefined;
+    };
+    const ownReservation = (base: string) => (ownerOf(base) === bucket ? reservedFor(base) : undefined);
+    const claimedElsewhere = (base: string) => {
+      const owner = ownerOf(base);
+      return owner !== undefined && owner !== bucket;
+    };
+    const all = [...ledger.candidates.values()];
+    const rejected = all.find((c) => afterHoursWasRejected(callId, c.baseKey) && ownerOf(c.baseKey) === bucket);
+    // An -ah key already posted for this office (its outcome may be lost) is
+    // re-posted with its own first payload: a replay, never a second ticket.
+    const posted = [...ledger.afterHoursPosts.values()].find((c) => ownerOf(c.baseKey) === bucket);
+    const withReservation = all.find((c) => ownReservation(c.baseKey) !== undefined);
+    let pick = rejected ?? posted ?? withReservation ?? all[0];
+    if (!pick) continue;
+    if (pick !== rejected && pick !== posted && pick !== withReservation && claimedElsewhere(pick.baseKey)) {
+      // This office's own -ah key, distinct from the other office's.
+      pick = { ...pick, baseKey: pick.baseKey + '-' + (bucket.replace(/[^a-z0-9]+/g, '-') || 'office') };
+    }
+    const payload = ownReservation(pick.baseKey) ??
+      (pick === posted ? { office: officeKey(pick.office), handoff: pick.handoff, resultRaw: pick.resultRaw } : undefined) ??
+      coveringFor(callId, afterHoursTicketKey(pick.baseKey), {
+        seq: 0, office: officeKey(pick.office), handoff: pick.handoff, resultRaw: pick.resultRaw, symptomUrgent: true,
+      });
+    await fileTicketWithRetry(callId, callSid, payload.handoff, payload.resultRaw, pick.baseKey, pick.failedTransfer, true, payload.office ?? pick.office, true, {}, true, rejected !== undefined && pick === rejected);
   }
 }
 
@@ -1753,6 +1838,11 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   } catch (e) {
     console.error('[AZUL-SCHED] terminal sweep failed (call already ended):', e);
   } finally {
+    try {
+      await fileOwedAfterHours(callId, (callMetadataForDB.get(callId) ?? metaAtEntry)?.twilioCallSid);
+    } catch (e) {
+      console.error('[AZUL-SCHED] After Hours invariant failed (call already ended):', e);
+    }
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);

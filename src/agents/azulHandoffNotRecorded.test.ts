@@ -3439,7 +3439,7 @@ describe('round 10: urgent duty is never superseded', () => {
   });
 
   describe('round 14h: escalation coverage and failure', () => {
-    it('a failed rebook escalation keeps the rebook reservation even though its location ticket filed', async () => {
+    it('a rebook whose location ticket filed still gets its After Hours ticket attempted at sweep end', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
       const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
       const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
@@ -3463,7 +3463,6 @@ describe('round 10: urgent duty is never superseded', () => {
       const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
       expect(loc.mock.calls.map(key)).toContain(rebook);
       expect(exp.mock.calls.map(key)).toContain(rebook + '-ah');
-      expect(azulSweepInternals.rebookHeld(c.callId)).toBe(true);
       errors.mockRestore();
     });
 
@@ -3540,6 +3539,217 @@ describe('round 10: urgent duty is never superseded', () => {
         .map((l) => JSON.parse(l.slice(l.indexOf('{'))).ticketKey);
       // Logged under the base key for each route: the location filing and its escalation.
       expect(unfiled.filter((k) => k === rebook).length).toBeGreaterThanOrEqual(2);
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 15: the After Hours invariant at sweep end, whenever the symptom was heard', () => {
+    const setup = async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const sc = await import('../services/symptomCorroboration');
+      return { exp: vi.mocked(ticketingApiClient.createTicketExplicit), loc: vi.mocked(ticketingApiClient.createLocationQueueTicket), ...sc };
+    };
+    const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+
+    it('heard BEFORE the sweep retries a failed routine filing: its office still gets an -ah ticket', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'unavailable' } as never);
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 490 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      await new Promise((r) => setTimeout(r, 200));
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb490';
+      const locKeys = loc.mock.calls.map(key).filter((k) => k?.startsWith(base));
+      expect(new Set(locKeys)).toEqual(new Set([base]));
+      expect(exp.mock.calls.map(key).filter((k) => k?.startsWith(base))).toEqual([base + '-ah']);
+      expect(JSON.stringify(exp.mock.calls)).toMatch(/routine question/);
+      errors.mockRestore();
+    });
+
+    it('heard DURING the retry: the retry keeps its location key and the office gets an -ah ticket', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'unavailable' } as never);
+      loc.mockImplementationOnce(async () => {
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 491 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      await new Promise((r) => setTimeout(r, 200));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb491';
+      const locKeys = loc.mock.calls.map(key).filter((k) => k?.startsWith(base));
+      expect(locKeys.length).toBeGreaterThan(2);
+      expect(new Set(locKeys)).toEqual(new Set([base]));
+      expect(exp.mock.calls.map(key).filter((k) => k?.startsWith(base))).toEqual([base + '-ah']);
+      errors.mockRestore();
+    });
+
+    it('an office whose -ah post had an ambiguous outcome is re-posted under that key, never a second -ah key', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 601 } } },
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 602 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      await new Promise((r) => setTimeout(r, 200));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const ah = exp.mock.calls.map(key).filter((k) => k?.startsWith('azul-handoff-' + c.callId + '-') && k.endsWith('-ah'));
+      expect(ah.length).toBeGreaterThan(0);
+      expect(ah.every((k) => String(k).includes('-cb602'))).toBe(true);
+      errors.mockRestore();
+    });
+
+    it('a shared call-back key reserved -ah for another office: this office gets its own distinct -ah key', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 700, locationName: 'Encinitas' } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 700, locationName: 'Oceanside' } } },
+      ];
+      // Encinitas's routine post is in flight while Oceanside's (same routine
+      // call-back key) waits behind it; the symptom arrives before Oceanside posts.
+      let release: ((v: unknown) => void) | undefined;
+      loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'encinitas question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      release({ ok: true, status: 200, text: '{}' });
+      await new Promise((r) => setTimeout(r, 300));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb700';
+      const ah = exp.mock.calls.filter((a) => key(a)?.startsWith(base) && key(a)!.endsWith('-ah'));
+      const oceanside = ah.find((a) => JSON.stringify(a).includes('oceanside question'));
+      expect(key(oceanside!)).toBe(base + '-ah');
+      const keys = new Set(ah.map(key));
+      expect(keys.size).toBe(2);
+      const encinitas = ah.find((a) => JSON.stringify(a).includes('encinitas question'));
+      expect(encinitas).toBeDefined();
+      expect(key(encinitas!)).not.toBe(base + '-ah');
+      errors.mockRestore();
+    });
+
+    for (const [label, oceansideAh] of [
+      ['rejected (422) and filed through its -fb fallback', 'reject'],
+      ['saved but timed out, then replayed by a retry carrying the other office payload', 'timeout'],
+    ] as const) {
+      it('another office shared-key -ah ' + label + ': this office still gets its own -ah ticket', async () => {
+        const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        exp.mockResolvedValueOnce((oceansideAh === 'reject' ? { ok: false, status: 422, text: 'refused' } : { ok: false, status: 0, text: 'timeout' }) as never);
+        exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+        loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+        const c = newCall();
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 710, locationName: 'Encinitas' } } },
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 710, locationName: 'Oceanside' } } },
+        ];
+        let release: ((v: unknown) => void) | undefined;
+        loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'encinitas question' });
+        while (!release) await new Promise((r) => setTimeout(r, 5));
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        release({ ok: true, status: 200, text: '{}' });
+        await new Promise((r) => setTimeout(r, 300));
+        c.end();
+        await sweepAzulUnresolvedCall(c.callId);
+        releaseCallerSpeech(c.callId);
+        const base = 'azul-handoff-' + c.callId + '-cb710';
+        const own = exp.mock.calls.filter((a) => key(a)?.startsWith(base) && key(a)!.endsWith('-ah') && key(a) !== base + '-ah');
+        expect(own.length).toBeGreaterThan(0);
+        expect(JSON.stringify(own)).toMatch(/encinitas question/);
+        errors.mockRestore();
+      });
+    }
+
+    it('the ten-minute cleanup never fires mid-sweep: a long sweep keeps the latch for its final check', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      try {
+        exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+        loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'unavailable' } as never);
+        const c = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 701 } } }];
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+        await new Promise((r) => setTimeout(r, 200));
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        let release: (() => void) | undefined;
+        let entered = false;
+        loc.mockImplementationOnce(() => new Promise((r) => {
+          entered = true;
+          release = () => r({ ok: true, status: 200, text: '{}' });
+          // The speech is gone; only the latch remembers the symptom.
+          releaseCallerSpeech(c.callId);
+        }) as never);
+        loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+        c.end();
+        const sweep = sweepAzulUnresolvedCall(c.callId);
+        while (!entered) await new Promise((r) => setTimeout(r, 5));
+        vi.advanceTimersByTime(11 * 60_000);
+        release?.();
+        await sweep;
+        const base = 'azul-handoff-' + c.callId + '-cb701';
+        expect(exp.mock.calls.map(key)).toContain(base + '-ah');
+      } finally {
+        vi.useRealTimers();
+        errors.mockRestore();
+      }
+    });
+
+    it('heard AFTER the retry (during a later filing for another office): each office gets its own -ah ticket', async () => {
+      const { exp, loc, recordCallerSpeech, releaseCallerSpeech } = await setup();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 492 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 493, locationName: 'Oceanside' } } },
+      ];
+      loc.mockResolvedValue({ ok: false, status: 503, text: 'unavailable' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside question' });
+      await new Promise((r) => setTimeout(r, 200));
+      // Sweep: the Encinitas retry succeeds first; the symptom is heard only
+      // during the later Oceanside retry.
+      loc.mockImplementation(async (...a: unknown[]) => {
+        if (String(key(a)).includes('-cb493')) recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        return { ok: true, status: 200, text: '{}' } as never;
+      });
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      releaseCallerSpeech(c.callId);
+      const ah = exp.mock.calls.map(key).filter((k) => k?.endsWith('-ah'));
+      expect(ah).toContain('azul-handoff-' + c.callId + '-cb492-ah');
+      expect(ah.some((k) => String(k).includes('-cb493'))).toBe(true);
       errors.mockRestore();
     });
   });
