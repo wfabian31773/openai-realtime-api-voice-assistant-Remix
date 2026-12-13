@@ -48,6 +48,8 @@ beforeEach(() => {
   azulSweepTiming.handoffWaitMs = 10_000;
   azulSweepTiming.transcriptMarginMs = 15_000;
   azulSweepTiming.filingTimeoutMs = 60_000;
+  azulSweepTiming.idleMemoryMs = 10 * 60_000;
+  azulSweepTiming.hardCapMs = 30 * 60_000;
   replies = {};
   sent = [];
   vi.stubGlobal(
@@ -1517,9 +1519,10 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92']);
   });
 
-  it('a late transfer answer whose filing fails goes through the sweep retry and its failure line', async () => {
+  it('a late transfer answer whose filing fails goes through the sweep retry, and its failure line once the end of the call reconciles it', async () => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     azulSweepTiming.handoffWaitMs = 50;
+    azulSweepTiming.idleMemoryMs = 50;
     const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const c = newCall();
@@ -1533,14 +1536,20 @@ describe('round 10: urgent duty is never superseded', () => {
     while (!release) await new Promise((r) => setImmediate(r));
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
-    for (let i = 0; i < 3; i++) {
+    // Its three attempts and the end's last one all fail.
+    for (let i = 0; i < 4; i++) {
       vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
     }
     release();
     await running;
-    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys).toEqual(Array(3).fill('azul-handoff-' + c.callId + '-cb160-r1'));
-    expect(errors.mock.calls.filter((a) => String(a[0]).includes('SWEEP_TICKET_UNFILED'))).toHaveLength(1);
+    const keys = async () => (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    const lines = () => errors.mock.calls.filter((a) => String(a[0]).includes('SWEEP_TICKET_UNFILED'));
+    expect(await keys()).toEqual(Array(3).fill('azul-handoff-' + c.callId + '-cb160-r1'));
+    // Not final yet: the end of the call's lifetime makes one last attempt.
+    expect(lines()).toHaveLength(0);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await keys()).toEqual(Array(4).fill('azul-handoff-' + c.callId + '-cb160-r1'));
+    expect(lines()).toHaveLength(1);
     warns.mockRestore();
     errors.mockRestore();
   });
@@ -4017,6 +4026,886 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(exp.mock.calls.filter((a) => key(a) === base + '-ah').length).toBeGreaterThan(0);
       // The After Hours ticket carries the same payload and covers the routine retry.
       expect(JSON.stringify(exp.mock.calls.filter((a) => key(a) === base + '-ah'))).toMatch(/routine question/);
+    });
+  });
+
+  describe('round 18: call-state lifetimes follow tracked work', () => {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const PARTIAL = { body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } };
+    const APPOINTMENTS = { body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } };
+    const RESCHEDULE_ARGS = { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' };
+    const keyOf = (f: unknown[]) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey;
+    const unfiledKeys = (errors: { mock: { calls: unknown[][] } }, callId: string) => errors.mock.calls
+      .map((a) => a.map(String).join(' '))
+      .filter((l) => l.includes('SWEEP_TICKET_UNFILED') && l.includes(callId))
+      .map((l) => (JSON.parse(l.slice(l.indexOf('{'))) as { ticketKey: string }).ticketKey);
+
+    it('a connected transfer stays accepted while a sweep filing outlasts the idle window, and is dropped once the work is done', async () => {
+      azulSweepTiming.idleMemoryMs = 30;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { hasAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 800 } } },
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 801 } } },
+        ];
+        replies.get_patient_appointments = [APPOINTMENTS];
+        replies.sage_reschedule = [PARTIAL];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        expect((await d.run('transfer_to_office', {})).transferred).toBe(true);
+        await d.run('get_patient_appointments', {});
+        await d.run('sage_reschedule', RESCHEDULE_ARGS);
+        // The sweep's rebook filing is slow: it outlasts the idle window.
+        let release: (() => void) | undefined;
+        loc.mockImplementationOnce(() => new Promise((r) => { release = () => r({ ok: true, status: 200, text: '{}' }); }) as never);
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        while (!release) await new Promise((r) => setImmediate(r));
+        await sleep(100);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+        // A routine hand-off for the connected office answered meanwhile is not owed.
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late routine question' });
+        await sleep(100);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+        release();
+        await sweep;
+        expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+        expect((await ticketCalls(d.callId)).map(keyOf).filter((k) => k.includes('-cb801'))).toEqual([]);
+        // The work is done: the record goes one idle window later.
+        await sleep(150);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(false);
+      } finally {
+        warns.mockRestore();
+      }
+    });
+
+    it('an unregistered call whose sweep never starts still drops its acceptance record at the hard cap', async () => {
+      azulSweepTiming.hardCapMs = 50;
+      const { hasAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      const d = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 802 } } }];
+      await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+      expect((await d.run('transfer_to_office', {})).transferred).toBe(true);
+      d.end();
+      expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+      await sleep(150);
+      expect(hasAzulTransferAccepted(d.callId)).toBe(false);
+    });
+
+    it('a partial reschedule in flight past the old ten-minute window still files its rebook ticket', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        azulSweepTiming.handoffWaitMs = 30;
+        const d = newCall();
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        d.end();
+        await sweepAzulUnresolvedCall(d.callId);
+        // Still in flight eleven minutes after the sweep stopped waiting.
+        vi.advanceTimersByTime(11 * 60_000);
+        release('cancelled_not_rebooked');
+        await running;
+        const rebook = (await ticketCalls(d.callId)).filter((f) => keyOf(f) === 'azul-rebook-' + d.callId);
+        expect(rebook).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+        warns.mockRestore();
+      }
+    });
+
+    it('a partial reschedule answered after the call lifetime ended files its rebook ticket at once', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.get_patient_appointments = [APPOINTMENTS];
+        replies.sage_reschedule = [PARTIAL];
+        await d.run('get_patient_appointments', {});
+        d.end();
+        await sweepAzulUnresolvedCall(d.callId);
+        // The call's lifetime (and the old ten-minute marker) is over.
+        vi.advanceTimersByTime(11 * 60_000);
+        await new Promise((r) => setImmediate(r));
+        await d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const rebook = (await ticketCalls(d.callId)).filter((f) => keyOf(f) === 'azul-rebook-' + d.callId);
+        expect(rebook).toHaveLength(1);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+      } finally {
+        vi.useRealTimers();
+        warns.mockRestore();
+      }
+    });
+
+    it('a transfer answer that arrives after the call lifetime ended files its ticket at once, never only registers', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 810 } } }];
+        d.end();
+        await sweepAzulUnresolvedCall(d.callId);
+        // The call's lifetime is over: nothing for a later sweep or expiry to file.
+        vi.advanceTimersByTime(11 * 60_000);
+        await new Promise((r) => setImmediate(r));
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late transfer question' });
+        await new Promise((r) => setImmediate(r));
+        const filed = (await ticketCalls(d.callId)).filter((f) => keyOf(f).includes('-cb810'));
+        expect(filed.length).toBeGreaterThan(0);
+      } finally {
+        vi.useRealTimers();
+        warns.mockRestore();
+      }
+    });
+
+    it('work still in flight after the sweep keeps the call state past the idle window', async () => {
+      azulSweepTiming.idleMemoryMs = 30;
+      azulSweepTiming.handoffWaitMs = 10;
+      const { hasAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 820 } } }];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        expect((await d.run('transfer_to_office', {})).transferred).toBe(true);
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        d.end();
+        // The sweep stops waiting for the reschedule; it is still in flight.
+        await sweepAzulUnresolvedCall(d.callId);
+        await sleep(120);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+        release('confirmed');
+        await running;
+        await sleep(150);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(false);
+      } finally {
+        warns.mockRestore();
+      }
+    });
+
+    it('the hard cap makes one last attempt at an unfiled rebook, reports it unfiled, and drops the reservation', async () => {
+      azulSweepTiming.hardCapMs = 200;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.get_patient_appointments = [APPOINTMENTS];
+        replies.sage_reschedule = [PARTIAL];
+        await d.run('get_patient_appointments', {});
+        await d.run('sage_reschedule', RESCHEDULE_ARGS);
+        d.end();
+        // Every attempt at the rebook ticket fails: the sweep's three and the cap's last one.
+        for (let i = 0; i < 4; i++) loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+        await sweepAzulUnresolvedCall(d.callId);
+        const rebookKey = 'azul-rebook-' + d.callId;
+        const posts = async () => (await ticketCalls(d.callId)).filter((f) => keyOf(f) === rebookKey).length;
+        expect(await posts()).toBe(3);
+        expect(unfiledKeys(errors, d.callId)).toEqual([rebookKey]);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(true);
+        await sleep(400);
+        expect(await posts()).toBe(4);
+        expect(unfiledKeys(errors, d.callId)).toEqual([rebookKey, rebookKey]);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    const SYMPTOM = 'I have sudden vision loss in my right eye';
+    const OK = { ok: true, status: 200, text: '{}' };
+
+    it('with no sweep, a connected transfer kept for its symptom is paged After Hours at the hard cap, never suppressed', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { markAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      exp.mockResolvedValue(OK as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 860 } } }];
+        // A symptom corroborated from the hand-off, never latched from speech.
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: SYMPTOM });
+        expect((await d.run('transfer_to_office', {})).transferred).toBe(true);
+        markAzulTransferAccepted(d.callId);
+        d.end();
+        // No sweep ever starts: the hard cap ends the call.
+        await sleep(400);
+        const ah = exp.mock.calls.map(keyOf).filter((k) => k.includes(d.callId) && k.endsWith('-ah'));
+        expect(ah.length).toBeGreaterThan(0);
+        expect(azulSweepInternals.obligationsHeld(d.callId)).toBe(false);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a transfer ticket whose sweep attempts all fail gets one last attempt at idle expiry, then is dropped', async () => {
+      azulSweepTiming.idleMemoryMs = 50;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let failing = 3;
+      loc.mockImplementation((async (a: unknown) => {
+        const k = String((a as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+        if (k.startsWith('azul-transfer-fail-') && failing-- > 0) return { ok: false, status: 503, text: 'x' };
+        return OK;
+      }) as never);
+      try {
+        const d = newCall();
+        d.dial.mockResolvedValueOnce({ ok: false });
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 870 } } }];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        expect((await d.run('transfer_to_office', {})).transferred).toBe(false);
+        d.end();
+        await sweepAzulUnresolvedCall(d.callId);
+        const posts = () => loc.mock.calls.map(keyOf).filter((k) => String(k ?? '').startsWith('azul-transfer-fail-' + d.callId + '-'));
+        expect(posts()).toHaveLength(3);
+        expect(unfiledKeys(errors, d.callId)).toHaveLength(1);
+        await sleep(300);
+        // The same key once more, and it filed: nothing more is reported.
+        expect(posts()).toHaveLength(4);
+        expect(new Set(posts()).size).toBe(1);
+        expect(unfiledKeys(errors, d.callId)).toHaveLength(1);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('the hard cap ends a stalled sweep: the After Hours page is filed and the payloads dropped, and the sweep leaves nothing unbounded', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 50;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      exp.mockResolvedValue(OK as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        const base = 'azul-handoff-' + d.callId + '-cb880';
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 880 } } }];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+        await sleep(200);
+        // The symptom is heard after the routine ticket filed: After Hours is owed at the end.
+        recordCallerSpeech(d.callId, SYMPTOM);
+        // A filing that never settles stalls the sweep's drain.
+        let releaseChain: (() => void) | undefined;
+        void azulSweepInternals.enqueueTicket(d.callId, () => new Promise<void>((r) => { releaseChain = r; }));
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        await sleep(350);
+        const ahPosts = () => exp.mock.calls.map(keyOf).filter((k) => k === base + '-ah').length;
+        expect(ahPosts()).toBe(1);
+        expect(azulSweepInternals.afterHoursPayloadsHeld(d.callId)).toBe(false);
+        // The sweep still runs: its record stays, bounded.
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        releaseChain!();
+        await sweep;
+        releaseCallerSpeech(d.callId);
+        expect(ahPosts()).toBe(1);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        await sleep(300);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.afterHoursPayloadsHeld(d.callId)).toBe(false);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a queued filing that fails after the call\'s end still gets a later end: its pending filing is retried once and dropped', async () => {
+      azulSweepTiming.hardCapMs = 60;
+      azulSweepTiming.idleMemoryMs = 30;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        const base = 'azul-handoff-' + d.callId + '-cb890';
+        let release: (() => void) | undefined;
+        loc.mockImplementationOnce(() => new Promise((r) => { release = () => r({ ok: false, status: 503, text: 'x' }); }) as never);
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 890 } } }];
+        // Queued before hangup (not past the sweep): a failure leaves a pending filing.
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+        while (!release) await new Promise((r) => setImmediate(r));
+        d.end();
+        // No sweep: the hard cap ends the call while the filing is in flight.
+        await sleep(200);
+        release();
+        await sleep(250);
+        const posts = loc.mock.calls.map(keyOf).filter((k) => k === base);
+        expect(posts).toHaveLength(2);
+        expect(azulSweepInternals.obligationsHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        warns.mockRestore();
+        errors.mockRestore();
+      }
+    });
+
+    it('a transfer answered after the hard cap ended a sweep still awaiting its After Hours post files at once, and the sweep never drops it', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 50;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      exp.mockResolvedValue(OK as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 900 } } },
+          { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 901 } } },
+        ];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+        await sleep(50);
+        // Heard after the routine ticket filed: the sweep's final check owes After Hours.
+        recordCallerSpeech(d.callId, SYMPTOM);
+        // The sweep's own After Hours post does not answer until released.
+        let releaseAh: (() => void) | undefined;
+        exp.mockImplementationOnce(() => new Promise((r) => { releaseAh = () => r(OK); }) as never);
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        while (!releaseAh) await new Promise((r) => setImmediate(r));
+        // The hard cap ends the call while the sweep still waits on that post
+        // (past the deadline: only the sweep keeps the record).
+        await sleep(150);
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late transfer question' });
+        const late = async () => (await ticketCalls(d.callId)).map(keyOf).filter((k) => k.includes('-cb901'));
+        expect(await late()).not.toEqual([]);
+        // The sweep's end settles nothing the late answer left unfiled.
+        releaseAh();
+        await sweep;
+        releaseCallerSpeech(d.callId);
+        await sleep(200);
+        expect(await late()).not.toEqual([]);
+        expect(unfiledKeys(errors, d.callId)).toEqual([]);
+        expect(azulSweepInternals.obligationsHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a hand-off answered after the sweep whose attempts all fail is not reported yet; once ticketing recovers the idle expiry files it under the same key', async () => {
+      azulSweepTiming.idleMemoryMs = 50;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 910 } } }];
+        d.end();
+        await sweepAzulUnresolvedCall(d.callId);
+        // All three attempts fail; ticketing recovers right after.
+        for (let i = 0; i < 3; i++) loc.mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late routine question' });
+        const posts = () => loc.mock.calls.map(keyOf).filter((k) => String(k ?? '').includes(d.callId + '-cb910'));
+        expect(posts()).toHaveLength(3);
+        await sleep(300);
+        expect(posts()).toHaveLength(4);
+        expect(new Set(posts()).size).toBe(1);
+        expect(unfiledKeys(errors, d.callId)).toEqual([]);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('the end of the call reports only keys its whole reconciliation left unfiled, each once', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const FAIL = { ok: false, status: 503, text: 'x' };
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      // No sweep: a symptom-latched call whose -ah post failed is still pending at the cap.
+      const pendingAtCap = async (callbackId: number) => {
+        const d = newCall();
+        recordCallerSpeech(d.callId, SYMPTOM);
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId } } }];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+        await sleep(50);
+        d.end();
+        await sleep(300);
+        releaseCallerSpeech(d.callId);
+        const ahPosts = exp.mock.calls.map(keyOf).filter((k) => String(k ?? '').includes(d.callId) && k.endsWith('-ah'));
+        return { d, ahPosts };
+      };
+      try {
+        // The obligation's last attempt fails; the After Hours check's replay of the same key files.
+        exp.mockResolvedValueOnce(FAIL as never).mockResolvedValueOnce(FAIL as never).mockResolvedValue(OK as never);
+        const recovered = await pendingAtCap(920);
+        expect(recovered.ahPosts).toHaveLength(3);
+        expect(new Set(recovered.ahPosts).size).toBe(1);
+        expect(unfiledKeys(errors, recovered.d.callId)).toEqual([]);
+        expect(azulSweepInternals.lifetimeHeld(recovered.d.callId)).toBe(false);
+        // Every attempt fails: the key is reported once, after both last attempts.
+        exp.mockResolvedValue(FAIL as never);
+        const lost = await pendingAtCap(921);
+        expect(lost.ahPosts).toHaveLength(3);
+        expect(unfiledKeys(errors, lost.d.callId)).toEqual([lost.ahPosts[0].replace(/-ah$/, '')]);
+        expect(azulSweepInternals.lifetimeHeld(lost.d.callId)).toBe(false);
+      } finally {
+        exp.mockResolvedValue(OK as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a sweep that reports an unfiled ticket while the hard cap\'s end is replaying another keeps it for a later end', async () => {
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const FAIL = { ok: false, status: 503, text: 'x' };
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const d = newCall();
+      const aKey = (k: string) => k.startsWith('azul-handoff-' + d.callId + '-') && k.includes('cb930');
+      const bKey = 'azul-sweep-' + d.callId;
+      const count = { a: 0, b: 0 };
+      let releaseA: (() => void) | undefined;
+      loc.mockImplementation((async (arg: unknown) => {
+        const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+        if (aKey(k)) {
+          // A's three attempts fail; the end's replay of A stalls until released.
+          if (++count.a <= 3) return FAIL;
+          return new Promise((r) => { releaseA = () => r(OK); });
+        }
+        if (k === bKey && ++count.b <= 3) return FAIL;
+        return OK;
+      }) as never);
+      try {
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 930 } } }];
+        // An unanswered scheduling search: the sweep owes its own ticket (B).
+        await d.run('sage_availability', { eventName: 'Routine Eye Exam', locationName: 'Encinitas' });
+        d.end();
+        // Answered after hangup: A files at once, fails all three attempts and is held for a replay.
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late routine question' });
+        while (count.a < 3) await new Promise((r) => setImmediate(r));
+        await sleep(20);
+        // The sweep stalls on a filing; the hard cap from its start ends the call meanwhile.
+        azulSweepTiming.hardCapMs = 150;
+        let releaseChain: (() => void) | undefined;
+        void azulSweepInternals.enqueueTicket(d.callId, () => new Promise<void>((r) => { releaseChain = r; }));
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        // The cap's end has taken its replays and is replaying A.
+        for (let i = 0; i < 200 && !releaseA; i++) await sleep(10);
+        expect(releaseA).toBeDefined();
+        // The sweep resumes, exhausts B's attempts and reports it, all while A's replay runs.
+        releaseChain!();
+        await sweep;
+        const bPosts = () => loc.mock.calls.map(keyOf).filter((k) => k === bKey).length;
+        expect(bPosts()).toBe(3);
+        expect(unfiledKeys(errors, d.callId).filter((k) => k === bKey)).toEqual([bKey]);
+        releaseA!();
+        await sleep(200);
+        // B gets its one last attempt at a later end, under its own key; it filed, so no second report.
+        expect(bPosts()).toBe(4);
+        expect(unfiledKeys(errors, d.callId).filter((k) => k === bKey)).toEqual([bKey]);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('work that finishes after the hard cap leaves no rebook payload or lifetime record for another idle window', async () => {
+      azulSweepTiming.hardCapMs = 300;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      loc.mockImplementation((async (arg: unknown) => {
+        const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+        return k.startsWith('azul-rebook-') ? { ok: false, status: 503, text: 'x' } : OK;
+      }) as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        d.end();
+        // No sweep: the hard cap passes while the reschedule is still in flight.
+        await sleep(330);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        // It returns partial; every rebook attempt fails, so the payload is still reserved.
+        release('cancelled_not_rebooked');
+        await running;
+        await sleep(50);
+        // Past the deadline its end runs at once: one last attempt, then nothing is kept.
+        const rebook = (await ticketCalls(d.callId)).filter((f) => keyOf(f) === 'azul-rebook-' + d.callId);
+        expect(rebook).toHaveLength(4);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a sweep stalled past the hard cap does not renew its lifetime: it ends as soon as the sweep is released', async () => {
+      azulSweepTiming.hardCapMs = 300;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        let releaseChain: (() => void) | undefined;
+        void azulSweepInternals.enqueueTicket(d.callId, () => new Promise<void>((r) => { releaseChain = r; }));
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        await sleep(400);
+        // The sweep still runs past the deadline: only it keeps the record.
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        releaseChain!();
+        await sweep;
+        await sleep(50);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        warns.mockRestore();
+      }
+    });
+
+    it('a transfer answered after the hard cap of a sweep stalled before it marks the call swept files at once, never only registers', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let releaseChain: (() => void) | undefined;
+      try {
+        const d = newCall();
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 950 } } }];
+        // A filing that never settles stalls the sweep's drain: the call is never marked swept.
+        void azulSweepInternals.enqueueTicket(d.callId, () => new Promise<void>((r) => { releaseChain = r; }));
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        // The hard cap from the sweep's start passes; its end runs while the sweep still waits.
+        await sleep(250);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late transfer question' });
+        // Posted at once under its own key: nothing is left for a cap that will not come again.
+        expect((await ticketCalls(d.callId)).map(keyOf).filter((k) => k.includes('-cb950'))).not.toEqual([]);
+        expect(azulSweepInternals.obligationsHeld(d.callId)).toBe(false);
+        releaseChain!();
+        releaseChain = undefined;
+        await sweep;
+        await sleep(100);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        releaseChain?.();
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a symptom-latched call whose reschedule is still in flight at the hard cap files the partial\'s rebook After Hours', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      exp.mockResolvedValue(OK as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        recordCallerSpeech(d.callId, SYMPTOM);
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        d.end();
+        // Teardown releases the caller's speech: only the latch remembers the symptom.
+        releaseCallerSpeech(d.callId);
+        // No sweep: the hard cap ends the call while the reschedule is in flight.
+        await sleep(250);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        release('cancelled_not_rebooked');
+        await running;
+        await sleep(50);
+        const ah = exp.mock.calls.map(keyOf).filter((k) => k === 'azul-rebook-' + d.callId + '-ah');
+        expect(ah.length).toBeGreaterThan(0);
+        await sleep(50);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a partial reschedule answered while the hard cap\'s end awaits another filing still gets its last rebook attempt', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        const rebookKey = 'azul-rebook-' + d.callId;
+        // A recorded transfer never dialed: its obligation is filed by the cap's end.
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 960 } } }];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        // The end's obligation post stalls until released; the rebook's three attempts
+        // fail, and ticketing has recovered by its last one.
+        let releaseOther: (() => void) | undefined;
+        let rebookPosts = 0;
+        loc.mockImplementation((async (arg: unknown) => {
+          const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+          if (k === rebookKey) return ++rebookPosts <= 3 ? { ok: false, status: 503, text: 'x' } : OK;
+          if (k.includes(d.callId) && !releaseOther) return new Promise((r) => { releaseOther = () => r(OK); });
+          return OK;
+        }) as never);
+        d.end();
+        // No sweep: the hard cap's end is awaiting the obligation's post.
+        for (let i = 0; i < 100 && !releaseOther; i++) await sleep(10);
+        expect(releaseOther).toBeDefined();
+        release('cancelled_not_rebooked');
+        await running;
+        const posts = async () => (await ticketCalls(d.callId)).filter((f) => keyOf(f) === rebookKey).length;
+        expect(await posts()).toBe(3);
+        releaseOther!();
+        await sleep(150);
+        // Exactly one more, under the same key.
+        expect(await posts()).toBe(4);
+        await sleep(150);
+        expect(await posts()).toBe(4);
+        expect(unfiledKeys(errors, d.callId)).not.toContain(rebookKey);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a queued urgent filing that fails while the hard cap\'s end awaits a late rebook gets a later attempt, never dropped', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const FAIL = { ok: false, status: 503, text: 'x' };
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        const rebookKey = 'azul-rebook-' + d.callId;
+        const isUrgent = (k: string) => k.startsWith('azul-handoff-' + d.callId + '-') && k.includes('cb981');
+        let releaseUrgent: (() => void) | undefined;
+        let releaseObligation: (() => void) | undefined;
+        let releaseRebook: (() => void) | undefined;
+        let urgentPosts = 0;
+        let rebookPosts = 0;
+        const post = (async (arg: unknown) => {
+          const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+          // The urgent hand-off's queued post fails, but only once released; later posts file.
+          if (isUrgent(k)) return ++urgentPosts === 1 ? new Promise((r) => { releaseUrgent = () => r(FAIL); }) : OK;
+          // The cap's end stalls on the transfer obligation's post.
+          if (k.includes('cb980') && !releaseObligation) return new Promise((r) => { releaseObligation = () => r(OK); });
+          // The rebook's three attempts fail; the end's last attempt stalls.
+          if (k === rebookKey) return ++rebookPosts <= 3 ? FAIL : new Promise((r) => { releaseRebook = () => r(OK); });
+          return OK;
+        }) as never;
+        loc.mockImplementation(post);
+        exp.mockImplementation(post);
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 980 } } },
+          { body: { tool: 'sage_handoff', result: { ok: true, method: 'urgent_escalation', callbackId: 981, next_action: 'urgent_escalation', say: 'Connecting you now.' } } },
+        ];
+        // A recorded transfer never dialed, then an urgent hand-off whose filing is queued and in flight.
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routed urgent by the service' });
+        while (!releaseUrgent) await new Promise((r) => setImmediate(r));
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        d.end();
+        // No sweep: the hard cap's end is awaiting the obligation's post.
+        for (let i = 0; i < 100 && !releaseObligation; i++) await sleep(10);
+        expect(releaseObligation).toBeDefined();
+        // A partial answered meanwhile: the end's late rebook attempt, after its last obligation pass.
+        release('cancelled_not_rebooked');
+        await running;
+        releaseObligation!();
+        for (let i = 0; i < 100 && !releaseRebook; i++) await sleep(10);
+        expect(releaseRebook).toBeDefined();
+        // While the end awaits that rebook, the queued urgent filing fails: a pending filing.
+        releaseUrgent!();
+        await sleep(20);
+        releaseRebook!();
+        await sleep(200);
+        // A later end gives it its attempt under the same key, and it files.
+        const urgent = (await ticketCalls(d.callId)).map(keyOf).filter(isUrgent);
+        expect(urgent).toHaveLength(2);
+        expect(new Set(urgent).size).toBe(1);
+        expect(unfiledKeys(errors, d.callId).filter(isUrgent)).toEqual([]);
+        expect(azulSweepInternals.obligationsHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        exp.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('an idle end before the hard cap keeps a connected transfer accepted for a hand-off started during its final filing', async () => {
+      azulSweepTiming.idleMemoryMs = 50;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { hasAzulTransferAccepted, markAzulTransferAccepted } = await import('./azulSchedulingAgent');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const d = newCall();
+        const rebookKey = 'azul-rebook-' + d.callId;
+        // The rebook fails through the sweep; the idle end's last attempt stalls until released.
+        let stall = false;
+        let releaseRebook: (() => void) | undefined;
+        loc.mockImplementation((async (arg: unknown) => {
+          const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+          if (k !== rebookKey) return OK;
+          if (!stall) return { ok: false, status: 503, text: 'x' };
+          return new Promise((r) => { releaseRebook = () => r(OK); });
+        }) as never);
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 990 } } }];
+        replies.get_patient_appointments = [APPOINTMENTS];
+        replies.sage_reschedule = [PARTIAL];
+        await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+        expect((await d.run('transfer_to_office', {})).transferred).toBe(true);
+        markAzulTransferAccepted(d.callId);
+        await d.run('get_patient_appointments', {});
+        await d.run('sage_reschedule', RESCHEDULE_ARGS);
+        d.end();
+        await sweepAzulUnresolvedCall(d.callId);
+        stall = true;
+        // The idle end (its hard cap still thirty minutes off) is awaiting the rebook's last attempt.
+        for (let i = 0; i < 100 && !releaseRebook; i++) await sleep(10);
+        expect(releaseRebook).toBeDefined();
+        // A routine hand-off starts meanwhile; its answer waits until released.
+        const fetchNow = globalThis.fetch;
+        let answer: (() => void) | undefined;
+        vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body: string }) => {
+          const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+          if (tool !== 'sage_handoff') return fetchNow(url, init as never);
+          await new Promise<void>((r) => { answer = r; });
+          return new Response(JSON.stringify({ tool, result: { ...callbackRecorded, callbackId: 991 } }));
+        }));
+        const late = d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late routine question' });
+        while (!answer) await new Promise((r) => setImmediate(r));
+        releaseRebook!();
+        await sleep(20);
+        // The end is over; the hand-off still runs: the call is still connected.
+        expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+        answer();
+        await late;
+        await sleep(10);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(true);
+        // Its routine answer files no call-back for the connected call.
+        expect((await ticketCalls(d.callId)).map(keyOf).filter((k) => k.includes('cb991'))).toEqual([]);
+        // The work is done: the record goes one idle window later.
+        await sleep(200);
+        expect(hasAzulTransferAccepted(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        loc.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
+    });
+
+    it('a sweep stalled past the hard cap holds no patient data once the tracked work in flight at the cap is done', async () => {
+      azulSweepTiming.hardCapMs = 100;
+      azulSweepTiming.idleMemoryMs = 60_000;
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      let rebookFails = true;
+      loc.mockImplementation((async (arg: unknown) => {
+        const k = String((arg as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey ?? '');
+        return k.startsWith('azul-rebook-') && rebookFails ? { ok: false, status: 503, text: 'x' } : OK;
+      }) as never);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let releaseChain: (() => void) | undefined;
+      try {
+        const d = newCall();
+        const rebookKey = 'azul-rebook-' + d.callId;
+        const waitRelease = rescheduleInFlight();
+        await d.run('get_patient_appointments', {});
+        const running = d.run('sage_reschedule', RESCHEDULE_ARGS);
+        const release = await waitRelease();
+        // An untracked filing that never settles: once the reschedule is answered
+        // the sweep stalls on the drain, with no tracked work in flight.
+        void azulSweepInternals.enqueueTicket(d.callId, () => new Promise<void>((r) => { releaseChain = r; }));
+        d.end();
+        const sweep = sweepAzulUnresolvedCall(d.callId);
+        // The hard cap passes while the reschedule (tracked) is in flight: its end keeps everything.
+        await sleep(200);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        // It answers partial: the rebook files at once and all three attempts fail.
+        release('cancelled_not_rebooked');
+        await running;
+        const posts = async () => (await ticketCalls(d.callId)).filter((f) => keyOf(f) === rebookKey).length;
+        expect(await posts()).toBeGreaterThanOrEqual(3);
+        // The work is done, the sweep is still stalled: the next end runs at once and drops the patient data.
+        await sleep(100);
+        expect(releaseChain).toBeDefined();
+        expect(await posts()).toBe(4);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.afterHoursPayloadsHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.obligationsHeld(d.callId)).toBe(false);
+        // Only the record and the id-only markers wait for the sweep, and no end loops meanwhile.
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        await sleep(100);
+        expect(await posts()).toBe(4);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(true);
+        rebookFails = false;
+        releaseChain!();
+        releaseChain = undefined;
+        await sweep;
+        await sleep(100);
+        expect(azulSweepInternals.rebookHeld(d.callId)).toBe(false);
+        expect(azulSweepInternals.lifetimeHeld(d.callId)).toBe(false);
+      } finally {
+        releaseChain?.();
+        loc.mockImplementation((async () => OK) as never);
+        errors.mockRestore();
+        warns.mockRestore();
+      }
     });
   });
 });

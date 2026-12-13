@@ -169,16 +169,16 @@ describe('Deterministic Graders', () => {
       expect(hasAzulTransferAccepted('call-guard-c')).toBe(false);
     });
 
-    it('keeps the flag (an id only) after teardown as long as the swept marker, then clears it', () => {
+    it('keeps the flag (an id only) after teardown for the call lifetime (10 min after its last work), then clears it', async () => {
       // A hand-off answered after the sweep must still see the transfer connected.
       vi.useFakeTimers();
       try {
         markAzulTransferAccepted('call-guard-d');
         unregisterAzulOfficeTransferCallback('call-guard-d');
         expect(hasAzulTransferAccepted('call-guard-d')).toBe(true);
-        vi.advanceTimersByTime(10 * 60_000 - 1);
+        await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
         expect(hasAzulTransferAccepted('call-guard-d')).toBe(true);
-        vi.advanceTimersByTime(1);
+        await vi.advanceTimersByTimeAsync(1);
         expect(hasAzulTransferAccepted('call-guard-d')).toBe(false);
       } finally {
         vi.useRealTimers();
