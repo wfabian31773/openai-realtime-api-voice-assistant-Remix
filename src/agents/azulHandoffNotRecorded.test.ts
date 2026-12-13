@@ -28,6 +28,8 @@ const {
   unregisterAzulOfficeTransferCallback,
   sweepAzulUnresolvedCall,
   azulSweepTiming,
+  registerAzulTranscriptProvider,
+  unregisterAzulTranscriptProvider,
 } = await import('./azulSchedulingAgent');
 const { ASK_CALLER_TO_CALL_OFFICE, HANDOFF_NOT_RECORDED_SCRIPT, URGENT_HANDOFF_NOT_RECORDED_SCRIPT, RECORDED_CALLBACK_SCRIPT } = await import('./azulHandoffOutcome');
 
@@ -1306,6 +1308,76 @@ describe('round 10: urgent duty is never superseded', () => {
     release();
     await running;
     warns.mockRestore();
+  });
+
+  it('a transfer answer that arrives after the sweep gave up waiting registers no target and files its own ticket', async () => {
+    azulSweepTiming.handoffWaitMs = 50;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    let release: (() => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'sage_handoff') await new Promise<void>((r) => { release = r; });
+      return new Response(JSON.stringify({ tool, result: tool === 'sage_handoff' ? { ...recordedTransfer, callbackId: 155 } : {} }));
+    }));
+    const running = c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'late urgent question' });
+    while (!release) await new Promise((r) => setImmediate(r));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    release();
+    await running;
+    await new Promise((r) => setTimeout(r, 300));
+    // No live target was registered: nothing is dialled.
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    expect(c.dial).not.toHaveBeenCalled();
+    const filed = await ticketCalls(c.callId);
+    expect(JSON.stringify(filed)).toMatch(/late urgent question/);
+    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toContain('azul-handoff-' + c.callId + '-cb155-u');
+    expect(page).not.toHaveBeenCalled();
+    warns.mockRestore();
+  });
+
+  it('the ticket of an unrecorded later hand-off never settles a failed transfer routed to its own office', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 156 } } },
+      { status: 503, body: 'unavailable' },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'unrecorded question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toContain('azul-transfer-fail-' + c.callId + '-cb156-r1');
+  });
+
+  it('a sweep ticket filed after teardown cleared the live transcript still carries the transcript taken at sweep entry', async () => {
+    const c = newCall();
+    let live = 'Caller: I need to move my appointment.';
+    registerAzulTranscriptProvider(c.callId, () => live);
+    let release: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'sage_handoff' && ++count === 2) await new Promise<void>((r) => { release = r; });
+      return new Response(JSON.stringify({ tool, result: tool === 'sage_handoff' ? { ...recordedTransfer, callbackId: 156 + count } : {} }));
+    }));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+    const running = c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second transfer question' });
+    while (!release) await new Promise((r) => setImmediate(r));
+    c.end();
+    const sweeping = sweepAzulUnresolvedCall(c.callId);
+    await new Promise((r) => setTimeout(r, 20));
+    live = ''; // teardown cleared the live transcript
+    release();
+    await running;
+    await sweeping;
+    unregisterAzulTranscriptProvider(c.callId);
+    expect(JSON.stringify(await ticketCalls(c.callId))).toMatch(/I need to move my appointment/);
   });
 
   it('a transfer registration that reuses an already-ticketed callbackId files its obligation under a key of its own', async () => {

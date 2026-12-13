@@ -402,6 +402,23 @@ async function drainTicketChain(callId: string): Promise<void> {
   }
 }
 
+// Calls whose sweep has stopped waiting for hand-offs. A hand-off answered
+// after that is past the last sweep: it registers no live target (nobody is
+// left to dial, and no later sweep would ticket it) and files its own ticket.
+// Kept a while after the sweep, with the transcript snapshot, for such
+// late answers, then dropped.
+const sweptCalls = new Set<string>();
+const sweepTranscripts = new Map<string, string>();
+const SWEPT_CALL_MEMORY_MS = 10 * 60_000;
+function markCallSwept(callId: string): void {
+  sweptCalls.add(callId);
+  const timer = setTimeout(() => {
+    sweptCalls.delete(callId);
+    sweepTranscripts.delete(callId);
+  }, SWEPT_CALL_MEMORY_MS);
+  (timer as { unref?: () => void }).unref?.();
+}
+
 // sage_handoff requests in flight per call, from the request until it has
 // registered its transfer target or queued its ticket. A hand-off still waiting
 // on its routing answer at hangup can register an obligation after teardown,
@@ -562,10 +579,11 @@ function liveTranscriptFor(callId: string | undefined): string | undefined {
   if (!callId) return undefined;
   try {
     const t = transcriptProviders.get(callId)?.();
-    return t && t.trim().length > 0 ? t : undefined;
-  } catch {
-    return undefined;
-  }
+    if (t && t.trim().length > 0) return t;
+  } catch { /* fall through to the sweep's snapshot */ }
+  // Teardown clears the live transcript while the sweep may still be waiting
+  // or retrying; tickets filed after that use the sweep's entry snapshot.
+  return sweepTranscripts.get(callId);
 }
 
 const TOOL_TIMEOUT_MS: Record<string, number> = {
@@ -1051,6 +1069,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   // Teardown deletes the call's metadata right after starting this sweep, so
   // take it before any await.
   const metaAtEntry = callMetadataForDB.get(callId);
+  // And the transcript, which teardown clears while the sweep waits.
+  const transcriptAtEntry = liveTranscriptFor(callId);
+  if (transcriptAtEntry) sweepTranscripts.set(callId, transcriptAtEntry);
   try {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
@@ -1060,6 +1081,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     if (!(await waitForInFlightHandoffs(callId, azulSweepTiming.handoffWaitMs))) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' still had a hand-off in flight after ' + azulSweepTiming.handoffWaitMs + ' ms; sweeping without it');
     }
+    // From here a late hand-off answer files its own ticket instead of
+    // registering a transfer this sweep might not see.
+    markCallSwept(callId);
     await drainTicketChain(callId);
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
@@ -1828,7 +1852,9 @@ export function createAzulSchedulingAgent(
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
       const handoffCallId = metadata?.callId;
-      const registersTarget = Boolean(handoffCallId) && transferAnswer && !transferWithdrawn && !superseded;
+      // Past the call's last sweep, nothing may be left for a sweep to file.
+      const callOver = Boolean(handoffCallId && sweptCalls.has(handoffCallId));
+      const registersTarget = Boolean(handoffCallId) && transferAnswer && !transferWithdrawn && !superseded && !callOver;
       if (handoffCallId && registersTarget) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
@@ -1877,7 +1903,10 @@ export function createAzulSchedulingAgent(
           // Once actually filed, it settles the obligations registered before
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.
-          if (filed && handoffCallId && ticketKey) {
+          // Only a hand-off the service recorded settles anything: the ticket
+          // of an unrecorded one (a 503, a refusal) carries no routing, so it
+          // must not erase an obligation routed to its own office.
+          if (filed && handoffCallId && ticketKey && isRecordedOutcome(outcome)) {
             settleCoveredObligations(handoffCallId, coveringSeq, urgent);
           }
           return filed;
@@ -1891,7 +1920,8 @@ export function createAzulSchedulingAgent(
       // Urgent duty is never superseded: every urgent hand-off whose live
       // transfer was not registered pages on-call, once per call within the
       // page window.
-      if (urgent && !registersTarget && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
+      // The caller is gone once the call is past its sweep: nobody to page into.
+      if (urgent && !registersTarget && !callOver && handoffCallback && metadata?.callId && claimOnCallPage(metadata.callId)) {
         const [first, ...restName] = (patientName ?? '').split(' ');
         escalationDetailsMap.set(metadata.callId, {
           reason: `Urgent symptom during scheduling call: ${urgencyScreenResult ?? reasonForCall ?? args.handoffReason}`,
