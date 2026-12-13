@@ -3136,4 +3136,30 @@ describe('round 10: urgent duty is never superseded', () => {
       c.end();
     });
   });
+
+  describe('round 12b: pending filings are keyed by the routed key', () => {
+    it('a location success under the same base key does not clear pending After Hours duty: the sweep retries -ah', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 450 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 450 } } },
+      ];
+      exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 300));
+      // The same call-back, urgent by method only: location route, same base key.
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
+      await new Promise((r) => setTimeout(r, 300));
+      const ah = 'azul-handoff-' + c.callId + '-cb450-u-encinitas-ah';
+      const mine = () => exp.mock.calls.filter((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === ah).length;
+      const before = mine();
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect(mine()).toBeGreaterThan(before);
+    });
+  });
 });

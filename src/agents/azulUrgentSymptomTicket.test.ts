@@ -184,3 +184,23 @@ describe('non-urgent handoffs are unchanged: queue:location', () => {
     });
   }
 });
+
+describe('a route the caller decided is final (round 12)', () => {
+  it('afterHours: false files on the location queue under the base key, even with symptom words; no reassessment', async () => {
+    await fileLocationQueueTicket(handoff('no_acceptable_availability', 'sudden vision loss in the right eye'), PACKET, {
+      callId: 'c-final-lq',
+      callSid: nextSid(),
+      afterHours: false,
+    });
+    expect(createTicketExplicit).not.toHaveBeenCalled();
+    expect(createLocationQueueTicket.mock.calls[0][0].body.idempotencyKey).toBe('azul-handoff-c-final-lq');
+  });
+  it('afterHours: true files After Hours under the -ah key', async () => {
+    await fileLocationQueueTicket(handoff('no_acceptable_availability', 'wants an earlier appointment'), PACKET, {
+      callId: 'c-final-ah',
+      callSid: nextSid(),
+      afterHours: true,
+    });
+    expect(createTicketExplicit.mock.calls[0][0].body.idempotencyKey).toBe('azul-handoff-c-final-ah-ah');
+  });
+});

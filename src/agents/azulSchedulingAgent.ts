@@ -449,12 +449,20 @@ const transferObligations = new Map<string, TransferObligation[]>();
  */
 type PendingFiling = TransferObligation & { ticketKey: string; failures: number };
 const pendingFilings = new Map<string, Map<string, PendingFiling>>();
+/**
+ * A pending filing is keyed by its ROUTED key (the route is part of the key):
+ * After Hours duty under <base>-ah, a location-queue ticket under <base>. A
+ * location success never clears pending After Hours duty.
+ */
+function pendingKeyOf(o: { ticketKey: string; symptomUrgent?: boolean }): string {
+  return o.symptomUrgent ? afterHoursTicketKey(o.ticketKey) : o.ticketKey;
+}
 function notePendingFiling(callId: string, o: TransferObligation & { ticketKey: string }): void {
   let byKey = pendingFilings.get(callId);
   if (!byKey) pendingFilings.set(callId, (byKey = new Map()));
-  const first = byKey.get(o.ticketKey);
+  const first = byKey.get(pendingKeyOf(o));
   if (first) first.failures += 1;
-  else byKey.set(o.ticketKey, { ...o, failures: 1 });
+  else byKey.set(pendingKeyOf(o), { ...o, failures: 1 });
 }
 function settlePendingFiling(callId: string, ticketKey: string): void {
   const byKey = pendingFilings.get(callId);
@@ -1007,7 +1015,7 @@ export async function fileLocationQueueTicket(
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean; route?: FilingRoute } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean; route?: FilingRoute; afterHours?: boolean } | undefined,
   failedTransfer = false,
   priorityOverride?: 'urgent',
 ): Promise<boolean> {
@@ -1138,10 +1146,12 @@ export async function fileLocationQueueTicket(
      * refuses it (its dept-8 name gate can reject 'Unknown Caller'), the
      * location-queue post below still files it, urgent, so nothing is lost.
      */
-    const urgent =
-      reason === 'urgent_symptom' ||
+    // A route the caller already decided (and reserved its key's payload
+    // under) is final: no reassessment between that reservation and the post.
+    const urgent = meta?.afterHours ??
+      (reason === 'urgent_symptom' ||
       meta?.symptomUrgent === true ||
-      (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? '']));
+      (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''])));
     // The route is final here: the key is chosen now (see afterHoursTicketKey).
     if (meta?.route) meta.route.filedKey = undefined;
     if (urgent) {
@@ -1387,7 +1397,7 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
     const route: FilingRoute = {};
     const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent, route);
-    if (o.ticketKey) settlePendingFiling(callId, o.ticketKey);
+    if (o.ticketKey) settlePendingFiling(callId, pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }));
     else {
       const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
       if (rest.length > 0) transferObligations.set(callId, rest);
@@ -2312,7 +2322,7 @@ export function createAzulSchedulingAgent(
                   callId: metadata?.callId,
                   callSid: metadata?.callSid,
                   ...(ticketKey ? { ticketKey } : {}),
-                  ...(afterHoursNow || covering.symptomUrgent ? { symptomUrgent: true } : {}),
+                  afterHours: afterHoursNow,
                   route,
                   signal,
                 },
@@ -2328,12 +2338,22 @@ export function createAzulSchedulingAgent(
           if (!filed) latchHeardSymptom(handoffCallId, metadata?.callSid);
           if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || symptomHeard.has(handoffCallId) || !hasAzulTransferAccepted(handoffCallId))) {
             notePendingFiling(handoffCallId, {
-              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: afterHoursNow || covering.symptomUrgent === true,
+              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: afterHoursNow,
               coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
             });
           }
           // A success under the key settles its pending entry.
-          if (filed && handoffCallId && ticketKey && !callOver) settlePendingFiling(handoffCallId, ticketKey);
+          // A success under the routed key settles its pending entry; a location
+          // fallback for After Hours duty does not: that duty stays pending
+          // under <base>-ah for the sweep.
+          if (filed && handoffCallId && ticketKey && routedKey && !callOver) {
+            if (afterHoursNow && !isAfterHoursKey(route.filedKey)) {
+              notePendingFiling(handoffCallId, {
+                handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: true,
+                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
+              });
+            } else settlePendingFiling(handoffCallId, routedKey);
+          }
           // Once actually filed, it settles the obligations registered before
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.
