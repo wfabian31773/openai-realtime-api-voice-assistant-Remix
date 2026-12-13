@@ -201,6 +201,34 @@ describe('the urgent on-call dial failed on an identity refusal', () => {
   });
 });
 
+describe('a contradictory answer is normalized before the model reads it', () => {
+  it('ok: true beside callback_recorded false, with a promising script: the safe fields win', () => {
+    const contradictory = {
+      ok: true,
+      callback_recorded: false,
+      next_action: 'promise_callback',
+      say: 'Our team will call you back within the hour.',
+      agent_instruction: 'Promise the callback.',
+      method: 'callback',
+    };
+    const outcome = classifyHandoffAnswer(contradictory);
+    expect(outcome).toBe('not_recorded');
+    const out = modelAnswerForUnrecorded(outcome, contradictory, false);
+    expect(out.ok).toBe(false);
+    expect(out.next_action).toBe(ASK_CALLER_TO_CALL_OFFICE);
+    expect(out.callback_recorded).toBe(false);
+    expect(out.say).toBe(HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(String(out.agent_instruction)).toMatch(/Do NOT promise a call-back/);
+  });
+
+  it('keeps the not-recorded script and instruction the service gave', () => {
+    const fromService = { ok: false, callback_recorded: 'unconfirmed', next_action: ASK_CALLER_TO_CALL_OFFICE, say: HANDOFF_NOT_RECORDED_SCRIPT, agent_instruction: 'service words' };
+    const out = modelAnswerForUnrecorded('unconfirmed', fromService, false);
+    expect(out.agent_instruction).toBe('service words');
+    expect(out.callback_recorded).toBe('unconfirmed');
+  });
+});
+
 describe('no line here tells a caller to call back', () => {
   it('passes the ratchet\'s patterns', () => {
     const lines = [

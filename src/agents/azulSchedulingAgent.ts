@@ -47,6 +47,7 @@ import {
   unwrapToolAnswer,
   urgentDialFailedInstruction,
   URGENT_SAFETY_ADVICE,
+  supersededHandoffAnswer,
 } from './azulHandoffOutcome';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
@@ -1017,6 +1018,8 @@ export function createAzulSchedulingAgent(
   let bookingAttemptRef: string | undefined;
   /** Counts this call's sage_handoff calls; see the generation check there. */
   let handoffGeneration = 0;
+  /** Counts this call's sage_book calls, so a slower, older booking cannot overwrite a newer one's attemptRef. */
+  let bookingGeneration = 0;
 
   /** Calls whose identity the SERVER confirmed. Drives the sage_handoff
    *  fallback below; independent of the director, which can be switched off. */
@@ -1101,6 +1104,7 @@ export function createAzulSchedulingAgent(
           heartbeat = setInterval(fire, HOLDING_UPDATE_MS);
         }, HOLDING_FIRST_MS)
       : null;
+    const bookingCall = name === 'sage_book' ? ++bookingGeneration : 0;
     try {
       const result = await callEyecareTool(name, args);
       const ms = Date.now() - started;
@@ -1122,7 +1126,9 @@ export function createAzulSchedulingAgent(
       // Every sage_book answer replaces the remembered ref, so one without a
       // ref clears an earlier booking's: a later hand-off must never join the
       // call-back of a booking it is not about.
-      if (name === 'sage_book') bookingAttemptRef = attemptRefFromBookAnswer(result);
+      // Only the newest booking on the call may set it: an older one that
+      // answers late is not the booking a later hand-off is about.
+      if (name === 'sage_book' && bookingCall === bookingGeneration) bookingAttemptRef = attemptRefFromBookAnswer(result);
       return result;
     } finally {
       if (firstBeat) clearTimeout(firstBeat);
@@ -1458,9 +1464,14 @@ export function createAzulSchedulingAgent(
       const urgent = isUrgentHandoff(args, answer);
       // What the model reads. An answer that recorded nothing never carries a
       // transfer number, and gets the voice app's own instruction on top.
-      const modelResult = asksCallerToCallOffice(outcome)
-        ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
-        : result;
+      // A hand-off a newer one replaced while it was in flight gives the model
+      // nothing to act on: its transfer or promise is no longer the call's.
+      const superseded = generation !== handoffGeneration;
+      const modelResult = superseded
+        ? JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer() })
+        : asksCallerToCallOffice(outcome)
+          ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
+          : result;
 
       // Remember an identity refusal so the next identical attempt is stopped
       // here rather than costing the caller another round trip of silence.
@@ -1483,7 +1494,7 @@ export function createAzulSchedulingAgent(
         // Only the newest hand-off on the call registers it: an older one that
         // answered late is superseded, and files no ticket either (the newer
         // hand-off owns what happens next).
-        if (generation === handoffGeneration) {
+        if (!superseded) {
           transferTargets.set(handoffCallId, {
             number: String(parsed.transferNumberE164),
             team: parsed.queueTeam ? String(parsed.queueTeam) : null,

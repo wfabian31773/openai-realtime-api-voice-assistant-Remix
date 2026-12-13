@@ -149,11 +149,37 @@ export function modelAnswerForUnrecorded(
   answer: ToolAnswer | null,
   urgent: boolean,
 ): ToolAnswer {
-  const base: ToolAnswer = outcome === 'no_answer' || !answer ? synthesizeNoAnswer(urgent) : { ...answer };
+  const safe = synthesizeNoAnswer(urgent);
+  const base: ToolAnswer = outcome === 'no_answer' || !answer ? safe : { ...answer };
   delete base.transferNumberE164;
   delete base.transferNumber;
   if (base.method === 'cold_transfer') delete base.method;
-  return { ...base, voice_app_instruction: voiceAppInstruction(urgent) };
+  // A contradictory answer (say, ok: true beside callback_recorded false) may
+  // carry a script or instruction that promises a call-back. Whatever it
+  // said, the fields the model acts on are the safe ones; only the service's
+  // own not-recorded scripts are kept as they are.
+  const knownScript = base.say === HANDOFF_NOT_RECORDED_SCRIPT || base.say === URGENT_HANDOFF_NOT_RECORDED_SCRIPT;
+  return {
+    ...base,
+    ok: false,
+    next_action: ASK_CALLER_TO_CALL_OFFICE,
+    callback_id: null,
+    callback_recorded: base.callback_recorded === false ? false : 'unconfirmed',
+    ...(knownScript ? {} : { say: safe.say, patientScript: safe.say, agent_instruction: safe.agent_instruction }),
+    voice_app_instruction: voiceAppInstruction(urgent),
+  };
+}
+
+/** What the model reads for a hand-off a newer one on the same call has replaced. */
+export function supersededHandoffAnswer(): ToolAnswer {
+  return {
+    ok: false,
+    error: 'superseded',
+    superseded: true,
+    agent_instruction:
+      'A newer sage_handoff on this call has replaced this one. Ignore this answer: do not announce a transfer, ' +
+      'do not call transfer_to_office and do not promise anything because of it. Follow only the newer answer.',
+  };
 }
 
 /** The ER / 911 line every urgent outcome keeps, whatever happened to the hand-off. */

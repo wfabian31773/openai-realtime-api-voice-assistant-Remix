@@ -229,7 +229,11 @@ describe('overlapping hand-offs: only the latest may register a transfer target'
     const newer = await c.run('sage_handoff', HANDOFF_ARGS);
     expect(newer.result.next_action).toBe(ASK_CALLER_TO_CALL_OFFICE);
     releaseFirst();
-    await older;
+    const olderAnswer = await older;
+    // The model gets nothing to act on from the superseded answer.
+    expect(olderAnswer.result.superseded).toBe(true);
+    expect(JSON.stringify(olderAnswer)).not.toContain('transfer_to_office"');
+    expect(JSON.stringify(olderAnswer)).not.toContain('+17605550100');
     const t = await c.run('transfer_to_office', {});
     expect(c.dial).not.toHaveBeenCalled();
     expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
@@ -274,6 +278,42 @@ describe('a superseded recorded cold_transfer files no staff ticket', () => {
     expect(c.dial.mock.calls[0][0]).toBe('+17605550122');
     c.end();
   });
+});
+
+describe('overlapping bookings: only the newest sets the remembered attemptRef', () => {
+  for (const [label, olderResult, newerResult, expected] of [
+    ['older with a ref answers after newer without one', { booking_status: 'unknown', attemptRef: 'ba-0123456789abcdef' }, { booking_status: 'confirmed' }, undefined],
+    ['older without a ref answers after newer with one', { booking_status: 'confirmed' }, { booking_status: 'unknown', attemptRef: 'ba-fedcba9876543210' }, 'ba-fedcba9876543210'],
+  ] as const) {
+    it(label, async () => {
+      const c = newCall();
+      let releaseFirst: (() => void) | undefined;
+      let books = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init: { body: string }) => {
+          const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+          sent.push({ tool, body: JSON.parse(init.body) });
+          if (tool !== 'sage_book') return new Response(JSON.stringify({ tool, result: {} }));
+          books += 1;
+          if (books === 1) {
+            await new Promise<void>((resolve) => { releaseFirst = resolve; });
+            return new Response(JSON.stringify({ tool, result: olderResult }));
+          }
+          return new Response(JSON.stringify({ tool, result: newerResult }));
+        }),
+      );
+      const older = c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+      while (!releaseFirst) await new Promise((r) => setImmediate(r));
+      await c.run('sage_book', { optionNumber: 2, confirmedTimeSpoken: '11:00' });
+      releaseFirst();
+      await older;
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
+      const body = sent.filter((x) => x.tool === 'sage_handoff').slice(-1)[0].body as { callContext: Record<string, unknown> };
+      expect(body.callContext.attemptRef).toBe(expected);
+      c.end();
+    });
+  }
 });
 
 describe('the remembered attemptRef follows the latest booking', () => {
