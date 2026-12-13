@@ -6,6 +6,7 @@
  * Pure parts only; server/observatory/proof.ts does the database and model.
  */
 import type { BoundAgent } from "../../src/runtime/agentBinding";
+import { PROOF_SAFE_TOOL } from "../../src/runtime/proofCall";
 
 /**
  * Tools that only read (patient lookup, schedules, locations, open tickets,
@@ -13,8 +14,7 @@ import type { BoundAgent } from "../../src/runtime/agentBinding";
  * never runs: a proof never files, texts, books, transfers or pages anyone.
  * An allowlist on purpose: a tool added later is stubbed until named here.
  */
-export const READ_ONLY_TOOL =
-  /^(?:lookup_[a-z_]+|list_locations|get_[a-z_]+|check_open_tickets|check_patient_appointments|resolve_location|classify_[a-z_]+)$/;
+export const READ_ONLY_TOOL = PROOF_SAFE_TOOL;
 
 export function readOnlyAgent(bound: BoundAgent): { agent: BoundAgent; stubbed: string[] } {
   const stubbed: string[] = [];

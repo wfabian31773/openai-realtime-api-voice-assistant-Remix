@@ -1575,6 +1575,22 @@ describe("one whole call, end to end, offline", () => {
     expect(h.persisted[0]).toMatchObject({ callSid: "CA-floor-boom" });
   });
 
+  it("a proof call FROM the operator line runs no teardown filer (Wayne, card 2026-12-13)", async () => {
+    const filers: string[] = [];
+    const h = await harness({
+      env: { ...ENV, OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+      sweepCall: async () => { filers.push("sweep"); return undefined as never; },
+      sweepPcpFloor: async () => { filers.push("floor"); },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CA-proof", From: "+15550100000", To: "+2" });
+    const { ws } = await openStream(h, "CA-proof", tokenFrom(answered.text));
+    await settle(2);
+    ws.close();
+    await settle(8);
+    expect(h.persisted).toHaveLength(1);
+    expect(filers).toEqual([]);
+  });
+
   it("finishes teardown even when the sweep rejects", async () => {
     // Rule 1 of sweepRunner, enforced from the outside as well as the inside:
     // a sweep that blows up must not cost the call its record.
