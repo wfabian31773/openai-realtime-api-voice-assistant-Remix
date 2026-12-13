@@ -2605,4 +2605,61 @@ describe('round 10: urgent duty is never superseded', () => {
       expect(text).not.toMatch(/unknown office urgent/);
     });
   });
+
+  describe('round 11b: the ticket\'s own urgency; a connected transfer on an empty timeline', () => {
+    it('a routine hand-off whose words make the ticket urgent keeps its pending filing after a routine transfer connects', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const [origLoc, origExp] = [loc.getMockImplementation(), exp.getMockImplementation()];
+      const fail = async () => ({ ok: false, status: 503, text: 'x' }) as never;
+      loc.mockImplementation(fail);
+      exp.mockImplementation(fail);
+      try {
+        const c = newCall();
+        replies.sage_handoff = [
+          { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 403 } } },
+          { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 404 } } },
+        ];
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'sudden vision loss in the right eye' });
+        await new Promise((r) => setTimeout(r, 300));
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
+        expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+        const before = (await ticketCalls(c.callId)).length;
+        c.end();
+        await sweepAzulUnresolvedCall(c.callId);
+        const swept = (await ticketCalls(c.callId)).slice(before);
+        expect(JSON.stringify(swept)).toMatch(/sudden vision loss in the right eye/);
+      } finally {
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+      }
+    });
+
+    it('a routine call-back post that fails after a transfer connected is not filed by an empty-timeline sweep', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { getAzulTimeline } = await import('../services/toolTimeline');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      let release: ((v: unknown) => void) | undefined;
+      loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 405 } } },
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 406 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine callback question' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
+      expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+      release({ ok: false, status: 0, text: 'timeout' });
+      await new Promise((r) => setTimeout(r, 300));
+      const before = (await ticketCalls(c.callId)).length;
+      getAzulTimeline(c.callId)?.splice(0);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect((await ticketCalls(c.callId)).length).toBe(before);
+    });
+  });
 });

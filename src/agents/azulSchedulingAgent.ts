@@ -1386,7 +1386,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       const metaForEmpty = callMetadataForDB.get(callId) ?? metaAtEntry;
       // An outstanding transfer obligation is owed whatever the timeline says
       // (a connected transfer would have settled it), so it is filed before
-      // any of the empty-timeline returns below.
+      // any of the empty-timeline returns below. An accepted transfer still
+      // settles what it covers first (urgent duties stay).
+      if (transferredCalls.has(callId)) settleOnConnect(callId);
       if (outstandingObligations(callId).length) {
         console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' has no timeline but an unresolved transfer — filing it');
         await fileOutstandingObligations(callId, metaForEmpty?.twilioCallSid);
@@ -2066,6 +2068,18 @@ export function createAzulSchedulingAgent(
       // recorded hand-off. See azulHandoffOutcome.ts.
       const outcome = classifyHandoffAnswer(answer);
       const urgent = isUrgentHandoff(args, answer);
+      // The urgency the ticket itself gets: the filer also files urgent when
+      // the caller's words are on the signed-off list, so the key, the
+      // obligation and its settlement use that same answer (the on-call page
+      // and what the model hears stay on the hand-off's own urgency).
+      const { assessUrgentSymptom } = await import('../services/urgentSymptomOnLine');
+      const filingUrgent =
+        urgent ||
+        assessUrgentSymptom({
+          callSid: metadata?.callSid,
+          callId: metadata?.callId,
+          texts: [handoffContext.callContext.reasonForCall ?? '', handoffContext.callContext.patientResponse ?? ''],
+        }).status === 'urgent';
       // What the model reads. An answer that recorded nothing never carries a
       // transfer number, and gets the voice app's own instruction on top.
       // A hand-off a newer one replaced while it was in flight gives the model
@@ -2142,8 +2156,8 @@ export function createAzulSchedulingAgent(
         });
         // The newest target's packet replaces any older office's obligation
         // (an urgent one only for the same office).
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent, handoffOffice), seq: sentGeneration, urgent, office: handoffOffice });
-      } else if (!superseded || urgent) {
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice), seq: sentGeneration, urgent: filingUrgent, office: handoffOffice });
+      } else if (!superseded || filingUrgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
         // nothing: the newer one files its own ticket (or transfers). Urgent
@@ -2154,14 +2168,14 @@ export function createAzulSchedulingAgent(
         // ticket of an earlier call-back that shared its callbackId.
         const lateTransfer = callOver && transferAnswer;
         const ticketKey = handoffCallId
-          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent, handoffOffice) + (lateTransfer ? `-r${sentGeneration}` : ''))
+          ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, filingUrgent, handoffOffice) + (lateTransfer ? `-r${sentGeneration}` : ''))
           : undefined;
         const file = async () => {
           // Queued behind another filing: a routine ticket whose caller has since
           // been connected live is no longer owed. A newer hand-off that was
           // merely sent does not drop it (that request may still fail and
           // leave this recorded call-back with no ticket). Urgent duty always files.
-          if (!urgent && handoffCallId && hasAzulTransferAccepted(handoffCallId)) {
+          if (!filingUrgent && handoffCallId && hasAzulTransferAccepted(handoffCallId)) {
             return false;
           }
           // Reserved BEFORE the first post: a post whose response is lost may
@@ -2175,7 +2189,7 @@ export function createAzulSchedulingAgent(
           const coveringSeq = covering.seq;
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
-            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, urgent)
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, filingUrgent)
             : await boundedFiling((signal) => {
                 if (handoffCallId) holdSweepTranscript(handoffCallId);
                 return fileLocationQueueTicket(
@@ -2189,15 +2203,16 @@ export function createAzulSchedulingAgent(
                 },
                 false,
                 // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
-                urgent ? 'urgent' : undefined,
+                filingUrgent ? 'urgent' : undefined,
               );
               });
           // The post failed, but the ticket may have saved: the sweep retries
           // this exact key, never a different one.
           // One entry per key: a repeat failure under it only counts the attempt.
-          if (!filed && handoffCallId && ticketKey && !callOver) {
+          // A routine one is not owed once a live transfer connected meanwhile.
+          if (!filed && handoffCallId && ticketKey && !callOver && (filingUrgent || !hasAzulTransferAccepted(handoffCallId))) {
             notePendingFiling(handoffCallId, {
-              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent, ticketKey,
+              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey,
               coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
             });
           }
@@ -2210,7 +2225,7 @@ export function createAzulSchedulingAgent(
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
           if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
-            settleCoveredObligations(handoffCallId, coveringSeq, urgent, covering.office);
+            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office);
           }
           return filed;
         };
