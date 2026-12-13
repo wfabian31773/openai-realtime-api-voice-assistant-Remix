@@ -1104,10 +1104,13 @@ export function createAzulSchedulingAgent(
           heartbeat = setInterval(fire, HOLDING_UPDATE_MS);
         }, HOLDING_FIRST_MS)
       : null;
-    const bookingCall = name === 'sage_book' ? ++bookingGeneration : 0;
+    // sage_reschedule counts too: a partial reschedule is handed off as
+    // booking_status_unknown, and must never inherit an earlier booking's ref.
+    const startsWrite = name === 'sage_book' || name === 'sage_reschedule';
+    const bookingCall = startsWrite ? ++bookingGeneration : 0;
     // A booking in flight replaces whatever ref an earlier one left: a hand-off
     // during it must not join the earlier booking's call-back.
-    if (name === 'sage_book') bookingAttemptRef = undefined;
+    if (startsWrite) bookingAttemptRef = undefined;
     try {
       const result = await callEyecareTool(name, args);
       const ms = Date.now() - started;
@@ -1515,9 +1518,11 @@ export function createAzulSchedulingAgent(
             resultRaw: result,
           });
         }
-      } else {
+      } else if (!superseded) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
-        // never delays the live call.
+        // never delays the live call. A superseded hand-off files nothing:
+        // the newer one files its own ticket (or transfers), so an older
+        // answer landing late cannot create duplicate or conflicting work.
         void fileLocationQueueTicket(handoffContext, result, {
           callId: metadata?.callId,
           callSid: metadata?.callSid,

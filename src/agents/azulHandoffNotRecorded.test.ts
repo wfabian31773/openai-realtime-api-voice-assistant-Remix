@@ -399,6 +399,55 @@ describe('a booking in flight clears the remembered attemptRef', () => {
   });
 });
 
+describe('round 5: reschedules and superseded tickets', () => {
+  it('a sage_reschedule clears an earlier booking ref, so its booking_status_unknown hand-off sends none', async () => {
+    const c = newCall();
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('get_patient_appointments', {});
+    await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
+    expect(sent.some((x) => x.tool === 'sage_reschedule')).toBe(true);
+    const body = sent.filter((x) => x.tool === 'sage_handoff').slice(-1)[0].body as { callContext: Record<string, unknown> };
+    expect(body.callContext).not.toHaveProperty('attemptRef');
+    c.end();
+  });
+
+  it('a superseded recorded callback hand-off files no staff ticket', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    const callbackRecorded = { ...recordedTransfer, method: 'callback', transferNumberE164: null, next_action: 'promise_callback', callbackId: 61 };
+    let releaseFirst: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        count += 1;
+        if (count === 1) {
+          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+          return new Response(JSON.stringify({ tool, result: callbackRecorded }));
+        }
+        return new Response(JSON.stringify({ tool, result: recordedTransfer }));
+      }),
+    );
+    const older = c.run('sage_handoff', HANDOFF_ARGS);
+    while (!releaseFirst) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    releaseFirst();
+    await older;
+    await new Promise((r) => setTimeout(r, 300));
+    const forThisCall = (calls: unknown[][]) =>
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + c.callId);
+    expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
+    expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
+    c.end();
+  });
+});
+
 describe('the remembered attemptRef follows the latest booking', () => {
   it('a sage_book answer without an attemptRef clears the previous one', async () => {
     const c = newCall();
