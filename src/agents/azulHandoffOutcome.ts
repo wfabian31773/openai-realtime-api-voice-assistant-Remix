@@ -189,6 +189,23 @@ export function unrecordedInstruction(notRecorded: boolean, urgent: boolean): st
   );
 }
 
+/**
+ * A recorded cold_transfer whose live transfer a later, locally refused
+ * hand-off withdrew. The call-back is recorded, so it is the call-back that
+ * is promised; there is no transfer to announce or dial.
+ */
+export function withdrawnTransferAnswer(answer: ToolAnswer): ToolAnswer {
+  const { transferNumberE164: _n, transferNumber: _t, ...rest } = answer;
+  return {
+    ...rest,
+    method: 'callback',
+    next_action: 'promise_callback',
+    agent_instruction:
+      'The call-back for this hand-off is recorded, but the live transfer was withdrawn by a later hand-off on this call. ' +
+      'Do not announce a transfer and do not call transfer_to_office: promise the call-back.',
+  };
+}
+
 /** What the model reads for a hand-off a newer one on the same call has replaced. */
 export function supersededHandoffAnswer(urgent: boolean): ToolAnswer {
   return {

@@ -448,6 +448,72 @@ describe('round 5: reschedules and superseded tickets', () => {
   });
 });
 
+describe('round 6: a locally refused hand-off takes over nothing', () => {
+  const URGENT = { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', method: 'urgent_escalation', reasonForCall: 'sudden vision loss' };
+  const urgentRecorded = { ok: true, method: 'urgent_escalation', callbackId: 71, next_action: 'urgent_escalation', say: 'Connecting you now.' };
+  const LADDER_REFUSED = { ...HANDOFF_ARGS, handoffReason: 'patient_requested_human', schedulableHere: 'yes' };
+
+  function deferFirst(first: unknown) {
+    let release: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        count += 1;
+        if (count === 1) {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return new Response(JSON.stringify({ tool, result: first }));
+        }
+        return new Response(JSON.stringify({ tool, result: {} }));
+      }),
+    );
+    return async () => { while (!release) await new Promise((r) => setImmediate(r)); return release; };
+  }
+  const ticketsFor = async (callId: string) => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const mine = (calls: unknown[][]) =>
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + callId);
+    return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
+  };
+
+  it('an urgent escalation in flight still pages on-call and files its ticket after a ladder refusal', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    const waitRelease = deferFirst(urgentRecorded);
+    const older = c.run('sage_handoff', URGENT);
+    const release = await waitRelease();
+    const refused = await c.run('sage_handoff', LADDER_REFUSED);
+    expect(refused.result.error).toBe('offer_first');
+    release();
+    const out = await older;
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(out)).not.toContain('superseded');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await ticketsFor(c.callId)).toBeGreaterThan(0);
+    c.end();
+  });
+
+  it('a recorded cold_transfer in flight, then a ladder refusal: no dial, the call-back is promised and ticketed', async () => {
+    const c = newCall();
+    const waitRelease = deferFirst(recordedTransfer);
+    const older = c.run('sage_handoff', HANDOFF_ARGS);
+    const release = await waitRelease();
+    await c.run('sage_handoff', LADDER_REFUSED);
+    release();
+    const out = await older;
+    expect(out.result.next_action).toBe('promise_callback');
+    expect(JSON.stringify(out)).not.toContain('+17605550100');
+    const t = await c.run('transfer_to_office', {});
+    expect(c.dial).not.toHaveBeenCalled();
+    expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await ticketsFor(c.callId)).toBeGreaterThan(0);
+    c.end();
+  });
+});
+
 describe('the remembered attemptRef follows the latest booking', () => {
   it('a sage_book answer without an attemptRef clears the previous one', async () => {
     const c = newCall();

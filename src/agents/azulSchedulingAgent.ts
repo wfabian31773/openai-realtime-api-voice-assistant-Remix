@@ -48,6 +48,7 @@ import {
   urgentDialFailedInstruction,
   URGENT_SAFETY_ADVICE,
   supersededHandoffAnswer,
+  withdrawnTransferAnswer,
 } from './azulHandoffOutcome';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
@@ -1018,6 +1019,12 @@ export function createAzulSchedulingAgent(
   let bookingAttemptRef: string | undefined;
   /** Counts this call's sage_handoff calls; see the generation check there. */
   let handoffGeneration = 0;
+  /**
+   * Counts only the hand-offs that reached the scheduling service. Only one of
+   * those can take over another's responsibility (ticket, on-call page, what
+   * the caller hears); a hand-off refused locally (ladder, identity) cannot.
+   */
+  let sentHandoffGeneration = 0;
   /** Counts this call's sage_book calls, so a slower, older booking cannot overwrite a newer one's attemptRef. */
   let bookingGeneration = 0;
 
@@ -1432,6 +1439,7 @@ export function createAzulSchedulingAgent(
       });
       if (identityRefusal) return refusalJson('sage_handoff', identityRefusal);
 
+      const sentGeneration = ++sentHandoffGeneration;
       const result = await tracked('sage_handoff', compact({
         ...rest,
         patient: compact({
@@ -1472,12 +1480,29 @@ export function createAzulSchedulingAgent(
       // transfer number, and gets the voice app's own instruction on top.
       // A hand-off a newer one replaced while it was in flight gives the model
       // nothing to act on: its transfer or promise is no longer the call's.
-      const superseded = generation !== handoffGeneration;
+      // Superseded only by a newer hand-off that reached the service: that one
+      // owns the ticket, the on-call page and what the caller hears. A later
+      // hand-off refused locally does not take that over; it only withdraws a
+      // live transfer (transferWithdrawn), so this one's recorded call-back
+      // stands and is promised instead.
+      const superseded = sentGeneration !== sentHandoffGeneration;
+      const transferWithdrawn = !superseded && generation !== handoffGeneration;
+      // The dial needs all three: recorded, routed cold_transfer with a number,
+      // AND next_action transfer_to_office. A recorded cold_transfer whose
+      // next_action says anything else is contradictory routing and is never
+      // dialled (it takes the ticket path below, like a callback).
+      const transferAnswer =
+        isRecordedOutcome(outcome) &&
+        parsed?.method === 'cold_transfer' &&
+        parsed?.next_action === 'transfer_to_office' &&
+        Boolean(parsed?.transferNumberE164);
       const modelResult = superseded
         ? JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer(urgent) })
         : asksCallerToCallOffice(outcome)
           ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
-          : result;
+          : transferAnswer && transferWithdrawn
+            ? JSON.stringify({ tool: 'sage_handoff', result: withdrawnTransferAnswer(answer ?? {}) })
+            : result;
 
       // Remember an identity refusal so the next identical attempt is stopped
       // here rather than costing the caller another round trip of silence.
@@ -1492,17 +1517,7 @@ export function createAzulSchedulingAgent(
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
       const handoffCallId = metadata?.callId;
-      // The dial needs all three: recorded, routed cold_transfer with a number,
-      // AND next_action transfer_to_office. A recorded cold_transfer whose
-      // next_action says anything else is contradictory routing and is never
-      // dialled (it takes the ticket path below, like a callback).
-      if (
-        handoffCallId &&
-        isRecordedOutcome(outcome) &&
-        parsed?.method === 'cold_transfer' &&
-        parsed?.next_action === 'transfer_to_office' &&
-        parsed?.transferNumberE164
-      ) {
+      if (handoffCallId && transferAnswer && !transferWithdrawn) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
@@ -1554,7 +1569,7 @@ export function createAzulSchedulingAgent(
         }
         // A newer hand-off that started during the dial owns what the caller
         // hears next; this one must not override it, failed dial or not.
-        if (generation !== handoffGeneration) {
+        if (sentGeneration !== sentHandoffGeneration) {
           return JSON.stringify({ tool: 'sage_handoff', result: supersededHandoffAnswer(true) });
         }
         if (dialFailed) {
