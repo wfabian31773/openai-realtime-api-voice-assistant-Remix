@@ -58,4 +58,59 @@ export interface ProofSummary {
   passes: number;
   stillFails: number;
   notReplayable: number;
+  /** Proof calls placed whose graded call has not come back yet. */
+  pending?: number;
+}
+
+/**
+ * PHONE PROOF. The operator line repeats the finding's conversation on the
+ * lane's own number. The script is the recorded caller's lines, in order: the
+ * point is what is said, not who says it (Wayne 2026-12-13).
+ */
+export const PHONE_SCRIPT_MAX = 8000;
+export const PHONE_OPENING_MAX = 500;
+
+export function buildProofScript(
+  lane: string,
+  check: string,
+  callerLines: string[],
+): { purpose: string; callerScript: string; openingLine: string } | null {
+  const lines = callerLines.map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const head =
+    `You are calling the ${lane} line to repeat a recorded conversation, as a test. ` +
+    `Say the caller's lines below, in order, one per turn, and wait for the agent to answer each one. ` +
+    `If the agent asks something the next line does not answer, answer with the same facts the lines give, then go on. ` +
+    `Do not add new requests. When the lines are done, say thank you and hang up.\n\nCaller's lines:\n`;
+  let body = "";
+  for (let i = 0; i < lines.length; i += 1) {
+    const next = `${i + 1}. ${lines[i]}\n`;
+    if (head.length + body.length + next.length > PHONE_SCRIPT_MAX) break;
+    body += next;
+  }
+  return {
+    purpose: `Observatory proof for ${lane}:${check}: repeat the conversation that triggered the finding`,
+    callerScript: head + body,
+    openingLine: lines[0].slice(0, PHONE_OPENING_MAX),
+  };
+}
+
+/**
+ * Checks a proof call cannot judge: its tools are simulated, so no real
+ * ticket or transfer exists for the grader to find.
+ */
+export const PHONE_UNPROVABLE_CHECK = new Set(["ticket_required_vs_created", "handoff_expected_vs_actual"]);
+
+/** A placed proof call waits this long for its graded call before giving up. */
+export const PHONE_PROOF_WAIT_MIN = 45;
+
+export function callProofOutcome(
+  check: string,
+  graderResults: unknown,
+  minutesSincePlaced: number,
+): ProofOutcome | "pending" {
+  if (PHONE_UNPROVABLE_CHECK.has(check)) return "not_replayable";
+  const graders = (graderResults as { graders?: Array<{ grader: string; pass: boolean }> } | null)?.graders;
+  if (Array.isArray(graders) && graders.length) return proofOutcome(check, graders);
+  return minutesSincePlaced >= PHONE_PROOF_WAIT_MIN ? "not_replayable" : "pending";
 }

@@ -255,15 +255,19 @@ interface ProofSummary {
   passes: number
   stillFails: number
   notReplayable: number
+  pending?: number
 }
 interface ProofsResponse {
   configured: boolean
   off: string | null
+  phoneConfigured?: boolean
+  phoneOff?: string | null
   byKind: Record<string, ProofSummary>
 }
 function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
   const how = kind === 'text' ? 'Text replay' : 'Proof call'
   if (!p) return `${how}: not run yet`
+  if (p.pending) return `${how}: placed, waiting for the call to be graded`
   const graded = p.passes + p.stillFails
   const build = p.buildSha ? ` (live ${p.buildSha.slice(0, 7)}, ${new Date(p.finishedAt).toLocaleDateString()})` : ''
   if (!graded) return `${how}${build}: calls could not be replayed`
@@ -271,6 +275,10 @@ function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
   return `${how}${build}: passes ${p.passes} of ${graded}${missed}`
 }
 /** Evaluate, adjust, PROVE (Wayne 2026-12-13): the finding's own calls replayed against the live agent. */
+function errorMessage(e: unknown): string {
+  const m = (e as { response?: { data?: { message?: string } } })?.response?.data?.message
+  return m ?? 'could not place the call'
+}
 function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; proofs: ProofsResponse | undefined; hasCalls: boolean }) {
   const qc = useQueryClient()
   const run = useMutation({
@@ -281,6 +289,11 @@ function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; pro
         void qc.invalidateQueries({ queryKey: ['obs-proofs'] })
         run.reset()
       }, 3 * 60 * 1000),
+  })
+  // One real call on the operator line; the lane treats it as a test.
+  const dial = useMutation({
+    mutationFn: async () => (await apiClient.post('/observatory/proofs/call', { categoryKey })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['obs-proofs'] }),
   })
   if (!proofs) return null
   const text = proofs.byKind[`${categoryKey}|text`]
@@ -300,6 +313,12 @@ function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; pro
         <span className="text-muted-foreground">(off: {proofs.off})</span>
       )}
       {run.isError && <span className="text-red-600">could not start</span>}
+      {hasCalls && proofs.phoneConfigured ? (
+        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={dial.isPending || dial.isSuccess || Boolean(call?.pending)} onClick={() => dial.mutate()}>
+          {dial.isPending ? 'Dialing…' : dial.isSuccess || call?.pending ? 'Call placed' : 'Prove by phone'}
+        </Button>
+      ) : null}
+      {dial.isError && <span className="text-red-600">{errorMessage(dial.error)}</span>}
     </p>
   )
 }

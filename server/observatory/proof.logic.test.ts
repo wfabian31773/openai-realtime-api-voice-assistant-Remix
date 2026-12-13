@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { READ_ONLY_TOOL, parseCategoryKey, proofOutcome, readOnlyAgent } from './proof.logic';
+import {
+  READ_ONLY_TOOL, parseCategoryKey, proofOutcome, readOnlyAgent,
+  buildProofScript, callProofOutcome, PHONE_OPENING_MAX, PHONE_PROOF_WAIT_MIN, PHONE_SCRIPT_MAX, PHONE_UNPROVABLE_CHECK,
+} from './proof.logic';
 import type { BoundAgent } from '../../src/runtime/agentBinding';
 
 describe('a proof replay never files, texts, books, transfers or pages', () => {
@@ -34,5 +37,41 @@ describe('proof outcome', () => {
     expect(proofOutcome('question_repetition', [{ grader: 'question_repetition', pass: false }])).toBe('still_fails');
     expect(proofOutcome('question_repetition', [{ grader: 'question_repetition', pass: true }, { grader: 'x', pass: false }])).toBe('passes');
     expect(proofOutcome('emergency_handling', [{ grader: 'x', pass: true }])).toBe('not_replayable');
+  });
+});
+
+describe("phone proof: the operator line repeats the finding's conversation", () => {
+  it("scripts the recorded caller lines in order and opens with the first", () => {
+    const s = buildProofScript("optical", "question_repetition", ["I need new glasses.", " ", "March 3rd, 1960."]);
+    expect(s).not.toBeNull();
+    expect(s!.openingLine).toBe("I need new glasses.");
+    expect(s!.callerScript).toContain("1. I need new glasses.\n2. March 3rd, 1960.");
+    expect(s!.callerScript).toMatch(/as a test/);
+    expect(s!.purpose).toContain("optical:question_repetition");
+  });
+
+  it("has no script when the call has no caller lines", () => {
+    expect(buildProofScript("tech", "x", ["", "  "])).toBeNull();
+  });
+
+  it("keeps the script inside the operator line's limits", () => {
+    const long = Array.from({ length: 500 }, (_, i) => `line ${i} `.repeat(10));
+    const s = buildProofScript("tech", "x", long)!;
+    expect(s.callerScript.length).toBeLessThanOrEqual(PHONE_SCRIPT_MAX);
+    expect(s.openingLine.length).toBeLessThanOrEqual(PHONE_OPENING_MAX);
+  });
+
+  it("grades the lane's call with the finding's own check, waits, then gives up", () => {
+    const graded = { graders: [{ grader: "question_repetition", pass: true }, { grader: "other", pass: false }] };
+    expect(callProofOutcome("question_repetition", graded, 5)).toBe("passes");
+    expect(callProofOutcome("question_repetition", { graders: [{ grader: "question_repetition", pass: false }] }, 5)).toBe("still_fails");
+    expect(callProofOutcome("question_repetition", null, 5)).toBe("pending");
+    expect(callProofOutcome("question_repetition", null, PHONE_PROOF_WAIT_MIN)).toBe("not_replayable");
+    expect(callProofOutcome("absent_check", graded, 5)).toBe("not_replayable");
+  });
+
+  it("never claims a ticket or transfer check by phone: proof calls simulate those tools", () => {
+    const graded = { graders: [{ grader: "ticket_required_vs_created", pass: false }] };
+    for (const check of PHONE_UNPROVABLE_CHECK) expect(callProofOutcome(check, graded, 5)).toBe("not_replayable");
   });
 });

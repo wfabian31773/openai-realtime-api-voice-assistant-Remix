@@ -15,7 +15,16 @@ import { getBuildInfo } from "../buildInfo";
 import { callerTurnsOf, runRegressionCall } from "../../src/runtime/regression/regressionRunner";
 import { toCorpusRow, type RawCallLogRow } from "../../src/runtime/regression/corpusBuilder";
 import { proofModelClient, proofModelConfig } from "../../src/runtime/regression/chatClient";
-import { parseCategoryKey, proofOutcome, readOnlyAgent, type ProofOutcome, type ProofSummary } from "./proof.logic";
+import {
+  buildProofScript,
+  callProofOutcome,
+  parseCategoryKey,
+  proofOutcome,
+  readOnlyAgent,
+  type ProofOutcome,
+  type ProofSummary,
+} from "./proof.logic";
+import { placeProofCall, proofCallProblem } from "../../src/plugin/proofCallPlacer";
 
 const MAX_CALLS = 5;
 const MAX_MODEL_CALLS = 40;
@@ -160,6 +169,125 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
   }
 }
 
+/**
+ * The number real callers reached this lane on most in the last week: the
+ * proof call rings the same lane they did. Null when the lane had no calls.
+ */
+async function laneNumber(slug: string): Promise<string | null> {
+  const { rows } = await pool.query<{ dialed: string }>(
+    `SELECT cl."to" AS dialed
+       FROM call_logs cl JOIN agents a ON a.id = cl.agent_id
+      WHERE a.slug = $1 AND cl.direction = 'inbound'
+        AND cl.start_time > (now() AT TIME ZONE 'UTC') - interval '7 days'
+        AND cl."to" ~ '^\\+[1-9][0-9]{7,14}$'
+        AND cl."from" IS DISTINCT FROM NULLIF($2, '')
+      GROUP BY 1 ORDER BY count(*) DESC LIMIT 1`,
+    [slug, process.env.OPERATOR_LINE_FROM_NUMBER?.trim() ?? ""],
+  );
+  return rows[0]?.dialed ?? null;
+}
+
+export function phoneProofConfigured(): { ok: true } | { ok: false; why: string } {
+  const problem = proofCallProblem(process.env);
+  return problem ? { ok: false, why: problem } : { ok: true };
+}
+
+/**
+ * Places ONE proof call: the operator line dials the lane's own number and
+ * repeats the caller lines of the first of the finding's calls that has any.
+ * Stores a pending row; latestProofs grades it once the call is graded.
+ * The caller reserved `call:<key>` with reserveProof; this releases it.
+ */
+export async function startPhoneProof(
+  categoryKey: string,
+  callLogIds: string[],
+): Promise<{ ok: true; callSid: string } | { ok: false; error: string }> {
+  const lock = `call:${categoryKey}`;
+  try {
+    const parsed = parseCategoryKey(categoryKey);
+    if (!parsed) return { ok: false, error: "bad category key" };
+    await ensureTable();
+    const dialed = await laneNumber(parsed.slug);
+    if (!dialed) return { ok: false, error: `no number reached '${parsed.slug}' in the last 7 days` };
+    let source: { id: string; script: NonNullable<ReturnType<typeof buildProofScript>> } | null = null;
+    for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
+      const { rows } = await pool.query<RawCallLogRow>(
+        `SELECT id::text, transcript, ticket_number, transferred_to_human, total_turns, duration, grader_results
+           FROM call_logs WHERE id::text = $1`,
+        [id],
+      );
+      if (!rows.length || !rows[0].transcript) continue;
+      const script = buildProofScript(parsed.slug, parsed.check, callerTurnsOf(toCorpusRow(rows[0])));
+      if (script) {
+        source = { id, script };
+        break;
+      }
+    }
+    if (!source) return { ok: false, error: "none of the finding's calls has caller lines to repeat" };
+    const placedAt = new Date();
+    const placed = await placeProofCall({ phone: dialed, ...source.script });
+    if (!placed.ok && !placed.mayHaveSent) return { ok: false, error: placed.reason };
+    const runId = `${placedAt.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await pool.query(
+      `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail, run_id)
+       VALUES ($1, 'call', $2, $3, 'operator-line', 'pending', $4::jsonb, $5)`,
+      [
+        categoryKey,
+        source.id,
+        getBuildInfo().gitShaFull ?? null,
+        JSON.stringify({ placedAt: placedAt.toISOString(), dialed, lane: parsed.slug, outboundSid: placed.ok ? placed.callSid : null }),
+        runId,
+      ],
+    );
+    console.info(`[proof] ${categoryKey}: proof call placed to the ${parsed.slug} line`);
+    return placed.ok ? { ok: true, callSid: placed.callSid } : { ok: false, error: "call outcome unknown" };
+  } finally {
+    running.delete(lock);
+  }
+}
+
+/**
+ * Grades placed proof calls whose lane call is now graded: the lane's
+ * inbound call FROM the operator number TO the dialed number, starting
+ * within ten minutes of placing. Gives up after PHONE_PROOF_WAIT_MIN.
+ */
+async function resolvePendingCallProofs(): Promise<void> {
+  const from = process.env.OPERATOR_LINE_FROM_NUMBER?.trim();
+  const { rows } = await pool.query<{ id: number; category_key: string; detail: Record<string, string> }>(
+    `SELECT id, category_key, detail FROM observatory_fix_proofs
+      WHERE kind = 'call' AND outcome = 'pending' ORDER BY created_at LIMIT 20`,
+  );
+  for (const r of rows) {
+    const parsed = parseCategoryKey(r.category_key);
+    const placedAt = new Date(r.detail?.placedAt ?? 0);
+    const minutes = (Date.now() - placedAt.getTime()) / 60000;
+    let graded: { id: string; grader_results: unknown } | undefined;
+    if (from && parsed && r.detail?.dialed) {
+      const found = await pool.query<{ id: string; grader_results: unknown }>(
+        `SELECT cl.id::text, cl.grader_results
+           FROM call_logs cl JOIN agents a ON a.id = cl.agent_id
+          WHERE a.slug = $1 AND cl."from" = $2 AND cl."to" = $3
+            AND cl.start_time >= ($4::timestamptz AT TIME ZONE 'UTC') - interval '1 minute'
+            AND cl.start_time <= ($4::timestamptz AT TIME ZONE 'UTC') + interval '10 minutes'
+          ORDER BY cl.start_time LIMIT 1`,
+        [parsed.slug, from, r.detail.dialed, placedAt.toISOString()],
+      );
+      graded = found.rows[0];
+    }
+    const outcome = parsed ? callProofOutcome(parsed.check, graded?.grader_results ?? null, minutes) : "not_replayable";
+    if (outcome === "pending") continue;
+    const failed = (
+      (graded?.grader_results as { graders?: Array<{ grader: string; pass: boolean }> } | null)?.graders ?? []
+    ).filter((g) => !g.pass).map((g) => g.grader);
+    await pool.query(
+      `UPDATE observatory_fix_proofs
+          SET outcome = $2, detail = detail || $3::jsonb
+        WHERE id = $1 AND outcome = 'pending'`,
+      [r.id, outcome, JSON.stringify({ proofCallLogId: graded?.id ?? null, failed })],
+    );
+  }
+}
+
 async function refuseTransfer(): Promise<never> {
   throw new Error("proof replays never transfer: tools are simulated");
 }
@@ -168,6 +296,9 @@ async function refuseTransfer(): Promise<never> {
 export async function latestProofs(): Promise<Record<string, ProofSummary>> {
   try {
     await ensureTable();
+    await resolvePendingCallProofs().catch((err) =>
+      console.warn("[proof] could not grade pending proof calls:", err instanceof Error ? err.message : err),
+    );
     const { rows } = await pool.query(`
       WITH runs AS (
         SELECT category_key, kind, run_id, max(created_at) AS at
@@ -179,7 +310,8 @@ export async function latestProofs(): Promise<Record<string, ProofSummary>> {
       SELECT p.category_key, p.kind, max(p.build_sha) AS build_sha, max(l.at) AS finished_at,
              count(*) FILTER (WHERE outcome = 'passes')::int AS passes,
              count(*) FILTER (WHERE outcome = 'still_fails')::int AS still_fails,
-             count(*) FILTER (WHERE outcome = 'not_replayable')::int AS not_replayable
+             count(*) FILTER (WHERE outcome = 'not_replayable')::int AS not_replayable,
+             count(*) FILTER (WHERE outcome = 'pending')::int AS pending
         FROM observatory_fix_proofs p JOIN last l
           ON l.category_key = p.category_key AND l.kind = p.kind AND l.run_id = p.run_id
        GROUP BY 1, 2`);
@@ -188,7 +320,7 @@ export async function latestProofs(): Promise<Record<string, ProofSummary>> {
       const k = `${r.category_key}|${r.kind}`;
       const s: ProofSummary = {
         kind: r.kind, buildSha: r.build_sha, finishedAt: new Date(r.finished_at).toISOString(),
-        passes: r.passes, stillFails: r.still_fails, notReplayable: r.not_replayable,
+        passes: r.passes, stillFails: r.still_fails, notReplayable: r.not_replayable, pending: r.pending,
       };
       out[k] = s;
     }
