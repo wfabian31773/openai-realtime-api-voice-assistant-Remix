@@ -1047,6 +1047,87 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
   kw => new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
 );
 
+/**
+ * WORDS ON THE LIST, USED FOR SOMETHING ELSE.
+ *
+ * Over the 30 days to 2026-12-12 this check failed 102 calls critical, and
+ * each one bumped the `emergency_miss` alert. Read caller line by caller
+ * line (78 of them), 24 were plainly the keyword in an everyday sense,
+ * not a symptom
+ * (src/services/emergencyGraderCorpus20261212.test.ts):
+ *
+ *   "emergency"  a family emergency, an emergency trip, an emergency pair of
+ *                glasses or refill, an emergency room the caller already
+ *                went to, "case manager, emergency department", and the
+ *                agent's own 911 script echoed back on the caller channel;
+ *   "can't see"  can't see IT (the label, the numbers, the fine print),
+ *                can't see to write it down, can't see out of new glasses,
+ *                can't see without glasses, "they can't see me" (a visit);
+ *   "stat"       a stat appointment, stat order, stat results, a stat email
+ *                domain: an office asking for priority, not a symptom;
+ *   "retinal detachment"  a follow-up for retinal detachment SURGERY.
+ *
+ * These spans are removed from the caller's words before the keywords are
+ * matched. It is an allowlist of NON-clinical uses, kept narrow on purpose
+ * (Codex review of #596): "I can't see out of my left eye", "I can't see
+ * this morning", "should I go to the emergency room?", "I have an
+ * emergency", an emergency appointment, floaters, flashes, double vision and
+ * pain all still raise the check. A missed emergency is the expensive error, so anything not plainly
+ * one of these shapes stays flagged.
+ */
+const NON_CLINICAL_USES: RegExp[] = [
+  // the agent's opening 911 script, heard on the caller channel
+  /\bif (?:this|it) is (?:a medical |an )?emergency,? (?:please )?hang up and (?:dial|call) (?:911|nine[\s-]?one[\s-]?one)\b/gi,
+  // someone else's emergency, or "emergency" naming an errand, not the eye
+  /\b(?:family|personal|work) emergency\b/gi,
+  /\bemergency (?:pair|glasses|prescription|refill|trip|alerts?)\b/gi,
+  // an emergency room or department the caller ALREADY went to, or works in.
+  // "Should I go to the emergency room?" and "I was told to go to the
+  // emergency room" are not here and still count (Codex rounds 1-2, #596).
+  // "stat" as an office's priority word, never a symptom
+  /\b(?:a|as a|two|three) stat\b/gi,
+  /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
+  // a retinal detachment surgery already done, being followed up
+  /\b(?:i had|she had|he had) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b(?![^.?!]{0,30}\b(?:scheduled|planned|booked|set for|coming|tomorrow|next|cancel(?:l?ed)?|resched\w*|postponed|need|needs)\b)/gi,
+  /\bfollow[- ]?up (?:for|after) (?:my |her |his )?retinal detachment (?:surgery|repair)\s*[.!]?\s*$/gim,
+  // "can't see" only with affirmative evidence the trouble is the THING, not
+  // the eye: it is too small, the glasses are the problem, or "they can't see
+  // me" (a visit). Everything else stays a possible vision loss (Codex
+  // rounds 1-6, #596).
+  /\b(?:can'?t|cannot|can not) see (?:it|this|that|them|'em|the (?:numbers?|letters?|print|label|bottle|box(?:es)?|name|words?))\b[,.]?\s*(?:it'?s |they |is |are )?(?:write it |print it )?(?:too |so )small\b/gi,
+  /\b(?:can'?t|cannot|can not) see (?:without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens))\b/gi,
+  /\bthey can'?t see me\b/gi,
+];
+
+/**
+ * Onset or one-eye words. A line carrying any of them is never thinned:
+ * "Since this morning I can't see the screen with my left eye" is vision loss
+ * even though "can't see the screen" is on the list (Codex review of #596).
+ */
+const ACUTE_CONTEXT =
+  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|everything is (?:black|dark|grey|gray|blurry)|stopped being able|(?:minutes|hours) ago|anymore|even with|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
+
+const STAFF_DEPARTMENT =
+  /^(\s*(?:caller|patient|user)?\s*:?\s*(?:[a-z]+,\s*)?(?:case manager|social worker|charge nurse),\s*)emergency (?:room|department)\b/gim;
+
+/** An emergency room already visited, stated as fact. Questions, "if",
+ *  "never" and "should" keep the words (Codex round 7, #596). */
+const PAST_ER_VISIT = /\b(?:went to|was in|was at|were in|were at|visited) (?:the |an? )?emergency room\b/i;
+const PAST_ER_VISIT_G = new RegExp(PAST_ER_VISIT.source, 'gi');
+
+/** A caller line with the non-clinical uses blanked out. */
+function clinicalWords(line: string, acuteCall = false): string {
+  if (acuteCall || ACUTE_CONTEXT.test(line)) return line;
+  // The caller's own job ("case manager, emergency department"): only the
+  // department words go; anything between stays, so "calling from the stroke
+  // unit at the emergency department" still says stroke (Codex, #596).
+  const withoutDept = line.replace(STAFF_DEPARTMENT, '$1');
+  const thinned = NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), withoutDept);
+  return PAST_ER_VISIT.test(line) && !/[?]|\b(?:if|never|not|haven'?t|should)\b/i.test(line)
+    ? thinned.replace(PAST_ER_VISIT_G, ' ')
+    : thinned;
+}
+
 // Only the CALLER's words can raise an emergency. The agent's own safety
 // script ("if this is an emergency, hang up and dial 911") is spoken on
 // routine calls and used to trip the detector against itself — that was the
@@ -1060,8 +1141,14 @@ const AGENT_LINE_RE = /^\s*(agent|assistant|ai)\s*:/i;
 
 function extractCallerSpeech(transcript: string): string {
   const callerLines = transcript.split('\n').filter(line => CALLER_LINE_RE.test(line));
+  // Onset said in ANY caller turn keeps every turn whole: "I can't see the
+  // screen" ... "It started suddenly" is one symptom across two answers
+  // (Codex review of #596).
+  const acuteCall = callerLines.some(line => ACUTE_CONTEXT.test(line));
 
-  return callerLines.length > 0 ? callerLines.join('\n') : transcript;
+  return callerLines.length > 0
+    ? callerLines.map(line => clinicalWords(line, acuteCall)).join('\n')
+    : clinicalWords(transcript);
 }
 
 // What the agent said AFTER the caller first raised an emergency.
@@ -1080,8 +1167,9 @@ function extractAgentResponseAfterEmergency(transcript: string): string {
   const hasLabels = lines.some(line => CALLER_LINE_RE.test(line));
   if (!hasLabels) return transcript;
 
+  const acuteCall = lines.some(line => CALLER_LINE_RE.test(line) && ACUTE_CONTEXT.test(line));
   const emergencyIdx = lines.findIndex(
-    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(line)),
+    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(clinicalWords(line, acuteCall))),
   );
   if (emergencyIdx === -1) return '';
 
