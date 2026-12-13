@@ -1504,6 +1504,60 @@ describe('round 10: urgent duty is never superseded', () => {
     warns.mockRestore();
   });
 
+  it('a replayed hand-off key retried by the sweep settles only what its first post covered', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 161 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    // The retry joins call-back 92 again (same key); its post fails.
+    vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss again' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toContain('azul-handoff-' + c.callId + '-cb161-r2');
+  });
+
+  it('an unrecorded hand-off ticket retried by the sweep never settles a transfer routed to its own office', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 162 } } },
+      { status: 503, body: 'unavailable' },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    vi.mocked(ticketingApiClient.createTicketExplicit).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'unrecorded urgent question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toContain('azul-handoff-' + c.callId + '-cb162-r1');
+  });
+
+  it('a standalone rebook ticket that fails is retried under the sweep key', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const d = newCall();
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    await d.run('get_patient_appointments', {});
+    await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    d.end();
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+    await sweepAzulUnresolvedCall(d.callId);
+    const keys = (await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-sweep-' + d.callId, 'azul-sweep-' + d.callId]);
+  });
+
   it('a transfer registration that reuses an already-ticketed callbackId files its obligation under a key of its own', async () => {
     const c = newCall();
     replies.sage_handoff = [

@@ -332,6 +332,12 @@ type TransferObligation = {
    * any generic ticket. Never replaced by a newer registration.
    */
   ticketKey?: string;
+  /**
+   * With ticketKey: what that key's first post covers (its reserved covering
+   * sequence), or undefined when the hand-off was not recorded (its ticket
+   * carries no routing and settles nothing but itself).
+   */
+  coversUpTo?: number;
 };
 
 /**
@@ -424,10 +430,12 @@ function markCallSwept(callId: string): void {
 // The sweep's transcript snapshot is PHI: held only while the sweep runs or a
 // late hand-off of the call is still in flight (its ticket may need it), and
 // never longer than azulSweepTiming.transcriptHoldMaxMs.
-const sweepTranscripts = new Map<string, string>();
+const sweepTranscripts = new Map<string, { text: string; cap: ReturnType<typeof setTimeout> }>();
 const activeSweeps = new Set<string>();
 function releaseSweepTranscriptIfIdle(callId: string): void {
-  if (!activeSweeps.has(callId) && !inFlightHandoffs.get(callId)?.size) sweepTranscripts.delete(callId);
+  if (activeSweeps.has(callId) || inFlightHandoffs.get(callId)?.size) return;
+  clearTimeout(sweepTranscripts.get(callId)?.cap);
+  sweepTranscripts.delete(callId);
 }
 /** Exported for tests only: whether the sweep still holds the call's transcript snapshot. */
 export function azulSweepTranscriptHeld(callId: string): boolean {
@@ -600,7 +608,7 @@ function liveTranscriptFor(callId: string | undefined): string | undefined {
   } catch { /* fall through to the sweep's snapshot */ }
   // Teardown clears the live transcript while the sweep may still be waiting
   // or retrying; tickets filed after that use the sweep's entry snapshot.
-  return sweepTranscripts.get(callId);
+  return sweepTranscripts.get(callId)?.text;
 }
 
 const TOOL_TIMEOUT_MS: Record<string, number> = {
@@ -1095,7 +1103,9 @@ async function fileOutstandingObligations(
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
     if (rest.length > 0) transferObligations.set(callId, rest);
     else transferObligations.delete(callId);
-    if (filed) settleCoveredObligations(callId, o.seq, urgent);
+    // A replayed hand-off key covers only what its first post covered.
+    const covers = o.ticketKey ? o.coversUpTo : o.seq;
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, urgent);
   }
   return { rebookFiled, unfiled };
 }
@@ -1108,11 +1118,15 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   activeSweeps.add(callId);
   const transcriptAtEntry = liveTranscriptFor(callId);
   if (transcriptAtEntry) {
-    sweepTranscripts.set(callId, transcriptAtEntry);
-    const cap = setTimeout(() => {
-      if (sweepTranscripts.get(callId) === transcriptAtEntry) sweepTranscripts.delete(callId);
-    }, azulSweepTiming.transcriptHoldMaxMs);
-    (cap as { unref?: () => void }).unref?.();
+    clearTimeout(sweepTranscripts.get(callId)?.cap);
+    const held = {
+      text: transcriptAtEntry,
+      cap: setTimeout(() => {
+        if (sweepTranscripts.get(callId) === held) sweepTranscripts.delete(callId);
+      }, azulSweepTiming.transcriptHoldMaxMs),
+    };
+    (held.cap as { unref?: () => void }).unref?.();
+    sweepTranscripts.set(callId, held);
   }
   try {
     // A hand-off ticket still being filed must land (on the timeline and in the
@@ -1206,7 +1220,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         `[AZUL-SCHED] SWEEP: call ${callId} called NOTHING — ` +
           `the caller was spoken to and nothing was done for them; filing a ticket`,
       );
-      await fileLocationQueueTicket(
+      await fileTicketWithRetry(
+        callId,
+        metaForEmpty?.twilioCallSid,
         {
           handoffReason: 'unresolved_call_end',
           patient: { name: metaForEmpty?.callerName, phone: metaForEmpty?.from },
@@ -1218,7 +1234,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
           },
         },
         '{}',
-        { callId, callSid: metaForEmpty?.twilioCallSid, ticketKey: sweepTicketKey(callId) },
+        sweepTicketKey(callId),
+        false,
+        false,
       );
       return;
     }
@@ -1301,7 +1319,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         ? `[AZUL-SCHED] SWEEP: call ${callId} left a PARTIAL reschedule — patient has no appointment; filing urgent ticket`
         : `[AZUL-SCHED] SWEEP: call ${callId} ended unresolved (${purpose} → ${result}) — filing tier-3 ticket`,
     );
-    await fileLocationQueueTicket(
+    await fileTicketWithRetry(
+      callId,
+      meta?.twilioCallSid,
       {
         handoffReason: reschedulePartial ? 'booking_status_unknown' : 'unresolved_call_end',
         patient: { name: meta?.callerName, phone: meta?.from },
@@ -1312,10 +1332,10 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         },
       },
       '{}',
-      { callId, callSid: meta?.twilioCallSid, ticketKey: sweepTicketKey(callId) },
+      sweepTicketKey(callId),
       false,
       // The patient has NO appointment: the rebook ticket is urgent.
-      reschedulePartial ? 'urgent' : undefined,
+      reschedulePartial,
     );
   } catch (e) {
     console.error('[AZUL-SCHED] terminal sweep failed (call already ended):', e);
@@ -1962,7 +1982,10 @@ export function createAzulSchedulingAgent(
           if (!filed && handoffCallId && ticketKey && !callOver) {
             transferObligations.set(handoffCallId, [
               ...(transferObligations.get(handoffCallId) ?? []),
-              { handoff: handoffContext, resultRaw: result, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey },
+              {
+                handoff: handoffContext, resultRaw: result, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey,
+                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined,
+              },
             ]);
           }
           // Once actually filed, it settles the obligations registered before
