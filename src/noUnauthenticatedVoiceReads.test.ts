@@ -66,6 +66,8 @@ const ALLOWED_OPEN_GETS: Record<string, string> = {
     'Deploy marker, build and lane readiness; carries no call, caller or patient data.',
   '${BOOKING_PATH_PREFIX}/:token':
     'The texted booking page; the 256-bit token is the credential and nothing from the record shows before the date of birth matches (v211).',
+  '${ON_CALL_TAKE_PATH}/:token':
+    'The "Taken" button page from the on-call text; the HMAC-signed token names only an escalation id and level, the page shows no call, caller or patient data, and only its POST takes the patient (v325).',
 };
 
 /** The route files that serve /api/voice/* and /voice/*. */

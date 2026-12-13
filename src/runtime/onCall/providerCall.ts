@@ -18,6 +18,7 @@
  *
  * Both are signature-checked; the attempt id is in the signed URL.
  */
+import type { TapResult } from "./providerTakeLink";
 import {
   buildUnavailableTwiml,
   checkTwilioSignature,
@@ -225,6 +226,8 @@ export interface ProviderCallWebhookDeps {
     readonly draining?: boolean;
     onProviderAck(attemptId: number, digits: string): Promise<AckReply>;
     onProviderStatus(attemptId: number, callStatus: string): Promise<void>;
+    /** The "Taken" link's button (providerTakeLink.ts). */
+    onProviderTap?(escalationId: number, levelIndex: number): Promise<TapResult>;
   };
   log?: (line: string) => void;
 }

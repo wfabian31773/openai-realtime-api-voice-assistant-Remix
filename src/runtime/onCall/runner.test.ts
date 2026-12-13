@@ -23,6 +23,7 @@ import {
   type WarmOutcome,
 } from "./runner";
 import { createFakeOnCallStore } from "./store.fake";
+import { ON_CALL_TAKE_PATH, readTakeToken } from "./providerTakeLink";
 import { FINAL_DIRECTOR, IE_DIRECTOR, provider, syntheticRotation } from "./testRotation";
 import { planAt, syntheticTestPlan } from "./routing";
 import type { OnCallConfig } from "./config";
@@ -73,6 +74,7 @@ function harness(
     endCall?: any;
     tickBudgetMs?: number;
     lateTickForgetMs?: number;
+    linkEnv?: Record<string, string | undefined>;
   } = {},
 ) {
   let clock = new Date(opts.start ?? WED_NIGHT);
@@ -122,6 +124,7 @@ function harness(
     log,
     ...(opts.tickBudgetMs !== undefined ? { tickBudgetMs: opts.tickBudgetMs } : {}),
     ...(opts.lateTickForgetMs !== undefined ? { lateTickForgetMs: opts.lateTickForgetMs } : {}),
+    ...(opts.linkEnv ? { linkEnv: opts.linkEnv } : {}),
   });
   return {
     store,
@@ -3376,5 +3379,88 @@ describe("the rotation switched off while a chain was open (review of #514, roun
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the "Taken" link in the on-call text (Wayne, 2026-12-12, after escalation 29)', () => {
+  const LINK_ENV = { ON_CALL_LINK_SECRET: "synthetic-link-secret" };
+  const linkIn = (body: string) => /https:\/\/voice\.example\.test\/voice\/on-call\/take\/(\S+)/.exec(body)?.[1] ?? null;
+
+  /** The chain after the in-call transfer went unanswered and the reminder text went out. */
+  async function reminded(h: ReturnType<typeof harness>) {
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    h.at(esc!.nextAt!);
+    await h.runner.tick();
+    return esc!;
+  }
+
+  it("puts a signed link for the level in the reminder text, and none without a key", async () => {
+    const h = harness({ linkEnv: LINK_ENV });
+    const esc = await reminded(h);
+    const token = linkIn(h.texts[h.texts.length - 1].body);
+    expect(h.texts[h.texts.length - 1].body).toContain(`https://voice.example.test${ON_CALL_TAKE_PATH}/`);
+    expect(readTakeToken(LINK_ENV, token!)).toEqual({ escalationId: esc.id, levelIndex: 0 });
+
+    const bare = harness();
+    await reminded(bare);
+    expect(linkIn(bare.texts[bare.texts.length - 1].body)).toBeNull();
+  });
+
+  it("a tap takes the patient: the chain closes, the ringing call is hung up, and nobody else is paged", async () => {
+    const h = harness({ linkEnv: LINK_ENV });
+    const esc = await reminded(h);
+    await h.store.setAttemptCallSid(h.lastCallAttempt().id, "CA7".padEnd(34, "0"));
+    expect(await h.runner.onProviderTap(esc.id, 0)).toBe("taken");
+    expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: 1, details: null, callerNumber: null });
+    const link = [...h.store.attempts.values()].find((a) => a.kind === "link");
+    expect(link).toMatchObject({ outcome: "accepted", levelIndex: 0, providerId: 1, dialedTo: null });
+    expect(h.hungUp).toEqual(["CA7".padEnd(34, "0")]);
+    const callsBefore = h.calls.length;
+    const textsBefore = h.texts.length;
+    h.advance(RETRY_GAP_MS * 10);
+    await h.runner.tick();
+    expect(h.calls).toHaveLength(callsBefore);
+    expect(h.texts).toHaveLength(textsBefore);
+    expect(h.urgent).toHaveLength(0);
+    // a second tap, or a key press on the hung-up call, is told it is theirs / taken
+    expect(await h.runner.onProviderTap(esc.id, 0)).toBe("already_yours");
+  });
+
+  it("tells a director tapping after the on-call provider took it that it is already taken", async () => {
+    const h = harness({ linkEnv: LINK_ENV });
+    const esc = await reminded(h);
+    await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
+    h.advance(NEXT_LEVEL_GAP_MS);
+    await h.runner.tick();
+    expect(h.escalation()).toMatchObject({ levelIndex: 1 });
+    // the on-call provider still taps the link from her earlier text: it still takes the patient
+    expect(await h.runner.onProviderTap(esc.id, 0)).toBe("taken");
+    expect(await h.runner.onProviderTap(esc.id, 1)).toBe("already_taken");
+  });
+
+  it("refuses a level not reached yet, an unknown chain, and a chain that has ended", async () => {
+    const h = harness({ linkEnv: LINK_ENV });
+    const esc = await reminded(h);
+    expect(await h.runner.onProviderTap(esc.id, 1)).toBe("closed");
+    expect(await h.runner.onProviderTap(esc.id, 9)).toBe("closed");
+    expect(await h.runner.onProviderTap(9999, 0)).toBe("closed");
+    expect(h.escalation()).toMatchObject({ status: "active" });
+  });
+
+  it("a notice about a closed chain carries no link", async () => {
+    const h = harness({ linkEnv: LINK_ENV });
+    const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
+    // walk the whole chain unanswered
+    for (let i = 0; i < 40 && h.escalation().status === "active"; i++) {
+      const last = h.lastCallAttempt();
+      if (last && !last.outcome) await h.runner.onProviderStatus(last.id, "no-answer");
+      h.at(new Date(Math.max(h.now().getTime() + 60_000, (h.escalation().nextAt ?? h.now()).getTime())));
+      await h.runner.tick();
+    }
+    expect(esc).toBeTruthy();
+    expect(h.escalation().status).toBe("exhausted");
+    expect(h.urgent.length).toBeGreaterThan(0);
+    for (const body of h.urgent) expect(linkIn(body)).toBeNull();
+    expect(await h.runner.onProviderTap(esc!.id, 0)).toBe("closed");
   });
 });

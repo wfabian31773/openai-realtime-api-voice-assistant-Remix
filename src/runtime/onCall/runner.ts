@@ -32,6 +32,7 @@
  */
 import { preferredCallbackNumber } from "../../services/handoffPolicy";
 import { buildUrgentTransferSms, urgentAlertTime } from "../../services/urgentTransferAlert";
+import { takeLine, takeLink, type TapResult } from "./providerTakeLink";
 import { NO_TEXT_PARAM, ON_CALL_ACK_PATH, ON_CALL_STATUS_PATH, providerCallTwiml, type AckReply } from "./providerCall";
 import type { OnCallConfig } from "./config";
 import { ABSENT_RECHECK_MS } from "./store";
@@ -193,6 +194,8 @@ export interface OnCallRunnerDeps {
   config: OnCallConfig;
   /** The public host the provider-call webhooks are reached on. */
   host: string;
+  /** The env the "Taken" link is signed from (providerTakeLink.ts). Absent: texts carry no link. */
+  linkEnv?: Record<string, string | undefined>;
   sendSms(input: { to: string; from: string; body: string }): Promise<{ sid: string }>;
   placeCall(input: {
     to: string;
@@ -238,6 +241,8 @@ export interface OnCallRunner {
   tick(): Promise<void>;
   onProviderAck(attemptId: number, digits: string): Promise<AckReply>;
   onProviderStatus(attemptId: number, callStatus: string): Promise<void>;
+  /** The "Taken" button from the link in a level's text (providerTakeLink.ts). */
+  onProviderTap(escalationId: number, levelIndex: number): Promise<TapResult>;
   start(): void;
   stop(): void;
 }
@@ -431,8 +436,8 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     return reached ? "too_late" : { result: "too_late", noText: true };
   }
 
-  const textFor = (e: EscalationRow, note: string) =>
-    buildUrgentTransferSms(
+  const textFor = (e: EscalationRow, note: string, withTakeLink = false) => {
+    const body = buildUrgentTransferSms(
       {
         callerNumber: e.callerNumber ?? undefined,
         escalationDetails: (e.details ?? undefined) as any,
@@ -441,6 +446,11 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       },
       urgentAlertTime(now()),
     );
+    // Wayne, 2026-12-12: one tap says "I have this patient" and stops the chain.
+    // Only a level's own text carries it; notices about a closed chain do not.
+    const link = withTakeLink && deps.linkEnv && !deps.draining ? takeLink(deps.linkEnv, deps.host, e.id, e.levelIndex) : null;
+    return link ? body + takeLine(link) : body;
+  };
 
   /**
    * Never rings a number outside the test list while either side is in test
@@ -875,7 +885,7 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     let smsOk = false;
     try {
       smsSid = (
-        await deps.sendSms({ to: level.phone, from: config.callerId, body: textFor(row, attemptNote(row)) })
+        await deps.sendSms({ to: level.phone, from: config.callerId, body: textFor(row, attemptNote(row), true) })
       ).sid;
       smsOk = true;
     } catch (err) {
@@ -1339,6 +1349,51 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
         if (budget) clearTimeout(budget);
         running = false;
       }
+    },
+
+    async onProviderTap(escalationId, levelIndex) {
+      const e = await store.getEscalation(escalationId);
+      if (!e) return "closed";
+      const level = e.plan.levels[levelIndex];
+      if (!level) return "closed";
+      if (e.status === "accepted") {
+        const taken = await acceptedAttempt(e);
+        return taken && taken.levelIndex === levelIndex ? "already_yours" : "already_taken";
+      }
+      if (e.status !== "active") return "closed";
+      // A level that has not been reached yet has had no text, so it holds no
+      // link; a signed link for it is refused all the same.
+      if (levelIndex > e.levelIndex) return "closed";
+      // Written as a call's key press is: started, then ended accepted through
+      // the chain's row, which must still be active and whose version moves, so
+      // a move read before the tap loses its race (store.endAttempt).
+      const started = await store.logAttempt({
+        escalationId: e.id,
+        callSid: e.callSid,
+        levelIndex,
+        role: level.role,
+        providerId: storedProviderId(level.providerId),
+        kind: "link",
+        attemptNo: e.attemptNo,
+        mode: e.mode,
+        dialedTo: null,
+        routingReason: e.routing.reason,
+      });
+      const by = await store.endAttempt(started.id, "accepted", now());
+      if (!by) {
+        await store.endAttempt(started.id, "taken_elsewhere", now()).catch(() => null);
+        const ended = await store.getEscalation(e.id);
+        if (ended?.status === "accepted") {
+          const taken = await acceptedAttempt(ended);
+          return taken && taken.levelIndex === levelIndex ? "already_yours" : "already_taken";
+        }
+        return "closed";
+      }
+      const { row, byThis } = await closeAsTaken(e.id, by);
+      log(`[ON-CALL] ${e.callSid}: taken by the text link at level ${levelIndex} (${level.role})`);
+      if (row && row.status !== "accepted") return "closed";
+      if (row && !byThis && row.acceptedAttemptId !== by.id) return "already_taken";
+      return "taken";
     },
 
     async onProviderAck(attemptId, digits) {
