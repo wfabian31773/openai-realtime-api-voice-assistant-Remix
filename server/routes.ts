@@ -298,10 +298,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/observatory/proofs/text', isAuthenticated, async (req, res) => {
     try {
       const key = typeof req.body?.categoryKey === 'string' ? req.body.categoryKey : '';
-      const { runTextProof, proofConfigured, proofRunning } = await import('./observatory/proof');
+      const { runTextProof, proofConfigured, reserveProof, releaseProof } = await import('./observatory/proof');
       const cfg = proofConfigured();
       if (!cfg.ok) return res.status(409).json({ message: `Proofs are off: ${cfg.why}` });
-      if (proofRunning(key)) return res.status(409).json({ message: 'A replay for this finding is already running.' });
+      if (!reserveProof(key)) return res.status(409).json({ message: 'A replay for this finding is already running.' });
+      let started = false;
+      try {
       // The calls come from the stored brief, never from the request body.
       const { rows } = await pool.query(
         `SELECT c->'exampleCallIds' AS ids
@@ -311,8 +313,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
       const ids: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
       if (!ids.length) return res.status(404).json({ message: 'No example calls for this finding' });
+      started = true;
       void runTextProof(key, ids).catch((err) => console.warn('[proof] text proof failed:', err));
       res.status(202).json({ message: `Replaying ${Math.min(ids.length, 5)} call(s) in text; results in a few minutes.` });
+      } finally {
+        if (!started) releaseProof(key);
+      }
     } catch (error) {
       res.status(500).json({ message: 'Text proof failed to start', error: error instanceof Error ? error.message : String(error) });
     }

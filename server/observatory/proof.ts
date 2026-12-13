@@ -18,6 +18,7 @@ import { proofModelClient, proofModelConfig } from "../../src/runtime/regression
 import { parseCategoryKey, proofOutcome, readOnlyAgent, type ProofOutcome, type ProofSummary } from "./proof.logic";
 
 const MAX_CALLS = 5;
+const MAX_MODEL_CALLS = 40;
 
 let tableReady = false;
 async function ensureTable(): Promise<void> {
@@ -41,9 +42,18 @@ async function ensureTable(): Promise<void> {
 
 const running = new Set<string>();
 
-/** True while a text proof for this finding is running in this process. */
-export function proofRunning(categoryKey: string): boolean {
-  return running.has(categoryKey);
+/**
+ * Reserves the finding for one replay, synchronously, before anything is
+ * awaited: two requests can never both start one. False when already taken.
+ * runTextProof releases it.
+ */
+export function reserveProof(categoryKey: string): boolean {
+  if (running.has(categoryKey)) return false;
+  running.add(categoryKey);
+  return true;
+}
+export function releaseProof(categoryKey: string): void {
+  running.delete(categoryKey);
 }
 
 export function proofConfigured(): { ok: true } | { ok: false; why: string } {
@@ -51,12 +61,17 @@ export function proofConfigured(): { ok: true } | { ok: false; why: string } {
   return "off" in cfg ? { ok: false, why: cfg.off } : { ok: true };
 }
 
-/** Replays up to five of the finding's calls. Null when off or already running for this key. */
+/**
+ * Replays up to five of the finding's calls. The caller has reserved the key
+ * with reserveProof; this releases it when done. Null when off.
+ */
 export async function runTextProof(categoryKey: string, callLogIds: string[]): Promise<ProofSummary | null> {
   const cfg = proofModelConfig();
   const parsed = parseCategoryKey(categoryKey);
-  if ("off" in cfg || !parsed || running.has(categoryKey)) return null;
-  running.add(categoryKey);
+  if ("off" in cfg || !parsed) {
+    running.delete(categoryKey);
+    return null;
+  }
   try {
     await ensureTable();
     const build = getBuildInfo();
@@ -89,11 +104,13 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
         if (!lane) throw new Error(`lane '${parsed.slug}' is not replayable`);
         const { agent, stubbed } = readOnlyAgent(lane.agent);
         const row = toCorpusRow(rows[0]);
-        const r = await runRegressionCall({ row, bound: agent, slug: parsed.slug, model });
+        const r = await runRegressionCall({ row, bound: agent, slug: parsed.slug, model, maxModelCalls: MAX_MODEL_CALLS });
         // A replay cut off before the caller's last line proves nothing.
         const replayed = r.newTranscript.split("\n").filter((l) => l.startsWith("CALLER: ")).length;
         const recorded = callerTurnsOf(row).length;
-        outcome = replayed < recorded ? "not_replayable" : proofOutcome(parsed.check, r.newGraders);
+        // Hitting the model-call cap means the last turn may be unfinished.
+        const complete = replayed >= recorded && r.modelTurns < MAX_MODEL_CALLS;
+        outcome = complete ? proofOutcome(parsed.check, r.newGraders) : "not_replayable";
         detail = {
           transcript: r.newTranscript,
           failed: r.newGraders.filter((g) => !g.pass).map((g) => g.grader),
