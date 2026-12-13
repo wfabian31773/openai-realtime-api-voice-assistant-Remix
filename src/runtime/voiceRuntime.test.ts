@@ -3850,6 +3850,7 @@ describe("the after-hours on-call chain at the runtime (src/runtime/onCall/)", (
         r.taps.push([escalationId, levelIndex]);
         return "taken" as const;
       },
+      onSmsStatus: async () => {},
       start: () => {
         r.started += 1;
       },

@@ -4,6 +4,7 @@
  * cadence as every level. Unset or unusable, the chain is exactly as before.
  */
 import { describe, expect, it, vi } from "vitest";
+import { ackResultOf } from "./providerCall";
 import { onCallHealth, readFinalFallback, readOnCallConfig, type OnCallConfig } from "./config";
 import { decideRoute, syntheticTestPlan, type RouteInput } from "./routing";
 import {
@@ -298,7 +299,7 @@ describe("the runner and the operations fallback", () => {
     expect(h.calls[h.calls.length - 1]).toMatchObject({ to: WAYNE, from: LIVE.callerId });
     const details = h.texts[h.texts.length - 1];
     expect(details.to).toBe(WAYNE);
-    expect(details.body).toMatch(/ESCALATED — Provider 95 did not take this urgent call/);
+    expect(details.body).toMatch(/ESCALATED: Provider 95 did not take it/);
     expect(details.body).toContain(DETAILS.reason);
     await h.runner.onProviderStatus(h.lastCall().id, "no-answer");
     h.advance(RETRY_GAP_MS);
@@ -323,14 +324,14 @@ describe("the runner and the operations fallback", () => {
     await ringOutThrough(h, 3);
     expect(h.escalation()).toMatchObject({ status: "exhausted" });
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toMatch(/NOBODY TOOK THIS URGENT CALL — all 4 on-call levels were tried/);
+    expect(h.urgent[0]).toMatch(/NOBODY TOOK THIS URGENT CALL - all 4 on-call levels were tried/);
   });
 
   it("is taken by a key press at the fallback level, with no provider id", async () => {
     const h = harness();
     await ringOutThrough(h, 2);
     await h.runner.tick();
-    expect(await h.runner.onProviderAck(h.lastCall().id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(h.lastCall().id, "1"))).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: null, levelIndex: 3 });
     expect(h.urgent).toHaveLength(0);
   });
@@ -374,6 +375,6 @@ describe("the runner and the operations fallback", () => {
     expect(h.calls[h.calls.length - 1].to).toBe("+15550100004");
     expect(h.calls.every((c) => c.to !== WAYNE)).toBe(true);
     expect(h.texts.every((t) => t.to !== WAYNE)).toBe(true);
-    expect(h.texts[h.texts.length - 1].body).toContain("[TEST MODE]");
+    expect(h.texts[h.texts.length - 1].body).toContain("(TEST MODE)");
   });
 });

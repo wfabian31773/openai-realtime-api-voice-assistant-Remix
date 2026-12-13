@@ -365,6 +365,7 @@ import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
+import { handleOnCallSmsStatus, ON_CALL_SMS_STATUS_PATH } from "./onCall/smsStatus";
 import {
   DICTATION_DONE_PATH,
   DICTATION_RECORDING_PATH,
@@ -971,6 +972,11 @@ export function mountVoiceRuntime(
     });
     app.post(ON_CALL_STATUS_PATH, async (req: Request, res: Response) => {
       send(res, await handleOnCallStatus(toWebhookRequest(req), onCallSlot));
+    });
+    // The delivery status of the on-call texts (onCall/smsStatus.ts): a text the
+    // carrier refused is followed by one short fallback text.
+    app.post(ON_CALL_SMS_STATUS_PATH, async (req: Request, res: Response) => {
+      send(res, await handleOnCallSmsStatus(toWebhookRequest(req), onCallSlot));
     });
     // The "Taken" link in the on-call text (onCall/providerTakeLink.ts). The
     // GET only shows a button (link previews open links on their own); the
