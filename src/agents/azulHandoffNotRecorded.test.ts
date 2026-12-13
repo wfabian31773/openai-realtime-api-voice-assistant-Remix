@@ -428,6 +428,28 @@ describe('the remembered attemptRef follows the latest booking', () => {
   });
 });
 
+describe('a recorded cold_transfer is dialled only with next_action transfer_to_office', () => {
+  it('cold_transfer beside next_action promise_callback: no target and no dial', async () => {
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, next_action: 'promise_callback' } } }];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    const t = await c.run('transfer_to_office', {});
+    expect(c.dial).not.toHaveBeenCalled();
+    expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+    c.end();
+  });
+
+  it('cold_transfer with no next_action at all is not dialled either', async () => {
+    const c = newCall();
+    const { next_action: _omit, ...noAction } = recordedTransfer;
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: noAction } }];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    await c.run('transfer_to_office', {});
+    expect(c.dial).not.toHaveBeenCalled();
+    c.end();
+  });
+});
+
 describe('(4) sage_handoff itself gets no answer', () => {
   for (const [label, reply] of [
     ['HTTP 500', { status: 500, body: 'internal error' }],

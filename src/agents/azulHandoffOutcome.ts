@@ -155,19 +155,38 @@ export function modelAnswerForUnrecorded(
   delete base.transferNumber;
   if (base.method === 'cold_transfer') delete base.method;
   // A contradictory answer (say, ok: true beside callback_recorded false) may
-  // carry a script or instruction that promises a call-back. Whatever it
-  // said, the fields the model acts on are the safe ones; only the service's
-  // own not-recorded scripts are kept as they are.
-  const knownScript = base.say === HANDOFF_NOT_RECORDED_SCRIPT || base.say === URGENT_HANDOFF_NOT_RECORDED_SCRIPT;
+  // carry a script or instruction that promises a call-back. Every field the
+  // model acts on is set here, each on its own: the spoken script is always
+  // the service's not-recorded script for this urgency, and the instruction
+  // is always this app's, so no field can carry a promise past another.
+  const recorded = base.callback_recorded === false ? false : 'unconfirmed';
   return {
     ...base,
     ok: false,
     next_action: ASK_CALLER_TO_CALL_OFFICE,
     callback_id: null,
-    callback_recorded: base.callback_recorded === false ? false : 'unconfirmed',
-    ...(knownScript ? {} : { say: safe.say, patientScript: safe.say, agent_instruction: safe.agent_instruction }),
+    callback_recorded: recorded,
+    say: safe.say,
+    patientScript: safe.say,
+    agent_instruction: outcome === 'no_answer' || !answer ? safe.agent_instruction : unrecordedInstruction(recorded === false, urgent),
     voice_app_instruction: voiceAppInstruction(urgent),
   };
+}
+
+/**
+ * The instruction for an answer the service gave that recorded nothing, in the
+ * service's own terms (handoffNotRecorded): not recorded, or not confirmed.
+ */
+export function unrecordedInstruction(notRecorded: boolean, urgent: boolean): string {
+  return (
+    (notRecorded
+      ? 'Nothing was recorded: no call-back exists and staff have no packet. '
+      : 'It is not confirmed that anything was recorded: staff may or may not have a packet, and no call-back can be promised. ') +
+    'Do NOT promise a call-back, do not transfer, and do not call sage_handoff again for this. ' +
+    'Read say, which asks the caller to call the office' +
+    (urgent ? ' right away about their symptoms' : '') +
+    ', and promise nothing more.'
+  );
 }
 
 /** What the model reads for a hand-off a newer one on the same call has replaced. */

@@ -221,11 +221,30 @@ describe('a contradictory answer is normalized before the model reads it', () =>
     expect(String(out.agent_instruction)).toMatch(/Do NOT promise a call-back/);
   });
 
-  it('keeps the not-recorded script and instruction the service gave', () => {
-    const fromService = { ok: false, callback_recorded: 'unconfirmed', next_action: ASK_CALLER_TO_CALL_OFFICE, say: HANDOFF_NOT_RECORDED_SCRIPT, agent_instruction: 'service words' };
-    const out = modelAnswerForUnrecorded('unconfirmed', fromService, false);
-    expect(out.agent_instruction).toBe('service words');
+  it('a known script does not protect a promising instruction or patientScript: each field is replaced on its own', () => {
+    const mixed = {
+      ok: false,
+      callback_recorded: 'unconfirmed',
+      next_action: ASK_CALLER_TO_CALL_OFFICE,
+      say: HANDOFF_NOT_RECORDED_SCRIPT,
+      patientScript: 'Our team will call you back within the hour.',
+      agent_instruction: 'Promise the callback.',
+    };
+    const out = modelAnswerForUnrecorded('unconfirmed', mixed, false);
+    expect(out.say).toBe(HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(out.patientScript).toBe(HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(String(out.agent_instruction)).toMatch(/Do NOT promise a call-back/);
+    expect(String(out.agent_instruction)).toMatch(/not confirmed/);
+    expect(JSON.stringify(out)).not.toMatch(/will call you back|Promise the callback/);
     expect(out.callback_recorded).toBe('unconfirmed');
+  });
+
+  it('urgent not recorded: urgent script in both fields, urgent instruction', () => {
+    const out = modelAnswerForUnrecorded('not_recorded', { ok: false, callback_recorded: false, say: 'anything', patientScript: 'anything' }, true);
+    expect(out.say).toBe(URGENT_HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(out.patientScript).toBe(URGENT_HANDOFF_NOT_RECORDED_SCRIPT);
+    expect(String(out.agent_instruction)).toMatch(/Nothing was recorded/);
+    expect(String(out.agent_instruction)).toMatch(/right away about their symptoms/);
   });
 });
 

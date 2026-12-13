@@ -1489,7 +1489,17 @@ export function createAzulSchedulingAgent(
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
       const handoffCallId = metadata?.callId;
-      if (handoffCallId && isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164) {
+      // The dial needs all three: recorded, routed cold_transfer with a number,
+      // AND next_action transfer_to_office. A recorded cold_transfer whose
+      // next_action says anything else is contradictory routing and is never
+      // dialled (it takes the ticket path below, like a callback).
+      if (
+        handoffCallId &&
+        isRecordedOutcome(outcome) &&
+        parsed?.method === 'cold_transfer' &&
+        parsed?.next_action === 'transfer_to_office' &&
+        parsed?.transferNumberE164
+      ) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
