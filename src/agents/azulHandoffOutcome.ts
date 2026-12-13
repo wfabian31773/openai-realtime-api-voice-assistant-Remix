@@ -195,14 +195,33 @@ export function unrecordedInstruction(notRecorded: boolean, urgent: boolean): st
  * is promised; there is no transfer to announce or dial.
  */
 export function withdrawnTransferAnswer(answer: ToolAnswer): ToolAnswer {
+  return callbackOnlyAnswer(
+    answer,
+    'The call-back for this hand-off is recorded, but the live transfer was withdrawn by a later hand-off on this call. ' +
+      'Do not announce a transfer and do not call transfer_to_office: promise the call-back.',
+  );
+}
+
+/** What a recorded call-back sounds like when the routing's own script was for a transfer. */
+export const RECORDED_CALLBACK_SCRIPT =
+  "I've passed your request to our team, and they will call you back at this number.";
+
+/**
+ * A recorded hand-off that may not be dialled (its live transfer was withdrawn,
+ * or its routing was contradictory: cold_transfer beside a next_action other
+ * than transfer_to_office, or no transfer number). The call-back is recorded,
+ * so that is what the caller hears: every routing and spoken field is set to
+ * the call-back, and no transfer number is left for the model to read.
+ */
+export function callbackOnlyAnswer(answer: ToolAnswer, instruction: string): ToolAnswer {
   const { transferNumberE164: _n, transferNumber: _t, ...rest } = answer;
   return {
     ...rest,
     method: 'callback',
     next_action: 'promise_callback',
-    agent_instruction:
-      'The call-back for this hand-off is recorded, but the live transfer was withdrawn by a later hand-off on this call. ' +
-      'Do not announce a transfer and do not call transfer_to_office: promise the call-back.',
+    say: RECORDED_CALLBACK_SCRIPT,
+    patientScript: RECORDED_CALLBACK_SCRIPT,
+    agent_instruction: instruction,
   };
 }
 

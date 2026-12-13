@@ -27,7 +27,7 @@ const {
   registerAzulOfficeTransferCallback,
   unregisterAzulOfficeTransferCallback,
 } = await import('./azulSchedulingAgent');
-const { ASK_CALLER_TO_CALL_OFFICE, HANDOFF_NOT_RECORDED_SCRIPT, URGENT_HANDOFF_NOT_RECORDED_SCRIPT } = await import('./azulHandoffOutcome');
+const { ASK_CALLER_TO_CALL_OFFICE, HANDOFF_NOT_RECORDED_SCRIPT, URGENT_HANDOFF_NOT_RECORDED_SCRIPT, RECORDED_CALLBACK_SCRIPT } = await import('./azulHandoffOutcome');
 
 const TRANSFER_NUMBER = '+17605550100';
 const REF = 'ba-0123456789abcdef';
@@ -504,6 +504,10 @@ describe('round 6: a locally refused hand-off takes over nothing', () => {
     release();
     const out = await older;
     expect(out.result.next_action).toBe('promise_callback');
+    expect(out.result.method).toBe('callback');
+    expect(out.result.say).toBe(RECORDED_CALLBACK_SCRIPT);
+    expect(out.result.patientScript).toBe(RECORDED_CALLBACK_SCRIPT);
+    expect(JSON.stringify(out)).not.toContain('Let me connect you');
     expect(JSON.stringify(out)).not.toContain('+17605550100');
     const t = await c.run('transfer_to_office', {});
     expect(c.dial).not.toHaveBeenCalled();
@@ -547,10 +551,24 @@ describe('a recorded cold_transfer is dialled only with next_action transfer_to_
   it('cold_transfer beside next_action promise_callback: no target and no dial', async () => {
     const c = newCall();
     replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, next_action: 'promise_callback' } } }];
-    await c.run('sage_handoff', HANDOFF_ARGS);
+    const answer = await c.run('sage_handoff', HANDOFF_ARGS);
+    // The model is told the call-back, never the transfer.
+    expect(answer.result).toMatchObject({ method: 'callback', next_action: 'promise_callback', say: RECORDED_CALLBACK_SCRIPT, patientScript: RECORDED_CALLBACK_SCRIPT });
+    expect(JSON.stringify(answer)).not.toContain('+17605550100');
+    expect(JSON.stringify(answer)).not.toContain('Let me connect you');
     const t = await c.run('transfer_to_office', {});
     expect(c.dial).not.toHaveBeenCalled();
     expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+    c.end();
+  });
+
+  it('recorded cold_transfer with no transfer number: callback-only answer, no dial', async () => {
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, transferNumberE164: null } } }];
+    const answer = await c.run('sage_handoff', HANDOFF_ARGS);
+    expect(answer.result).toMatchObject({ method: 'callback', next_action: 'promise_callback', say: RECORDED_CALLBACK_SCRIPT });
+    await c.run('transfer_to_office', {});
+    expect(c.dial).not.toHaveBeenCalled();
     c.end();
   });
 

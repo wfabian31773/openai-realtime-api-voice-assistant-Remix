@@ -49,6 +49,7 @@ import {
   URGENT_SAFETY_ADVICE,
   supersededHandoffAnswer,
   withdrawnTransferAnswer,
+  callbackOnlyAnswer,
 } from './azulHandoffOutcome';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
@@ -1502,7 +1503,19 @@ export function createAzulSchedulingAgent(
           ? JSON.stringify({ tool: 'sage_handoff', result: modelAnswerForUnrecorded(outcome, answer, urgent) })
           : transferAnswer && transferWithdrawn
             ? JSON.stringify({ tool: 'sage_handoff', result: withdrawnTransferAnswer(answer ?? {}) })
-            : result;
+            : isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && !transferAnswer
+              ? // Recorded, but its routing cannot be dialled (next_action not
+                // transfer_to_office, or no number): no target was registered,
+                // so the model is told the call-back, never the transfer.
+                JSON.stringify({
+                  tool: 'sage_handoff',
+                  result: callbackOnlyAnswer(
+                    answer ?? {},
+                    'The call-back for this hand-off is recorded, but there is no live transfer for it. ' +
+                      'Do not announce a transfer and do not call transfer_to_office: promise the call-back.',
+                  ),
+                })
+              : result;
 
       // Remember an identity refusal so the next identical attempt is stopped
       // here rather than costing the caller another round trip of silence.
