@@ -1353,9 +1353,74 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'routine oceanside question' });
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
+    // Both stay owed and the sweep files both, each under its own key.
     const filed = await ticketCalls(c.callId);
-    expect(filed).toHaveLength(1);
-    expect(JSON.stringify(filed)).toMatch(/sudden vision loss/);
+    const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(filed).toHaveLength(2);
+    const byKey = Object.fromEntries(filed.map((f, i) => [keys[i], JSON.stringify(f)]));
+    expect(byKey['azul-handoff-' + c.callId + '-cb115-u']).toMatch(/sudden vision loss/);
+    expect(byKey['azul-handoff-' + c.callId + '-cb116']).toMatch(/routine oceanside question/);
+  });
+
+  it('with no timeline at all, the sweep still files the routine obligation waiting behind an urgent one', async () => {
+    const { getAzulTimeline } = await import('../services/toolTimeline');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 140 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 141 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'routine oceanside question' });
+    getAzulTimeline(c.callId)?.splice(0);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const text = JSON.stringify(await ticketCalls(c.callId));
+    expect(text).toMatch(/sudden vision loss/);
+    expect(text).toMatch(/routine oceanside question/);
+  });
+
+  it('a call-back retry that reuses an earlier callbackId never settles an obligation registered after its first filing', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 142 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    // The retry joins call-back 92 again: the service would replay the first ticket.
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'retry callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toContain('azul-handoff-' + c.callId + '-cb142');
+    expect(JSON.stringify(filed)).toMatch(/oceanside transfer question/);
+  });
+
+  it('a queued call-back ticket is dropped when a live transfer connected, even if teardown ran before the queue drained', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 143 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 144 } } },
+    ];
+    let finish: (() => void) | undefined;
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(
+      () => new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, text: '{}' } as never); }),
+    );
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first question' });
+    while (!finish) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'queued question' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+    c.end();
+    finish();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(JSON.stringify(await ticketCalls(c.callId))).not.toMatch(/queued question/);
   });
 
   it('a cancelled-but-not-rebooked reschedule alone fires the urgent rebook ticket (real tool path)', async () => {

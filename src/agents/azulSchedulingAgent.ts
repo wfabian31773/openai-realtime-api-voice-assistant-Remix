@@ -303,12 +303,18 @@ const transferredCalls = new Set<string>();
 // on this call was accepted. Keeps the full handoff packet too, so the ticket
 // routes to the right office instead of the Encinitas default.
 //
-// ONE RECORD PER CALL: the unresolved transfer obligation. It exists from the
-// moment a transfer is registered until a live transfer connects or a ticket is
-// filed for it, and its packet (office plus context) is always the newest
-// registered target's. Dial failures, withdrawn targets and out-of-order dials
-// only ever touch this one record, and the end-of-call sweep reads it before
-// any early return (including "booked"), filing exactly one ticket from it.
+// THE INVARIANT: each call has a list of unresolved transfer obligations, one
+// per registered target still owed, each carrying the sequence number of the
+// hand-off that registered it. A ticket settles exactly the obligations whose
+// sequence is no greater than the filing's covering sequence (and only urgent
+// ones if the ticket is urgent); nothing newer is ever settled by an older
+// filing. A live connect settles everything. The end-of-call sweep files every
+// obligation still outstanding, each under its own key, until none is left.
+//
+// Registration rules: the newest target replaces older ROUTINE obligations (an
+// older office's packet is no longer the call's), an urgent one replaces all
+// older obligations, and a routine target never replaces an urgent one: both
+// stay owed, and both are filed if neither is settled.
 type TransferObligation = {
   handoff: Parameters<typeof fileLocationQueueTicket>[0];
   resultRaw: string;
@@ -316,12 +322,10 @@ type TransferObligation = {
   dialed: boolean;
   /** The registering hand-off's ticket key suffix (see handoffKeySuffix). */
   keySuffix: string;
-  /**
-   * A routine target registered while this urgent packet is owed. It cannot
-   * replace the urgent packet, but it is kept so that, once a ticket settles
-   * the urgent duty, the newer office is still owed (promoted, not lost).
-   */
-  next?: TransferObligation;
+  /** The registering hand-off's per-call sequence (sentHandoffGeneration). */
+  seq: number;
+  /** The shared urgency predicate, applied once at registration. */
+  urgent: boolean;
 };
 
 /**
@@ -352,19 +356,16 @@ function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, 
 function sweepTicketKey(callId: string): string {
   return `azul-sweep-${callId}`;
 }
-const transferObligations = new Map<string, TransferObligation>();
+const transferObligations = new Map<string, TransferObligation[]>();
 
-/** A transfer was registered: the newest packet replaces any older one, undialled. */
-function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string }): void {
-  // An urgent obligation is never replaced by a routine one: the routine
-  // target may still be dialled, but the urgent packet stays owed until an
-  // urgent ticket is filed or a transfer connects.
-  const prior = transferObligations.get(callId);
-  if (prior && isUrgentPacket(prior) && !isUrgentPacket(packet)) {
-    prior.next = { ...packet, dialed: false };
-    return;
-  }
-  transferObligations.set(callId, { ...packet, dialed: false });
+/** A transfer was registered (see the registration rules above). */
+function promiseTransfer(
+  callId: string,
+  packet: { handoff: TransferObligation['handoff']; resultRaw: string; keySuffix: string; seq: number },
+): void {
+  const urgent = isUrgentPacket(packet);
+  const kept = urgent ? [] : (transferObligations.get(callId) ?? []).filter((o) => o.urgent);
+  transferObligations.set(callId, [...kept, { ...packet, urgent, dialed: false }]);
 }
 
 /** The shared urgency predicate, applied to a stored hand-off packet. */
@@ -373,13 +374,11 @@ function isUrgentPacket(packet: { handoff: TransferObligation['handoff']; result
 }
 
 /**
- * A dial for this packet started or failed. Only the newest packet's dial may
- * mark the obligation, so an older dial finishing late changes nothing.
+ * A dial for this packet started or failed. Only a packet still owed may be
+ * marked, so an older (replaced) target's dial finishing late changes nothing.
  */
 function noteTransferDialed(callId: string, packet: { handoff: TransferObligation['handoff'] }): void {
-  const o = transferObligations.get(callId);
-  if (o && o.handoff === packet.handoff) o.dialed = true;
-  else if (o?.next && o.next.handoff === packet.handoff) o.next.dialed = true;
+  for (const o of transferObligations.get(callId) ?? []) if (o.handoff === packet.handoff) o.dialed = true;
 }
 
 // Ticket filings per call run one after another on this chain, so a routine
@@ -391,21 +390,39 @@ function enqueueTicket<T>(callId: string, run: () => Promise<T>): Promise<T> {
   ticketChains.set(callId, next.catch(() => undefined));
   return next;
 }
-
-/**
- * A live transfer connected, or a ticket was filed for the call's hand-off:
- * nothing is owed. With "expected", only that record is settled, so a newer
- * registration that replaced it in the meantime stays owed.
- */
-function settleTransferObligation(callId: string, expected?: TransferObligation, coveredNext?: TransferObligation): void {
-  const o = transferObligations.get(callId);
-  if (expected && o !== expected) return;
-  // A routine target registered after the settling hand-off is not covered by
-  // its ticket: it becomes the obligation. (A live connect settles everything.)
-  if (expected && o?.next && o.next !== coveredNext) {
-    transferObligations.set(callId, o.next);
-    return;
+/** Wait until no filing is queued for the call, including ones queued while waiting. */
+async function drainTicketChain(callId: string): Promise<void> {
+  for (let chain = ticketChains.get(callId); chain; ) {
+    await chain;
+    const next = ticketChains.get(callId);
+    if (next === chain) break;
+    chain = next;
   }
+}
+
+// The covering sequence of each ticket key, taken from its FIRST successful
+// filing. The service replays a key's first ticket, so a retry under the same
+// key (a call-back retry that reuses its callbackId) covers only what that
+// first filing covered, never an obligation registered in between.
+const ticketKeySeqs = new Map<string, Map<string, number>>();
+function coveringSeqFor(callId: string, key: string, seq: number): number {
+  let byKey = ticketKeySeqs.get(callId);
+  if (!byKey) ticketKeySeqs.set(callId, (byKey = new Map()));
+  const first = byKey.get(key);
+  if (first !== undefined) return first;
+  byKey.set(key, seq);
+  return seq;
+}
+
+/** A ticket filed: settle every obligation it covers (see THE INVARIANT). */
+function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean): void {
+  const left = (transferObligations.get(callId) ?? []).filter((o) => !(o.seq <= coveringSeq && (urgentTicket || !o.urgent)));
+  if (left.length > 0) transferObligations.set(callId, left);
+  else transferObligations.delete(callId);
+}
+
+/** A live transfer connected, or the call is over: nothing is owed. */
+function settleTransferObligation(callId: string): void {
   transferObligations.delete(callId);
 }
 
@@ -436,7 +453,16 @@ export function registerAzulOfficeTransferCallback(callId: string, cb: AzulOffic
 export function unregisterAzulOfficeTransferCallback(callId: string): void {
   officeTransferCallbacks.delete(callId);
   transferTargets.delete(callId);
-  transferredCalls.delete(callId);
+  // A filing still queued must see that the transfer connected (a queued
+  // routine call-back ticket is then no longer owed), so the accepted state
+  // outlives teardown until the call's filing queue drains.
+  if (ticketChains.has(callId)) {
+    void drainTicketChain(callId).then(() => {
+      if (!officeTransferCallbacks.has(callId)) transferredCalls.delete(callId);
+    });
+  } else {
+    transferredCalls.delete(callId);
+  }
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
   onCallPages.delete(callId);
@@ -911,6 +937,39 @@ async function readPersistedTimeline(
  *  ends ran 125s and 482s. */
 const ZERO_TOOL_DEAD_END_SECONDS = 45;
 
+/**
+ * File every outstanding transfer obligation, each under its own key, until
+ * none is left: the most urgent, then the oldest, first. Each filing settles
+ * what it covers (THE INVARIANT); a record whose filing failed is still
+ * removed, so the loop ends. With a rebook note, the first ticket is the
+ * merged transfer-plus-rebook ticket under the sweep's own key. True if
+ * anything was filed.
+ */
+async function fileOutstandingObligations(callId: string, callSid: string | undefined, rebookNote?: string): Promise<boolean> {
+  let filedAny = false;
+  for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
+    const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
+    const merge = rebookNote !== undefined && !filedAny;
+    const handoff = merge
+      ? { ...o.handoff, callContext: { ...o.handoff.callContext, reasonForCall: rebookNote + ' Earlier request: ' + (o.handoff.callContext.reasonForCall ?? 'not recorded') } }
+      : o.handoff;
+    const urgent = merge || o.urgent;
+    const filed = await fileLocationQueueTicket(
+      handoff,
+      o.resultRaw,
+      { callId, callSid, ticketKey: merge ? sweepTicketKey(callId) : obligationTicketKey(callId, o) },
+      o.dialed,
+      urgent ? 'urgent' : undefined,
+    );
+    filedAny = true;
+    const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
+    if (rest.length > 0) transferObligations.set(callId, rest);
+    else transferObligations.delete(callId);
+    if (filed) settleCoveredObligations(callId, o.seq, urgent);
+  }
+  return filedAny;
+}
+
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   // Teardown deletes the call's metadata right after starting this sweep, so
   // take it before any await.
@@ -919,12 +978,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
     // Drain until stable: a filing queued while we waited is waited for too.
-    for (let chain = ticketChains.get(callId); chain; ) {
-      await chain;
-      const next = ticketChains.get(callId);
-      if (next === chain) break;
-      chain = next;
-    }
+    await drainTicketChain(callId);
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -970,16 +1024,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       // An outstanding transfer obligation is owed whatever the timeline says
       // (a connected transfer would have settled it), so it is filed before
       // any of the empty-timeline returns below.
-      const owedWithoutTimeline = transferObligations.get(callId);
-      if (owedWithoutTimeline) {
+      if (transferObligations.get(callId)?.length) {
         console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' has no timeline but an unresolved transfer — filing it');
-        await fileLocationQueueTicket(
-          owedWithoutTimeline.handoff,
-          owedWithoutTimeline.resultRaw,
-          { callId, callSid: metaForEmpty?.twilioCallSid, ticketKey: obligationTicketKey(callId, owedWithoutTimeline) },
-          owedWithoutTimeline.dialed,
-          isUrgentPacket(owedWithoutTimeline) ? 'urgent' : undefined,
-        );
+        await fileOutstandingObligations(callId, metaForEmpty?.twilioCallSid);
         return;
       }
       // A ticket already exists for this call → the caller was NOT left with
@@ -1076,36 +1123,17 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // attempt on the same call may still have connected. `transferred` above
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
-    const obligation = transferObligations.get(callId);
-    // One ticket: the obligation's own office and context, with the urgent
-    // rebook note merged in when a reschedule was left incomplete.
-    if (obligation && !transferred) {
-      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer unresolved — filing the newest hand-off's ticket now");
+    const owed = (transferObligations.get(callId)?.length ?? 0) > 0;
+    // Every outstanding obligation is filed under its own key; the urgent
+    // rebook note is merged into the first ticket when a reschedule was left
+    // incomplete.
+    if (owed && !transferred) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
-      const handoff = reschedulePartial
-        ? {
-            ...obligation.handoff,
-            callContext: {
-              ...obligation.handoff.callContext,
-              reasonForCall: rebookNote + ' Earlier request: ' + (obligation.handoff.callContext.reasonForCall ?? 'not recorded'),
-            },
-          }
-        : obligation.handoff;
-      await fileLocationQueueTicket(
-        handoff,
-        obligation.resultRaw,
-        {
-          callId,
-          callSid: meta?.twilioCallSid,
-          // A merged transfer-plus-rebook ticket is the sweep's own.
-          ticketKey: reschedulePartial ? sweepTicketKey(callId) : obligationTicketKey(callId, obligation),
-        },
-        obligation.dialed,
-        reschedulePartial || isUrgentPacket(obligation) ? 'urgent' : undefined,
-      );
+      await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
       return;
     }
-    if (obligation && transferred) {
+    if (owed && transferred) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
 
@@ -1144,6 +1172,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);
     ticketChains.delete(callId);
+    ticketKeySeqs.delete(callId);
   }
 }
 
@@ -1728,18 +1757,14 @@ export function createAzulSchedulingAgent(
           resultRaw: result,
         });
         // The newest target's packet replaces any older office's obligation.
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent) });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, keySuffix: handoffKeySuffix(answer, sentGeneration, urgent), seq: sentGeneration });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
         // nothing: the newer one files its own ticket (or transfers). Urgent
         // duty is never superseded, so an urgent one always files its own.
-        const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
-        // An urgent obligation is never settled by a routine ticket.
-        const owedUrgent = owed ? isUrgentPacket(owed) : false;
-        // A routine target already waiting behind the urgent packet is older
-        // than this hand-off, so this ticket covers it too.
-        const owedNext = owed?.next;
+        // This hand-off's own key: never the cached ticket of another one.
+        const ticketKey = handoffCallId ? handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent)) : undefined;
         const file = async () => {
           // Queued behind another filing: a routine ticket whose caller has since
           // been connected live is no longer owed. A newer hand-off that was
@@ -1754,17 +1779,17 @@ export function createAzulSchedulingAgent(
             {
               callId: metadata?.callId,
               callSid: metadata?.callSid,
-              // This hand-off's own key: never the cached ticket of another one.
-              ...(handoffCallId ? { ticketKey: handoffTicketKey(handoffCallId, handoffKeySuffix(answer, sentGeneration, urgent)) } : {}),
+              ...(ticketKey ? { ticketKey } : {}),
             },
             false,
             // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
             urgent ? 'urgent' : undefined,
           );
-          // The newest hand-off's ticket covers what an older transfer owed,
-          // but only once it is actually filed, and only that same obligation.
-          if (filed && !superseded && handoffCallId && owed && (urgent || !owedUrgent)) {
-            settleTransferObligation(handoffCallId, owed, owedNext);
+          // Once actually filed, it settles the obligations registered before
+          // its key's first filing (THE INVARIANT); an urgent obligation only
+          // if this ticket is urgent too.
+          if (filed && handoffCallId && ticketKey) {
+            settleCoveredObligations(handoffCallId, coveringSeqFor(handoffCallId, ticketKey, sentGeneration), urgent);
           }
           return filed;
         };
