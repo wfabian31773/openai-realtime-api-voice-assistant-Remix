@@ -1577,6 +1577,9 @@ export function createAzulSchedulingAgent(
           resultRaw: result,
         });
         lastTransferPackets.set(handoffCallId, { handoff: handoffContext, resultRaw: result });
+        // A new target replaces an earlier office's failed dial: the sweep must
+        // file the newest packet, not the stale failure.
+        failedTransferAttempts.delete(handoffCallId);
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
