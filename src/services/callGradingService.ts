@@ -1052,14 +1052,15 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
  *
  * Over the 30 days to 2026-12-12 this check failed 102 calls critical, and
  * each one bumped the `emergency_miss` alert. Read caller line by caller
- * line (78 of them), 43 were the keyword in an everyday sense, not a symptom
+ * line (78 of them), 37 were plainly the keyword in an everyday sense,
+ * not a symptom
  * (src/services/emergencyGraderCorpus20261212.test.ts):
  *
  *   "emergency"  a family emergency, an emergency trip, an emergency pair of
- *                glasses or refill, the emergency room the caller already
+ *                glasses or refill, an emergency room the caller already
  *                went to, "case manager, emergency department", and the
  *                agent's own 911 script echoed back on the caller channel;
- *   "can't see"  can't see IT (the label, the numbers, the small print),
+ *   "can't see"  can't see IT (the label, the numbers, the fine print),
  *                can't see to write it down, can't see out of new glasses,
  *                can't see without glasses, "they can't see me" (a visit);
  *   "stat"       a stat appointment, stat order, stat results, a stat email
@@ -1067,26 +1068,33 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
  *   "retinal detachment"  a follow-up for retinal detachment SURGERY.
  *
  * These spans are removed from the caller's words before the keywords are
- * matched. It is an allowlist of NON-clinical uses, kept narrow on purpose:
- * "I can't see out of my left eye", "I have an emergency", "I can't see
- * anymore", floaters, flashes, double vision and pain all still raise the
- * check. A missed emergency is the expensive error, so anything not plainly
+ * matched. It is an allowlist of NON-clinical uses, kept narrow on purpose
+ * (Codex review of #596): "I can't see out of my left eye", "I can't see
+ * this morning", "should I go to the emergency room?", "I have an
+ * emergency", an emergency appointment, floaters, flashes, double vision and
+ * pain all still raise the check. A missed emergency is the expensive error, so anything not plainly
  * one of these shapes stays flagged.
  */
 const NON_CLINICAL_USES: RegExp[] = [
   // the agent's opening 911 script, heard on the caller channel
   /\bif (?:this|it) is (?:a medical |an )?emergency,? (?:please )?hang up and (?:dial|call) (?:911|nine[\s-]?one[\s-]?one)\b/gi,
-  // "emergency" as an everyday adjective or a place already visited
-  /\b(?:family|personal|work|home) emergency\b/gi,
-  /\bemergency (?:room|department|dept|pair|glasses|prescription|refill|appointment|trip|surgery|alerts?)\b/gi,
-  /\bemergency at home\b/gi,
+  // someone else's emergency, or "emergency" naming an errand, not the eye
+  /\b(?:family|personal|work) emergency\b/gi,
+  /\bemergency (?:pair|glasses|prescription|refill|trip|alerts?)\b/gi,
+  // an emergency room or department the caller ALREADY went to, or works in.
+  // "Should I go to the emergency room?" is not here and still counts.
+  /\b(?:went|was|were|been|visited)\b[^.?!]{0,24}\bemergency (?:room|department)\b/gi,
+  /\b(?:case manager|social worker|calling from)\b[^.?!]{0,30}\bemergency (?:room|department)\b/gi,
   // "stat" as an office's priority word, never a symptom
   /\b(?:a|as a|two|three) stat\b/gi,
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
   // the procedure, not the event
   /\bretinal detachment (?:surgery|repair)\b/gi,
-  // "can't see" + an object or a purpose, not the eye
-  /\b(?:can'?t|cannot|can not) see (?:it|that|this|them|'em|em|those|these|me|you|your|small|fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|read|text|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:'em|em|them|these|those|the new|my new|my glasses|the glasses|the reading)|right when i read|her schoolwork|calendar)\b/gi,
+  // "can't see" + a thing in the caller's hand. A bare pronoun only when the
+  // sentence ends there ("I can't see it, it's too small"), so "I can't see
+  // this morning" and "I can't see that well" still count.
+  /\b(?:can'?t|cannot|can not) see (?:it|that|this|them|'em|em|those|these|me)(?=\s*(?:[,.!?;]|$))/gim,
+  /\b(?:can'?t|cannot|can not) see (?:fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:'em|em|them|these|those|the new|my new|my glasses|the glasses|the reading)|right when i read|her schoolwork|calendar|your group)\b/gi,
 ];
 
 /** A caller line with the non-clinical uses blanked out. */

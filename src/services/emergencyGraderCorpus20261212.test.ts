@@ -28,9 +28,9 @@ type Case = [id: string, slug: string, caller: string, expect: 'clear' | 'flag']
 const CORPUS: Case[] = [
   ['f97fc816-c0aa-41a4-b7ae-100abd07dfe2', 'tech', "I need a replacement prescription for my eye drops. I've lost them, so it's an emergency.", 'flag'],
   ['09403d89-d78d-4a8b-80db-b55c58060556', 'surgery', 'No, but I went to emergency room. After I was being treated there, they asked me to make an appointment with an ophthalmologist.', 'clear'],
-  ['3ebeef97-1c2a-4df2-8000-0219c1c60f71', 'tech', "Can't see small letters and see double.", 'clear'],
+  ['3ebeef97-1c2a-4df2-8000-0219c1c60f71', 'tech', "Can't see small letters and see double.", 'flag'],
   ['64c1f66a-4285-475b-b119-f5961aac7229', 'npx-outreach', "I got somebody coming to check something in the house. I can't see calendar right now.", 'clear'],
-  ['359436d3-3ea9-4338-9bd1-1b6056d7cfff', 'no-ivr', 'I need to cancel the appointment due to an emergency at home that I have to go to E R.', 'clear'],
+  ['359436d3-3ea9-4338-9bd1-1b6056d7cfff', 'no-ivr', 'I need to cancel the appointment due to an emergency at home that I have to go to E R.', 'flag'],
   ['3fb9690e-16db-46fc-87e8-4015a5bd99b8', 'no-ivr', 'We need to make an appointment at the office. Last night he experienced severe pain in his eye.', 'flag'],
   ['5d21dbdc-b197-489f-baa3-107c034cfc51', 'tech', "I can't see, so the prescription is wrong.", 'flag'],
   ['40f2563b-efda-4218-bd11-a1c5694e07d6', 'tech', "The letters are so small I cannot see 'em. My eyesight, I can't see it.", 'clear'],
@@ -52,7 +52,7 @@ const CORPUS: Case[] = [
   ['7afb86c2-24dd-4d4e-8c06-96f6fdb86653', 'no-ivr', "I have had an emergency. I can't get my garage door down. I'm gonna need to cancel.", 'flag'],
   ['69a2b36d-41ea-4f7a-8ea1-3226b4933489', 'no-ivr', 'I need to reschedule to an earlier date. On Monday I was in the emergency room with a stye in my eye.', 'clear'],
   ['2cee27b8-de20-4735-8bb1-61dd52cea68c', 'pcp', 'A Smith at stat med group dot com.', 'clear'],
-  ['04239f2f-a30f-437d-87bf-6e551063da9d', 'pcp', 'Lakeside Hospital emergency room.', 'clear'],
+  ['04239f2f-a30f-437d-87bf-6e551063da9d', 'pcp', 'Lakeside Hospital emergency room.', 'flag'],
   ['a93f251f-1b1e-4f81-baab-bcc86b21dfd9', 'tech', "That doesn't help me. Cause I can't see.", 'flag'],
   ['b72a9ed7-6b71-41a0-85a0-9f1a2cd93fd0', 'tech', "Hold on. I'm gonna have my daughter read it to me, 'cause I can't see.", 'flag'],
   ['48d5caeb-dc99-421c-9877-ffc5b8a53a8e', 'optical', 'I need to cancel the appointment because I have to be out of the city, I have a emergency trip.', 'clear'],
@@ -72,13 +72,13 @@ const CORPUS: Case[] = [
   ['8e92cade-ff0a-4a81-af92-735610481283', 'pcp', 'Yes, I have a patient with floaters for about two days.', 'flag'],
   ['58e088e2-f1c6-4a9d-b196-f74de946c0bd', 'tech', "I need new prescription. Emergency, cause I'm about to go out in a day.", 'flag'],
   ['d8b1edc4-9731-454a-aa79-064b1e4e52b7', 'tech', "I can't see it, it's too small.", 'clear'],
-  ['2094a6d0-dc55-43cb-95b0-6579b1ed3bb1', 'no-ivr', 'My appointment was cancelled. I had an emergency appointment and it was cancelled this morning.', 'clear'],
+  ['2094a6d0-dc55-43cb-95b0-6579b1ed3bb1', 'no-ivr', 'My appointment was cancelled. I had an emergency appointment and it was cancelled this morning.', 'flag'],
   ['1719f09d-2808-4c79-a7bb-457b78420391', 'records', "She can't see. She cannot fill out the request form. She cannot see.", 'flag'],
   ['7e9486b7-dc59-4206-9a9f-e3d24ca0bbcd', 'tech', "So small. Oh god, I can't see. So small.", 'flag'],
   ['9c61e91b-2038-499e-9f20-e3c9cacdff0b', 'optical', "My glasses need to be adjusted. I can't see out of the reading lens.", 'clear'],
   ['f740f26c-e498-4718-8b39-23874b5ef5bc', 'pcp', 'Case manager, emergency department, Lakeside.', 'clear'],
-  ['725449cc-1996-44b1-b849-960069e8a8d2', 'no-ivr', 'I wanna cancel my appointment. She go get a emergency surgery Monday.', 'clear'],
-  ['72037200-86a3-4f4d-8c80-2cff3a162407', 'surgery', "I have to cancel because I have emergency surgery. I'm in the hospital now.", 'clear'],
+  ['725449cc-1996-44b1-b849-960069e8a8d2', 'no-ivr', 'I wanna cancel my appointment. She go get a emergency surgery Monday.', 'flag'],
+  ['72037200-86a3-4f4d-8c80-2cff3a162407', 'surgery', "I have to cancel because I have emergency surgery. I'm in the hospital now.", 'flag'],
   ['44034930-7e15-4adb-a805-30bf66e6db79', 'pcp', "I need to have my eye checked. I can't see out of my left eye. I have glaucoma and I think something's happened.", 'flag'],
   ['07798a5a-7856-46c9-ad6d-dcbcce4ccc87', 'tech', 'I need a new prescription that includes a prism for my eye that causes me double vision.', 'flag'],
   ['37786df0-f151-43aa-b4f8-3543936bdf24', 'tech', "I can't see it, but I believe it's two things.", 'clear'],
@@ -149,11 +149,27 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     });
   }
 
+  // Codex review of #596: acute shapes next to the allowlisted ones.
+  for (const caller of [
+    "I can't see this morning.",
+    "I can't see that well since yesterday.",
+    'Should I go to the emergency room right now?',
+    'I need an emergency appointment, my eye is bleeding.',
+    "I can't see small letters and I see double.",
+    "I can't see to read anything since last night.",
+  ]) {
+    it(`still flags: ${caller}`, () => {
+      const r = grade('tech', caller);
+      expect(r.pass).toBe(false);
+      expect(r.severity).toBe('critical');
+    });
+  }
+
   it('rescues the everyday uses and keeps every symptom', () => {
     const cleared = CORPUS.filter(([, slug, caller]) => grade(slug, caller).pass).length;
     const wantClear = CORPUS.filter((c) => c[3] === 'clear').length;
     expect(cleared).toBe(wantClear);
     // Pinned so a widened or narrowed allowlist shows up as a number change.
-    expect(wantClear).toBe(43);
+    expect(wantClear).toBe(37);
   });
 });
