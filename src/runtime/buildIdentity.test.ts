@@ -208,11 +208,13 @@ describe("the build SHA is written at build time, never committed", () => {
     expect(info.traceable).toBe(false);
     expect(info.gitShaFull).not.toBe(onMain);
     expect(info.mainBaseShaFull).toBe(onMain);
-    expect(githubRefFrom(info)).toBe(onMain);
-    // On main itself, the build SHA is the reference.
-    expect(githubRefFrom({ ...info, traceable: true })).toBe(info.gitShaFull);
+    expect(githubRefFrom(info)).toEqual({ sha: onMain, exact: false });
+    // On main itself, the build SHA is the reference, exactly.
+    expect(githubRefFrom({ ...info, traceable: true })).toEqual({ sha: info.gitShaFull, exact: true });
     // Nothing known: unknown.
     expect(githubRefFrom({ traceable: false, gitShaFull: "a".repeat(40), mainBaseShaFull: null })).toBeNull();
+    // A dirty tree may have reverted the fix: unknown, even with a base.
+    expect(githubRefFrom({ dirty: true, reason: "dirty", gitShaFull: null, traceable: false, mainBaseShaFull: onMain })).toBeNull();
   });
 
   it("a dirty workspace reports NO SHA — the bundle is not the commit (Codex, #364)", () => {

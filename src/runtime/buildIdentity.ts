@@ -65,13 +65,22 @@ export function deployedBuildSha(read: () => Partial<BuildInfo> = getBuildInfo):
  * on origin/main, otherwise the newest commit the build shares with origin/main
  * (a Replit workspace commit, or a dirty build). null = unknown.
  */
-export function deployedGithubRef(read: () => Partial<BuildInfo> = getBuildInfo): string | null {
+export interface GithubRef {
+  sha: string;
+  /** true: the build IS this commit. false: the build contains it (base), so "not contained" proves nothing. */
+  exact: boolean;
+}
+export function deployedGithubRef(read: () => Partial<BuildInfo> = getBuildInfo): GithubRef | null {
   return githubRefFrom(buildSnapshot(read));
 }
-export function githubRefFrom(b: Partial<BuildInfo>): string | null {
-  if (b.traceable === true && typeof b.gitShaFull === "string") return b.gitShaFull;
-  if (typeof b.mainBaseShaFull === "string") return b.mainBaseShaFull;
-  return b.traceable === null && typeof b.gitShaFull === "string" ? b.gitShaFull : null;
+export function githubRefFrom(b: Partial<BuildInfo>): GithubRef | null {
+  // A dirty or unreadable tree may have reverted anything: unknown (Codex, #597).
+  if (b.dirty === true || (b.reason != null && b.reason !== undefined)) return null;
+  if (typeof b.gitShaFull !== "string") return null;
+  if (b.traceable === false) {
+    return typeof b.mainBaseShaFull === "string" ? { sha: b.mainBaseShaFull, exact: false } : null;
+  }
+  return { sha: b.gitShaFull, exact: true };
 }
 
 /**

@@ -10,7 +10,7 @@
  * linked PR costs three more.
  */
 import { pool } from '../db';
-import { deployedGithubRef } from '../../src/runtime/buildIdentity';
+import { deployedGithubRef, type GithubRef } from '../../src/runtime/buildIdentity';
 import {
   ciStateFrom,
   effectSinceMerge,
@@ -71,14 +71,18 @@ async function allPages<T>(path: string): Promise<{ items: T[]; complete: boolea
   return { items, complete: false };
 }
 
-async function isLive(mergeSha: string, buildSha: string | null): Promise<boolean | null> {
-  if (!buildSha) return null;
-  const key = `${mergeSha}..${buildSha}`;
+async function isLive(mergeSha: string, ref: GithubRef | null): Promise<boolean | null> {
+  if (!ref) return null;
+  const buildSha = ref.sha;
+  const key = `${mergeSha}..${buildSha}..${ref.exact}`;
   if (liveCache.has(key)) return liveCache.get(key)!;
   try {
     const c = await gh<{ status: string }>(`/compare/${mergeSha}...${buildSha}`);
-    const live = c.status === 'ahead' || c.status === 'identical';
-    liveCache.set(key, live);
+    const contained = c.status === 'ahead' || c.status === 'identical';
+    // A base the build sits on proves containment, never absence: the workspace
+    // may hold the fix on top of a stale origin/main (Codex, #597).
+    const live = contained ? true : ref.exact ? false : null;
+    if (live !== null) liveCache.set(key, live);
     return live;
   } catch {
     return null;
@@ -106,7 +110,7 @@ function listFacts(pr: any): PrFacts {
 }
 
 /** Adds what the card needs beyond the list: live state, or mergeability, CI and Codex. */
-async function hydrate(listed: PrFacts, buildSha: string | null): Promise<PrFacts> {
+async function hydrate(listed: PrFacts, buildSha: GithubRef | null): Promise<PrFacts> {
   const base: PrFacts = { ...listed };
   const pr = { number: base.number };
   if (base.merged) {
@@ -164,7 +168,7 @@ async function categoryTrends(keys: string[]): Promise<Map<string, Array<{ d: st
 export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResponse> {
   // A GitHub commit the running build contains (see deployedGithubRef).
   const buildSha = deployedGithubRef();
-  const head = { repo: REPO, checkedAt: new Date().toISOString(), buildSha };
+  const head = { repo: REPO, checkedAt: new Date().toISOString(), buildSha: buildSha?.sha ?? null };
   if (!process.env.OBSERVATORY_GITHUB_TOKEN) {
     return { ...head, configured: false, byCategory: {} };
   }
