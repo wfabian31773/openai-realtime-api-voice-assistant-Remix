@@ -74,6 +74,20 @@ function isAncestorOfMain() {
   }
 }
 
+/**
+ * The newest commit this build shares with origin/main (local git, no fetch).
+ * Replit publishes can build a workspace commit GitHub never sees (traceable
+ * false); this still says which GitHub commits the bundle contains, so the
+ * Observatory fix tracker can tell a merged fix is live (2026-12-13: the first
+ * publish after #594 served 9a860cf, unknown to GitHub). null when there is no
+ * origin/main or no common commit.
+ */
+function mainBase(ref) {
+  if (git(["rev-parse", "--verify", "--quiet", "origin/main"]) === null) return null;
+  const base = git(["merge-base", ref, "origin/main"]);
+  return base && /^[0-9a-f]{40}$/.test(base) ? base : null;
+}
+
 /** "dirty" = uncommitted changes, "status_unreadable" = git status could not run, null = clean. Ignored files never count. */
 function dirtiness() {
   const status = git(["status", "--porcelain", "--untracked-files=normal"]);
@@ -135,6 +149,7 @@ function buildInfo() {
       dirty: unclean === "dirty" ? true : null,
       reason: unclean,
       baseShaFull: sha,
+      mainBaseShaFull: mainBase(sha),
     };
   }
   return {
@@ -144,6 +159,7 @@ function buildInfo() {
     traceable: sha ? isAncestorOfMain() : null,
     dirty: sha ? false : null,
     reason: sha ? null : whyNoSha(),
+    mainBaseShaFull: sha ? mainBase(sha) : null,
   };
 }
 

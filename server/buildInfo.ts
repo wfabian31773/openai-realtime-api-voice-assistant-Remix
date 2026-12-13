@@ -25,6 +25,8 @@ export interface BuildInfo {
    * the SHA was read, or when the file itself could not be read.
    */
   reason?: BuildShaReason | null;
+  /** Newest commit shared with origin/main at build time (even for a workspace-only or dirty build). */
+  mainBaseShaFull?: string | null;
 }
 
 export const BUILD_SHA_REASONS = ['git_unavailable', 'not_a_repository', 'head_unreadable', 'dirty', 'status_unreadable'] as const;
@@ -41,8 +43,9 @@ export function getBuildInfo(file: string = path.join(process.cwd(), 'build-info
       traceable: typeof j.traceable === 'boolean' ? j.traceable : null,
       dirty: typeof j.dirty === 'boolean' ? j.dirty : null,
       reason: (BUILD_SHA_REASONS as readonly string[]).includes(j.reason) ? (j.reason as BuildShaReason) : null,
+      mainBaseShaFull: typeof j.mainBaseShaFull === 'string' && /^[0-9a-f]{40}$/.test(j.mainBaseShaFull) ? j.mainBaseShaFull : null,
     };
   } catch {
-    return { builtAt: null, gitSha: null, gitShaFull: null, traceable: null, dirty: null, reason: null };
+    return { builtAt: null, gitSha: null, gitShaFull: null, traceable: null, dirty: null, reason: null, mainBaseShaFull: null };
   }
 }

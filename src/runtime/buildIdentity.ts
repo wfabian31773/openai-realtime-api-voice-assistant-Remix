@@ -61,6 +61,20 @@ export function deployedBuildSha(read: () => Partial<BuildInfo> = getBuildInfo):
 }
 
 /**
+ * Which GitHub commit to compare a merged PR against: the build SHA when it is
+ * on origin/main, otherwise the newest commit the build shares with origin/main
+ * (a Replit workspace commit, or a dirty build). null = unknown.
+ */
+export function deployedGithubRef(read: () => Partial<BuildInfo> = getBuildInfo): string | null {
+  return githubRefFrom(buildSnapshot(read));
+}
+export function githubRefFrom(b: Partial<BuildInfo>): string | null {
+  if (b.traceable === true && typeof b.gitShaFull === "string") return b.gitShaFull;
+  if (typeof b.mainBaseShaFull === "string") return b.mainBaseShaFull;
+  return b.traceable === null && typeof b.gitShaFull === "string" ? b.gitShaFull : null;
+}
+
+/**
  * What /voice/health says about the build beside its SHA (v255). From v144 to
  * v254 every publish read buildSha null and nothing said why. `builtAt` null
  * means the running process could not read build-info.json at all (the build

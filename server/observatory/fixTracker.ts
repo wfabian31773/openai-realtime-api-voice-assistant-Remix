@@ -10,7 +10,7 @@
  * linked PR costs three more.
  */
 import { pool } from '../db';
-import { deployedBuildSha } from '../../src/runtime/buildIdentity';
+import { deployedGithubRef } from '../../src/runtime/buildIdentity';
 import {
   ciStateFrom,
   effectSinceMerge,
@@ -162,7 +162,8 @@ async function categoryTrends(keys: string[]): Promise<Map<string, Array<{ d: st
 }
 
 export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResponse> {
-  const buildSha = deployedBuildSha();
+  // A GitHub commit the running build contains (see deployedGithubRef).
+  const buildSha = deployedGithubRef();
   const head = { repo: REPO, checkedAt: new Date().toISOString(), buildSha };
   if (!process.env.OBSERVATORY_GITHUB_TOKEN) {
     return { ...head, configured: false, byCategory: {} };

@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import {
+  githubRefFrom,
   COLUMNS_SQL,
   OLD_CORE_MARKER,
   STAMP_SQL,
@@ -193,6 +194,27 @@ describe("the build SHA is written at build time, never committed", () => {
     expect(info.dirty).toBe(false);
   });
 
+  it("a workspace commit GitHub never saw still names the origin/main commit under it (Replit, 2026-12-13)", () => {
+    const dir = tmp();
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: dir, stdio: "pipe" }).toString().trim();
+    const commit = (m: string) => git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", m);
+    git("init", "-q");
+    commit("on github");
+    const onMain = git("rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", onMain);
+    commit("replit workspace commit");
+    execFileSync("node", [script], { cwd: dir, stdio: "pipe" });
+    const info = getBuildInfo(path.join(dir, "build-info.json"));
+    expect(info.traceable).toBe(false);
+    expect(info.gitShaFull).not.toBe(onMain);
+    expect(info.mainBaseShaFull).toBe(onMain);
+    expect(githubRefFrom(info)).toBe(onMain);
+    // On main itself, the build SHA is the reference.
+    expect(githubRefFrom({ ...info, traceable: true })).toBe(info.gitShaFull);
+    // Nothing known: unknown.
+    expect(githubRefFrom({ traceable: false, gitShaFull: "a".repeat(40), mainBaseShaFull: null })).toBeNull();
+  });
+
   it("a dirty workspace reports NO SHA — the bundle is not the commit (Codex, #364)", () => {
     for (const dirty of ["tracked", "untracked"] as const) {
       const dir = tmp();
@@ -316,7 +338,7 @@ describe("the build SHA is written at build time, never committed", () => {
 
   it("a missing file reads as null on every field", () => {
     expect(getBuildInfo(path.join(tmp(), "build-info.json"))).toEqual({
-      builtAt: null, gitSha: null, gitShaFull: null, traceable: null, dirty: null, reason: null,
+      builtAt: null, gitSha: null, gitShaFull: null, traceable: null, dirty: null, reason: null, mainBaseShaFull: null,
     });
   });
 
