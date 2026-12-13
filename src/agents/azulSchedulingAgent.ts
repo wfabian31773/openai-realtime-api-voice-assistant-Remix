@@ -352,6 +352,10 @@ function officeKey(v: unknown): string | undefined {
   const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
   return s || undefined;
 }
+/** An office from a routing team name ('Oceanside OCS', 'Encinitas Front'). */
+function officeFromTeam(v: unknown): string | undefined {
+  return typeof v === 'string' ? officeKey(v.replace(/\s+(ocs|front|team|queue|desk|office)\s*$/i, '')) : undefined;
+}
 /** Same office, or one side unknown (then the old per-call rule applies). */
 function sameOffice(a: string | undefined, b: string | undefined): boolean {
   return a === undefined || b === undefined || a === b;
@@ -398,6 +402,38 @@ function sweepTicketKey(callId: string): string {
 }
 const transferObligations = new Map<string, TransferObligation[]>();
 
+/**
+ * PENDING FILINGS: a hand-off's own ticket whose post failed (it may still
+ * have saved), one entry per ticket key, per call. The entry holds the key's
+ * first payload and original coverage; a repeat failure under the same key
+ * only counts the attempt, and a success under the key settles the entry. So
+ * the sweep files each key once (with its retries), never a duplicate.
+ * Registrations (transfer targets) stay in transferObligations.
+ */
+type PendingFiling = TransferObligation & { ticketKey: string; failures: number };
+const pendingFilings = new Map<string, Map<string, PendingFiling>>();
+function notePendingFiling(callId: string, o: TransferObligation & { ticketKey: string }): void {
+  let byKey = pendingFilings.get(callId);
+  if (!byKey) pendingFilings.set(callId, (byKey = new Map()));
+  const first = byKey.get(o.ticketKey);
+  if (first) first.failures += 1;
+  else byKey.set(o.ticketKey, { ...o, failures: 1 });
+}
+function settlePendingFiling(callId: string, ticketKey: string): void {
+  const byKey = pendingFilings.get(callId);
+  if (!byKey) return;
+  byKey.delete(ticketKey);
+  if (byKey.size === 0) pendingFilings.delete(callId);
+}
+/** Keep only the pending filings that pass the filter. */
+function keepPendingFilings(callId: string, keep: (o: PendingFiling) => boolean): void {
+  for (const [key, o] of pendingFilings.get(callId) ?? []) if (!keep(o)) settlePendingFiling(callId, key);
+}
+/** Everything still owed on the call: registrations and pending filings. */
+function outstandingObligations(callId: string): TransferObligation[] {
+  return [...(transferObligations.get(callId) ?? []), ...(pendingFilings.get(callId)?.values() ?? [])];
+}
+
 /** A transfer was registered (see the registration rules above). */
 function promiseTransfer(
   callId: string,
@@ -407,7 +443,7 @@ function promiseTransfer(
   // the request's method, so recomputing it here could read urgent as routine.
   // An urgent obligation is replaced only by an urgent one for the same office.
   const kept = (transferObligations.get(callId) ?? []).filter(
-    (o) => o.ticketKey !== undefined || (o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office))),
+    (o) => o.urgent && (!packet.urgent || !sameOffice(o.office, packet.office)),
   );
   transferObligations.set(callId, [...kept, { ...packet, dialed: false }]);
 }
@@ -600,16 +636,17 @@ function coveringFor(callId: string, key: string, first: KeyCovering): KeyCoveri
 
 /** A ticket filed: settle every obligation it covers (see THE INVARIANT). */
 function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string): void {
-  const left = (transferObligations.get(callId) ?? []).filter(
-    (o) => !(o.seq <= coveringSeq && (!o.urgent || (urgentTicket && sameOffice(o.office, office)))),
-  );
+  const covered = (o: TransferObligation) => o.seq <= coveringSeq && (!o.urgent || (urgentTicket && sameOffice(o.office, office)));
+  const left = (transferObligations.get(callId) ?? []).filter((o) => !covered(o));
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
+  keepPendingFilings(callId, (o) => !covered(o));
 }
 
 /** A live transfer connected, or the call is over: nothing is owed. */
 function settleTransferObligation(callId: string): void {
   transferObligations.delete(callId);
+  pendingFilings.delete(callId);
 }
 
 /**
@@ -618,11 +655,10 @@ function settleTransferObligation(callId: string): void {
  * sweep still retries, and an urgent obligation for a different office.
  */
 function settleOnConnect(callId: string, office = connectedOffices.get(callId)): void {
-  const left = (transferObligations.get(callId) ?? []).filter(
-    (o) => o.urgent && (o.ticketKey !== undefined || !sameOffice(o.office, office)),
-  );
+  const left = (transferObligations.get(callId) ?? []).filter((o) => o.urgent && !sameOffice(o.office, office));
   if (left.length > 0) transferObligations.set(callId, left);
   else transferObligations.delete(callId);
+  keepPendingFilings(callId, (o) => o.urgent);
 }
 
 // On-call pages already placed, per call. Urgent duty is never superseded, so
@@ -1255,12 +1291,15 @@ const isPartialReschedule = (resultRaw: string): boolean =>
  * removed, so the loop ends.
  */
 async function fileOutstandingObligations(callId: string, callSid: string | undefined): Promise<void> {
-  for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
+  for (let list = outstandingObligations(callId); list.length > 0; list = outstandingObligations(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
     const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office);
-    const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
-    if (rest.length > 0) transferObligations.set(callId, rest);
-    else transferObligations.delete(callId);
+    if (o.ticketKey) settlePendingFiling(callId, o.ticketKey);
+    else {
+      const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
+      if (rest.length > 0) transferObligations.set(callId, rest);
+      else transferObligations.delete(callId);
+    }
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
     if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office);
@@ -1348,7 +1387,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       // An outstanding transfer obligation is owed whatever the timeline says
       // (a connected transfer would have settled it), so it is filed before
       // any of the empty-timeline returns below.
-      if (transferObligations.get(callId)?.length) {
+      if (outstandingObligations(callId).length) {
         console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' has no timeline but an unresolved transfer — filing it');
         await fileOutstandingObligations(callId, metaForEmpty?.twilioCallSid);
         return;
@@ -1444,9 +1483,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // attempt on the same call may still have connected. `transferred` above
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
-    const before = transferObligations.get(callId)?.length ?? 0;
+    const before = outstandingObligations(callId).length;
     if (transferred) settleOnConnect(callId);
-    const owed = (transferObligations.get(callId)?.length ?? 0) > 0;
+    const owed = outstandingObligations(callId).length > 0;
     if (transferred && before > 0 && !owed) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
@@ -2004,7 +2043,6 @@ export function createAzulSchedulingAgent(
         }),
       }));
 
-      const handoffOffice = officeKey((args as { locationName?: unknown }).locationName);
       const handoffContext = {
         handoffReason: args.handoffReason,
         patient: { name: effectiveName, dob: effectiveDob, phone: patientPhone ?? metadata?.callerPhone },
@@ -2017,6 +2055,13 @@ export function createAzulSchedulingAgent(
       // instantly fell back to the callback apology).
       const answer = unwrapToolAnswer(result);
       const parsed: any = answer ?? {};
+      // The office this hand-off is for: the routing answer's locationName,
+      // then its queueTeam (its team suffix dropped), then the request's own
+      // locationName. Unknown only when none says.
+      const handoffOffice =
+        officeKey(parsed.locationName) ??
+        officeFromTeam(parsed.queueTeam) ??
+        officeKey((args as { locationName?: unknown }).locationName);
       // Fail closed: only an ok: true answer with nothing contrary is a
       // recorded hand-off. See azulHandoffOutcome.ts.
       const outcome = classifyHandoffAnswer(answer);
@@ -2149,15 +2194,15 @@ export function createAzulSchedulingAgent(
               });
           // The post failed, but the ticket may have saved: the sweep retries
           // this exact key, never a different one.
+          // One entry per key: a repeat failure under it only counts the attempt.
           if (!filed && handoffCallId && ticketKey && !callOver) {
-            transferObligations.set(handoffCallId, [
-              ...(transferObligations.get(handoffCallId) ?? []),
-              {
-                handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey,
-                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
-              },
-            ]);
+            notePendingFiling(handoffCallId, {
+              handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent, ticketKey,
+              coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
+            });
           }
+          // A success under the key settles its pending entry.
+          if (filed && handoffCallId && ticketKey && !callOver) settlePendingFiling(handoffCallId, ticketKey);
           // Once actually filed, it settles the obligations registered before
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.

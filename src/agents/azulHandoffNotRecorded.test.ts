@@ -2503,4 +2503,106 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(text).toMatch(/wants an Oceanside appointment sooner/);
     expect(text).not.toMatch(/unresolved_call_end/);
   });
+
+  describe('round 11: one pending filing per ticket key; the office comes from the routing answer', () => {
+    const keyOf = (f: unknown[]) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey;
+    const { locationName: _drop, ...NO_OFFICE } = HANDOFF_ARGS;
+
+    it('two failed posts under one call-back key leave one pending entry: the sweep files that key once, with its first payload', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 301 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 301 } } },
+      ];
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback wording' });
+      await new Promise((r) => setTimeout(r, 300));
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'retry callback wording' });
+      await new Promise((r) => setTimeout(r, 300));
+      const before = (await ticketCalls(c.callId)).length;
+      expect(before).toBe(2);
+      const key = keyOf((await ticketCalls(c.callId))[0]);
+      c.end();
+      for (let i = 0; i < 3; i++) {
+        vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+      }
+      await sweepAzulUnresolvedCall(c.callId);
+      const swept = (await ticketCalls(c.callId)).slice(before);
+      // One entry: one bounded retry run (3 attempts), never a 4th post for a duplicate.
+      expect(swept.map(keyOf)).toEqual(Array(3).fill(key));
+      for (const f of swept) {
+        expect(JSON.stringify(f)).toMatch(/first callback wording/);
+        expect(JSON.stringify(f)).not.toMatch(/retry callback wording/);
+      }
+      expect(errors.mock.calls.filter((a) => String(a[0]).includes('SWEEP_TICKET_UNFILED'))).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('a success under the key settles its pending entry: the sweep files nothing more under it', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 302 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 302 } } },
+      ];
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback wording' });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'retry callback wording' });
+      await new Promise((r) => setTimeout(r, 300));
+      const before = (await ticketCalls(c.callId)).length;
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect((await ticketCalls(c.callId)).length).toBe(before);
+    });
+
+    it('with no office argument, the office comes from the answer\'s queueTeam: an Encinitas urgent ticket leaves the Oceanside obligation', async () => {
+      const c = newCall();
+      replies.sage_handoff = [urgentTransfer('Oceanside', 303), { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 304 } } }];
+      await c.run('sage_handoff', { ...NO_OFFICE, handoffReason: 'urgent_symptom', reasonForCall: 'oceanside urgent' });
+      await c.run('sage_handoff', { ...URGENT, locationName: 'Encinitas', reasonForCall: 'encinitas urgent callback' });
+      await new Promise((r) => setTimeout(r, 300));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const text = JSON.stringify(await ticketCalls(c.callId));
+      expect(text).toMatch(/encinitas urgent callback/);
+      expect(text).toMatch(/oceanside urgent/);
+    });
+
+    it('the answer\'s locationName wins over a different request argument', async () => {
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: undefined, locationName: 'Oceanside', callbackId: 305 } } },
+        { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 306 } } },
+      ];
+      // The request says Encinitas, but the service routed it to Oceanside.
+      await c.run('sage_handoff', URGENT_AT('Encinitas', 'routed to oceanside urgent'));
+      await c.run('sage_handoff', { ...URGENT, locationName: 'Encinitas', reasonForCall: 'encinitas urgent callback' });
+      await new Promise((r) => setTimeout(r, 300));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const text = JSON.stringify(await ticketCalls(c.callId));
+      expect(text).toMatch(/encinitas urgent callback/);
+      expect(text).toMatch(/routed to oceanside urgent/);
+    });
+
+    it('with neither the answer nor the argument naming an office, the old per-call rule applies: any urgent ticket settles it', async () => {
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: undefined, callbackId: 307 } } },
+        { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 308 } } },
+      ];
+      await c.run('sage_handoff', { ...NO_OFFICE, handoffReason: 'urgent_symptom', reasonForCall: 'unknown office urgent' });
+      await c.run('sage_handoff', { ...URGENT, locationName: 'Encinitas', reasonForCall: 'encinitas urgent callback' });
+      await new Promise((r) => setTimeout(r, 300));
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const text = JSON.stringify(await ticketCalls(c.callId));
+      expect(text).toMatch(/encinitas urgent callback/);
+      expect(text).not.toMatch(/unknown office urgent/);
+    });
+  });
 });
