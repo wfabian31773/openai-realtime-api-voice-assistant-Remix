@@ -160,6 +160,8 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     'I was told to go to the emergency room.',
     'I need retinal detachment surgery immediately.',
     "Both my eyes went dark and I can't see out of them.",
+    "Since this morning I can't see the screen with my left eye.",
+    "I woke up and I can't see it, everything is grey.",
   ]) {
     it(`still flags: ${caller}`, () => {
       const r = grade('tech', caller);

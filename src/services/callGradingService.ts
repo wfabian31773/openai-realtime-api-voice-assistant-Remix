@@ -1098,8 +1098,17 @@ const NON_CLINICAL_USES: RegExp[] = [
   /\b(?:can'?t|cannot|can not) see (?:fine print|the (?:numbers?|letters?|print|screen|label|bottle|box(?:es)?|calendar|name|words?)|to (?:write|dial|do)|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens)|right when i read|her schoolwork|calendar|your group)\b/gi,
 ];
 
+/**
+ * Onset or one-eye words. A line carrying any of them is never thinned:
+ * "Since this morning I can't see the screen with my left eye" is vision loss
+ * even though "can't see the screen" is on the list (Codex review of #596).
+ */
+const ACUTE_CONTEXT =
+  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
+
 /** A caller line with the non-clinical uses blanked out. */
 function clinicalWords(line: string): string {
+  if (ACUTE_CONTEXT.test(line)) return line;
   return NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), line);
 }
 
