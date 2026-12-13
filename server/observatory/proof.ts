@@ -47,6 +47,9 @@ async function ensureTable(): Promise<void> {
     )`);
   await pool.query(`ALTER TABLE observatory_fix_proofs ADD COLUMN IF NOT EXISTS run_id text`);
   await pool.query(`CREATE INDEX IF NOT EXISTS observatory_fix_proofs_key ON observatory_fix_proofs (category_key, created_at DESC)`);
+  // One pending proof call per lane, enforced by the database (any instance).
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS observatory_fix_proofs_one_call_per_lane
+    ON observatory_fix_proofs ((detail->>'lane')) WHERE kind = 'call' AND outcome = 'pending'`);
   tableReady = true;
 }
 
@@ -221,12 +224,6 @@ export async function startPhoneProof(
     await resolvePendingCallProofs().catch(() => undefined);
     // One proof call per lane at a time: a lane call is matched by number and
     // time, so two overlapping proofs on one lane could not be told apart.
-    const busy = await pool.query(
-      `SELECT 1 FROM observatory_fix_proofs
-        WHERE kind = 'call' AND outcome = 'pending' AND detail->>'lane' = $1 LIMIT 1`,
-      [parsed.slug],
-    );
-    if (busy.rows.length) return { ok: false, error: `a proof call to the ${parsed.slug} line is still being graded` };
     let source: { id: string; script: NonNullable<ReturnType<typeof buildProofScript>> } | null = null;
     for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
       const { rows } = await pool.query<RawCallLogRow>(
@@ -242,21 +239,41 @@ export async function startPhoneProof(
       }
     }
     if (!source) return { ok: false, error: "none of the finding's calls has caller lines to repeat" };
+    // The pending row is written BEFORE dialing: it is the lane's reservation
+    // (unique per lane while pending), and a call is never placed untracked.
     const placedAt = new Date();
-    const placed = await placeProofCall({ lane: parsed.slug, phone: dialed, ...source.script });
-    if (!placed.ok && !placed.mayHaveSent) return { ok: false, error: placed.reason };
     const runId = `${placedAt.getTime().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    await pool.query(
+    const reserved = await pool.query<{ id: number }>(
       `INSERT INTO observatory_fix_proofs (category_key, kind, call_log_id, build_sha, model, outcome, detail, run_id)
-       VALUES ($1, 'call', $2, $3, 'operator-line', 'pending', $4::jsonb, $5)`,
+       VALUES ($1, 'call', $2, $3, 'operator-line', 'pending', $4::jsonb, $5)
+       ON CONFLICT DO NOTHING RETURNING id`,
       [
         categoryKey,
         source.id,
         getBuildInfo().gitShaFull ?? null,
-        JSON.stringify({ placedAt: placedAt.toISOString(), dialed, lane: parsed.slug, outboundSid: placed.ok ? placed.callSid : null }),
+        JSON.stringify({ placedAt: placedAt.toISOString(), dialed, lane: parsed.slug }),
         runId,
       ],
     );
+    const rowId = reserved.rows[0]?.id;
+    if (rowId === undefined) return { ok: false, error: `a proof call to the ${parsed.slug} line is still being graded` };
+    let placed: Awaited<ReturnType<typeof placeProofCall>>;
+    try {
+      placed = await placeProofCall({ lane: parsed.slug, phone: dialed, ...source.script });
+    } catch {
+      placed = { ok: false, reason: "send_unknown", mayHaveSent: true };
+    }
+    if (!placed.ok && !placed.mayHaveSent) {
+      // Never dialed: free the lane.
+      await pool.query(`DELETE FROM observatory_fix_proofs WHERE id = $1 AND outcome = 'pending'`, [rowId]);
+      return { ok: false, error: placed.reason };
+    }
+    await pool
+      .query(`UPDATE observatory_fix_proofs SET detail = detail || $2::jsonb WHERE id = $1`, [
+        rowId,
+        JSON.stringify({ outboundSid: placed.ok ? placed.callSid : null }),
+      ])
+      .catch(() => undefined);
     console.info(`[proof] ${categoryKey}: proof call placed to the ${parsed.slug} line`);
     // An uncertain send stays pending: the call may be underway, so it is
     // graded like any other rather than reported as not placed.
@@ -288,7 +305,7 @@ async function resolvePendingCallProofs(): Promise<void> {
         `SELECT cl.id::text, cl.grader_results
            FROM call_logs cl JOIN agents a ON a.id = cl.agent_id
           WHERE a.slug = $1 AND cl."from" = $2 AND cl."to" = $3
-            AND cl.start_time >= ($4::timestamptz AT TIME ZONE 'UTC') - interval '1 minute'
+            AND cl.start_time >= ($4::timestamptz AT TIME ZONE 'UTC') - interval '5 seconds'
             AND cl.start_time <= ($4::timestamptz AT TIME ZONE 'UTC') + interval '10 minutes'
             AND NOT EXISTS (
               SELECT 1 FROM observatory_fix_proofs o
