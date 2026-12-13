@@ -221,6 +221,55 @@ interface BriefCategory {
   exampleCallIds: string[]
   proposal: string
 }
+type FixStage = 'none' | 'draft' | 'blocked' | 'clean_merge' | 'clean_wayne' | 'merged' | 'live' | 'closed'
+interface FixStatusRow {
+  stage: FixStage
+  pr: { number: number; title: string; url: string } | null
+  blockers: string[]
+  summary: string
+  mergedAt: string | null
+  effect: { before: number; after: number; daysBefore: number; daysAfter: number } | null
+}
+interface FixTrackerResponse {
+  configured: boolean
+  checkedAt: string
+  error?: string
+  byCategory: Record<string, FixStatusRow>
+}
+const FIX_STAGE_STYLE: Record<FixStage, { label: string; cls: string }> = {
+  none: { label: 'No fix yet', cls: 'bg-red-500/15 text-red-600' },
+  closed: { label: 'Fix closed', cls: 'bg-red-500/15 text-red-600' },
+  draft: { label: 'Fix drafting', cls: 'bg-slate-500/15 text-muted-foreground' },
+  blocked: { label: 'Fix in review', cls: 'bg-amber-500/15 text-amber-600' },
+  clean_merge: { label: 'Clean, merging', cls: 'bg-emerald-500/15 text-emerald-600' },
+  clean_wayne: { label: 'Clean, your call', cls: 'bg-blue-500/15 text-blue-600' },
+  merged: { label: 'Merged, not live', cls: 'bg-blue-500/15 text-blue-600' },
+  live: { label: 'Live', cls: 'bg-emerald-500/15 text-emerald-600' },
+}
+function FixLine({ fix, tracker }: { fix: FixStatusRow | undefined; tracker: FixTrackerResponse | undefined }) {
+  if (!tracker) return null
+  if (!tracker.configured)
+    return <p className="mt-1.5 text-xs text-muted-foreground">Fix status: GitHub link not set up (OBSERVATORY_GITHUB_TOKEN).</p>
+  if (tracker.error) return <p className="mt-1.5 text-xs text-red-600">Fix status unavailable: {tracker.error}</p>
+  const f: FixStatusRow = fix ?? { stage: 'none', pr: null, blockers: [], summary: 'No fix PR yet. The fix loop owes one.', mergedAt: null, effect: null }
+  const st = FIX_STAGE_STYLE[f.stage]
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+      <span className={`rounded px-1.5 py-0.5 font-medium ${st.cls}`}>{st.label}</span>
+      {f.pr ? (
+        <a href={f.pr.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+          PR #{f.pr.number} →
+        </a>
+      ) : null}
+      <span className="text-muted-foreground">{f.summary}</span>
+      {f.effect && (
+        <span className="font-medium">
+          Fails/day {f.effect.before} before → {f.effect.after} after ({f.effect.daysAfter}d)
+        </span>
+      )}
+    </p>
+  )
+}
 interface DailyBriefPayload {
   briefDate: string
   generatedAt: string
@@ -2079,6 +2128,12 @@ function DailyBriefTab() {
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,
   })
+  const fixes = useQuery<FixTrackerResponse>({
+    queryKey: ['obs-fix-tracker'],
+    queryFn: async () => (await apiClient.get('/observatory/fix-tracker')).data,
+    refetchInterval: 2 * 60 * 1000,
+    staleTime: 60 * 1000,
+  })
   if (brief.isLoading)
     return <p className="text-sm text-muted-foreground">Generating the brief (first view of the day computes it)…</p>
   if (brief.isError)
@@ -2208,8 +2263,17 @@ function DailyBriefTab() {
       {/* Categorized failures with proposals */}
       <div>
         <h3 className="mb-1.5 text-sm font-medium">
-          The work list — every critical-fail category, studied, with its proposed fix
+          The work list — every critical-fail category, studied, with its fix and where that fix stands
         </h3>
+        {fixes.data?.configured && !fixes.data.error && (
+          <p className="mb-1.5 text-xs text-muted-foreground">
+            {(() => {
+              const stages = t.categories.map((c) => fixes.data!.byCategory[c.key]?.stage ?? 'none')
+              const n = (xs: FixStage[]) => stages.filter((s) => xs.includes(s)).length
+              return `${n(['none', 'closed'])} with no fix PR · ${n(['draft', 'blocked'])} in progress · ${n(['clean_merge', 'clean_wayne'])} clean · ${n(['merged'])} merged, not live · ${n(['live'])} live. Checked ${new Date(fixes.data!.checkedAt).toLocaleTimeString()}.`
+            })()}
+          </p>
+        )}
         <div className="space-y-2">
           {t.categories.map((c) => {
             const bC = catFrom(base, c.key)
@@ -2231,6 +2295,7 @@ function DailyBriefTab() {
                   <span className="font-medium text-primary">Proposal: </span>
                   {c.proposal}
                 </p>
+                <FixLine fix={fixes.data?.byCategory[c.key]} tracker={fixes.data} />
                 {c.sampleReasons.length > 0 && (
                   <div className="mt-1.5 text-xs text-muted-foreground">
                     {c.sampleReasons.map((r, i) => (
