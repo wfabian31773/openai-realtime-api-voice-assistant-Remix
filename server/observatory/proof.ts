@@ -109,7 +109,7 @@ export async function runTextProof(categoryKey: string, callLogIds: string[]): P
         const replayed = r.newTranscript.split("\n").filter((l) => l.startsWith("CALLER: ")).length;
         const recorded = callerTurnsOf(row).length;
         // Hitting the model-call cap means the last turn may be unfinished.
-        const complete = replayed >= recorded && r.modelTurns < MAX_MODEL_CALLS && r.unfinishedTurns === 0;
+        const complete = recorded > 0 && replayed >= recorded && r.modelTurns < MAX_MODEL_CALLS && r.unfinishedTurns === 0;
         outcome = complete ? proofOutcome(parsed.check, r.newGraders) : "not_replayable";
         detail = {
           transcript: r.newTranscript,

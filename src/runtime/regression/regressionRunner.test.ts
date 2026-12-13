@@ -182,6 +182,17 @@ describe("the conversation loop", () => {
     expect(result.unfinishedTurns).toBeGreaterThan(0);
   });
 
+  it("counts a silent reply (no tools, no words) as an unanswered turn", async () => {
+    const result = await runRegressionCall({
+      row: ROW,
+      bound: boundAgent(),
+      slug: "x",
+      model: scriptedModel([{ content: "  " }]),
+      grader: grader(0, 0),
+    });
+    expect(result.unfinishedTurns).toBeGreaterThan(0);
+  });
+
   it("reports a caller turn the agent never answered (tool loop hits the per-turn guard)", async () => {
     const looping = scriptedModel([
       { toolCalls: [{ id: "t", name: "lookup_patient", argumentsJson: "{}" }] },

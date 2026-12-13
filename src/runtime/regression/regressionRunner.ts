@@ -180,7 +180,8 @@ export async function runRegressionCall(input: {
       });
       if (reply.content) newLines.push(`AGENT: ${reply.content}`);
       if (reply.toolCalls.length === 0) {
-        answered = true;
+        // Silence (no tools, no words) is not an answer.
+        answered = Boolean(reply.content && reply.content.trim());
         break;
       }
       for (const call of reply.toolCalls) {
