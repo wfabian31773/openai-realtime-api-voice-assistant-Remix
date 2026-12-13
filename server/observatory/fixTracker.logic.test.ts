@@ -104,6 +104,16 @@ describe('fully clean = Codex majors resolved, no conflicts, CI green', () => {
     const malformed = parseCodexReview(`Codex review of head ${HEAD}\n\nsomething odd\n\nVERDICT: CHANGES`)!;
     expect(fixStatusFor(pr({ codexReviews: [malformed] })).blockers.join()).toMatch(/could not be read/);
   });
+  it('a review with no verdict line blocks', () => {
+    const r = parseCodexReview(`Codex review of head ${HEAD}\n\nNo findings.`)!;
+    expect(r.verdict).toBeNull();
+    expect(fixStatusFor(pr({ codexReviews: [r] })).stage).toBe('blocked');
+  });
+  it('only the final line is the verdict', () => {
+    const r = parseCodexReview(`Codex review of head ${HEAD}\n\nVERDICT: CLEAN\nstray text\n\nVERDICT: CHANGES`)!;
+    expect(r.verdict).toBe('CHANGES');
+    expect(fixStatusFor(pr({ codexReviews: [r] })).stage).toBe('blocked');
+  });
   it('conflicts block', () => {
     expect(fixStatusFor(pr({ mergeableState: 'dirty' })).blockers).toContain('merge conflicts with main');
   });

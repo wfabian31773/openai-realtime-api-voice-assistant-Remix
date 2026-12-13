@@ -71,7 +71,9 @@ export function parseCodexReview(body: string | null | undefined): CodexReview |
   for (let i = parsedMajors; i < rawMajors; i++) {
     findings.push({ severity: 'P1', location: '?', text: 'Codex major finding in a form the tracker could not read' });
   }
-  const v = /VERDICT:\s*(CLEAN|CHANGES)\s*$/m.exec(body);
+  // Only the last non-empty line is the verdict (the workflow appends CHANGES there).
+  const lastLine = body.trim().split('\n').pop()?.trim() ?? '';
+  const v = /^VERDICT:\s*(CLEAN|CHANGES)$/.exec(lastLine);
   return { headSha: head[1], findings, verdict: v ? (v[1] as 'CLEAN' | 'CHANGES') : null };
 }
 
@@ -175,7 +177,8 @@ export function fixStatusFor(pr: PrFacts | null): FixStatus {
   const mergeUnknown = pr.mergeableState == null || pr.mergeableState === 'unknown';
   // The workflow writes VERDICT: CHANGES when Codex's output was malformed; with no
   // finding we can read, that verdict is unexplained and must block.
-  const unreadable = !!latest && latest.verdict === 'CHANGES' && latest.findings.length === 0;
+  const unreadable =
+    !!latest && (latest.verdict === null || (latest.verdict === 'CHANGES' && latest.findings.length === 0));
 
   const blockers: string[] = [];
   if (conflicts) blockers.push('merge conflicts with main');
@@ -184,7 +187,7 @@ export function fixStatusFor(pr: PrFacts | null): FixStatus {
   else if (pr.ci === 'pending') blockers.push('CI is running');
   else if (pr.ci === 'missing') blockers.push('CI has not run on the latest commit');
   if (!latest) blockers.push('Codex has not reviewed the latest commit');
-  else if (unreadable && !overridden) blockers.push('Codex asked for changes but its findings could not be read');
+  else if (unreadable && !overridden) blockers.push('the Codex review could not be read (no verdict, or changes with no readable finding)');
   else if (majors > 0 && !overridden) {
     blockers.push(`${majors} Codex major finding${majors === 1 ? '' : 's'} open`);
   }
