@@ -271,7 +271,7 @@ describe('a superseded recorded cold_transfer files no staff ticket', () => {
     await new Promise((r) => setTimeout(r, 300));
     // Other tests' fire-and-forget tickets can land late; only this call's count.
     const forThisCall = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + c.callId);
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-\\d+)?$')));
     expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
     expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
     await c.run('transfer_to_office', {});
@@ -443,7 +443,7 @@ describe('round 5: reschedules and superseded tickets', () => {
     await older;
     await new Promise((r) => setTimeout(r, 300));
     const forThisCall = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + c.callId);
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-\\d+)?$')));
     expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
     expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
     c.end();
@@ -476,7 +476,7 @@ describe('round 6: a locally refused hand-off takes over nothing', () => {
   const ticketsFor = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + callId);
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-\\d+)?$')));
     return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
   };
 
@@ -544,7 +544,7 @@ describe('round 8: urgent duties survive a newer non-urgent or refused hand-off'
   const ticketsFor = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + callId);
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-\\d+)?$')));
     return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
   };
 
@@ -862,7 +862,7 @@ describe('round 10: urgent duty is never superseded', () => {
   const ticketCalls = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.endsWith(callId));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-\\d+)?$')));
     return [
       ...mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls),
       ...mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls),
@@ -1120,7 +1120,7 @@ describe('round 10: urgent duty is never superseded', () => {
     c.end();
   });
 
-  it('a later hand-off ticket that may be the cached first one does not settle a failed transfer', async () => {
+  it('every hand-off ticket has its own key, so a later call-back is a real ticket and settles the failed transfer', async () => {
     const c = newCall();
     c.dial.mockResolvedValueOnce({ ok: false });
     replies.sage_handoff = [
@@ -1136,9 +1136,75 @@ describe('round 10: urgent duty is never superseded', () => {
     await new Promise((r) => setTimeout(r, 300));
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-1', 'azul-handoff-' + c.callId + '-3']);
+  });
+
+  it("an undialled obligation after an earlier call-back ticket files under its own key, never the earlier ticket's", async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 120 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
     const filed = await ticketCalls(c.callId);
-    expect(filed).toHaveLength(3);
+    const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-1', 'azul-handoff-' + c.callId + '-2']);
     expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside transfer question/);
+  });
+
+  it('a dialled obligation files under azul-transfer-fail-<callId>-<n>, and a merged rebook ticket under azul-sweep-<callId>', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 121 } } }];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    expect((await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual([
+      'azul-transfer-fail-' + c.callId + '-1',
+    ]);
+
+    const d = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 122 } } }];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    await d.run('sage_handoff', HANDOFF_ARGS);
+    await d.run('get_patient_appointments', {});
+    await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    d.end();
+    await sweepAzulUnresolvedCall(d.callId);
+    expect((await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual([
+      'azul-sweep-' + d.callId,
+    ]);
+  });
+
+  it('ticket filings on one call are serialized: an urgent filing waits for a routine one still in flight', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 93 } } },
+    ];
+    let finish: (() => void) | undefined;
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(
+      () => new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, text: '{}' } as never); }),
+    );
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine question' });
+    while (!finish) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await ticketCalls(c.callId)).toHaveLength(1);
+    finish();
+    await new Promise((r) => setTimeout(r, 300));
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(2);
+    expect(JSON.stringify(filed.slice(-1))).toMatch(/sudden vision loss/);
+    c.end();
   });
 
   it('a routine registration never replaces an urgent transfer obligation', async () => {

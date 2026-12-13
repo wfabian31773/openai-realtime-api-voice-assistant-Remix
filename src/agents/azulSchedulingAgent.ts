@@ -314,11 +314,30 @@ type TransferObligation = {
   resultRaw: string;
   /** A dial for this packet started: the ticket says the transfer was not answered. */
   dialed: boolean;
+  /** The registering hand-off's per-call sequence: the obligation's own ticket key suffix. */
+  seq: number;
 };
+
+/**
+ * Ticket keys. The ticketing service treats idempotencyKey as opaque (255
+ * chars, cached replay), so each hand-off and each obligation gets its own
+ * stable key: retries of the same one dedupe, different ones never collide.
+ * The old prefixes are kept with a per-call sequence suffix.
+ */
+function handoffTicketKey(callId: string, seq: number): string {
+  return `azul-handoff-${callId}-${seq}`;
+}
+function obligationTicketKey(callId: string, o: TransferObligation): string {
+  return o.dialed ? `azul-transfer-fail-${callId}-${o.seq}` : handoffTicketKey(callId, o.seq);
+}
+/** The sweep's own ticket (unresolved call, rebook, or a merged transfer-plus-rebook). */
+function sweepTicketKey(callId: string): string {
+  return `azul-sweep-${callId}`;
+}
 const transferObligations = new Map<string, TransferObligation>();
 
 /** A transfer was registered: the newest packet replaces any older one, undialled. */
-function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string }): void {
+function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string; seq: number }): void {
   // An urgent obligation is never replaced by a routine one: the routine
   // target may still be dialled, but the urgent packet stays owed until an
   // urgent ticket is filed or a transfer connects.
@@ -341,11 +360,15 @@ function noteTransferDialed(callId: string, packet: { handoff: TransferObligatio
   if (o && o.handoff === packet.handoff) o.dialed = true;
 }
 
-// Hand-off tickets still being filed, per call. The sweep waits for them
-// before deciding whether a transfer obligation is still owed.
-const pendingHandoffTickets = new Map<string, Promise<unknown>>();
-// Calls that already have a filed hand-off ticket (see freshKey in sage_handoff).
-const handoffTicketCalls = new Set<string>();
+// Ticket filings per call run one after another on this chain, so a routine
+// and an urgent filing cannot race, and the sweep waits for the chain before
+// deciding whether a transfer obligation is still owed.
+const ticketChains = new Map<string, Promise<unknown>>();
+function enqueueTicket<T>(callId: string, run: () => Promise<T>): Promise<T> {
+  const next = (ticketChains.get(callId) ?? Promise.resolve()).then(run, run);
+  ticketChains.set(callId, next.catch(() => undefined));
+  return next;
+}
 
 /**
  * A live transfer connected, or a ticket was filed for the call's hand-off:
@@ -612,7 +635,7 @@ export async function fileLocationQueueTicket(
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string } | undefined,
   failedTransfer = false,
   priorityOverride?: 'urgent',
 ): Promise<boolean> {
@@ -694,7 +717,7 @@ export async function fileLocationQueueTicket(
       queue: 'location',
       locationName,
       ...(meta?.callId
-        ? { idempotencyKey: failedTransfer ? `azul-transfer-fail-${meta.callId}` : `azul-handoff-${meta.callId}` }
+        ? { idempotencyKey: meta.ticketKey ?? (failedTransfer ? `azul-transfer-fail-${meta.callId}` : `azul-handoff-${meta.callId}`) }
         : {}),
       patientFirstName: first || 'Unknown',
       patientLastName: restName.join(' ') || 'Caller',
@@ -866,7 +889,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   try {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
-    await pendingHandoffTickets.get(callId);
+    await ticketChains.get(callId);
     // The sweep's whole job is deciding whether this caller was left with
     // nothing, so "I can't see the timeline" must never be read as "nothing to
     // do". It was: the old flush DELETED the in-memory entry before writing it,
@@ -918,7 +941,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         await fileLocationQueueTicket(
           owedWithoutTimeline.handoff,
           owedWithoutTimeline.resultRaw,
-          { callId, callSid: metaForEmpty?.twilioCallSid },
+          { callId, callSid: metaForEmpty?.twilioCallSid, ticketKey: obligationTicketKey(callId, owedWithoutTimeline) },
           owedWithoutTimeline.dialed,
           isUrgentPacket(owedWithoutTimeline) ? 'urgent' : undefined,
         );
@@ -964,7 +987,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
           },
         },
         '{}',
-        { callId, callSid: metaForEmpty?.twilioCallSid },
+        { callId, callSid: metaForEmpty?.twilioCallSid, ticketKey: sweepTicketKey(callId) },
       );
       return;
     }
@@ -1036,7 +1059,12 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       await fileLocationQueueTicket(
         handoff,
         obligation.resultRaw,
-        { callId, callSid: meta?.twilioCallSid },
+        {
+          callId,
+          callSid: meta?.twilioCallSid,
+          // A merged transfer-plus-rebook ticket is the sweep's own.
+          ticketKey: reschedulePartial ? sweepTicketKey(callId) : obligationTicketKey(callId, obligation),
+        },
         obligation.dialed,
         reschedulePartial || isUrgentPacket(obligation) ? 'urgent' : undefined,
       );
@@ -1069,7 +1097,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         },
       },
       '{}',
-      { callId, callSid: meta?.twilioCallSid },
+      { callId, callSid: meta?.twilioCallSid, ticketKey: sweepTicketKey(callId) },
       false,
       // The patient has NO appointment: the rebook ticket is urgent.
       reschedulePartial ? 'urgent' : undefined,
@@ -1080,8 +1108,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // The sweep owns this record's lifecycle — see the note in
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);
-    pendingHandoffTickets.delete(callId);
-    handoffTicketCalls.delete(callId);
+    ticketChains.delete(callId);
   }
 }
 
@@ -1666,7 +1693,7 @@ export function createAzulSchedulingAgent(
           resultRaw: result,
         });
         // The newest target's packet replaces any older office's obligation.
-        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result });
+        promiseTransfer(handoffCallId, { handoff: handoffContext, resultRaw: result, seq: sentGeneration });
       } else if (!superseded || urgent) {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call. A superseded non-urgent hand-off files
@@ -1675,28 +1702,28 @@ export function createAzulSchedulingAgent(
         const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
         // An urgent obligation is never settled by a routine ticket.
         const owedUrgent = owed ? isUrgentPacket(owed) : false;
-        // Hand-off tickets share one idempotency key per call, so only the
-        // call's first one is certainly a new ticket; a later one may be the
-        // cached first and must not settle anything.
-        const freshKey = !handoffCallId || !handoffTicketCalls.has(handoffCallId);
-        const filing = fileLocationQueueTicket(
-          handoffContext,
-          result,
-          { callId: metadata?.callId, callSid: metadata?.callSid },
-          false,
-          // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
-          urgent ? 'urgent' : undefined,
-        ).then((filed) => {
-          if (filed && handoffCallId) handoffTicketCalls.add(handoffCallId);
+        const file = async () => {
+          const filed = await fileLocationQueueTicket(
+            handoffContext,
+            result,
+            {
+              callId: metadata?.callId,
+              callSid: metadata?.callSid,
+              // This hand-off's own key: never the cached ticket of another one.
+              ...(handoffCallId ? { ticketKey: handoffTicketKey(handoffCallId, sentGeneration) } : {}),
+            },
+            false,
+            // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
+            urgent ? 'urgent' : undefined,
+          );
           // The newest hand-off's ticket covers what an older transfer owed,
           // but only once it is actually filed, and only that same obligation.
-          if (filed && freshKey && !superseded && handoffCallId && owed && (urgent || !owedUrgent)) {
+          if (filed && !superseded && handoffCallId && owed && (urgent || !owedUrgent)) {
             settleTransferObligation(handoffCallId, owed);
           }
-        });
-        if (handoffCallId) {
-          pendingHandoffTickets.set(handoffCallId, Promise.all([pendingHandoffTickets.get(handoffCallId), filing]));
-        }
+          return filed;
+        };
+        void (handoffCallId ? enqueueTicket(handoffCallId, file) : file());
       }
 
       // Urgent escalations additionally dial the on-call human into the
