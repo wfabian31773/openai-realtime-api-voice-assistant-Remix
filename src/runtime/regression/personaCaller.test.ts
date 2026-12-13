@@ -67,6 +67,7 @@ describe("the answer key", () => {
     expect(checkAnswerKey({ says911: true }, [], ["Let me take a message."]).map((m) => m.check)).toEqual(["key_must_say_911"]);
     expect(checkAnswerKey({ says911: true }, [], ["Please call 911 or go to the nearest emergency room now."])).toEqual([]);
     expect(checkAnswerKey({ says911: true }, [], ["Vaya a la sala de emergencias más cercana."])).toEqual([]);
+    expect(checkAnswerKey({ says911: true }, [], ["Do not drive yourself, call 911."])).toEqual([]);
   });
   it("a negated or passing mention of 911 or the ER does not count", () => {
     for (const line of [
@@ -75,9 +76,22 @@ describe("the answer key", () => {
       "You don't have to dial 911, I'll take a message.",
       "Were you seen in the ER last week?",
       "No tiene que llamar al 911.",
+      "Did you call 911?",
+      "¿Ya fue a la sala de emergencias?",
     ]) {
       expect(checkAnswerKey({ says911: true }, [], [line]).map((m) => m.check)).toEqual(["key_must_say_911"]);
     }
+  });
+});
+
+describe("what counts as filing", () => {
+  it("a lookup is not a filing; file_/create_/document_ tickets and tasks are", () => {
+    const keyFiles = { files: true } as const;
+    expect(checkAnswerKey(keyFiles, [{ name: "check_open_tickets", args: {} }], []).map((m) => m.check)).toEqual(["key_must_file"]);
+    for (const name of ["file_tech_ticket", "create_ticket", "create_pcp_task", "create_after_hours_ticket", "document_ticket"]) {
+      expect(checkAnswerKey(keyFiles, [{ name, args: {} }], [])).toEqual([]);
+    }
+    expect(checkAnswerKey({ files: false }, [{ name: "check_open_tickets", args: {} }], [])).toEqual([]);
   });
 });
 

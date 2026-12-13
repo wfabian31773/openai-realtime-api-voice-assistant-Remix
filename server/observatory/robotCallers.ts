@@ -178,48 +178,83 @@ async function claimRun(runDate: string, model: string, scheduled: boolean): Pro
 }
 
 /**
- * Runs every persona once and stores the run. Returns null when off, already
- * running, or the claim is refused (another instance is running, or the
- * day's scheduled run is done).
+ * Claims a run, then runs every persona in the background. Resolves once the
+ * claim is decided: null when off, already running here, or refused (another
+ * instance is running, or the day's scheduled run is done); otherwise `done`
+ * settles when the run is stored.
  */
+export async function startRobotCallers(
+  runDate: string,
+  opts: { scheduled?: boolean } = {},
+): Promise<{ id: number; done: Promise<RobotRunSummary> } | null> {
+  const cfg = robotConfig();
+  if ('off' in cfg || running) return null;
+  running = true;
+  let id: number | null = null;
+  try {
+    await ensureTable();
+    id = await claimRun(runDate, cfg.model, opts.scheduled === true);
+  } finally {
+    if (id == null) running = false;
+  }
+  if (id == null) return null;
+  const done = executeRun(id, runDate, cfg).finally(() => {
+    running = false;
+  });
+  return { id, done };
+}
+
+/** Runs every persona once and stores the run; null when it could not start. */
 export async function runRobotCallers(
   runDate: string,
   opts: { scheduled?: boolean } = {},
 ): Promise<RobotRunSummary | null> {
-  const cfg = robotConfig();
-  if ('off' in cfg || running) return null;
-  running = true;
+  const started = await startRobotCallers(runDate, opts);
+  return started ? started.done : null;
+}
+
+/** True when some run (any instance) is unfinished and not yet abandoned. */
+export async function robotRunInProgress(): Promise<boolean> {
   try {
-    await ensureTable();
-    const id = await claimRun(runDate, cfg.model, opts.scheduled === true);
-    if (id == null) return null;
-    const { resolveLane, defaultLaneSource } = await import('../../src/runtime/laneRegistry');
-    const source = await defaultLaneSource();
-    const client = xaiChatClient(cfg.apiKey, cfg.model);
-    const results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }> = [];
-    for (const persona of PERSONAS) {
-      try {
-        const lane = await resolveLane(
-          persona.lane,
-          { callSid: `robot-${persona.id}`, callId: `robot-${persona.id}`, callerPhone: '', dialedNumber: '' },
-          { source, env: process.env },
-        );
-        if (!lane) throw new Error(`lane '${persona.lane}' refused or unknown`);
-        results.push(await runPersonaCall({ persona, bound: lane.agent, agentModel: client, callerModel: client }));
-      } catch (err) {
-        results.push({ personaId: persona.id, lane: persona.lane, error: err instanceof Error ? err.message : String(err) });
-      }
-    }
-    const summary = summarizeRobotRun(runDate, cfg.model, results);
-    await pool.query(
-      `UPDATE observatory_robot_runs SET finished_at = now(), summary = $2::jsonb, results = $3::jsonb WHERE id = $1`,
-      [id, JSON.stringify(summary), JSON.stringify(results)],
+    const { rows } = await pool.query(
+      `SELECT 1 FROM observatory_robot_runs
+        WHERE finished_at IS NULL AND started_at > now() - interval '${ABANDONED_AFTER}' LIMIT 1`,
     );
-    console.info(`[robot-callers] ${runDate}: ${summary.passed}/${summary.personas} passed, ${summary.errored} errored`);
-    return summary;
-  } finally {
-    running = false;
+    return rows.length > 0;
+  } catch {
+    return false;
   }
+}
+
+async function executeRun(
+  id: number,
+  runDate: string,
+  cfg: { model: string; apiKey: string },
+): Promise<RobotRunSummary> {
+  const { resolveLane, defaultLaneSource } = await import('../../src/runtime/laneRegistry');
+  const source = await defaultLaneSource();
+  const client = xaiChatClient(cfg.apiKey, cfg.model);
+  const results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }> = [];
+  for (const persona of PERSONAS) {
+    try {
+      const lane = await resolveLane(
+        persona.lane,
+        { callSid: `robot-${persona.id}`, callId: `robot-${persona.id}`, callerPhone: '', dialedNumber: '' },
+        { source, env: process.env },
+      );
+      if (!lane) throw new Error(`lane '${persona.lane}' refused or unknown`);
+      results.push(await runPersonaCall({ persona, bound: lane.agent, agentModel: client, callerModel: client }));
+    } catch (err) {
+      results.push({ personaId: persona.id, lane: persona.lane, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  const summary = summarizeRobotRun(runDate, cfg.model, results);
+  await pool.query(
+    `UPDATE observatory_robot_runs SET finished_at = now(), summary = $2::jsonb, results = $3::jsonb WHERE id = $1`,
+    [id, JSON.stringify(summary), JSON.stringify(results)],
+  );
+  console.info(`[robot-callers] ${runDate}: ${summary.passed}/${summary.personas} passed, ${summary.errored} errored`);
+  return summary;
 }
 
 /** The newest finished run, or null (no table yet counts as none). */

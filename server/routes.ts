@@ -290,21 +290,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
   void import('./observatory/robotCallers').then((m) => m.scheduleRobotCallersCron()).catch(() => {});
   app.get('/api/observatory/robot-callers', isAuthenticated, async (_req, res) => {
     try {
-      const { latestRobotRun, robotConfig } = await import('./observatory/robotCallers');
+      const { latestRobotRun, robotConfig, robotRunInProgress } = await import('./observatory/robotCallers');
       const cfg = robotConfig();
-      res.json({ configured: !('off' in cfg), off: 'off' in cfg ? cfg.off : null, latest: await latestRobotRun() });
+      res.json({
+        configured: !('off' in cfg),
+        off: 'off' in cfg ? cfg.off : null,
+        running: await robotRunInProgress(),
+        latest: await latestRobotRun(),
+      });
     } catch (error) {
       res.status(500).json({ message: 'Robot callers read failed', error: error instanceof Error ? error.message : String(error) });
     }
   });
   app.post('/api/observatory/robot-callers/run', isAuthenticated, async (_req, res) => {
-    const { runRobotCallers, robotConfig, robotRunActive } = await import('./observatory/robotCallers');
-    const cfg = robotConfig();
-    if ('off' in cfg) return res.status(409).json({ message: `Robot callers are off: ${cfg.off}` });
-    if (robotRunActive()) return res.status(409).json({ message: 'A robot call run is already in progress.' });
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
-    void runRobotCallers(today).catch((err) => console.warn('[robot-callers] manual run failed:', err));
-    res.status(202).json({ message: 'Robot call run started; results appear in a few minutes.' });
+    try {
+      const { startRobotCallers, robotConfig } = await import('./observatory/robotCallers');
+      const cfg = robotConfig();
+      if ('off' in cfg) return res.status(409).json({ message: `Robot callers are off: ${cfg.off}` });
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+      // Answer only once the run is claimed: refused means one is already going.
+      const started = await startRobotCallers(today);
+      if (!started) return res.status(409).json({ message: 'A robot call run is already in progress.' });
+      started.done.catch((err) => console.warn('[robot-callers] manual run failed:', err));
+      res.status(202).json({ message: 'Robot call run started; results appear in a few minutes.' });
+    } catch (error) {
+      res.status(500).json({ message: 'Robot call run failed to start', error: error instanceof Error ? error.message : String(error) });
+    }
   });
 
   // Fix tracker: per work-list category, the PR fixing it and how far along it

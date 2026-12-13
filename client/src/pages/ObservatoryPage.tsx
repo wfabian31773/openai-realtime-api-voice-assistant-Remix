@@ -262,6 +262,7 @@ interface RobotResult {
 interface RobotCallersResponse {
   configured: boolean
   off: string | null
+  running?: boolean
   latest: {
     finishedAt: string
     summary: { runDate: string; model: string; personas: number; passed: number; failed: number; errored: number }
@@ -273,11 +274,12 @@ function RobotCallersPanel() {
   const q = useQuery<RobotCallersResponse>({
     queryKey: ['obs-robot-callers'],
     queryFn: async () => (await apiClient.get('/observatory/robot-callers')).data,
-    refetchInterval: 60 * 1000,
+    // Poll faster while a run is going, so the panel flips to the new results.
+    refetchInterval: (query) => (query.state.data?.running ? 20 * 1000 : 60 * 1000),
   })
   const run = useMutation({
     mutationFn: async () => (await apiClient.post('/observatory/robot-callers/run')).data,
-    onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['obs-robot-callers'] }), 60_000),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['obs-robot-callers'] }),
   })
   if (!q.data) return null
   const d = q.data
@@ -287,8 +289,8 @@ function RobotCallersPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">Robot callers — scripted test callers on every line, nightly (text, no real calls or tickets)</h3>
         {d.configured && (
-          <Button size="sm" variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
-            {run.isPending ? 'Starting…' : run.isSuccess ? 'Running (a few minutes)' : 'Run now'}
+          <Button size="sm" variant="outline" disabled={run.isPending || d.running} onClick={() => run.mutate()}>
+            {run.isPending ? 'Starting…' : d.running ? 'Running (a few minutes)' : 'Run now'}
           </Button>
         )}
       </div>
