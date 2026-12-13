@@ -344,6 +344,8 @@ function noteTransferDialed(callId: string, packet: { handoff: TransferObligatio
 // Hand-off tickets still being filed, per call. The sweep waits for them
 // before deciding whether a transfer obligation is still owed.
 const pendingHandoffTickets = new Map<string, Promise<unknown>>();
+// Calls that already have a filed hand-off ticket (see freshKey in sage_handoff).
+const handoffTicketCalls = new Set<string>();
 
 /**
  * A live transfer connected, or a ticket was filed for the call's hand-off:
@@ -822,6 +824,8 @@ export async function fileLocationQueueTicket(
  * The operator's rule is absolute: "We never relinquish the patient until
  * either of two things happen, we transfer or we create a ticket."
  */
+const REBOOK_REASON =
+  'URGENT — RESCHEDULE LEFT INCOMPLETE. The original appointment was CANCELLED but the replacement did NOT book, so this patient currently has NO appointment. Please call them back and rebook.';
 const CLEAN_END_REASONS = new Set(['ghost_call', 'robot_call', 'spam']);
 const ANSWERED_PURPOSES = new Set(['Appointment question', 'General information']);
 
@@ -916,6 +920,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
           owedWithoutTimeline.resultRaw,
           { callId, callSid: metaForEmpty?.twilioCallSid },
           owedWithoutTimeline.dialed,
+          isUrgentPacket(owedWithoutTimeline) ? 'urgent' : undefined,
         );
         return;
       }
@@ -973,18 +978,21 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // it overrides every other "resolved" signal — including the successful
     // cancel event the same operation produces, which would otherwise mark the
     // call handled and suppress the sweep.
-    // Partial only if no later booking or reschedule confirmed a replacement.
-    const lastAt = (pred: (e: AzulToolEvent) => boolean) => {
-      for (let i = events!.length - 1; i >= 0; i--) if (pred(events![i])) return i;
-      return -1;
-    };
-    const partialAt = lastAt((e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked');
-    const recoveredAt = lastAt(
+    // A later confirmed booking cannot be tied to the cancelled appointment
+    // (or even the same patient) from the timeline, so it never clears the
+    // partial state; the ticket tells staff to check instead.
+    const partialAt = events.findIndex(
+      (e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked',
+    );
+    const reschedulePartial = partialAt > -1;
+    const laterConfirmed = reschedulePartial && events.slice(partialAt + 1).some(
       (e) =>
         (e.tool === 'sage_book' && e.outcome.booking_status === 'confirmed') ||
         (e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'confirmed'),
     );
-    const reschedulePartial = partialAt > -1 && recoveredAt < partialAt;
+    const rebookNote =
+      REBOOK_REASON +
+      (laterConfirmed ? ' NOTE: a booking was confirmed later on this call; check the transcript, it may be the replacement.' : '');
     /**
      * A DIAL THAT DID NOT CONNECT VETOES "CLEAN END".
      *
@@ -1011,16 +1019,26 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // is the authoritative answer: if any attempt was accepted, the patient
     // reached a human and no callback is owed, whatever earlier dials did.
     const obligation = transferObligations.get(callId);
-    // A cancelled-but-not-rebooked reschedule is the worse state and files its
-    // own urgent ticket below, so it takes precedence over a transfer ticket.
-    if (obligation && !transferred && !reschedulePartial) {
+    // One ticket: the obligation's own office and context, with the urgent
+    // rebook note merged in when a reschedule was left incomplete.
+    if (obligation && !transferred) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + " ended with its transfer unresolved — filing the newest hand-off's ticket now");
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
+      const handoff = reschedulePartial
+        ? {
+            ...obligation.handoff,
+            callContext: {
+              ...obligation.handoff.callContext,
+              reasonForCall: rebookNote + ' Earlier request: ' + (obligation.handoff.callContext.reasonForCall ?? 'not recorded'),
+            },
+          }
+        : obligation.handoff;
       await fileLocationQueueTicket(
-        obligation.handoff,
+        handoff,
         obligation.resultRaw,
         { callId, callSid: meta?.twilioCallSid },
         obligation.dialed,
+        reschedulePartial || isUrgentPacket(obligation) ? 'urgent' : undefined,
       );
       return;
     }
@@ -1046,7 +1064,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         patient: { name: meta?.callerName, phone: meta?.from },
         callContext: {
           reasonForCall: reschedulePartial
-            ? 'URGENT — RESCHEDULE LEFT INCOMPLETE. The original appointment was CANCELLED but the replacement did NOT book, so this patient currently has NO appointment. Please call them back and rebook.'
+            ? rebookNote
             : `Call ended without a booking, live transfer, or ticket. Last known state: ${purpose} — ${result}. Please call the patient back.`,
         },
       },
@@ -1063,6 +1081,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // unregisterAzulOfficeTransferCallback.
     settleTransferObligation(callId);
     pendingHandoffTickets.delete(callId);
+    handoffTicketCalls.delete(callId);
   }
 }
 
@@ -1656,13 +1675,22 @@ export function createAzulSchedulingAgent(
         const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
         // An urgent obligation is never settled by a routine ticket.
         const owedUrgent = owed ? isUrgentPacket(owed) : false;
-        const filing = fileLocationQueueTicket(handoffContext, result, {
-          callId: metadata?.callId,
-          callSid: metadata?.callSid,
-        }).then((filed) => {
+        // Hand-off tickets share one idempotency key per call, so only the
+        // call's first one is certainly a new ticket; a later one may be the
+        // cached first and must not settle anything.
+        const freshKey = !handoffCallId || !handoffTicketCalls.has(handoffCallId);
+        const filing = fileLocationQueueTicket(
+          handoffContext,
+          result,
+          { callId: metadata?.callId, callSid: metadata?.callSid },
+          false,
+          // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
+          urgent ? 'urgent' : undefined,
+        ).then((filed) => {
+          if (filed && handoffCallId) handoffTicketCalls.add(handoffCallId);
           // The newest hand-off's ticket covers what an older transfer owed,
           // but only once it is actually filed, and only that same obligation.
-          if (filed && !superseded && handoffCallId && owed && (urgent || !owedUrgent)) {
+          if (filed && freshKey && !superseded && handoffCallId && owed && (urgent || !owedUrgent)) {
             settleTransferObligation(handoffCallId, owed);
           }
         });

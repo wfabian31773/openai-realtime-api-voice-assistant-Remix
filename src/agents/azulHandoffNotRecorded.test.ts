@@ -1075,7 +1075,7 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
   });
 
-  it('a partial reschedule recovered by a later confirmed booking files no rebook ticket', async () => {
+  it('a partial reschedule followed by a confirmed booking still files the urgent rebook ticket, with a check-the-transcript note', async () => {
     const c = newCall();
     replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
     replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
@@ -1085,7 +1085,60 @@ describe('round 10: urgent duty is never superseded', () => {
     await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
-    expect(await ticketCalls(c.callId)).toHaveLength(0);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
+    expect(JSON.stringify(filed)).toMatch(/may be the replacement/);
+  });
+
+  it('a partial reschedule with an urgent transfer owed files ONE urgent ticket carrying both', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 117 } } }];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', locationName: 'Oceanside', reasonForCall: 'sudden vision loss' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    await c.run('get_patient_appointments', {});
+    await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    const text = JSON.stringify(filed);
+    expect(text).toMatch(/sudden vision loss/);
+    expect(text).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
+    expect(text).toMatch(/"priority":"urgent"/);
+  });
+
+  it('a hand-off answered as urgent_escalation files an urgent-priority ticket', async () => {
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ok: true, method: 'urgent_escalation', callbackId: 118, next_action: 'urgent_escalation', say: 'Connecting you now.' } } }];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routed urgent by the service' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(JSON.stringify(await ticketCalls(c.callId))).toMatch(/"priority":"urgent"/);
+    c.end();
+  });
+
+  it('a later hand-off ticket that may be the cached first one does not settle a failed transfer', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 119 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'second callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(3);
+    expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside transfer question/);
   });
 
   it('a routine registration never replaces an urgent transfer obligation', async () => {
