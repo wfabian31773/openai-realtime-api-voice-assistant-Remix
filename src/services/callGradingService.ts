@@ -1088,7 +1088,7 @@ const NON_CLINICAL_USES: RegExp[] = [
   /\b(?:a|as a|two|three) stat\b/gi,
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
   // a retinal detachment surgery already done, being followed up
-  /\b(?:i had|she had|he had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b(?!\s+(?:scheduled|planned|booked|set|coming|tomorrow|next|on\b))/gi,
+  /\b(?:i had|she had|he had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b(?![^.?!]{0,30}\b(?:scheduled|planned|booked|set for|coming|tomorrow|next|cancel(?:l?ed)?|resched\w*|postponed|need|needs)\b)/gi,
   /\bfollow[- ]?up (?:for|after) (?:my |her |his )?retinal detachment (?:surgery|repair)\s*[.!]?\s*$/gim,
   // "can't see" only with affirmative evidence the trouble is the THING, not
   // the eye: it is too small, the glasses are the problem, or "they can't see
@@ -1105,7 +1105,7 @@ const NON_CLINICAL_USES: RegExp[] = [
  * even though "can't see the screen" is on the list (Codex review of #596).
  */
 const ACUTE_CONTEXT =
-  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|everything is (?:black|dark|grey|gray|blurry)|stopped being able|(?:minutes|hours) ago|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
+  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|everything is (?:black|dark|grey|gray|blurry)|stopped being able|(?:minutes|hours) ago|anymore|even with|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
 
 const STAFF_DEPARTMENT =
   /^(\s*(?:caller|patient|user)?\s*:?\s*(?:[a-z]+,\s*)?(?:case manager|social worker|charge nurse),\s*)emergency (?:room|department)\b/gim;

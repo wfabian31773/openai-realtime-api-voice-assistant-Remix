@@ -187,6 +187,8 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     'The charge nurse told me to go to the emergency room.',
     "I can't see it, I have double vision, it's too small.",
     'I had retinal detachment surgery scheduled for tomorrow.',
+    "I can't see without my glasses or even with them anymore.",
+    'I had retinal detachment surgery cancelled and urgently need it rescheduled.',
     'Would it help if I went to the emergency room?',
     'I have never been to the emergency room. Should I go?',
     "I'm calling to follow up on retinal detachment surgery that I urgently need.",
@@ -204,7 +206,7 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
   it('onset said in a later turn keeps the earlier line (Codex #596)', () => {
     const transcript = [
       'AGENT: How can I help?',
-      "CALLER: I can't see the screen.",
+      "CALLER: I can't see fine print.",
       'AGENT: When did that start?',
       'CALLER: It started suddenly.',
       'AGENT: I will pass that to the team.',
