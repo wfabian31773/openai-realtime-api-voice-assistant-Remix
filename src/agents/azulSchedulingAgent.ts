@@ -319,7 +319,17 @@ const transferObligations = new Map<string, TransferObligation>();
 
 /** A transfer was registered: the newest packet replaces any older one, undialled. */
 function promiseTransfer(callId: string, packet: { handoff: TransferObligation['handoff']; resultRaw: string }): void {
+  // An urgent obligation is never replaced by a routine one: the routine
+  // target may still be dialled, but the urgent packet stays owed until an
+  // urgent ticket is filed or a transfer connects.
+  const prior = transferObligations.get(callId);
+  if (prior && isUrgentPacket(prior) && !isUrgentPacket(packet)) return;
   transferObligations.set(callId, { ...packet, dialed: false });
+}
+
+/** The shared urgency predicate, applied to a stored hand-off packet. */
+function isUrgentPacket(packet: { handoff: TransferObligation['handoff']; resultRaw: string }): boolean {
+  return isUrgentHandoff({ handoffReason: packet.handoff.handoffReason }, unwrapToolAnswer(packet.resultRaw));
 }
 
 /**
@@ -602,6 +612,7 @@ export async function fileLocationQueueTicket(
   handoffResultRaw: string,
   meta: { callId?: string; callSid?: string } | undefined,
   failedTransfer = false,
+  priorityOverride?: 'urgent',
 ): Promise<boolean> {
   // Every filing attempt lands in the azul tool timeline — 'did the ticket
   // fire, and what came back?' must be answerable from the dashboard, not
@@ -690,7 +701,7 @@ export async function fileLocationQueueTicket(
         ? { patientBirthYear: dob.slice(0, 4), patientBirthMonth: dob.slice(5, 7), patientBirthDay: dob.slice(8, 10) }
         : {}),
       description,
-      priority: reason === 'urgent_symptom' ? 'urgent' : failedTransfer || reason === 'api_failure' || reason === 'unresolved_call_end' ? 'high' : 'medium',
+      priority: priorityOverride ?? (reason === 'urgent_symptom' ? 'urgent' : failedTransfer || reason === 'api_failure' || reason === 'unresolved_call_end' ? 'high' : 'medium'),
       confirmationType: 'phone',
       callData: {
         callSid: meta?.callSid,
@@ -962,9 +973,18 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // it overrides every other "resolved" signal — including the successful
     // cancel event the same operation produces, which would otherwise mark the
     // call handled and suppress the sweep.
-    const reschedulePartial = events.some(
-      (e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked',
+    // Partial only if no later booking or reschedule confirmed a replacement.
+    const lastAt = (pred: (e: AzulToolEvent) => boolean) => {
+      for (let i = events!.length - 1; i >= 0; i--) if (pred(events![i])) return i;
+      return -1;
+    };
+    const partialAt = lastAt((e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked');
+    const recoveredAt = lastAt(
+      (e) =>
+        (e.tool === 'sage_book' && e.outcome.booking_status === 'confirmed') ||
+        (e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'confirmed'),
     );
+    const reschedulePartial = partialAt > -1 && recoveredAt < partialAt;
     /**
      * A DIAL THAT DID NOT CONNECT VETOES "CLEAN END".
      *
@@ -1032,6 +1052,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       },
       '{}',
       { callId, callSid: meta?.twilioCallSid },
+      false,
+      // The patient has NO appointment: the rebook ticket is urgent.
+      reschedulePartial ? 'urgent' : undefined,
     );
   } catch (e) {
     console.error('[AZUL-SCHED] terminal sweep failed (call already ended):', e);
@@ -1632,9 +1655,7 @@ export function createAzulSchedulingAgent(
         // duty is never superseded, so an urgent one always files its own.
         const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
         // An urgent obligation is never settled by a routine ticket.
-        const owedUrgent = owed
-          ? isUrgentHandoff({ handoffReason: owed.handoff.handoffReason }, unwrapToolAnswer(owed.resultRaw))
-          : false;
+        const owedUrgent = owed ? isUrgentPacket(owed) : false;
         const filing = fileLocationQueueTicket(handoffContext, result, {
           callId: metadata?.callId,
           callSid: metadata?.callSid,

@@ -1075,6 +1075,34 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
   });
 
+  it('a partial reschedule recovered by a later confirmed booking files no rebook ticket', async () => {
+    const c = newCall();
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'confirmed' } } }];
+    await c.run('get_patient_appointments', {});
+    await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    expect(await ticketCalls(c.callId)).toHaveLength(0);
+  });
+
+  it('a routine registration never replaces an urgent transfer obligation', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 115 } } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 116 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'routine oceanside question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/sudden vision loss/);
+  });
+
   it('a cancelled-but-not-rebooked reschedule alone fires the urgent rebook ticket (real tool path)', async () => {
     const c = newCall();
     replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
@@ -1086,6 +1114,7 @@ describe('round 10: urgent duty is never superseded', () => {
     const filed = await ticketCalls(c.callId);
     expect(filed).toHaveLength(1);
     expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
+    expect((filed[0][0] as { body: { priority: string } }).body.priority).toBe('urgent');
   });
 
   it('an outstanding obligation is filed even when the call has no timeline at all', async () => {
