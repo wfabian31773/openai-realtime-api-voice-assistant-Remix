@@ -91,6 +91,15 @@ describe('fully clean = Codex majors resolved, no conflicts, CI green', () => {
   it('no Codex review of the head yet is not clean', () => {
     expect(fixStatusFor(pr({ codexReviews: [codex('b'.repeat(40), [])] })).stage).toBe('blocked');
   });
+  it('GitHub still computing mergeability is not clean', () => {
+    expect(fixStatusFor(pr({ mergeableState: 'unknown' })).stage).toBe('blocked');
+    expect(fixStatusFor(pr({ mergeableState: null })).stage).toBe('blocked');
+    expect(fixStatusFor(pr({ mergeableState: 'unstable' })).stage).toBe('clean_merge');
+  });
+  it('VERDICT: CHANGES with no readable finding blocks (malformed Codex output)', () => {
+    const malformed = parseCodexReview(`Codex review of head ${HEAD}\n\nsomething odd\n\nVERDICT: CHANGES`)!;
+    expect(fixStatusFor(pr({ codexReviews: [malformed] })).blockers.join()).toMatch(/could not be read/);
+  });
   it('conflicts block', () => {
     expect(fixStatusFor(pr({ mergeableState: 'dirty' })).blockers).toContain('merge conflicts with main');
   });

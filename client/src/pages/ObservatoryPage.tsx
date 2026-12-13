@@ -234,6 +234,7 @@ interface FixTrackerResponse {
   configured: boolean
   checkedAt: string
   error?: string
+  partial?: boolean
   byCategory: Record<string, FixStatusRow>
 }
 const FIX_STAGE_STYLE: Record<FixStage, { label: string; cls: string }> = {
@@ -2271,7 +2272,7 @@ function DailyBriefTab() {
             {(() => {
               const stages = t.categories.map((c) => fixes.data!.byCategory[c.key]?.stage ?? 'none')
               const n = (xs: FixStage[]) => stages.filter((s) => xs.includes(s)).length
-              return `${n(['none', 'closed'])} with no fix PR · ${n(['draft', 'blocked'])} in progress · ${n(['clean_merge', 'clean_wayne'])} clean · ${n(['merged', 'merged_unknown'])} merged, not confirmed live · ${n(['live'])} live. Checked ${new Date(fixes.data!.checkedAt).toLocaleTimeString()}.`
+              return `${n(['none', 'closed'])} with no fix PR · ${n(['draft', 'blocked'])} in progress · ${n(['clean_merge', 'clean_wayne'])} clean · ${n(['merged', 'merged_unknown'])} merged, not confirmed live · ${n(['live'])} live. Checked ${new Date(fixes.data!.checkedAt).toLocaleTimeString()}.${fixes.data!.partial ? ' Some older PRs were not read: a few old fixes may be missing.' : ''}`
             })()}
           </p>
         )}

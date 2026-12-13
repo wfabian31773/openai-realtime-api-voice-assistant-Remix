@@ -165,13 +165,20 @@ export function fixStatusFor(pr: PrFacts | null): FixStatus {
   const minors = latest ? latest.findings.length - majors : 0;
   const majorRounds = consecutiveMajorRounds(pr.codexReviews);
   const conflicts = pr.mergeableState === 'dirty';
+  // GitHub answers unknown/null while it is still computing mergeability: not clean yet.
+  const mergeUnknown = pr.mergeableState == null || pr.mergeableState === 'unknown';
+  // The workflow writes VERDICT: CHANGES when Codex's output was malformed; with no
+  // finding we can read, that verdict is unexplained and must block.
+  const unreadable = !!latest && latest.verdict === 'CHANGES' && latest.findings.length === 0;
 
   const blockers: string[] = [];
   if (conflicts) blockers.push('merge conflicts with main');
+  else if (mergeUnknown) blockers.push('GitHub is still checking for conflicts');
   if (pr.ci === 'red') blockers.push('CI is red');
   else if (pr.ci === 'pending') blockers.push('CI is running');
   else if (pr.ci === 'missing') blockers.push('CI has not run on the latest commit');
   if (!latest) blockers.push('Codex has not reviewed the latest commit');
+  else if (unreadable && !overridden) blockers.push('Codex asked for changes but its findings could not be read');
   else if (majors > 0 && !overridden) {
     blockers.push(`${majors} Codex major finding${majors === 1 ? '' : 's'} open`);
   }

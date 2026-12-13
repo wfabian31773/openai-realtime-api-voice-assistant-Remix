@@ -25,7 +25,8 @@ import {
 
 const REPO = process.env.OBSERVATORY_GITHUB_REPO || 'wfabian31773/openai-realtime-api-voice-assistant-Remix';
 const CACHE_MS = 2 * 60 * 1000;
-const MAX_PR_PAGES = 5;
+/** Safety stop only; hitting it is reported as `partial`, never silent. */
+const MAX_PAGES = 50;
 const CODEX_AUTHOR = 'github-actions[bot]';
 
 export interface FixTrackerResponse {
@@ -34,6 +35,8 @@ export interface FixTrackerResponse {
   checkedAt: string;
   buildSha: string | null;
   error?: string;
+  /** True if the PR list hit the page safety stop: some old fixes may be missing. */
+  partial?: boolean;
   byCategory: Record<
     string,
     FixStatus & { effect: ReturnType<typeof effectSinceMerge> }
@@ -53,6 +56,18 @@ async function gh<T>(path: string): Promise<T> {
   });
   if (!r.ok) throw new Error(`GitHub ${r.status} on ${path.split('?')[0]}`);
   return (await r.json()) as T;
+}
+
+/** Follows `page=` until a short page; `complete` false if MAX_PAGES stopped it. */
+async function allPages<T>(path: string): Promise<{ items: T[]; complete: boolean }> {
+  const items: T[] = [];
+  const sep = path.endsWith('?') ? '' : '&';
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const batch = await gh<T[]>(`${path}${sep}per_page=100&page=${page}`);
+    items.push(...batch);
+    if (batch.length < 100) return { items, complete: true };
+  }
+  return { items, complete: false };
 }
 
 async function isLive(mergeSha: string, buildSha: string | null): Promise<boolean | null> {
@@ -94,7 +109,7 @@ async function factsFor(pr: any, buildSha: string | null): Promise<PrFacts> {
   const [detail, runs, reviews] = await Promise.all([
     gh<any>(`/pulls/${pr.number}`),
     gh<{ workflow_runs: any[] }>(`/actions/runs?head_sha=${base.headSha}&per_page=50`),
-    gh<any[]>(`/pulls/${pr.number}/reviews?per_page=100`),
+    allPages<any>(`/pulls/${pr.number}/reviews?`).then((r) => r.items),
   ]);
   base.mergeableState = detail.mergeable_state ?? null;
   base.ci = ciStateFrom(runs.workflow_runs ?? []);
@@ -133,14 +148,8 @@ export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResp
     return cache.body;
   }
   try {
-    // Every PR, not just the latest 100: an old merged fix must still speak for
-    // its category. Capped at MAX_PR_PAGES pages (500 PRs by update time).
-    const list: any[] = [];
-    for (let page = 1; page <= MAX_PR_PAGES; page++) {
-      const batch = await gh<any[]>(`/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`);
-      list.push(...batch);
-      if (batch.length < 100) break;
-    }
+    // Every PR, not just the latest 100: an old merged fix must still speak for its category.
+    const { items: list, complete } = await allPages<any>(`/pulls?state=all&sort=updated&direction=desc`);
     const linked = list
       .map((pr) => ({ pr, markers: parseFixMarkers(pr.body) }))
       .filter((x) => x.markers.length > 0);
@@ -153,7 +162,7 @@ export async function fixTracker(categoryKeys: string[]): Promise<FixTrackerResp
       const status = fixStatusFor(pickPrForCategory(key, prs));
       byCategory[key] = { ...status, effect: effectSinceMerge(trends.get(key) ?? [], status.mergedAt) };
     }
-    const body: FixTrackerResponse = { ...head, configured: true, byCategory };
+    const body: FixTrackerResponse = { ...head, configured: true, partial: !complete, byCategory };
     cache = { at: Date.now(), key: keyOf, body };
     return body;
   } catch (err) {
