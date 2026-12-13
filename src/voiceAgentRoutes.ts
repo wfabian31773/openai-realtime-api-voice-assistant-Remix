@@ -4646,9 +4646,9 @@ async function observeCall(
           void sweep.then(() => flushAzulTimeline(callId)).catch(() => {});
           return Promise.race([
             sweep,
-            // 45 s: the sweep may wait up to ~10 s for an in-flight hand-off and
-            // retry a failed filing over ~10 s of backoff; the transcript the
-            // ticket carries is released only after this.
+            // 45 s covers the usual sweep; a longer one (an in-flight hand-off,
+            // aborted 35 s attempts and backoff) runs on with its own transcript
+            // snapshot and flushes again above when it finishes.
             new Promise((resolve) => setTimeout(resolve, 45_000)),
           ]);
         })

@@ -431,7 +431,7 @@ function markCallSwept(callId: string): void {
 
 // The sweep's transcript snapshot is PHI: held only while the sweep runs or a
 // late hand-off of the call is still in flight (its ticket may need it), and
-// never longer than azulSweepTiming.transcriptHoldMaxMs.
+// never longer than sweepTranscriptCapMs().
 const sweepTranscripts = new Map<string, { text: string; cap: ReturnType<typeof setTimeout> }>();
 const activeSweeps = new Set<string>();
 function releaseSweepTranscriptIfIdle(callId: string): void {
@@ -439,6 +439,9 @@ function releaseSweepTranscriptIfIdle(callId: string): void {
   clearTimeout(sweepTranscripts.get(callId)?.cap);
   sweepTranscripts.delete(callId);
 }
+/** Exported for tests only: the filing queue and its drain. */
+export const azulSweepInternals = { enqueueTicket: (callId: string, run: () => Promise<unknown>) => enqueueTicket(callId, run), drainTicketChain: (callId: string, onStable?: () => void) => drainTicketChain(callId, onStable), sweepTranscriptCapMs: () => sweepTranscriptCapMs() };
+
 /** Exported for tests only: whether the sweep still holds the call's transcript snapshot. */
 export function azulSweepTranscriptHeld(callId: string): boolean {
   return sweepTranscripts.has(callId);
@@ -484,21 +487,40 @@ async function waitForInFlightHandoffs(callId: string, timeoutMs: number): Promi
  * - handoffWaitMs: how long the sweep waits for in-flight sage_handoff requests.
  * - retryDelaysMs: backoff between a failed sweep filing's attempts (3 attempts,
  *   about 10 s of backoff in all).
- * - transcriptHoldMaxMs: hard cap on holding the sweep's transcript snapshot.
- * - filingTimeoutMs: bound on one filing attempt (see boundedFiling).
+ * - filingTimeoutMs: bound on one filing attempt, sized to cover both legs of an
+ *   urgent filing (After Hours, then the location queue, 15 s each); see boundedFiling.
+ * - transcriptMarginMs: margin on the transcript cap (see sweepTranscriptCapMs).
  */
-export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000], transcriptHoldMaxMs: 60_000, filingTimeoutMs: 20_000 };
+export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000], filingTimeoutMs: 35_000, transcriptMarginMs: 15_000 };
+
+/**
+ * The hard cap on the transcript snapshot: the sweep's worst case for one
+ * ticket (the hand-off wait, every attempt timing out, every backoff) plus a
+ * margin. About 140 s with the defaults. Early release is the normal path.
+ */
+function sweepTranscriptCapMs(): number {
+  const t = azulSweepTiming;
+  const backoff = t.retryDelaysMs.reduce((a, b) => a + b, 0);
+  return t.handoffWaitMs + (1 + t.retryDelaysMs.length) * t.filingTimeoutMs + backoff + t.transcriptMarginMs;
+}
 
 /**
  * One filing attempt, bounded: a post (or its writeback) that stalls counts as
  * failed after filingTimeoutMs, so it cannot block the call's filing queue or
  * the sweep; its key is then retried as for any failed post.
  */
-function boundedFiling(filing: Promise<boolean>): Promise<boolean> {
+function boundedFiling(file: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
+  const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
-    filing,
-    new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), azulSweepTiming.filingTimeoutMs); }),
+    file(abort.signal),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        // Cancel the attempt (both legs and the writeback) before any retry.
+        abort.abort();
+        resolve(false);
+      }, azulSweepTiming.filingTimeoutMs);
+    }),
   ]).finally(() => clearTimeout(timer));
 }
 
@@ -567,16 +589,13 @@ export function registerAzulOfficeTransferCallback(callId: string, cb: AzulOffic
 export function unregisterAzulOfficeTransferCallback(callId: string): void {
   officeTransferCallbacks.delete(callId);
   transferTargets.delete(callId);
-  // A filing still queued must see that the transfer connected (a queued
-  // routine call-back ticket is then no longer owed), so the accepted state
-  // outlives teardown until the call's filing queue drains.
-  if (ticketChains.has(callId)) {
-    void drainTicketChain(callId).then(() => {
-      if (!officeTransferCallbacks.has(callId)) transferredCalls.delete(callId);
-    });
-  } else {
-    transferredCalls.delete(callId);
-  }
+  // A queued filing, or a hand-off answered after the sweep, must still see
+  // that the transfer connected (a routine call-back is then not owed), so the
+  // accepted state (an id, no PHI) lives as long as the swept marker.
+  const accepted = setTimeout(() => {
+    if (!officeTransferCallbacks.has(callId)) transferredCalls.delete(callId);
+  }, SWEPT_CALL_MEMORY_MS);
+  (accepted as { unref?: () => void }).unref?.();
   transferBridgeCallbackIds.delete(callId);
   pendingBridgeUpdates.delete(callId);
   onCallPages.delete(callId);
@@ -805,7 +824,7 @@ export async function fileLocationQueueTicket(
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string; ticketKey?: string } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal } | undefined,
   failedTransfer = false,
   priorityOverride?: 'urgent',
 ): Promise<boolean> {
@@ -954,6 +973,7 @@ export async function fileLocationQueueTicket(
         .createTicketExplicit({
           body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
           ...(meta?.callSid ? { callSid: meta.callSid } : {}),
+          ...(meta?.signal ? { signal: meta.signal } : {}),
         })
         .catch((e: unknown) => ({ ok: false as const, status: 0, text: e instanceof Error ? e.message : String(e) }));
       if (explicit.ok) {
@@ -968,6 +988,7 @@ export async function fileLocationQueueTicket(
       defaultLocationName: DEFAULT_QUEUE_LOCATION,
       body,
       ...(meta?.callSid ? { callSid: meta.callSid } : {}),
+      ...(meta?.signal ? { signal: meta.signal } : {}),
     });
     record({
       status: filed.status,
@@ -1076,7 +1097,9 @@ async function fileTicketWithRetry(
   while (!filed && attempts < maxAttempts) {
     if (attempts > 0) await new Promise((r) => setTimeout(r, azulSweepTiming.retryDelaysMs[attempts - 1]));
     attempts += 1;
-    filed = await boundedFiling(fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey }, failedTransfer, urgent ? 'urgent' : undefined));
+    filed = await boundedFiling((signal) =>
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal }, failedTransfer, urgent ? 'urgent' : undefined),
+    );
   }
   if (!filed) {
     console.error(
@@ -1152,7 +1175,7 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       text: transcriptAtEntry,
       cap: setTimeout(() => {
         if (sweepTranscripts.get(callId) === held) sweepTranscripts.delete(callId);
-      }, azulSweepTiming.transcriptHoldMaxMs),
+      }, sweepTranscriptCapMs()),
     };
     (held.cap as { unref?: () => void }).unref?.();
     sweepTranscripts.set(callId, held);
@@ -1996,13 +2019,14 @@ export function createAzulSchedulingAgent(
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
             ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, handoffContext, result, ticketKey, false, urgent)
-            : await boundedFiling(fileLocationQueueTicket(
+            : await boundedFiling((signal) => fileLocationQueueTicket(
                 handoffContext,
                 result,
                 {
                   callId: metadata?.callId,
                   callSid: metadata?.callSid,
                   ...(ticketKey ? { ticketKey } : {}),
+                  signal,
                 },
                 false,
                 // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.

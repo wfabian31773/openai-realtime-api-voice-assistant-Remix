@@ -29,6 +29,7 @@ const {
   sweepAzulUnresolvedCall,
   azulSweepTiming,
   azulSweepTranscriptHeld,
+  azulSweepInternals,
   registerAzulTranscriptProvider,
   unregisterAzulTranscriptProvider,
 } = await import('./azulSchedulingAgent');
@@ -45,8 +46,8 @@ beforeEach(() => {
   // No real backoff in tests; the in-flight hand-off wait keeps its default.
   azulSweepTiming.retryDelaysMs = [0, 0];
   azulSweepTiming.handoffWaitMs = 10_000;
-  azulSweepTiming.transcriptHoldMaxMs = 60_000;
-  azulSweepTiming.filingTimeoutMs = 20_000;
+  azulSweepTiming.transcriptMarginMs = 15_000;
+  azulSweepTiming.filingTimeoutMs = 35_000;
   replies = {};
   sent = [];
   vi.stubGlobal(
@@ -1488,15 +1489,19 @@ describe('round 10: urgent duty is never superseded', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(azulSweepTranscriptHeld(c.callId)).toBe(false);
 
-    // Hard cap: a hand-off that never answers does not keep it.
-    azulSweepTiming.transcriptHoldMaxMs = 30;
+    // Hard cap (hand-off wait + every attempt timing out + backoff + margin):
+    // a hand-off that never answers does not keep it.
+    azulSweepTiming.filingTimeoutMs = 10;
+    azulSweepTiming.transcriptMarginMs = 10;
+    expect(azulSweepInternals.sweepTranscriptCapMs()).toBe(90);
     const d = newCall();
     registerAzulTranscriptProvider(d.callId, () => 'Caller: hello again.');
     const stuck = d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'stuck question' });
     while (releases.length < 2) await new Promise((r) => setImmediate(r));
     d.end();
     await sweepAzulUnresolvedCall(d.callId);
-    await new Promise((r) => setTimeout(r, 60));
+    expect(azulSweepTranscriptHeld(d.callId)).toBe(true);
+    await new Promise((r) => setTimeout(r, 120));
     expect(azulSweepTranscriptHeld(d.callId)).toBe(false);
     releases[1]();
     await stuck;
@@ -1604,17 +1609,81 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(keys.filter((k) => k === 'azul-handoff-' + c.callId + '-cb92-u')).toHaveLength(3);
   });
 
-  it('a stalled filing is bounded: the sweep goes on and retries its key', async () => {
+  it('a stalled filing is bounded and aborted: the sweep goes on and retries its key', async () => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     azulSweepTiming.filingTimeoutMs = 50;
     const c = newCall();
     replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: callbackRecorded } }];
-    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(() => new Promise(() => {}) as never);
+    let stalledSignal: AbortSignal | undefined;
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce(((params: { signal?: AbortSignal }) => {
+      stalledSignal = params.signal;
+      return new Promise(() => {});
+    }) as never);
+    let abortedBeforeRetry: boolean | undefined;
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockImplementationOnce((async () => {
+      abortedBeforeRetry = stalledSignal?.aborted;
+      return { ok: true, status: 200, text: '{}' };
+    }) as never);
     await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'stalled question' });
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
     expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92']);
+    expect(stalledSignal).toBeInstanceOf(AbortSignal);
+    expect(abortedBeforeRetry).toBe(true);
+  });
+
+  it('the transfer-connected record outlives teardown: a routine hand-off answered after the sweep files no call-back', async () => {
+    azulSweepTiming.handoffWaitMs = 50;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const c = newCall();
+    let handoffs = 0;
+    let release: (() => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      let result: unknown = {};
+      if (tool === 'sage_handoff') {
+        handoffs += 1;
+        if (handoffs === 1) result = recordedTransfer;
+        else {
+          await new Promise<void>((r) => { release = r; });
+          result = { ...callbackRecorded, callbackId: 171 };
+        }
+      }
+      return new Response(JSON.stringify({ tool, result }));
+    }));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+    const late = c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late routine question' });
+    while (!release) await new Promise((r) => setImmediate(r));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    release();
+    await late;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(JSON.stringify(await ticketCalls(c.callId))).not.toMatch(/late routine question/);
+    warns.mockRestore();
+  });
+
+  it('the swept marker is set in the same step that finds the filing queue empty', async () => {
+    const id = 'rtc_drain_internals_1';
+    const order: string[] = [];
+    let first!: () => void;
+    let second!: () => void;
+    const link = azulSweepInternals.enqueueTicket(id, () => new Promise<void>((r) => { first = r; }));
+    // A filing queued from the first one's result is still waited for.
+    void (link as Promise<unknown>).then(() => {
+      void azulSweepInternals.enqueueTicket(id, () => new Promise<void>((r) => { second = r; order.push('second queued'); }));
+    });
+    const draining = azulSweepInternals.drainTicketChain(id, () => order.push('stable'));
+    while (!first) await new Promise((r) => setImmediate(r));
+    first();
+    while (!second) await new Promise((r) => setImmediate(r));
+    expect(order).toEqual(['second queued']);
+    second();
+    await draining;
+    order.push('after drain');
+    expect(order).toEqual(['second queued', 'stable', 'after drain']);
   });
 
   it('an urgent hand-off answered while the sweep waits for it does not page on-call after hangup', async () => {

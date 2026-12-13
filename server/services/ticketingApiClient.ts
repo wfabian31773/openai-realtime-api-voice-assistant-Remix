@@ -440,6 +440,12 @@ function nextClaimChecked(text: string, recordNext: ValidatedPatient['nextAppoin
   return out;
 }
 
+/** The 15s POST timeout, plus the caller's own cancel when it passes one. */
+function withCallerSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(15_000);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
 export class TicketingApiClient {
   private baseUrl: string | null = null;
   // Direct-to-app base for post-call enrichment; falls back to baseUrl (n8n) when unset.
@@ -999,6 +1005,8 @@ export class TicketingApiClient {
     defaultLocationName: string;
     body: Record<string, unknown>;
     callSid?: string;
+    /** Caller's cancel, combined with the 15s timeout (both legs, writeback skipped once aborted). */
+    signal?: AbortSignal;
   }): Promise<{ ok: boolean; status: number; text: string; ticketNumber?: string; refiled?: boolean }> {
     this.ensureInitialized();
     if (!this.baseUrl || !this.apiKey) {
@@ -1018,7 +1026,7 @@ export class TicketingApiClient {
         method: 'POST',
         headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15_000),
+        signal: withCallerSignal(params.signal),
       });
 
     let r = await post(params.body);
@@ -1042,6 +1050,7 @@ export class TicketingApiClient {
       });
       text = await r.text();
     }
+    params.signal?.throwIfAborted();
 
     const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
 
@@ -1063,6 +1072,8 @@ export class TicketingApiClient {
   async createTicketExplicit(params: {
     body: Record<string, unknown>;
     callSid?: string;
+    /** Caller's cancel, combined with the 15s timeout (writeback skipped once aborted). */
+    signal?: AbortSignal;
   }): Promise<{ ok: boolean; status: number; text: string; ticketNumber?: string }> {
     this.ensureInitialized();
     if (!this.baseUrl || !this.apiKey) {
@@ -1074,9 +1085,10 @@ export class TicketingApiClient {
       method: 'POST',
       headers: { 'X-API-Key': this.apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(params.body),
-      signal: AbortSignal.timeout(15_000),
+      signal: withCallerSignal(params.signal),
     });
     const text = await r.text();
+    params.signal?.throwIfAborted();
     const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
     console.log(`[TICKETING API] explicit ticket ${r.ok ? 'created' : `FAILED ${r.status}`}: ${text.slice(0, 200)}`);
     if (r.ok) noteTicketFiled();
