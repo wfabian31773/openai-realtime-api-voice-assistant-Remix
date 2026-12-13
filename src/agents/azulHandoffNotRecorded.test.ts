@@ -2662,4 +2662,56 @@ describe('round 10: urgent duty is never superseded', () => {
       expect((await ticketCalls(c.callId)).length).toBe(before);
     });
   });
+
+  describe('round 11c: a connected empty-timeline call; the symptom route survives teardown', () => {
+    it('an empty-timeline call whose live transfer connected gets no generic "nothing was done" ticket', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { getAzulTimeline } = await import('../services/toolTimeline');
+      const { callMetadataForDB } = await import('../services/callMetadataStore');
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 407 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine transfer question' });
+      expect((await c.run('transfer_to_office', {})).transferred).toBe(true);
+      callMetadataForDB.set(c.callId, { twilioCallSid: 'CAconnected', startTime: new Date(Date.now() - 120_000) } as never);
+      getAzulTimeline(c.callId)?.splice(0);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const all = [
+        ...vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls,
+        ...vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls,
+      ].filter((a) => JSON.stringify(a).includes(c.callId));
+      expect(JSON.stringify(all)).not.toMatch(/took NO action|unresolved_call_end/);
+      callMetadataForDB.delete(c.callId);
+    });
+
+    it('a pending filing made urgent by the caller\'s speech keeps the After Hours route on a retry after the speech is released', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const [origLoc, origExp] = [loc.getMockImplementation(), exp.getMockImplementation()];
+      const fail = async () => ({ ok: false, status: 503, text: 'x' }) as never;
+      try {
+        const c = newCall();
+        recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+        replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 408 } } }];
+        loc.mockImplementation(fail);
+        exp.mockImplementation(fail);
+        await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'wants an earlier appointment' });
+        await new Promise((r) => setTimeout(r, 300));
+        const first = exp.mock.calls.filter((a) => JSON.stringify(a).includes(c.callId)).length;
+        expect(first).toBeGreaterThan(0);
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+        releaseCallerSpeech(c.callId);
+        c.end();
+        await sweepAzulUnresolvedCall(c.callId);
+        const after = exp.mock.calls.filter((a) => JSON.stringify(a).includes(c.callId)).length;
+        expect(after).toBeGreaterThan(first);
+      } finally {
+        loc.mockImplementation(origLoc!);
+        exp.mockImplementation(origExp!);
+      }
+    });
+  });
 });
