@@ -1164,7 +1164,10 @@ export async function fileLocationQueueTicket(
     // reintroduce the defect by forgetting to.
     // Office-aware: a transfer connected to another office does not cover an
     // urgent obligation for this one (urgent duty is never superseded).
-    if (failedTransfer && meta?.callId && transferredCalls.has(meta.callId) && (priorityOverride !== 'urgent' || sameOffice(meta.office, connectedOffices.get(meta.callId)))) {
+    // A post the caller pinned to After Hours (the sweep-end invariant, a
+    // reserved -ah key) is a symptom page, not a "transfer not answered"
+    // callback: a later connection never suppresses it.
+    if (failedTransfer && meta?.afterHours !== true && meta?.callId && transferredCalls.has(meta.callId) && (priorityOverride !== 'urgent' || sameOffice(meta.office, connectedOffices.get(meta.callId)))) {
       console.warn(`[AZUL-SCHED] suppressed failed-transfer ticket for ${meta.callId} — transfer already accepted`);
       record({ skipped: 'transfer already accepted' });
       return true; // nothing is owed

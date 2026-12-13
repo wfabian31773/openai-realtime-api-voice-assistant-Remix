@@ -276,3 +276,17 @@ describe('a rejected After Hours route sticks whatever the retry decides (round 
     expect(route.filedKey).toBe('azul-handoff-c-flag-fb');
   });
 });
+
+describe('a connected transfer never suppresses an After Hours page (round 16)', () => {
+  it('a failed-transfer payload pinned to After Hours still posts after the call connected', async () => {
+    const { markAzulTransferAccepted } = await import('./azulSchedulingAgent');
+    createTicketExplicit.mockResolvedValue(ok());
+    createLocationQueueTicket.mockResolvedValue(ok());
+    markAzulTransferAccepted('c-connected-ah');
+    const filed = await fileLocationQueueTicket(handoff('no_acceptable_availability', 'wants an earlier appointment'), PACKET, {
+      callId: 'c-connected-ah', callSid: nextSid(), ticketKey: 'azul-transfer-fail-c-connected-ah-r1', afterHours: true,
+    }, true);
+    expect(filed).toBe(true);
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+  });
+});
