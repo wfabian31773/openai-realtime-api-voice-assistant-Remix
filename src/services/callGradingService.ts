@@ -1084,12 +1084,12 @@ const NON_CLINICAL_USES: RegExp[] = [
   // an emergency room or department the caller ALREADY went to, or works in.
   // "Should I go to the emergency room?" and "I was told to go to the
   // emergency room" are not here and still count (Codex rounds 1-2, #596).
-  /\b(?:went to|been to|been in|was in|was at|were in|were at|visited) (?:the |an? )?emergency (?:room|department)\b/gi,
   // "stat" as an office's priority word, never a symptom
   /\b(?:a|as a|two|three) stat\b/gi,
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
   // a retinal detachment surgery already done, being followed up
-  /\b(?:follow[- ]?up (?:for|on|after)|had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b/gi,
+  /\b(?:i had|she had|he had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b/gi,
+  /\bfollow[- ]?up (?:for|after) (?:my |her |his )?retinal detachment (?:surgery|repair)\s*[.!]?\s*$/gim,
   // "can't see" only with affirmative evidence the trouble is the THING, not
   // the eye: it is too small, the glasses are the problem, or "they can't see
   // me" (a visit). Everything else stays a possible vision loss (Codex
@@ -1108,7 +1108,12 @@ const ACUTE_CONTEXT =
   /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|everything is (?:black|dark|grey|gray|blurry)|stopped being able|(?:minutes|hours) ago|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
 
 const STAFF_DEPARTMENT =
-  /(\b(?:case manager|social worker|charge nurse)\b[^.?!]{0,30}?)\bemergency (?:room|department)\b/gi;
+  /^(\s*(?:caller|patient|user)?\s*:?\s*(?:[a-z]+,\s*)?(?:case manager|social worker|charge nurse),\s*)emergency (?:room|department)\b/gim;
+
+/** An emergency room already visited, stated as fact. Questions, "if",
+ *  "never" and "should" keep the words (Codex round 7, #596). */
+const PAST_ER_VISIT = /\b(?:went to|was in|was at|were in|were at|visited) (?:the |an? )?emergency room\b/i;
+const PAST_ER_VISIT_G = new RegExp(PAST_ER_VISIT.source, 'gi');
 
 /** A caller line with the non-clinical uses blanked out. */
 function clinicalWords(line: string, acuteCall = false): string {
@@ -1117,7 +1122,10 @@ function clinicalWords(line: string, acuteCall = false): string {
   // department words go; anything between stays, so "calling from the stroke
   // unit at the emergency department" still says stroke (Codex, #596).
   const withoutDept = line.replace(STAFF_DEPARTMENT, '$1');
-  return NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), withoutDept);
+  const thinned = NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), withoutDept);
+  return PAST_ER_VISIT.test(line) && !/[?]|\b(?:if|never|not|haven'?t|should)\b/i.test(line)
+    ? thinned.replace(PAST_ER_VISIT_G, ' ')
+    : thinned;
 }
 
 // Only the CALLER's words can raise an emergency. The agent's own safety
