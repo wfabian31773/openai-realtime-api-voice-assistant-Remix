@@ -158,6 +158,83 @@ describe('a later answer that records nothing withdraws an earlier transfer targ
   }
 });
 
+describe('a later hand-off that does not authorize a transfer withdraws an earlier target', () => {
+  const callbackOnly = { ...recordedTransfer, method: 'callback', transferNumberE164: null, next_action: 'promise_callback', callbackId: 42 };
+  for (const [label, reply] of [
+    ['recorded callback-only', { body: { tool: 'sage_handoff', result: callbackOnly } }],
+    ['service identity refusal', { body: { tool: 'sage_handoff', result: { ok: false, error: 'identity_required', agent_instruction: 'Verify first.' } } }],
+  ] as const) {
+    it('recorded cold_transfer, then ' + label + ': transfer_to_office does not dial', async () => {
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: recordedTransfer } }, reply];
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      const t = await c.run('transfer_to_office', {});
+      expect(c.dial).not.toHaveBeenCalled();
+      expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+      c.end();
+    });
+  }
+
+  it('recorded cold_transfer, then a hand-off the voice app refuses itself (the ladder offer): transfer_to_office does not dial', async () => {
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: recordedTransfer } }];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    const sentBefore = sent.filter((x) => x.tool === 'sage_handoff').length;
+    const refused = await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'patient_requested_human', schedulableHere: 'yes' });
+    expect(refused.result.error).toBe('offer_first');
+    const t = await c.run('transfer_to_office', {});
+    expect(c.dial).not.toHaveBeenCalled();
+    expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+    // The second hand-off really was refused locally, not sent.
+    expect(sent.filter((x) => x.tool === 'sage_handoff').length).toBe(sentBefore);
+    c.end();
+  });
+
+  it('a new recorded cold_transfer still registers its own target', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: recordedTransfer } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, transferNumberE164: '+17605550111', callbackId: 43 } } },
+    ];
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    await c.run('transfer_to_office', {});
+    expect(c.dial).toHaveBeenCalledTimes(1);
+    expect(c.dial.mock.calls[0][0]).toBe('+17605550111');
+    c.end();
+  });
+});
+
+describe('the remembered attemptRef follows the latest booking', () => {
+  it('a sage_book answer without an attemptRef clears the previous one', async () => {
+    const c = newCall();
+    replies.sage_book = [
+      { body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF } } },
+      { body: { tool: 'sage_book', result: { booking_status: 'confirmed' } } },
+    ];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('sage_book', { optionNumber: 2, confirmedTimeSpoken: '11:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
+    const body = sent.filter((x) => x.tool === 'sage_handoff').slice(-1)[0].body as { callContext: Record<string, unknown> };
+    expect(body.callContext).not.toHaveProperty('attemptRef');
+  });
+
+  it('a later booking with its own attemptRef replaces the earlier one', async () => {
+    const c = newCall();
+    const REF2 = 'ba-fedcba9876543210';
+    replies.sage_book = [
+      { body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF } } },
+      { body: { tool: 'sage_book', result: { booking_status: 'unknown', attemptRef: REF2 } } },
+    ];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('sage_book', { optionNumber: 2, confirmedTimeSpoken: '11:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'booking_status_unknown' });
+    const body = sent.filter((x) => x.tool === 'sage_handoff').slice(-1)[0].body as { callContext: Record<string, unknown> };
+    expect(body.callContext.attemptRef).toBe(REF2);
+  });
+});
+
 describe('(4) sage_handoff itself gets no answer', () => {
   for (const [label, reply] of [
     ['HTTP 500', { status: 500, body: 'internal error' }],

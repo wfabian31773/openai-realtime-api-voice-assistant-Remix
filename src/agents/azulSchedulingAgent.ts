@@ -1116,10 +1116,10 @@ export function createAzulSchedulingAgent(
         markDirectorVerified(result);
         void stampVerifiedIdentity(result);
       }
-      if (name === 'sage_book') {
-        const ref = attemptRefFromBookAnswer(result);
-        if (ref) bookingAttemptRef = ref;
-      }
+      // Every sage_book answer replaces the remembered ref, so one without a
+      // ref clears an earlier booking's: a later hand-off must never join the
+      // call-back of a booking it is not about.
+      if (name === 'sage_book') bookingAttemptRef = attemptRefFromBookAnswer(result);
       return result;
     } finally {
       if (firstBeat) clearTimeout(firstBeat);
@@ -1298,6 +1298,13 @@ export function createAzulSchedulingAgent(
         urgencyScreenResult, patientResponse, schedulableHere,
         attemptRef: modelAttemptRef, ...rest } = args;
 
+      // Each hand-off starts by withdrawing any transfer target an earlier one
+      // left on this call: only the latest answer may authorize a transfer, so
+      // a later callback-only answer, a refusal or a failure leaves nothing for
+      // transfer_to_office to dial. A recorded cold_transfer below registers
+      // its own replacement.
+      if (metadata?.callId) transferTargets.delete(metadata.callId);
+
       /**
        * THE HANDOFF LADDER — gather the intent, then offer once.
        *
@@ -1466,10 +1473,8 @@ export function createAzulSchedulingAgent(
       }
 
       // A not-recorded answer still carries the routing's method and number;
-      // the service has said not to transfer, so no target is registered, and
-      // a target an earlier recorded hand-off left on this call is withdrawn:
-      // the latest answer is the one that authorizes a transfer.
-      if (asksCallerToCallOffice(outcome) && metadata?.callId) transferTargets.delete(metadata.callId);
+      // the service has said not to transfer, so no target is registered (any
+      // earlier one was withdrawn when this hand-off started).
       if (isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164 && metadata?.callId) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
