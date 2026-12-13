@@ -388,7 +388,7 @@ function handoffKeySuffix(answer: { callbackId?: unknown } | null, seq: number, 
   // key, so the service never replays the earlier routine ticket for it.
   return urgent ? `${base}-u` : base;
 }
-/** The sweep's own ticket (unresolved call, rebook, or a merged transfer-plus-rebook). */
+/** The sweep's own unresolved-call ticket (the rebook has its own key: rebookTicketKey). */
 function sweepTicketKey(callId: string): string {
   return `azul-sweep-${callId}`;
 }
@@ -445,7 +445,10 @@ const sweptCalls = new Set<string>();
 const SWEPT_CALL_MEMORY_MS = 10 * 60_000;
 function markCallSwept(callId: string): void {
   sweptCalls.add(callId);
-  const timer = setTimeout(() => sweptCalls.delete(callId), SWEPT_CALL_MEMORY_MS);
+  const timer = setTimeout(() => {
+    sweptCalls.delete(callId);
+    if (!rebooks.get(callId)?.filing) rebooks.delete(callId);
+  }, SWEPT_CALL_MEMORY_MS);
   (timer as { unref?: () => void }).unref?.();
 }
 
@@ -1101,6 +1104,9 @@ export async function fileLocationQueueTicket(
  */
 const REBOOK_REASON =
   'URGENT — RESCHEDULE LEFT INCOMPLETE. The original appointment was CANCELLED but the replacement did NOT book, so this patient currently has NO appointment. Please call them back and rebook.';
+// The payload is reserved at first detection, before a later booking on the
+// call can be known, so the note is always there.
+const REBOOK_CHECK_NOTE = ' If a booking was confirmed later on this call, check the transcript: it may be the replacement.';
 const CLEAN_END_REASONS = new Set(['ghost_call', 'robot_call', 'spam']);
 const ANSWERED_PURPOSES = new Set(['Appointment question', 'General information']);
 
@@ -1150,7 +1156,6 @@ async function fileTicketWithRetry(
   ticketKey: string,
   failedTransfer: boolean,
   urgent: boolean,
-  rebookMerged = false,
   office?: string,
 ): Promise<boolean> {
   const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
@@ -1176,7 +1181,6 @@ async function fileTicketWithRetry(
           attempts,
           urgent,
           failedTransfer,
-          rebookMerged,
           durableFallback: 'none',
         }),
     );
@@ -1185,72 +1189,72 @@ async function fileTicketWithRetry(
 }
 
 /**
- * A partial reschedule (old appointment gone, new one not booked) answered
- * after the sweep stopped waiting: the sweep never saw it, so its urgent
- * rebook ticket is filed here, under the sweep's own rebook key and through
- * the same retry and failure line.
+ * THE REBOOK TICKET. A reschedule that cancelled the old appointment but did
+ * not book the new one leaves the patient with no appointment. It always
+ * files its own urgent ticket, never merged into another, under one reserved
+ * per-call key (azul-rebook-<callId>) and one payload, both reserved at first
+ * detection. Every path (the sweep, a partial answered after the sweep,
+ * retries) files that same key and payload, so the service's replay dedupes
+ * them. It is settled only when its own ticket files; until then a later path
+ * retries it, and an attempt still unfiled is on SWEEP_TICKET_UNFILED.
+ * The payload (name and phone, no transcript) is dropped once filed, leaving
+ * an id-only filed marker; an unfiled reservation is kept, for a later path's
+ * retry, as long as the swept marker (10 min after the sweep).
  */
-async function fileLateRebook(callId: string | undefined, callSid: string | undefined, phone: string | undefined, resultRaw: string): Promise<void> {
-  if (!callId || !sweptCalls.has(callId)) return;
-  const answer = unwrapToolAnswer(resultRaw) as { reschedule_status?: unknown } | null;
-  if (answer?.reschedule_status !== 'cancelled_not_rebooked') return;
-  console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule after the sweep; filing urgent ticket');
-  await fileTicketWithRetry(
-    callId,
-    callSid,
-    { handoffReason: 'booking_status_unknown', patient: { phone }, callContext: { reasonForCall: REBOOK_REASON } },
-    '{}',
-    sweepTicketKey(callId),
-    false,
-    true,
-  );
+function rebookTicketKey(callId: string): string {
+  return 'azul-rebook-' + callId;
 }
+type RebookReservation = { handoff?: TransferObligation['handoff']; callSid?: string; filed: boolean; filing?: Promise<boolean> };
+const rebooks = new Map<string, RebookReservation>();
+function reserveRebook(callId: string, patient: { name?: string; phone?: string }, callSid: string | undefined): void {
+  if (rebooks.has(callId)) return;
+  rebooks.set(callId, {
+    filed: false,
+    callSid,
+    handoff: { handoffReason: 'booking_status_unknown', patient, callContext: { reasonForCall: REBOOK_REASON + REBOOK_CHECK_NOTE } },
+  });
+}
+/** File the call's reserved rebook ticket (shared by every path); true once filed. */
+function fileRebook(callId: string): Promise<boolean> {
+  const r = rebooks.get(callId);
+  if (!r) return Promise.resolve(false);
+  if (r.filed) return Promise.resolve(true);
+  if (r.filing) return r.filing;
+  const handoff = r.handoff;
+  if (!handoff) return Promise.resolve(false);
+  r.filing = fileTicketWithRetry(callId, r.callSid, handoff, '{}', rebookTicketKey(callId), false, true)
+    .then((ok) => {
+      if (ok) {
+        r.filed = true;
+        r.handoff = undefined;
+      }
+      return ok;
+    })
+    .finally(() => {
+      r.filing = undefined;
+    });
+  return r.filing;
+}
+const isPartialReschedule = (resultRaw: string): boolean =>
+  (unwrapToolAnswer(resultRaw) as { reschedule_status?: unknown } | null)?.reschedule_status === 'cancelled_not_rebooked';
 
 /**
  * File every outstanding transfer obligation, each under its own key, until
  * none is left: the most urgent, then the oldest, first. Each filing settles
  * what it covers (THE INVARIANT); a record whose filing failed is still
- * removed, so the loop ends. With a rebook note, the first ticket is the
- * merged transfer-plus-rebook ticket under the sweep's own key; the note rides
- * on each attempt until one succeeds. Reports whether the rebook note landed,
- * so the caller can file a standalone rebook ticket if it did not.
+ * removed, so the loop ends.
  */
-async function fileOutstandingObligations(
-  callId: string,
-  callSid: string | undefined,
-  rebookNote?: string,
-): Promise<{ rebookFiled: boolean }> {
-  // The rebook rides on one merged ticket, under one key and payload, whatever
-  // its outcome: a merged post whose responses were all lost may have saved,
-  // so the rebook is never sent again under another key (an unfiled one is on
-  // the SWEEP_TICKET_UNFILED line, with rebookMerged).
-  let rebookFiled = false;
-  let rebookMerged = false;
+async function fileOutstandingObligations(callId: string, callSid: string | undefined): Promise<void> {
   for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
-    // Never merged into a hand-off's own failed ticket: that key is retried
-    // as it was (it may have saved); the rebook then goes out on its own.
-    const merge = rebookNote !== undefined && !rebookMerged && !o.ticketKey;
-    if (merge) rebookMerged = true;
-    const handoff = merge
-      ? { ...o.handoff, callContext: { ...o.handoff.callContext, reasonForCall: rebookNote + ' Earlier request: ' + (o.handoff.callContext.reasonForCall ?? 'not recorded') } }
-      : o.handoff;
-    const urgent = merge || o.urgent;
-    // A merged ticket's key is specific to its obligation, so a merged post
-    // whose response was lost is never replayed for a different obligation.
-    const ticketKey = merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o);
-    // A merged ticket carries the rebook: never suppressed as a failed transfer
-    // because a transfer connected meanwhile.
-    const filed = await fileTicketWithRetry(callId, callSid, handoff, o.resultRaw, ticketKey, o.dialed && !merge, urgent, merge, o.office);
-    if (merge && filed) rebookFiled = true;
+    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office);
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
     if (rest.length > 0) transferObligations.set(callId, rest);
     else transferObligations.delete(callId);
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, urgent, o.office);
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office);
   }
-  return { rebookFiled: rebookFiled || rebookMerged };
 }
 
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
@@ -1319,6 +1323,16 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // A genuine hangup still files nothing: the floor is the difference
     // between a caller who never engaged and one who was failed. Today's
     // ghost call ran 19 seconds; the two real dead ends ran 125 and 482.
+    // The rebook ticket first: its own key, whatever else the call needs.
+    if (events?.some((e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked')) {
+      const m = callMetadataForDB.get(callId) ?? metaAtEntry;
+      reserveRebook(callId, { name: m?.callerName, phone: m?.from }, m?.twilioCallSid);
+    }
+    const rebookOwed = rebooks.has(callId);
+    if (rebookOwed) {
+      console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule — patient has no appointment; filing its urgent rebook ticket');
+      await fileRebook(callId);
+    }
     if (!events || events.length === 0) {
       const metaForEmpty = callMetadataForDB.get(callId) ?? metaAtEntry;
       // An outstanding transfer obligation is owed whatever the timeline says
@@ -1329,6 +1343,8 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
         await fileOutstandingObligations(callId, metaForEmpty?.twilioCallSid);
         return;
       }
+      // The rebook ticket is this call's follow-up.
+      if (rebookOwed) return;
       // A ticket already exists for this call → the caller was NOT left with
       // nothing, whatever the timeline says. On 2026-07-30 this sweep told
       // staff to call Luis Navarro back "because nothing was done", while
@@ -1390,18 +1406,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // A later confirmed booking cannot be tied to the cancelled appointment
     // (or even the same patient) from the timeline, so it never clears the
     // partial state; the ticket tells staff to check instead.
-    const partialAt = events.findIndex(
-      (e) => e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'cancelled_not_rebooked',
-    );
-    const reschedulePartial = partialAt > -1;
-    const laterConfirmed = reschedulePartial && events.slice(partialAt + 1).some(
-      (e) =>
-        (e.tool === 'sage_book' && e.outcome.booking_status === 'confirmed') ||
-        (e.tool === 'sage_reschedule' && e.outcome.reschedule_status === 'confirmed'),
-    );
-    const rebookNote =
-      REBOOK_REASON +
-      (laterConfirmed ? ' NOTE: a booking was confirmed later on this call; check the transcript, it may be the replacement.' : '');
+    // A partial reschedule's own ticket was filed above (rebookOwed); it is
+    // the call's follow-up, so no generic ticket is added for it.
+    const reschedulePartial = rebookOwed;
     /**
      * A DIAL THAT DID NOT CONNECT VETOES "CLEAN END".
      *
@@ -1433,49 +1440,37 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     if (transferred && before > 0 && !owed) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
-    // Every outstanding obligation is filed under its own key; the urgent
-    // rebook note is merged into the first ticket when a reschedule was left
-    // incomplete.
+    // Every outstanding obligation is filed under its own key (a transfer
+    // ticket and the rebook ticket are separate tickets).
     if (owed) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
-      const { rebookFiled } = await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
-      // A cancelled appointment with no successful merged ticket still gets
-      // its standalone urgent rebook ticket below. An obligation unfiled after
-      // its own key's retries is reported on SWEEP_TICKET_UNFILED, not
-      // re-filed under a generic key.
-      if (!reschedulePartial || rebookFiled) return;
+      await fileOutstandingObligations(callId, meta?.twilioCallSid);
+      return;
     }
 
-    if (!reschedulePartial && (booked || transferred || ticketed || cancelled || rescheduled || cleanEnd)) return;
+    if (reschedulePartial || booked || transferred || ticketed || cancelled || rescheduled || cleanEnd) return;
     const { purpose, result } = classifyAzulCall(events);
     // The tier-1 exemption must not swallow a half-completed reschedule: that
     // call reads as an appointment question, but the patient is left with
     // nothing on the schedule.
-    if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
+    if (ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
     const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
-    console.warn(
-      reschedulePartial
-        ? `[AZUL-SCHED] SWEEP: call ${callId} left a PARTIAL reschedule — patient has no appointment; filing urgent ticket`
-        : `[AZUL-SCHED] SWEEP: call ${callId} ended unresolved (${purpose} → ${result}) — filing tier-3 ticket`,
-    );
+    console.warn(`[AZUL-SCHED] SWEEP: call ${callId} ended unresolved (${purpose} → ${result}) — filing tier-3 ticket`);
     await fileTicketWithRetry(
       callId,
       meta?.twilioCallSid,
       {
-        handoffReason: reschedulePartial ? 'booking_status_unknown' : 'unresolved_call_end',
+        handoffReason: 'unresolved_call_end',
         patient: { name: meta?.callerName, phone: meta?.from },
         callContext: {
-          reasonForCall: reschedulePartial
-            ? rebookNote
-            : `Call ended without a booking, live transfer, or ticket. Last known state: ${purpose} — ${result}. Please call the patient back.`,
+          reasonForCall: `Call ended without a booking, live transfer, or ticket. Last known state: ${purpose} — ${result}. Please call the patient back.`,
         },
       },
       '{}',
       sweepTicketKey(callId),
       false,
-      // The patient has NO appointment: the rebook ticket is urgent.
-      reschedulePartial,
+      false,
     );
   } catch (e) {
     console.error('[AZUL-SCHED] terminal sweep failed (call already ended):', e);
@@ -1777,11 +1772,20 @@ export function createAzulSchedulingAgent(
     }),
     execute: async (args) =>
       guardAppointmentOrdinal(metadata?.callId, 'sage_reschedule', args.appointmentOrdinal) ??
-      // In flight like a hand-off: the sweep waits for it (a partial result
-      // decides the sweep's rebook ticket).
+      // In flight like a hand-off: the sweep waits for it. A partial result
+      // reserves the call's rebook ticket here, at first detection; past the
+      // sweep, it is filed here too (same key and payload as the sweep's).
       trackInFlightHandoff(metadata?.callId, (async () => {
         const result = await tracked('sage_reschedule', compact({ ...args, callId: metadata?.callId }));
-        await fileLateRebook(metadata?.callId, metadata?.callSid, metadata?.callerPhone, result);
+        const callId = metadata?.callId;
+        if (callId && isPartialReschedule(result)) {
+          const meta = callMetadataForDB.get(callId);
+          reserveRebook(callId, { name: meta?.callerName, phone: meta?.from ?? metadata?.callerPhone }, meta?.twilioCallSid ?? metadata?.callSid);
+          if (sweptCalls.has(callId)) {
+            console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' left a PARTIAL reschedule after the sweep; filing its rebook ticket');
+            await fileRebook(callId);
+          }
+        }
         return result;
       })()),
   });
