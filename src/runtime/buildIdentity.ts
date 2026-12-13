@@ -61,9 +61,11 @@ export function deployedBuildSha(read: () => Partial<BuildInfo> = getBuildInfo):
 }
 
 /**
- * Which GitHub commit to compare a merged PR against: the build SHA when it is
- * on origin/main, otherwise the newest commit the build shares with origin/main
- * (a Replit workspace commit, or a dirty build). null = unknown.
+ * Which GitHub commit to compare a merged PR against: always the build SHA
+ * first; when the build was not on the local origin/main (traceable false), the
+ * newest commit it shares with origin/main rides along as a fallback for when
+ * GitHub cannot resolve the build SHA (a Replit workspace commit). Dirty or
+ * unreadable builds, and malformed SHAs, give null = unknown.
  */
 export interface GithubRef {
   sha: string;

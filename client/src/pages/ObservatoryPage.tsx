@@ -248,6 +248,84 @@ const FIX_STAGE_STYLE: Record<FixStage, { label: string; cls: string }> = {
   merged_unknown: { label: 'Merged, live unknown', cls: 'bg-slate-500/15 text-muted-foreground' },
   live: { label: 'Live', cls: 'bg-emerald-500/15 text-emerald-600' },
 }
+interface RobotResult {
+  personaId: string
+  lane: string
+  title?: string
+  keyStatus?: 'draft' | 'approved'
+  pass?: boolean
+  error?: string
+  transcript?: string
+  keyMisses?: Array<{ check: string; detail: string }>
+  criticalGraders?: string[]
+}
+interface RobotCallersResponse {
+  configured: boolean
+  off: string | null
+  latest: {
+    finishedAt: string
+    summary: { runDate: string; model: string; personas: number; passed: number; failed: number; errored: number }
+    results: RobotResult[]
+  } | null
+}
+function RobotCallersPanel() {
+  const qc = useQueryClient()
+  const q = useQuery<RobotCallersResponse>({
+    queryKey: ['obs-robot-callers'],
+    queryFn: async () => (await apiClient.get('/observatory/robot-callers')).data,
+    refetchInterval: 60 * 1000,
+  })
+  const run = useMutation({
+    mutationFn: async () => (await apiClient.post('/observatory/robot-callers/run')).data,
+    onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['obs-robot-callers'] }), 60_000),
+  })
+  if (!q.data) return null
+  const d = q.data
+  const s = d.latest?.summary
+  return (
+    <div className="rounded-lg border bg-background p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">Robot callers — scripted test callers on every line, nightly (text, no real calls or tickets)</h3>
+        {d.configured && (
+          <Button size="sm" variant="outline" disabled={run.isPending} onClick={() => run.mutate()}>
+            {run.isPending ? 'Starting…' : run.isSuccess ? 'Running (a few minutes)' : 'Run now'}
+          </Button>
+        )}
+      </div>
+      {!d.configured && <p className="mt-1 text-xs text-muted-foreground">Off: {d.off}.</p>}
+      {s ? (
+        <>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Last run {new Date(d.latest!.finishedAt).toLocaleString()}: {s.passed} of {s.personas} passed · {s.failed} failed · {s.errored} could not run. Failures join the work list below as “Robot caller” cards.
+          </p>
+          <div className="mt-1.5 space-y-1">
+            {d.latest!.results.map((r) => (
+              <details key={r.personaId} className="text-xs">
+                <summary className="cursor-pointer">
+                  <span className={r.error ? 'text-muted-foreground' : r.pass ? 'text-emerald-600' : 'text-red-600'}>
+                    {r.error ? '○' : r.pass ? '✓' : '✗'}
+                  </span>{' '}
+                  {r.lane} · {r.title ?? r.personaId}
+                  {r.keyStatus === 'draft' && <span className="ml-1 text-muted-foreground">(answer key draft)</span>}
+                  {!r.pass && !r.error && (
+                    <span className="ml-1 text-red-600">
+                      {[...(r.criticalGraders ?? []), ...(r.keyMisses ?? []).map((m) => `${m.check}: ${m.detail}`)].join(' · ')}
+                    </span>
+                  )}
+                  {r.error && <span className="ml-1 text-muted-foreground">{r.error}</span>}
+                </summary>
+                {r.transcript && <pre className="mt-1 whitespace-pre-wrap rounded bg-muted p-2">{r.transcript}</pre>}
+              </details>
+            ))}
+          </div>
+        </>
+      ) : (
+        d.configured && <p className="mt-1 text-xs text-muted-foreground">No run yet. The first runs after 1 AM Pacific, or press Run now.</p>
+      )}
+    </div>
+  )
+}
+
 function FixLine({ fix, tracker }: { fix: FixStatusRow | undefined; tracker: FixTrackerResponse | undefined }) {
   if (!tracker) return null
   if (!tracker.configured)
@@ -2261,6 +2339,8 @@ function DailyBriefTab() {
           </p>
         )}
       </div>
+
+      <RobotCallersPanel />
 
       {/* Categorized failures with proposals */}
       <div>

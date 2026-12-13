@@ -293,6 +293,17 @@ export async function generateDailyBrief(briefDate?: string): Promise<DailyBrief
     }
   }
 
+  // Robot callers (nightly, synthetic personas) join the same work list, so a
+  // failure they find gets a fix PR and a badge like a real-call finding.
+  try {
+    const { latestRobotRun, robotBriefCategories, personasPerLane } = await import('./robotCallers');
+    const run = await latestRobotRun();
+    const fresh = run && Date.now() - new Date(run.finishedAt).getTime() < 36 * 3600 * 1000;
+    if (fresh) categories.push(...robotBriefCategories(run.summary, personasPerLane()));
+  } catch {
+    /* robot callers are best-effort in the brief */
+  }
+
   const payload: DailyBriefPayload = {
     briefDate: date,
     generatedAt: new Date().toISOString(),

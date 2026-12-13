@@ -1,0 +1,45 @@
+import { describe, it, expect, vi } from 'vitest';
+
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= 'postgres://test:test@127.0.0.1:5432/test';
+});
+
+import { robotBriefCategories, robotConfig, summarizeRobotRun } from './robotCallers';
+import type { PersonaCallResult } from '../../src/runtime/regression/personaCaller';
+
+const result = (over: Partial<PersonaCallResult>): PersonaCallResult =>
+  ({
+    personaId: 'p', lane: 'tech', title: 't', keyStatus: 'draft', transcript: '', toolCalls: [], graders: [],
+    criticalGraders: [], keyMisses: [], pass: true, callerTurns: 1, modelCalls: 1, endedBy: 'hangup', ...over,
+  }) as PersonaCallResult;
+
+describe('robot callers: config', () => {
+  it('is off without a key or a model, and on ROBOT_CALLERS=off', () => {
+    expect('off' in robotConfig({})).toBe(true);
+    expect('off' in robotConfig({ XAI_API_KEY: 'k' })).toBe(true);
+    expect(robotConfig({ XAI_API_KEY: 'k', ROBOT_CALLERS_MODEL: 'm' })).toEqual({ apiKey: 'k', model: 'm' });
+    expect('off' in robotConfig({ XAI_API_KEY: 'k', ROBOT_CALLERS_MODEL: 'm', ROBOT_CALLERS: 'off' })).toBe(true);
+  });
+});
+
+describe('robot failures join the Daily Brief work list', () => {
+  const summary = summarizeRobotRun('2026-12-13', 'm', [
+    result({ personaId: 'a', pass: true }),
+    result({ personaId: 'b', pass: false, keyMisses: [{ check: 'key_must_file', detail: '' }] }),
+    result({ personaId: 'c', lane: 'records', pass: false, criticalGraders: ['question_repetition'] }),
+    { personaId: 'd', lane: 'pcp', error: 'lane refused' },
+  ]);
+  it('counts pass / fail / error', () => {
+    expect([summary.passed, summary.failed, summary.errored]).toEqual([1, 2, 1]);
+  });
+  it('as robot-<lane>:<check> categories the fix loop and badges already read', () => {
+    const cats = robotBriefCategories(summary, { tech: 2, records: 1 });
+    expect(cats.map((c) => [c.key, c.fails, c.totalGraded])).toEqual([
+      ['robot-tech:key_must_file', 1, 2],
+      ['robot-records:question_repetition', 1, 1],
+    ]);
+  });
+  it('no run, no categories', () => {
+    expect(robotBriefCategories(null, {})).toEqual([]);
+  });
+});

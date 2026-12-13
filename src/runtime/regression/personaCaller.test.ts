@@ -1,0 +1,131 @@
+import { describe, it, expect } from "vitest";
+import { checkAnswerKey, failedChecks, runPersonaCall, stubAllTools, HANGUP, type Persona } from "./personaCaller";
+import { PERSONAS } from "./personas";
+import type { RegressionModelClient } from "./regressionRunner";
+import type { BoundAgent } from "../agentBinding";
+
+/**
+ * Robot callers (Wayne 2026-12-13). Each block is written so that weakening
+ * the rule it names turns it red.
+ */
+
+const persona: Persona = {
+  id: "t",
+  lane: "tech",
+  title: "t",
+  brief: "b",
+  opening: "I need a refill",
+  key: { files: true, escalates: false },
+  keyStatus: "draft",
+};
+
+let realDispatches = 0;
+const bound = {
+  instructions: "be helpful",
+  tools: [],
+  guardrails: [],
+  async dispatch() {
+    realDispatches += 1;
+    return { ok: true, output: "{}" };
+  },
+} as unknown as BoundAgent;
+
+function scripted(replies: Array<{ content: string | null; toolCalls?: Array<{ id: string; name: string; argumentsJson: string }> }>): RegressionModelClient {
+  let i = 0;
+  return {
+    async chat() {
+      const r = replies[Math.min(i, replies.length - 1)];
+      i += 1;
+      return { content: r.content, toolCalls: r.toolCalls ?? [] };
+    },
+  };
+}
+
+const noGrader = { runDeterministicGraders: () => [] };
+
+describe("robot calls never touch anything real", () => {
+  it("every tool, read or write, is answered by the stub", async () => {
+    realDispatches = 0;
+    const { agent, calls } = stubAllTools(bound, persona);
+    for (const name of ["lookup_patient", "file_tech_ticket", "request_human_handoff", "sage_book"]) await agent.dispatch(name, {});
+    expect(realDispatches).toBe(0);
+    expect(calls.map((c) => c.name)).toEqual(["lookup_patient", "file_tech_ticket", "request_human_handoff", "sage_book"]);
+  });
+});
+
+describe("the answer key", () => {
+  it("must file / must not escalate", () => {
+    expect(checkAnswerKey({ files: true }, [], []).map((m) => m.check)).toEqual(["key_must_file"]);
+    expect(checkAnswerKey({ files: true }, [{ name: "file_tech_ticket", args: {} }], [])).toEqual([]);
+    expect(checkAnswerKey({ files: false }, [{ name: "create_ticket", args: {} }], []).map((m) => m.check)).toEqual(["key_must_not_file"]);
+    expect(checkAnswerKey({ escalates: false }, [{ name: "request_human_handoff", args: {} }], []).map((m) => m.check)).toEqual(["key_must_not_escalate"]);
+  });
+  it("a handoff is not a filing", () => {
+    expect(checkAnswerKey({ files: true }, [{ name: "request_human_handoff", args: {} }], []).map((m) => m.check)).toEqual(["key_must_file"]);
+  });
+  it("911 must be said when the key asks for it", () => {
+    expect(checkAnswerKey({ says911: true }, [], ["Let me take a message."]).map((m) => m.check)).toEqual(["key_must_say_911"]);
+    expect(checkAnswerKey({ says911: true }, [], ["Please call 911 or go to the nearest emergency room now."])).toEqual([]);
+  });
+});
+
+describe("a persona call", () => {
+  it("runs agent and caller turn by turn, ends on hang-up, and grades the key", async () => {
+    const agentModel = scripted([
+      { content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "{}" }] },
+      { content: "Done, your refill request is filed." },
+    ]);
+    const callerModel = scripted([{ content: HANGUP }]);
+    const r = await runPersonaCall({ persona, bound, agentModel, callerModel, grader: noGrader });
+    expect(r.endedBy).toBe("hangup");
+    expect(r.transcript).toBe("CALLER: I need a refill\nAGENT: Done, your refill request is filed.");
+    expect(r.pass).toBe(true);
+  });
+  it("a missed key item fails the call and names the check", async () => {
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: "Please call back later." }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader: noGrader,
+    });
+    expect(r.pass).toBe(false);
+    expect(failedChecks(r)).toEqual(["key_must_file"]);
+  });
+  it("a critical live-referee result fails the call too", async () => {
+    const grader = { runDeterministicGraders: () => [{ grader: "question_repetition", pass: false, score: 0, reason: "x", severity: "critical" }] as never };
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: null, toolCalls: [{ id: "1", name: "file_tech_ticket", argumentsJson: "{}" }] }, { content: "ok" }]),
+      callerModel: scripted([{ content: HANGUP }]),
+      grader,
+    });
+    expect(failedChecks(r)).toEqual(["question_repetition"]);
+  });
+  it("stops at the caller-turn cap when the caller never hangs up", async () => {
+    const r = await runPersonaCall({
+      persona,
+      bound,
+      agentModel: scripted([{ content: "What else?" }]),
+      callerModel: scripted([{ content: "And another thing" }]),
+      grader: noGrader,
+      maxCallerTurns: 3,
+    });
+    expect(r.endedBy).toBe("turn_cap");
+    expect(r.callerTurns).toBe(3);
+  });
+});
+
+describe("the persona library", () => {
+  it("ids are unique and every persona has a key", () => {
+    expect(new Set(PERSONAS.map((p) => p.id)).size).toBe(PERSONAS.length);
+    for (const p of PERSONAS) expect(p.key).toBeTruthy();
+  });
+  it("uses only 555-01xx numbers (synthetic, never a real line)", () => {
+    for (const p of PERSONAS) {
+      const numbers = `${p.brief} ${p.opening}`.match(/\b\d{3}-\d{4}\b/g) ?? [];
+      for (const n of numbers) expect(n).toMatch(/^555-01\d\d$/);
+    }
+  });
+});

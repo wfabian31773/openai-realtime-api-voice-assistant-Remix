@@ -284,6 +284,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
   void import('./observatory/dailyBrief').then((m) => m.scheduleDailyBriefCron()).catch(() => {});
   // ?date=YYYY-MM-DD reads one stored day, read only (400 malformed, 404 absent);
   // no date keeps the latest-brief behaviour, generate-if-missing included.
+  // Robot callers: nightly synthetic personas against every lane's real prompt
+  // (text, every tool stubbed). GET = latest run; POST /run = run now (spends
+  // model credits; one run at a time).
+  void import('./observatory/robotCallers').then((m) => m.scheduleRobotCallersCron()).catch(() => {});
+  app.get('/api/observatory/robot-callers', isAuthenticated, async (_req, res) => {
+    try {
+      const { latestRobotRun, robotConfig } = await import('./observatory/robotCallers');
+      const cfg = robotConfig();
+      res.json({ configured: !('off' in cfg), off: 'off' in cfg ? cfg.off : null, latest: await latestRobotRun() });
+    } catch (error) {
+      res.status(500).json({ message: 'Robot callers read failed', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.post('/api/observatory/robot-callers/run', isAuthenticated, async (_req, res) => {
+    const { runRobotCallers, robotConfig } = await import('./observatory/robotCallers');
+    const cfg = robotConfig();
+    if ('off' in cfg) return res.status(409).json({ message: `Robot callers are off: ${cfg.off}` });
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+    void runRobotCallers(today).catch((err) => console.warn('[robot-callers] manual run failed:', err));
+    res.status(202).json({ message: 'Robot call run started; results appear in a few minutes.' });
+  });
+
   // Fix tracker: per work-list category, the PR fixing it and how far along it
   // is (Codex majors, conflicts, CI, merged, live). Wayne 2026-12-13: every
   // finding gets a fix PR with a live status. Needs OBSERVATORY_GITHUB_TOKEN.

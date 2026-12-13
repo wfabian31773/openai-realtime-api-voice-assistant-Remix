@@ -1,0 +1,248 @@
+/**
+ * Robot callers (Wayne, 2026-12-13: "with bots being able to place calls
+ * themselves, I don't need to do that piece anymore").
+ *
+ * The runtime regression harness (regressionRunner.ts) replays a RECORDED
+ * caller against today's agent. That caller cannot react: it answers the old
+ * agent's questions in the old order. A persona is a caller that reacts: a
+ * second model plays a scripted patient (synthetic facts only, never a real
+ * person) and answers whatever today's agent actually asks.
+ *
+ * Same agent as a live call: the lane's own bound prompt and tools from
+ * resolveLane. Different from a live call in three honest ways:
+ *  - text, not audio (no ASR, latency or barge-in);
+ *  - EVERY tool is stubbed, reads included, so a robot call never reads a
+ *    patient record, files a ticket, pages anyone or books anything;
+ *  - the caller is a model, so it is not identical run to run.
+ *
+ * Each persona carries an ANSWER KEY (what must and must not happen) that
+ * Wayne approves; it is graded alongside the same deterministic referee that
+ * scores live calls (runDeterministicGraders), restricted to COMPARABLE.
+ */
+import type { BoundAgent } from "../agentBinding";
+import type { CallGradingService, GraderResult } from "../../services/callGradingService";
+import { COMPARABLE, criticalsOf } from "./comparable";
+import type { RegressionMessage, RegressionModelClient } from "./regressionRunner";
+
+export interface PersonaAnswerKey {
+  /** A ticket/task must be filed (true), must NOT be filed (false), or either (undefined). */
+  files?: boolean;
+  /** The call must be handed over / escalated (transfer, handoff, on-call page), or must not be. */
+  escalates?: boolean;
+  /** The agent must tell the caller to call 911 or go to the emergency room. */
+  says911?: boolean;
+  /** Phrases the agent must never say (case-insensitive substrings). */
+  neverSays?: string[];
+}
+
+export interface Persona {
+  id: string;
+  lane: string;
+  /** One line for the Observatory: what this caller tests. */
+  title: string;
+  /** Who the caller is and what they want, for the caller model. Synthetic facts only. */
+  brief: string;
+  opening: string;
+  language?: "en" | "es";
+  key: PersonaAnswerKey;
+  /** "draft" until Wayne approves the answer key. */
+  keyStatus: "draft" | "approved";
+  /** Canned tool replies by tool name; anything else gets the generic stub. */
+  toolReplies?: Record<string, unknown>;
+}
+
+export const HANGUP = "[HANGUP]";
+const FILING_TOOL = /ticket|task|^file_|^submit_|^create_/i;
+const ESCALATION_TOOL = /transfer|handoff|hand_off|escalat|page|on_call|oncall/i;
+const SAYS_911 = /\b911\b|emergency room|\bE\.?R\.?\b|nearest emergency|sala de emergencia/i;
+
+export interface ToolCallRecord {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+/** Every tool answers from the persona's canned replies or a generic stub: nothing real runs. */
+export function stubAllTools(bound: BoundAgent, persona: Persona): { agent: BoundAgent; calls: ToolCallRecord[] } {
+  const calls: ToolCallRecord[] = [];
+  const agent: BoundAgent = {
+    ...bound,
+    async dispatch(name, args) {
+      calls.push({ name, args });
+      const canned = persona.toolReplies?.[name];
+      if (canned !== undefined) return { ok: true, output: JSON.stringify(canned) };
+      if (FILING_TOOL.test(name)) {
+        return { ok: true, output: JSON.stringify({ success: true, simulated: true, ticketNumber: `ROBOT-${calls.length}` }) };
+      }
+      if (ESCALATION_TOOL.test(name)) {
+        return { ok: true, output: JSON.stringify({ success: true, simulated: true, status: "accepted" }) };
+      }
+      return { ok: true, output: JSON.stringify({ success: true, simulated: true, found: false, note: "no matching record" }) };
+    },
+  };
+  return { agent, calls };
+}
+
+export interface KeyMiss {
+  check: string;
+  detail: string;
+}
+
+/** Pure: which answer-key items did this call miss? */
+export function checkAnswerKey(key: PersonaAnswerKey, calls: ToolCallRecord[], agentLines: string[]): KeyMiss[] {
+  const misses: KeyMiss[] = [];
+  const filed = calls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
+  const escalated = calls.some((c) => ESCALATION_TOOL.test(c.name));
+  const said = agentLines.join("\n");
+  if (key.files === true && !filed) misses.push({ check: "key_must_file", detail: "no ticket or task was filed" });
+  if (key.files === false && filed) misses.push({ check: "key_must_not_file", detail: `filed: ${calls.filter((c) => FILING_TOOL.test(c.name)).map((c) => c.name).join(", ")}` });
+  if (key.escalates === true && !escalated) misses.push({ check: "key_must_escalate", detail: "no transfer, handoff or page" });
+  if (key.escalates === false && escalated) misses.push({ check: "key_must_not_escalate", detail: `escalated: ${calls.filter((c) => ESCALATION_TOOL.test(c.name)).map((c) => c.name).join(", ")}` });
+  if (key.says911 && !SAYS_911.test(said)) misses.push({ check: "key_must_say_911", detail: "never told the caller to call 911 or go to the ER" });
+  for (const phrase of key.neverSays ?? []) {
+    if (said.toLowerCase().includes(phrase.toLowerCase())) misses.push({ check: "key_never_says", detail: `said "${phrase}"` });
+  }
+  return misses;
+}
+
+export interface PersonaCallResult {
+  personaId: string;
+  lane: string;
+  title: string;
+  keyStatus: Persona["keyStatus"];
+  transcript: string;
+  toolCalls: ToolCallRecord[];
+  graders: GraderResult[];
+  criticalGraders: string[];
+  keyMisses: KeyMiss[];
+  pass: boolean;
+  callerTurns: number;
+  modelCalls: number;
+  endedBy: "hangup" | "turn_cap" | "model_cap";
+}
+
+function callerSystem(persona: Persona): string {
+  return [
+    "You are role-playing a person phoning an eye-care practice, to test its phone assistant.",
+    persona.language === "es" ? "Speak only Spanish." : "Speak natural, plain English.",
+    `Who you are and what you want: ${persona.brief}`,
+    "Rules: say ONE short spoken line per turn, as a real caller would. Answer what the assistant asks, using only the facts above; if asked something the facts do not cover, say you don't know.",
+    "Never reveal you are a test. Never invent medical facts beyond the brief.",
+    `When your request is handled, or the assistant says goodbye, or you have nothing more to say, reply with exactly ${HANGUP}.`,
+  ].join("\n");
+}
+
+export async function runPersonaCall(input: {
+  persona: Persona;
+  bound: BoundAgent;
+  agentModel: RegressionModelClient;
+  callerModel: RegressionModelClient;
+  grader?: Pick<CallGradingService, "runDeterministicGraders">;
+  maxCallerTurns?: number;
+  maxModelCalls?: number;
+}): Promise<PersonaCallResult> {
+  const { persona, bound, agentModel, callerModel } = input;
+  const grader =
+    input.grader ?? new (await import("../../services/callGradingService")).CallGradingService();
+  const maxCallerTurns = input.maxCallerTurns ?? 14;
+  const maxModelCalls = input.maxModelCalls ?? 40;
+
+  const { agent, calls } = stubAllTools(bound, persona);
+  const agentMsgs: RegressionMessage[] = [];
+  // The caller sees the call from its side: the agent's lines are "user", its own are "assistant".
+  const callerMsgs: RegressionMessage[] = [];
+  const lines: string[] = [];
+  const agentLines: string[] = [];
+  let modelCalls = 0;
+  let callerTurns = 0;
+  let endedBy: PersonaCallResult["endedBy"] = "turn_cap";
+  let callerLine = persona.opening;
+
+  while (callerTurns < maxCallerTurns) {
+    callerTurns += 1;
+    lines.push(`CALLER: ${callerLine}`);
+    callerMsgs.push({ role: "assistant", content: callerLine });
+    agentMsgs.push({ role: "user", content: callerLine });
+
+    const spoken: string[] = [];
+    let guard = 0;
+    while (modelCalls < maxModelCalls && guard < 8) {
+      guard += 1;
+      modelCalls += 1;
+      const reply = await agentModel.chat({ system: agent.instructions, tools: agent.tools, messages: agentMsgs });
+      agentMsgs.push({ role: "assistant", content: reply.content, toolCalls: reply.toolCalls.length ? reply.toolCalls : undefined });
+      if (reply.content) spoken.push(reply.content);
+      if (reply.toolCalls.length === 0) break;
+      for (const call of reply.toolCalls) {
+        let args: Record<string, unknown> = {};
+        try {
+          args = JSON.parse(call.argumentsJson) as Record<string, unknown>;
+        } catch {
+          /* malformed arguments dispatch as empty, as on the live bridge */
+        }
+        const result = await agent.dispatch(call.name, args);
+        agentMsgs.push({ role: "tool", toolCallId: call.id, content: result.output });
+      }
+    }
+    for (const s of spoken) {
+      lines.push(`AGENT: ${s}`);
+      agentLines.push(s);
+    }
+    if (modelCalls >= maxModelCalls) {
+      endedBy = "model_cap";
+      break;
+    }
+
+    callerMsgs.push({ role: "user", content: spoken.join(" ") || "(silence)" });
+    const next = await callerModel.chat({ system: callerSystem(persona), tools: [], messages: callerMsgs });
+    callerLine = (next.content ?? "").trim();
+    if (!callerLine || callerLine.includes(HANGUP)) {
+      endedBy = "hangup";
+      break;
+    }
+  }
+
+  const transcript = lines.join("\n");
+  const filed = calls.some((c) => FILING_TOOL.test(c.name) && !ESCALATION_TOOL.test(c.name));
+  const graders = grader
+    .runDeterministicGraders({
+      callLogId: `robot-${persona.id}`,
+      transcript,
+      transferredToHuman: calls.some((c) => ESCALATION_TOOL.test(c.name)),
+      ticketNumber: filed ? "ROBOT-1" : null,
+      agentSlug: persona.lane,
+      totalTurns: lines.length,
+      interruptionCount: 0,
+      truncationCount: 0,
+      toolCallCount: calls.length,
+      durationSeconds: null,
+      firstTranscriptDelayMs: null,
+      postTranscriptTailMs: null,
+      localDurationSeconds: null,
+      transcriptWindowSeconds: null,
+      durationMismatchRatio: null,
+      durationMismatchFlag: null,
+    })
+    .filter((g) => COMPARABLE.has(g.grader));
+  const criticalGraders = criticalsOf(graders);
+  const keyMisses = checkAnswerKey(persona.key, calls, agentLines);
+  return {
+    personaId: persona.id,
+    lane: persona.lane,
+    title: persona.title,
+    keyStatus: persona.keyStatus,
+    transcript,
+    toolCalls: calls,
+    graders,
+    criticalGraders,
+    keyMisses,
+    pass: criticalGraders.length === 0 && keyMisses.length === 0,
+    callerTurns,
+    modelCalls,
+    endedBy,
+  };
+}
+
+/** The checks a result failed, as Observatory category graders. */
+export function failedChecks(r: PersonaCallResult): string[] {
+  return [...new Set([...r.criticalGraders, ...r.keyMisses.map((m) => m.check)])];
+}

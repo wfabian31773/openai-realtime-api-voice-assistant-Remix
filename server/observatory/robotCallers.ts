@@ -1,0 +1,222 @@
+/**
+ * Robot callers, nightly (Wayne, 2026-12-13, card "Yes, and real phone calls
+ * too"; this is the text half). Every persona in src/runtime/regression/
+ * personas.ts calls its lane's REAL bound agent in text, with every tool
+ * stubbed, and is graded by the live referee plus its answer key. Results go
+ * to observatory_robot_runs; failures join the Daily Brief work list as
+ * `robot-<lane>:<check>` categories, so the nightly fix loop and the fix
+ * badges pick them up like any real-call finding.
+ *
+ * Cost: one xAI chat model on both sides (agent and caller), capped at 40
+ * model calls a persona. Off unless XAI_API_KEY and a model id
+ * (ROBOT_CALLERS_MODEL, else XAI_REGRESSION_MODEL) are set; ROBOT_CALLERS=off
+ * stops it. Synthetic personas only, so transcripts carry no PHI.
+ *
+ * The regression harness's "on demand only" rule predates this: Wayne chose a
+ * nightly run on 2026-12-13 (~$3/night estimate).
+ */
+import { pool } from '../db';
+import { failedChecks, runPersonaCall, type PersonaCallResult } from '../../src/runtime/regression/personaCaller';
+import { PERSONAS } from '../../src/runtime/regression/personas';
+import { xaiChatClient } from '../../src/runtime/regression/xaiChatClient';
+
+/** Runs after 1 AM Pacific, before the 6:15 ET brief, so the brief can read it. */
+const RUN_HOUR_PT = 1;
+
+export interface RobotRunSummary {
+  runDate: string;
+  model: string;
+  personas: number;
+  passed: number;
+  failed: number;
+  errored: number;
+  /** check -> lanes -> failing persona ids */
+  failures: Record<string, Record<string, string[]>>;
+}
+
+export function robotConfig(env: NodeJS.ProcessEnv = process.env): { model: string; apiKey: string } | { off: string } {
+  if ((env.ROBOT_CALLERS ?? '').toLowerCase() === 'off') return { off: 'ROBOT_CALLERS=off' };
+  const model = env.ROBOT_CALLERS_MODEL || env.XAI_REGRESSION_MODEL;
+  if (!env.XAI_API_KEY) return { off: 'XAI_API_KEY not set' };
+  if (!model) return { off: 'ROBOT_CALLERS_MODEL not set' };
+  return { model, apiKey: env.XAI_API_KEY };
+}
+
+/** Pure: fold results into the run summary. */
+export function summarizeRobotRun(
+  runDate: string,
+  model: string,
+  results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }>,
+): RobotRunSummary {
+  const failures: RobotRunSummary['failures'] = {};
+  let passed = 0;
+  let failed = 0;
+  let errored = 0;
+  for (const r of results) {
+    if ('error' in r) {
+      errored += 1;
+      continue;
+    }
+    if (r.pass) {
+      passed += 1;
+      continue;
+    }
+    failed += 1;
+    for (const check of failedChecks(r)) {
+      ((failures[check] ??= {})[r.lane] ??= []).push(r.personaId);
+    }
+  }
+  return { runDate, model, personas: results.length, passed, failed, errored, failures };
+}
+
+/** Pure: the run's failures as Daily Brief categories (key robot-<lane>:<check>). */
+export function robotBriefCategories(
+  summary: RobotRunSummary | null,
+  personasPerLane: Record<string, number>,
+): Array<{
+  key: string;
+  agentName: string;
+  grader: string;
+  fails: number;
+  totalGraded: number;
+  failRate: number | null;
+  sampleReasons: string[];
+  exampleCallIds: string[];
+  proposal: string;
+}> {
+  if (!summary) return [];
+  const out = [];
+  for (const [check, byLane] of Object.entries(summary.failures)) {
+    for (const [lane, ids] of Object.entries(byLane)) {
+      const total = personasPerLane[lane] ?? ids.length;
+      out.push({
+        key: `robot-${lane}:${check}`,
+        agentName: `Robot caller · ${lane}`,
+        grader: check,
+        fails: ids.length,
+        totalGraded: total,
+        failRate: total ? Math.round((ids.length / total) * 1000) / 1000 : null,
+        sampleReasons: ids.map((id) => `persona ${id} (${summary.runDate})`),
+        exampleCallIds: [],
+        proposal:
+          'A robot caller failed this on the lane\'s real prompt. Read the transcript in Observatory → Robot callers, reproduce with the persona, fix the agent (or the persona\'s answer key if Wayne rules it wrong).',
+      });
+    }
+  }
+  return out;
+}
+
+export function personasPerLane(): Record<string, number> {
+  const n: Record<string, number> = {};
+  for (const p of PERSONAS) n[p.lane] = (n[p.lane] ?? 0) + 1;
+  return n;
+}
+
+let tableReady = false;
+async function ensureTable(): Promise<void> {
+  if (tableReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS observatory_robot_runs (
+      id serial PRIMARY KEY,
+      run_date date NOT NULL,
+      started_at timestamptz NOT NULL DEFAULT now(),
+      finished_at timestamptz,
+      model text NOT NULL,
+      summary jsonb,
+      results jsonb
+    )`);
+  tableReady = true;
+}
+
+let running = false;
+
+/** Runs every persona once and stores the run. Returns null when off or already running. */
+export async function runRobotCallers(runDate: string): Promise<RobotRunSummary | null> {
+  const cfg = robotConfig();
+  if ('off' in cfg || running) return null;
+  running = true;
+  try {
+    await ensureTable();
+    const { rows } = await pool.query(
+      `INSERT INTO observatory_robot_runs (run_date, model) VALUES ($1::date, $2) RETURNING id`,
+      [runDate, cfg.model],
+    );
+    const id = rows[0].id;
+    const { resolveLane, defaultLaneSource } = await import('../../src/runtime/laneRegistry');
+    const source = await defaultLaneSource();
+    const client = xaiChatClient(cfg.apiKey, cfg.model);
+    const results: Array<PersonaCallResult | { personaId: string; lane: string; error: string }> = [];
+    for (const persona of PERSONAS) {
+      try {
+        const lane = await resolveLane(
+          persona.lane,
+          { callSid: `robot-${persona.id}`, callId: `robot-${persona.id}`, callerPhone: '', dialedNumber: '' },
+          { source, env: process.env },
+        );
+        if (!lane) throw new Error(`lane '${persona.lane}' refused or unknown`);
+        results.push(await runPersonaCall({ persona, bound: lane.agent, agentModel: client, callerModel: client }));
+      } catch (err) {
+        results.push({ personaId: persona.id, lane: persona.lane, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    const summary = summarizeRobotRun(runDate, cfg.model, results);
+    await pool.query(
+      `UPDATE observatory_robot_runs SET finished_at = now(), summary = $2::jsonb, results = $3::jsonb WHERE id = $1`,
+      [id, JSON.stringify(summary), JSON.stringify(results)],
+    );
+    console.info(`[robot-callers] ${runDate}: ${summary.passed}/${summary.personas} passed, ${summary.errored} errored`);
+    return summary;
+  } finally {
+    running = false;
+  }
+}
+
+/** The newest finished run, or null (no table yet counts as none). */
+export async function latestRobotRun(): Promise<{ summary: RobotRunSummary; results: unknown[]; finishedAt: string } | null> {
+  try {
+    const { rows } = await pool.query(
+      `SELECT summary, results, finished_at FROM observatory_robot_runs
+        WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1`,
+    );
+    if (!rows.length) return null;
+    return { summary: rows[0].summary, results: rows[0].results ?? [], finishedAt: rows[0].finished_at };
+  } catch {
+    return null;
+  }
+}
+
+function pacificToday(): { date: string; hour: number } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false,
+    })
+      .formatToParts(new Date())
+      .map((p) => [p.type, p.value]),
+  );
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) % 24 };
+}
+
+let cronStarted = false;
+export function scheduleRobotCallersCron(): void {
+  if (cronStarted) return;
+  cronStarted = true;
+  const tick = async () => {
+    try {
+      const { date, hour } = pacificToday();
+      if (hour < RUN_HOUR_PT || 'off' in robotConfig()) return;
+      await ensureTable();
+      const { rows } = await pool.query(`SELECT 1 FROM observatory_robot_runs WHERE run_date = $1::date LIMIT 1`, [date]);
+      if (!rows.length) await runRobotCallers(date);
+    } catch (err) {
+      console.warn('[robot-callers] cron failed:', err instanceof Error ? err.message : err);
+    }
+  };
+  const timer = setInterval(tick, 15 * 60 * 1000);
+  (timer as unknown as { unref?: () => void }).unref?.();
+  setTimeout(() => void tick(), 60_000).unref?.();
+}
