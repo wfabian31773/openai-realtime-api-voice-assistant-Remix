@@ -206,3 +206,22 @@ describe('a route the caller decided is final (round 12)', () => {
     expect(createTicketExplicit.mock.calls[0][0].body.idempotencyKey).toBe('azul-handoff-c-final-ah-ah');
   });
 });
+
+describe('a confirmed After Hours rejection is visible (round 13)', () => {
+  it('logs AFTER_HOURS_REJECTED (status, call id, routed key; no PHI) and files the fallback urgent, marked for on-call follow-up', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    createTicketExplicit.mockResolvedValue(fail(422));
+    const filed = await fileLocationQueueTicket(handoff('urgent_symptom', 'sudden vision loss'), PACKET, { callId: 'c-rej', callSid: nextSid() });
+    expect(filed).toBe(true);
+    const lines = errors.mock.calls.map((a) => a.map(String).join(' ')).filter((l) => l.includes('[AZUL-SCHED] AFTER_HOURS_REJECTED'));
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0].slice(lines[0].indexOf('{')))).toEqual({ status: 422, callId: 'c-rej', routedKey: 'azul-handoff-c-rej-ah' });
+    expect(lines[0]).not.toMatch(/Test Patient|5550000000|1970|sudden vision loss/);
+    const { body } = createLocationQueueTicket.mock.calls[0][0];
+    expect(body.priority).toBe('urgent');
+    expect(body.idempotencyKey).toBe('azul-handoff-c-rej-fb');
+    expect(String(body.description).startsWith('After Hours rejected; needs on-call follow-up')).toBe(true);
+    errors.mockRestore();
+  });
+});
+

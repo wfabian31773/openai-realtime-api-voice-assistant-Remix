@@ -401,6 +401,8 @@ const AFTER_HOURS_KEY_SUFFIX = '-ah';
 const FALLBACK_KEY_SUFFIX = '-fb';
 /** After Hours responses that confirm the ticket was rejected (never saved): only these fall back. */
 const AFTER_HOURS_REJECTED: ReadonlySet<number> = new Set([400, 403, 404, 422]);
+/** The first line of a location fallback after a confirmed After Hours rejection. */
+const AFTER_HOURS_REJECTED_NOTE = 'After Hours rejected; needs on-call follow-up';
 function afterHoursTicketKey(base: string): string {
   return base + AFTER_HOURS_KEY_SUFFIX;
 }
@@ -1159,9 +1161,11 @@ export async function fileLocationQueueTicket(
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
       if (rest.idempotencyKey) rest.idempotencyKey = afterHoursTicketKey(rest.idempotencyKey);
-      // A throw or timeout here must not skip the location-queue post: the
-      // outer catch would record an error and file nothing. Same body, same
-      // idempotency key, so a post that did land server-side is not doubled.
+      // A throw or timeout is caught here (status 0) rather than reaching the
+      // outer catch. It is not a rejection: the After Hours ticket may have
+      // saved, so it is retried under this same -ah key and never falls back
+      // (see AFTER_HOURS_REJECTED below). Only a confirmed rejection files the
+      // location-queue fallback, under its own -fb key.
       const explicit = await ticketingApiClient
         .createTicketExplicit({
           body: { ...rest, ...URGENT_NON_TRANSFER_FILING },
@@ -1184,8 +1188,16 @@ export async function fileLocationQueueTicket(
         record({ status: explicit.status, ok: false, urgentAfterHours: true, ambiguous: true, response: explicit.text.slice(0, 250) });
         return false;
       }
-      console.warn(`[AZUL-SCHED] urgent After Hours ticket refused (${explicit.status}) — filing to the location queue`);
+      // A confirmed rejection will not succeed on retry: the location fallback
+      // files instead and settles the duty, so the rejection is made visible
+      // (ids, status and key only, no PHI) and the fallback is marked for
+      // on-call follow-up.
+      console.error(
+        '[AZUL-SCHED] AFTER_HOURS_REJECTED ' +
+          JSON.stringify({ status: explicit.status, callId: meta?.callId ?? null, routedKey: rest.idempotencyKey ?? null }),
+      );
       body.priority = 'urgent';
+      body.description = AFTER_HOURS_REJECTED_NOTE + '\n' + body.description;
       // The fallback's own key: a replay of it is never After Hours coverage.
       if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
     }
@@ -2358,17 +2370,10 @@ export function createAzulSchedulingAgent(
             });
           }
           // A success under the key settles its pending entry.
-          // A success under the routed key settles its pending entry; a location
-          // fallback for After Hours duty does not: that duty stays pending
-          // under <base>-ah for the sweep.
-          if (filed && handoffCallId && ticketKey && routedKey && !callOver) {
-            if (afterHoursNow && !isAfterHoursKey(route.filedKey)) {
-              notePendingFiling(handoffCallId, {
-                handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: true,
-                coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
-              });
-            } else settlePendingFiling(handoffCallId, routedKey);
-          }
+          // A success under the routed key settles its pending entry. So does the
+          // urgent location fallback after a confirmed After Hours rejection: a
+          // rejection is not retryable (it is logged as AFTER_HOURS_REJECTED).
+          if (filed && handoffCallId && routedKey && !callOver) settlePendingFiling(handoffCallId, routedKey);
           // Once actually filed, it settles the obligations registered before
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.
