@@ -1060,19 +1060,63 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside question/);
   });
 
-  it('a partial reschedule keeps its urgent rebook ticket even when a transfer is owed', async () => {
-    const { getAzulTimeline } = await import('../services/toolTimeline');
+  it('a partial reschedule keeps its urgent rebook ticket even when a transfer is owed (real tool path)', async () => {
     const c = newCall();
     replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 110 } } }];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
     await c.run('sage_handoff', HANDOFF_ARGS);
-    // The timeline summary does not carry reschedule_status through the tool
-    // path, so put the partial-reschedule event on the timeline directly.
-    getAzulTimeline(c.callId)!.push({ at: new Date().toISOString(), tool: 'sage_reschedule', args: {}, outcome: { reschedule_status: 'cancelled_not_rebooked' }, ms: 1 });
+    await c.run('get_patient_appointments', {});
+    await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     const filed = await ticketCalls(c.callId);
     expect(filed).toHaveLength(1);
     expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
+  });
+
+  it('a cancelled-but-not-rebooked reschedule alone fires the urgent rebook ticket (real tool path)', async () => {
+    const c = newCall();
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    await c.run('get_patient_appointments', {});
+    await c.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/RESCHEDULE LEFT INCOMPLETE/);
+  });
+
+  it('an outstanding obligation is filed even when the call has no timeline at all', async () => {
+    const { getAzulTimeline } = await import('../services/toolTimeline');
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 113 } } }];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'no timeline question' });
+    getAzulTimeline(c.callId)?.splice(0);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed)).toMatch(/no timeline question/);
+  });
+
+  it('an urgent transfer obligation is not settled by a routine ticket: the sweep still files the urgent one', async () => {
+    const c = newCall();
+    c.dial.mockResolvedValueOnce({ ok: false });
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 114 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    expect((await c.run('transfer_to_office', {})).transferred).toBe(false);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'routine callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed).toHaveLength(2);
+    expect(JSON.stringify(filed.slice(-1))).toMatch(/sudden vision loss/);
   });
 
   it('a hangup while the newer hand-off ticket is still being filed does not file a second one for the older transfer', async () => {

@@ -894,6 +894,20 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // ghost call ran 19 seconds; the two real dead ends ran 125 and 482.
     if (!events || events.length === 0) {
       const metaForEmpty = callMetadataForDB.get(callId) ?? metaAtEntry;
+      // An outstanding transfer obligation is owed whatever the timeline says
+      // (a connected transfer would have settled it), so it is filed before
+      // any of the empty-timeline returns below.
+      const owedWithoutTimeline = transferObligations.get(callId);
+      if (owedWithoutTimeline) {
+        console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' has no timeline but an unresolved transfer — filing it');
+        await fileLocationQueueTicket(
+          owedWithoutTimeline.handoff,
+          owedWithoutTimeline.resultRaw,
+          { callId, callSid: metaForEmpty?.twilioCallSid },
+          owedWithoutTimeline.dialed,
+        );
+        return;
+      }
       // A ticket already exists for this call → the caller was NOT left with
       // nothing, whatever the timeline says. On 2026-07-30 this sweep told
       // staff to call Luis Navarro back "because nothing was done", while
@@ -1617,13 +1631,19 @@ export function createAzulSchedulingAgent(
         // nothing: the newer one files its own ticket (or transfers). Urgent
         // duty is never superseded, so an urgent one always files its own.
         const owed = handoffCallId ? transferObligations.get(handoffCallId) : undefined;
+        // An urgent obligation is never settled by a routine ticket.
+        const owedUrgent = owed
+          ? isUrgentHandoff({ handoffReason: owed.handoff.handoffReason }, unwrapToolAnswer(owed.resultRaw))
+          : false;
         const filing = fileLocationQueueTicket(handoffContext, result, {
           callId: metadata?.callId,
           callSid: metadata?.callSid,
         }).then((filed) => {
           // The newest hand-off's ticket covers what an older transfer owed,
           // but only once it is actually filed, and only that same obligation.
-          if (filed && !superseded && handoffCallId && owed) settleTransferObligation(handoffCallId, owed);
+          if (filed && !superseded && handoffCallId && owed && (urgent || !owedUrgent)) {
+            settleTransferObligation(handoffCallId, owed);
+          }
         });
         if (handoffCallId) {
           pendingHandoffTickets.set(handoffCallId, Promise.all([pendingHandoffTickets.get(handoffCallId), filing]));
