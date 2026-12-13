@@ -1089,7 +1089,9 @@ async function fileOutstandingObligations(
   let unfiled = 0;
   for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
-    const merge = rebookNote !== undefined && !rebookFiled;
+    // Never merged into a hand-off's own failed ticket: that key is retried
+    // as it was (it may have saved); the rebook then goes out on its own.
+    const merge = rebookNote !== undefined && !rebookFiled && !o.ticketKey;
     const handoff = merge
       ? { ...o.handoff, callContext: { ...o.handoff.callContext, reasonForCall: rebookNote + ' Earlier request: ' + (o.handoff.callContext.reasonForCall ?? 'not recorded') } }
       : o.handoff;
@@ -1097,7 +1099,9 @@ async function fileOutstandingObligations(
     // A merged ticket's key is specific to its obligation, so a merged post
     // whose response was lost is never replayed for a different obligation.
     const ticketKey = merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o);
-    const filed = await fileTicketWithRetry(callId, callSid, handoff, o.resultRaw, ticketKey, o.dialed, urgent, merge);
+    // A merged ticket carries the rebook: never suppressed as a failed transfer
+    // because a transfer connected meanwhile.
+    const filed = await fileTicketWithRetry(callId, callSid, handoff, o.resultRaw, ticketKey, o.dialed && !merge, urgent, merge);
     if (!filed) unfiled += 1;
     if (merge && filed) rebookFiled = true;
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
@@ -1294,6 +1298,9 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     // Every outstanding obligation is filed under its own key; the urgent
     // rebook note is merged into the first ticket when a reschedule was left
     // incomplete.
+    // An obligation still unfiled after its retries is owed the generic ticket
+    // whatever else the call resolved.
+    let fallbackOwed = false;
     if (owed && !transferred) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
@@ -1301,18 +1308,19 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
       // A cancelled appointment with no successful merged ticket still gets
       // its standalone urgent rebook ticket below, and an obligation still
       // unfiled after its own key's retries falls back to the generic ticket.
-      if ((!reschedulePartial || rebookFiled) && unfiled === 0) return;
+      fallbackOwed = unfiled > 0;
+      if ((!reschedulePartial || rebookFiled) && !fallbackOwed) return;
     }
     if (owed && transferred) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
     }
 
-    if (!reschedulePartial && (booked || transferred || ticketed || cancelled || rescheduled || cleanEnd)) return;
+    if (!reschedulePartial && !fallbackOwed && (booked || transferred || ticketed || cancelled || rescheduled || cleanEnd)) return;
     const { purpose, result } = classifyAzulCall(events);
     // The tier-1 exemption must not swallow a half-completed reschedule: that
     // call reads as an appointment question, but the patient is left with
     // nothing on the schedule.
-    if (!reschedulePartial && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
+    if (!reschedulePartial && !fallbackOwed && ANSWERED_PURPOSES.has(purpose)) return; // tier-1 info call, resolved on the line
     const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
     console.warn(
       reschedulePartial

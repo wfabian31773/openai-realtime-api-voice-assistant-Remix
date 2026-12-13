@@ -1558,6 +1558,41 @@ describe('round 10: urgent duty is never superseded', () => {
     expect(keys).toEqual(['azul-sweep-' + d.callId, 'azul-sweep-' + d.callId]);
   });
 
+  it('a partial reschedule never merges into a hand-off ticket that may have saved: its key is retried and the rebook files on its own', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const d = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: callbackRecorded } }];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await d.run('get_patient_appointments', {});
+    await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    d.end();
+    await sweepAzulUnresolvedCall(d.callId);
+    const keys = (await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + d.callId + '-cb92', 'azul-handoff-' + d.callId + '-cb92', 'azul-sweep-' + d.callId]);
+  });
+
+  it('an obligation unfiled after its retries still gets the generic fallback on a call that also booked', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const c = newCall();
+    replies.sage_book = [{ body: { tool: 'sage_book', result: { booking_status: 'confirmed' } } }];
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 163 } } }];
+    await c.run('sage_book', { optionNumber: 1, confirmedTimeSpoken: '10:00' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'unfiled question' });
+    c.end();
+    for (let i = 0; i < 3; i++) {
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+    }
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual([...Array(3).fill('azul-handoff-' + c.callId + '-cb163-r1'), 'azul-sweep-' + c.callId]);
+    errors.mockRestore();
+  });
+
   it('a transfer registration that reuses an already-ticketed callbackId files its obligation under a key of its own', async () => {
     const c = newCall();
     replies.sage_handoff = [
