@@ -3013,4 +3013,36 @@ describe('round 10: urgent duty is never superseded', () => {
       c.end();
     });
   });
+
+  describe('round 11h: settlement uses the route the filer actually took', () => {
+    it('a location-queue post in flight when symptoms are latched does not settle a failed After Hours filing', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 430 } } },
+        { body: { tool: 'sage_handoff', result: { ...urgentRecorded, callbackId: 431 } } },
+      ];
+      exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 300));
+      let release: ((v: unknown) => void) | undefined;
+      loc.mockImplementationOnce(() => new Promise((r) => { release = r; }) as never);
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'needs a call back today' });
+      while (!release) await new Promise((r) => setTimeout(r, 5));
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      c.end();
+      release({ ok: true, status: 200, text: '{}' });
+      await new Promise((r) => setTimeout(r, 300));
+      releaseCallerSpeech(c.callId);
+      const key = 'azul-handoff-' + c.callId + '-cb430-u-encinitas-s';
+      const mine = () => exp.mock.calls.filter((a) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === key).length;
+      const before = mine();
+      await sweepAzulUnresolvedCall(c.callId);
+      expect(mine()).toBeGreaterThan(before);
+    });
+  });
 });

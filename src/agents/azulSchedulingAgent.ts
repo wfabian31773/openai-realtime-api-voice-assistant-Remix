@@ -683,6 +683,8 @@ function coveringFor(callId: string, key: string, first: KeyCovering): KeyCoveri
 function needsAfterHours(callId: string, o: TransferObligation): boolean {
   return o.handoff.handoffReason === 'urgent_symptom' || o.symptomUrgent === true || symptomHeard.has(callId);
 }
+/** Out-parameter: the route the filer actually took (After Hours when set true). */
+type FilingRoute = { afterHours?: boolean };
 function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string, afterHoursTicket = false): void {
   // An obligation owed on the After Hours route is covered only by a ticket
   // that took that route: an urgent location-queue ticket is not the escalation.
@@ -986,7 +988,7 @@ export async function fileLocationQueueTicket(
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean; route?: FilingRoute } | undefined,
   failedTransfer = false,
   priorityOverride?: 'urgent',
 ): Promise<boolean> {
@@ -1121,6 +1123,8 @@ export async function fileLocationQueueTicket(
       reason === 'urgent_symptom' ||
       meta?.symptomUrgent === true ||
       (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? '']));
+    // The route this post actually takes, for settlement (never inferred later).
+    if (meta?.route) meta.route.afterHours = urgent;
     if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
       // A throw or timeout here must not skip the location-queue post: the
@@ -1251,6 +1255,7 @@ async function fileTicketWithRetry(
   urgent: boolean,
   office?: string,
   symptomUrgent?: boolean,
+  route?: FilingRoute,
 ): Promise<boolean> {
   const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
   let filed = false;
@@ -1260,7 +1265,7 @@ async function fileTicketWithRetry(
     attempts += 1;
     holdSweepTranscript(callId);
     filed = await boundedFiling((signal) =>
-      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}), ...(route ? { route } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
   }
   if (!filed) {
@@ -1354,7 +1359,8 @@ const isPartialReschedule = (resultRaw: string): boolean =>
 async function fileOutstandingObligations(callId: string, callSid: string | undefined): Promise<void> {
   for (let list = outstandingObligations(callId); list.length > 0; list = outstandingObligations(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
-    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent);
+    const route: FilingRoute = {};
+    const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent, route);
     if (o.ticketKey) settlePendingFiling(callId, o.ticketKey);
     else {
       const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
@@ -1363,7 +1369,7 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     }
     // A replayed hand-off key covers only what its first post covered.
     const covers = o.ticketKey ? o.coversUpTo : o.seq;
-    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, needsAfterHours(callId, o));
+    if (filed && covers !== undefined) settleCoveredObligations(callId, covers, o.urgent, o.office, route.afterHours === true);
   }
 }
 
@@ -2263,9 +2269,10 @@ export function createAzulSchedulingAgent(
           const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent };
           const covering = handoffCallId && ticketKey && !callOver ? coveringFor(handoffCallId, ticketKey, own) : own;
           const coveringSeq = covering.seq;
+          const route: FilingRoute = {};
           // Past the sweep, through the sweep's own retry and failure report.
           const filed = handoffCallId && ticketKey && callOver
-            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, filingUrgent, undefined, covering.symptomUrgent)
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, covering.handoff, covering.resultRaw, ticketKey, false, filingUrgent, undefined, covering.symptomUrgent, route)
             : await boundedFiling((signal) => {
                 if (handoffCallId) holdSweepTranscript(handoffCallId);
                 return fileLocationQueueTicket(
@@ -2276,6 +2283,7 @@ export function createAzulSchedulingAgent(
                   callSid: metadata?.callSid,
                   ...(ticketKey ? { ticketKey } : {}),
                   ...(covering.symptomUrgent !== undefined ? { symptomUrgent: covering.symptomUrgent } : {}),
+                  route,
                   signal,
                 },
                 false,
@@ -2303,8 +2311,7 @@ export function createAzulSchedulingAgent(
           // of an unrecorded one (a 503, a refusal) carries no routing, so it
           // must not erase an obligation routed to its own office.
           if (filed && handoffCallId && ticketKey && !callOver && isRecordedOutcome(outcome)) {
-            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office,
-              covering.handoff.handoffReason === 'urgent_symptom' || covering.symptomUrgent === true || symptomHeard.has(handoffCallId));
+            settleCoveredObligations(handoffCallId, coveringSeq, filingUrgent, covering.office, route.afterHours === true);
           }
           return filed;
         };
