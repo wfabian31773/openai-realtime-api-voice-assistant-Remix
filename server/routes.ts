@@ -352,7 +352,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         started = true;
         const placed = await startPhoneProof(key, ids);
         if (!placed.ok) return res.status(503).json({ message: `Proof call not placed: ${placed.error}` });
-        res.status(202).json({ message: 'Proof call placed. The result shows once the call is graded.' });
+        res.status(202).json({
+          message: placed.uncertain
+            ? 'The call may be underway (Twilio did not confirm). It is graded if it connects; do not press again.'
+            : 'Proof call placed. The result shows once the call is graded.',
+        });
       } finally {
         if (!started) releaseProof(lock);
       }

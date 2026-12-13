@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import apiClient from '@/lib/apiClient'
 import { describePipeline } from '@/lib/pipelineSplit'
 import { briefCorrectionNotice, briefNeighbours } from '@/lib/briefDayPicker'
@@ -295,6 +295,15 @@ function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; pro
     mutationFn: async () => (await apiClient.post('/observatory/proofs/call', { categoryKey })).data,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['obs-proofs'] }),
   })
+  // Give the button back once the placed call has been graded.
+  const callPending = Boolean(proofs?.byKind[`${categoryKey}|call`]?.pending)
+  const wasPending = useRef(false)
+  useEffect(() => {
+    // Only on the pending -> graded edge, never before the refetch shows it pending.
+    if (wasPending.current && !callPending && dial.isSuccess) dial.reset()
+    wasPending.current = callPending
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callPending])
   if (!proofs) return null
   const text = proofs.byKind[`${categoryKey}|text`]
   const call = proofs.byKind[`${categoryKey}|call`]

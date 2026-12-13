@@ -201,7 +201,7 @@ export function phoneProofConfigured(): { ok: true } | { ok: false; why: string 
 export async function startPhoneProof(
   categoryKey: string,
   callLogIds: string[],
-): Promise<{ ok: true; callSid: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; callSid: string | null; uncertain?: boolean } | { ok: false; error: string }> {
   const lock = `call:${categoryKey}`;
   try {
     const parsed = parseCategoryKey(categoryKey);
@@ -209,6 +209,15 @@ export async function startPhoneProof(
     await ensureTable();
     const dialed = await laneNumber(parsed.slug);
     if (!dialed) return { ok: false, error: `no number reached '${parsed.slug}' in the last 7 days` };
+    await resolvePendingCallProofs().catch(() => undefined);
+    // One proof call per lane at a time: a lane call is matched by number and
+    // time, so two overlapping proofs on one lane could not be told apart.
+    const busy = await pool.query(
+      `SELECT 1 FROM observatory_fix_proofs
+        WHERE kind = 'call' AND outcome = 'pending' AND detail->>'lane' = $1 LIMIT 1`,
+      [parsed.slug],
+    );
+    if (busy.rows.length) return { ok: false, error: `a proof call to the ${parsed.slug} line is still being graded` };
     let source: { id: string; script: NonNullable<ReturnType<typeof buildProofScript>> } | null = null;
     for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
       const { rows } = await pool.query<RawCallLogRow>(
@@ -240,7 +249,9 @@ export async function startPhoneProof(
       ],
     );
     console.info(`[proof] ${categoryKey}: proof call placed to the ${parsed.slug} line`);
-    return placed.ok ? { ok: true, callSid: placed.callSid } : { ok: false, error: "call outcome unknown" };
+    // An uncertain send stays pending: the call may be underway, so it is
+    // graded like any other rather than reported as not placed.
+    return placed.ok ? { ok: true, callSid: placed.callSid } : { ok: true, callSid: null, uncertain: true };
   } finally {
     running.delete(lock);
   }
@@ -269,8 +280,11 @@ async function resolvePendingCallProofs(): Promise<void> {
           WHERE a.slug = $1 AND cl."from" = $2 AND cl."to" = $3
             AND cl.start_time >= ($4::timestamptz AT TIME ZONE 'UTC') - interval '1 minute'
             AND cl.start_time <= ($4::timestamptz AT TIME ZONE 'UTC') + interval '10 minutes'
+            AND NOT EXISTS (
+              SELECT 1 FROM observatory_fix_proofs o
+               WHERE o.kind = 'call' AND o.id <> $5 AND o.detail->>'proofCallLogId' = cl.id::text)
           ORDER BY cl.start_time LIMIT 1`,
-        [parsed.slug, from, r.detail.dialed, placedAt.toISOString()],
+        [parsed.slug, from, r.detail.dialed, placedAt.toISOString(), r.id],
       );
       graded = found.rows[0];
     }
