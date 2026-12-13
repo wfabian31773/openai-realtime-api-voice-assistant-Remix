@@ -46,6 +46,7 @@ import {
   resolveAttemptRef,
   unwrapToolAnswer,
   urgentDialFailedInstruction,
+  URGENT_SAFETY_ADVICE,
 } from './azulHandoffOutcome';
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { buildAzulSchedulingPrompt } from './azulSchedulingPrompt';
@@ -1014,6 +1015,8 @@ export function createAzulSchedulingAgent(
    * after the call is torn down has nothing global to repopulate.
    */
   let bookingAttemptRef: string | undefined;
+  /** Counts this call's sage_handoff calls; see the generation check there. */
+  let handoffGeneration = 0;
 
   /** Calls whose identity the SERVER confirmed. Drives the sage_handoff
    *  fallback below; independent of the director, which can be switched off. */
@@ -1206,7 +1209,7 @@ export function createAzulSchedulingAgent(
   const sageBookTool = tool({
     name: 'sage_book',
     description:
-      "Rules-gated booking BY OPTION NUMBER: pass the number of the option the caller chose from the LATEST sage_availability offer, plus confirmedTimeSpoken — the time you read back to them. All slot details resolve server-side, and a slot without a live offer cannot be booked. The server REFUSES the booking when confirmedTimeSpoken doesn't match the option you picked ('confirmed_time_mismatch') — that means you offered a time the system never gave you; nothing was written, so re-run sage_availability with that time and offer only what comes back. Books in NextGen, then CONFIRMS the appointment exists before claiming success. The returned booking_status is the ONLY truth: 'confirmed' = booked (speak the returned 'say' confirmation); anything else means DO NOT tell the patient they are booked (on 'unknown' read the returned patient_script and follow its agent_instruction, which says whether a call-back was recorded — promise one only if it says so, and pass the answer's attemptRef to sage_handoff if it gave one; on a token error, re-run sage_availability and offer only what it returns).",
+      "Rules-gated booking BY OPTION NUMBER: pass the number of the option the caller chose from the LATEST sage_availability offer, plus confirmedTimeSpoken — the time you read back to them. All slot details resolve server-side, and a slot without a live offer cannot be booked. The server REFUSES the booking when confirmedTimeSpoken doesn't match the option you picked ('confirmed_time_mismatch') — that means you offered a time the system never gave you; nothing was written, so re-run sage_availability with that time and offer only what comes back. Books in NextGen, then CONFIRMS the appointment exists before claiming success. The returned booking_status is the ONLY truth: 'confirmed' = booked (speak the returned 'say' confirmation); anything else means DO NOT tell the patient they are booked (on 'unknown' read the returned patient_script and follow its agent_instruction, which says whether a call-back was recorded — promise one only if it says so (this app passes the booking's attemptRef to sage_handoff itself); on a token error, re-run sage_availability and offer only what it returns).",
     parameters: z.object({
       optionNumber: z.number().describe('The NUMBER of the option the caller chose from the LATEST availability offer: 1 for the first option, 2 for the second. The server resolves the slot AND the verified patient — you never handle IDs.'),
       confirmedTimeSpoken: z.string().describe("REQUIRED. The clock time you READ BACK to the caller and they agreed to, in 24-hour HH:MM ('10:00', '14:30'). Send what you actually said out loud — not the option's time copied from the result. If those two differ the booking is refused, which is exactly what protects a caller who agreed to 10:00 from being booked at 8:10."),
@@ -1285,18 +1288,15 @@ export function createAzulSchedulingAgent(
       requestedTimeframe: z.string().optional(),
       urgencyScreenResult: z.string().optional().describe('ALWAYS write in English regardless of the caller\'s language.'),
       patientResponse: z.string().optional().describe('ALWAYS write in English regardless of the caller\'s language — summarize/translate what the caller said.'),
-      // Format checked in execute, not here: a schema refusal would cost the
-      // caller the whole hand-off over an optional field. A malformed value is
-      // dropped instead.
-      attemptRef: z.string().optional().describe(
-        "Only when a booking answer gave you one ('ba-' then 16 hex characters), with handoffReason booking_status_unknown. The server fills it from this call's booking itself; never make one up.",
-      ),
     }),
     execute: async (args) => {
       const { patientName, patientDob, patientPhone,
         reasonForCall, requestedLocation, requestedTimeframe,
-        urgencyScreenResult, patientResponse, schedulableHere,
-        attemptRef: modelAttemptRef, ...rest } = args;
+        urgencyScreenResult, patientResponse, schedulableHere, ...rest } = args;
+
+      // This hand-off's place in the call's order. A slower, older hand-off
+      // that answers after a newer one must not register its transfer target.
+      const generation = ++handoffGeneration;
 
       // Each hand-off starts by withdrawing any transfer target an earlier one
       // left on this call: only the latest answer may authorize a transfer, so
@@ -1436,7 +1436,6 @@ export function createAzulSchedulingAgent(
           attemptRef: resolveAttemptRef({
             handoffReason: args.handoffReason,
             remembered: bookingAttemptRef,
-            modelValue: modelAttemptRef,
           }),
         }),
       }));
@@ -1475,7 +1474,7 @@ export function createAzulSchedulingAgent(
       // A not-recorded answer still carries the routing's method and number;
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
-      if (isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164 && metadata?.callId) {
+      if (generation === handoffGeneration && isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164 && metadata?.callId) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
@@ -1521,7 +1520,7 @@ export function createAzulSchedulingAgent(
             result: modelResult,
             urgentEscalationDialed: false,
             error: 'urgent_escalation_dial_failed',
-            instruction: urgentDialFailedInstruction(isRecordedOutcome(outcome)),
+            instruction: urgentDialFailedInstruction(outcome),
           };
         }
         // The on-call line was dialled; that is all the code knows. Nothing
@@ -1532,7 +1531,9 @@ export function createAzulSchedulingAgent(
             urgentEscalationDialed: true,
             instruction:
               'The on-call line has been dialled into this call. Do not say a doctor is on the line until someone speaks, and do not promise a call-back. ' +
-              'Follow voice_app_instruction in the result.',
+              (outcome === 'identity_refused'
+                ? "Follow the result's agent_instruction (verify the caller, then call sage_handoff again). " + URGENT_SAFETY_ADVICE
+                : 'Follow voice_app_instruction in the result.'),
           };
         }
       }

@@ -156,13 +156,26 @@ export function modelAnswerForUnrecorded(
   return { ...base, voice_app_instruction: voiceAppInstruction(urgent) };
 }
 
-/** The urgent on-call dial failed. What the agent says depends on whether the hand-off was recorded. */
-export function urgentDialFailedInstruction(recorded: boolean): string {
-  return recorded
-    ? 'The on-call transfer could NOT be completed. Do not tell the caller they are being transferred. Tell them the on-call doctor will be paged with their message and will call them back, confirm their callback number, and advise calling 911 for emergencies.'
-    : 'The on-call transfer could NOT be completed and no call-back is confirmed. Do not tell the caller they are being transferred and do not promise that anyone will call them. ' +
-        'Tell them we could not reach the on-call doctor, ask them to call the office right away about their symptoms, ' +
-        'and tell them that if this may be an emergency or it gets worse, to go to the nearest emergency room or call 911.';
+/** The ER / 911 line every urgent outcome keeps, whatever happened to the hand-off. */
+export const URGENT_SAFETY_ADVICE =
+  'Tell them that if this may be an emergency or it gets worse, to go to the nearest emergency room or call 911.';
+
+/** The urgent on-call dial failed. What the agent says depends on what the hand-off answered. */
+export function urgentDialFailedInstruction(outcome: HandoffOutcome): string {
+  const notTransferred = 'The on-call transfer could NOT be completed. Do not tell the caller they are being transferred. ';
+  if (outcome === 'recorded') {
+    return notTransferred + 'Tell them the on-call doctor will be paged with their message and will call them back, confirm their callback number, and advise calling 911 for emergencies.';
+  }
+  if (outcome === 'identity_refused') {
+    // The service asked for identity, not for the caller to phone the office:
+    // follow it, and keep the safety advice.
+    return notTransferred + "Do not promise that anyone will call them. Follow the result's agent_instruction (verify the caller, then call sage_handoff again). " + URGENT_SAFETY_ADVICE;
+  }
+  return (
+    notTransferred.replace('completed.', 'completed and no call-back is confirmed.') +
+    'Do not promise that anyone will call them. Tell them we could not reach the on-call doctor, ask them to call the office right away about their symptoms, ' +
+    'and tell them that if this may be an emergency or it gets worse, to go to the nearest emergency room or call 911.'
+  );
 }
 
 /** The attemptRef a sage_book answer carries, if it is well formed. */
@@ -177,19 +190,16 @@ export function attemptRefFromBookAnswer(raw: string): string | undefined {
 }
 
 /**
- * The attemptRef to send with a hand-off: only for booking_status_unknown, the
- * one this call's sage_book answer gave first, else the model's own value only
- * if it is well formed. The service joins it to that booking's call-back only
- * for the same call, so a made-up one can join nothing.
+ * The attemptRef to send with a hand-off: only for booking_status_unknown, and
+ * only the one this call's latest sage_book answer gave. Never the model's: a
+ * ref the latest booking cleared must not come back through an argument.
  */
 export function resolveAttemptRef(input: {
   handoffReason: string;
   remembered?: string;
-  modelValue?: string;
 }): string | undefined {
   if (input.handoffReason !== 'booking_status_unknown') return undefined;
   if (input.remembered && BOOKING_ATTEMPT_REF.test(input.remembered)) return input.remembered;
-  if (input.modelValue && BOOKING_ATTEMPT_REF.test(input.modelValue)) return input.modelValue;
   return undefined;
 }
 

@@ -180,15 +180,24 @@ describe('the answer the model reads when nothing was recorded', () => {
 
 describe('the urgent on-call dial failed', () => {
   it('recorded keeps the paged-doctor meaning', () => {
-    expect(urgentDialFailedInstruction(true)).toMatch(/on-call doctor will be paged/);
+    expect(urgentDialFailedInstruction('recorded')).toMatch(/on-call doctor will be paged/);
   });
 
   it('not recorded promises nothing and keeps 911 / ER', () => {
-    const s = urgentDialFailedInstruction(false);
+    const s = urgentDialFailedInstruction('not_recorded');
     expect(s).not.toMatch(/will call them back|will be paged/);
     expect(s).toMatch(/no call-back is confirmed/);
     expect(s).toMatch(/call the office right away/);
     expect(s).toMatch(/nearest emergency room or call 911/);
+  });
+});
+
+describe('the urgent on-call dial failed on an identity refusal', () => {
+  it('follows the identity instruction, keeps 911 / ER, and does not send the caller to the office', () => {
+    const s = urgentDialFailedInstruction('identity_refused');
+    expect(s).toMatch(/agent_instruction/);
+    expect(s).toMatch(/nearest emergency room or call 911/);
+    expect(s).not.toMatch(/call the office|will call them back|will be paged/);
   });
 });
 
@@ -201,7 +210,8 @@ describe('no line here tells a caller to call back', () => {
       voiceAppInstruction(true),
       String(synthesizeNoAnswer(false).agent_instruction),
       String(synthesizeNoAnswer(true).agent_instruction),
-      urgentDialFailedInstruction(false),
+      urgentDialFailedInstruction('not_recorded'),
+      urgentDialFailedInstruction('identity_refused'),
     ];
     for (const l of lines) expect(asksForCallBack(l), l).toBe(false);
   });
@@ -220,11 +230,10 @@ describe('the booking attempt reference', () => {
     expect(attemptRefFromBookAnswer('nope')).toBeUndefined();
   });
 
-  it('is sent only for booking_status_unknown, remembered first', () => {
-    const other = 'ba-fedcba9876543210';
-    expect(resolveAttemptRef({ handoffReason: 'booking_status_unknown', remembered: REF, modelValue: other })).toBe(REF);
-    expect(resolveAttemptRef({ handoffReason: 'booking_status_unknown', modelValue: other })).toBe(other);
-    expect(resolveAttemptRef({ handoffReason: 'booking_status_unknown', modelValue: 'made-up' })).toBeUndefined();
-    expect(resolveAttemptRef({ handoffReason: 'api_failure', remembered: REF, modelValue: other })).toBeUndefined();
+  it('is sent only for booking_status_unknown, and only as the latest booking remembered it', () => {
+    expect(resolveAttemptRef({ handoffReason: 'booking_status_unknown', remembered: REF })).toBe(REF);
+    expect(resolveAttemptRef({ handoffReason: 'booking_status_unknown' })).toBeUndefined();
+    expect(resolveAttemptRef({ handoffReason: 'booking_status_unknown', remembered: 'made-up' })).toBeUndefined();
+    expect(resolveAttemptRef({ handoffReason: 'api_failure', remembered: REF })).toBeUndefined();
   });
 });
