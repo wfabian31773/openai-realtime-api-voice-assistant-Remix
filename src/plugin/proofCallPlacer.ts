@@ -73,13 +73,16 @@ export async function placeProofCall(
     isProduction: callEnvironment(env) === "production",
   });
   if (domain.source === "fallback") return refused("no_public_host");
-  let voiceUrl: string | null;
+  if (!sender.voiceRoutingFor) return refused("cannot read the number's full routing");
+  let route: Awaited<ReturnType<NonNullable<LiveCallSender["voiceRoutingFor"]>>>;
   try {
-    voiceUrl = await sender.voiceUrlFor(req.phone);
+    route = await sender.voiceRoutingFor(req.phone);
   } catch {
     return refused("could not read the number's routing from Twilio");
   }
-  const routing = callbackRoutingProblem(voiceUrl, domain.domain, req.lane);
+  // A TwiML app or SIP trunk overrides the Voice URL: refuse rather than guess.
+  if (route?.voiceApplicationSid || route?.trunkSid) return refused("the number is routed by a TwiML app or SIP trunk");
+  const routing = callbackRoutingProblem(route?.voiceUrl ?? null, domain.domain, req.lane);
   if (routing) return refused(`the number does not ring the ${req.lane} lane: ${routing}`);
 
   const payload = {

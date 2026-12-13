@@ -14,6 +14,8 @@ import type { ContactApprovalRow, PluginStore } from "./store";
 import type { LiveCallRegistry } from "./liveSessions";
 
 export interface LiveCallSender extends OutboundTwilio {
+  /** Full voice routing of one of our numbers: a TwiML app or SIP trunk overrides voiceUrl. */
+  voiceRoutingFor?(phoneNumber: string): Promise<{ voiceUrl: string | null; voiceApplicationSid: string | null; trunkSid: string | null } | null>;
   endCall(callSid: string): Promise<unknown>;
 }
 
@@ -26,6 +28,12 @@ export function createLiveCallSender(env: Record<string, string | undefined>): L
     voiceUrlFor: async (phoneNumber) => {
       const [number] = await client.incomingPhoneNumbers.list({ phoneNumber, limit: 1 });
       return number?.voiceUrl ?? null;
+    },
+    voiceRoutingFor: async (phoneNumber) => {
+      const [number] = await client.incomingPhoneNumbers.list({ phoneNumber, limit: 1 });
+      return number
+        ? { voiceUrl: number.voiceUrl ?? null, voiceApplicationSid: number.voiceApplicationSid || null, trunkSid: number.trunkSid || null }
+        : null;
     },
   };
 }

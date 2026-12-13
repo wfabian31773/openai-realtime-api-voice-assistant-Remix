@@ -299,6 +299,9 @@ async function resolvePendingCallProofs(): Promise<void> {
     const parsed = parseCategoryKey(r.category_key);
     const placedAt = new Date(r.detail?.placedAt ?? 0);
     const minutes = (Date.now() - placedAt.getTime()) / 60000;
+    // Judge only once the 10-minute match window has closed, so a second
+    // operator call in the window is always seen.
+    if (minutes < 10) continue;
     let graded: { id: string; grader_results: unknown } | undefined;
     if (from && parsed && r.detail?.dialed) {
       const found = await pool.query<{ id: string; grader_results: unknown }>(
@@ -310,9 +313,19 @@ async function resolvePendingCallProofs(): Promise<void> {
             AND NOT EXISTS (
               SELECT 1 FROM observatory_fix_proofs o
                WHERE o.kind = 'call' AND o.id <> $5 AND o.detail->>'proofCallLogId' = cl.id::text)
-          ORDER BY cl.start_time LIMIT 1`,
+          ORDER BY cl.start_time LIMIT 2`,
         [parsed.slug, from, r.detail.dialed, placedAt.toISOString(), r.id],
       );
+      // Two candidates means another operator call rang the lane too: the
+      // proof cannot tell which is its own, so it proves nothing.
+      if (found.rows.length > 1) {
+        await pool.query(
+          `UPDATE observatory_fix_proofs SET outcome = 'not_replayable', detail = detail || '{"ambiguous": true}'::jsonb
+            WHERE id = $1 AND outcome = 'pending'`,
+          [r.id],
+        );
+        continue;
+      }
       graded = found.rows[0];
     }
     const outcome = parsed ? callProofOutcome(parsed.check, graded?.grader_results ?? null, minutes) : "not_replayable";

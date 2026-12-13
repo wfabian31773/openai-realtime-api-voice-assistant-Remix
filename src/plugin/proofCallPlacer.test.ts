@@ -24,6 +24,9 @@ async function boot(over: Record<string, string | undefined> = {}) {
   const sender = {
     createCall: vi.fn<LiveCallSender["createCall"]>().mockResolvedValue({ sid: "CA-proof" }),
     voiceUrlFor: vi.fn<LiveCallSender["voiceUrlFor"]>().mockResolvedValue("https://fleet.example/voice/optical"),
+    voiceRoutingFor: vi.fn<NonNullable<LiveCallSender["voiceRoutingFor"]>>().mockResolvedValue({
+      voiceUrl: "https://fleet.example/voice/optical", voiceApplicationSid: null, trunkSid: null,
+    }),
     endCall: vi.fn<LiveCallSender["endCall"]>().mockResolvedValue({}),
   };
   const env: Record<string, string | undefined> = {
@@ -65,7 +68,17 @@ describe("a proof call rides the operator line (Wayne 2026-12-13: evaluate, adju
   it("never dials a number that does not ring the lane on this deployment today", async () => {
     for (const url of [null, "https://fleet.example/voice/tech", "https://other.example/voice/optical", "https://webhooks.twilio.com/v1/Flows/FW1"]) {
       const b = await boot();
-      b.sender.voiceUrlFor.mockResolvedValue(url);
+      b.sender.voiceRoutingFor.mockResolvedValue(url === null ? null : { voiceUrl: url, voiceApplicationSid: null, trunkSid: null });
+      const r = await placeProofCall(REQ, b.env, NOW, { plugin: b.plugin, outbound: b.outbound, sender: b.sender, sessions: b.sessions });
+      expect(r).toMatchObject({ ok: false, mayHaveSent: false });
+      expect(b.sender.createCall).not.toHaveBeenCalled();
+    }
+  });
+
+  it("never dials a number a TwiML app or SIP trunk routes (they override the Voice URL)", async () => {
+    for (const over of [{ voiceApplicationSid: "AP1" }, { trunkSid: "TK1" }]) {
+      const b = await boot();
+      b.sender.voiceRoutingFor.mockResolvedValue({ voiceUrl: "https://fleet.example/voice/optical", voiceApplicationSid: null, trunkSid: null, ...over });
       const r = await placeProofCall(REQ, b.env, NOW, { plugin: b.plugin, outbound: b.outbound, sender: b.sender, sessions: b.sessions });
       expect(r).toMatchObject({ ok: false, mayHaveSent: false });
       expect(b.sender.createCall).not.toHaveBeenCalled();
