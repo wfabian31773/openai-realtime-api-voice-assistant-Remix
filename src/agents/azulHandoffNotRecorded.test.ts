@@ -271,7 +271,7 @@ describe('a superseded recorded cold_transfer files no staff ticket', () => {
     await new Promise((r) => setTimeout(r, 300));
     // Other tests' fire-and-forget tickets can land late; only this call's count.
     const forThisCall = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,2}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,3}$')));
     expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
     expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
     await c.run('transfer_to_office', {});
@@ -443,7 +443,7 @@ describe('round 5: reschedules and superseded tickets', () => {
     await older;
     await new Promise((r) => setTimeout(r, 300));
     const forThisCall = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,2}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + c.callId + '(-[a-z0-9]+){0,3}$')));
     expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
     expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
     c.end();
@@ -476,7 +476,7 @@ describe('round 6: a locally refused hand-off takes over nothing', () => {
   const ticketsFor = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,2}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,3}$')));
     return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
   };
 
@@ -544,7 +544,7 @@ describe('round 8: urgent duties survive a newer non-urgent or refused hand-off'
   const ticketsFor = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,2}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,3}$')));
     return mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls).length + mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls).length;
   };
 
@@ -862,7 +862,7 @@ describe('round 10: urgent duty is never superseded', () => {
   const ticketCalls = async (callId: string) => {
     const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
     const mine = (calls: unknown[][]) =>
-      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,2}$')));
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey?.match(new RegExp('-' + callId + '(-[a-z0-9]+){0,3}$')));
     return [
       ...mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls),
       ...mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls),
@@ -1153,7 +1153,7 @@ describe('round 10: urgent duty is never superseded', () => {
     await sweepAzulUnresolvedCall(c.callId);
     const filed = await ticketCalls(c.callId);
     const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb120']);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb120-r2']);
     expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside transfer question/);
   });
 
@@ -1166,7 +1166,7 @@ describe('round 10: urgent duty is never superseded', () => {
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
     expect((await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual([
-      'azul-transfer-fail-' + c.callId + '-cb121',
+      'azul-transfer-fail-' + c.callId + '-cb121-r1',
     ]);
 
     const d = newCall();
@@ -1181,6 +1181,39 @@ describe('round 10: urgent duty is never superseded', () => {
     expect((await ticketCalls(d.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual([
       'azul-sweep-' + d.callId,
     ]);
+  });
+
+  it('a transfer registration that reuses an already-ticketed callbackId files its obligation under a key of its own', async () => {
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 92 } } },
+    ];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92-r2']);
+  });
+
+  it('if the merged transfer-plus-rebook ticket fails, the sweep still files a standalone urgent rebook ticket', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const d = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 146 } } }];
+    replies.get_patient_appointments = [{ body: { tool: 'get_patient_appointments', result: { appointments: [{ number: 1 }] } } }];
+    replies.sage_reschedule = [{ body: { tool: 'sage_reschedule', result: { reschedule_status: 'cancelled_not_rebooked' } } }];
+    await d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'transfer question' });
+    await d.run('get_patient_appointments', {});
+    await d.run('sage_reschedule', { appointmentOrdinal: 1, optionNumber: 1, confirmedTimeSpoken: '11:00' });
+    d.end();
+    // The merged urgent ticket is refused.
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+    await sweepAzulUnresolvedCall(d.callId);
+    const filed = await ticketCalls(d.callId);
+    const standalone = filed.filter((f) => /RESCHEDULE LEFT INCOMPLETE/.test(JSON.stringify(f)) && !/transfer question/.test(JSON.stringify(f)));
+    expect(standalone.length).toBeGreaterThan(0);
   });
 
   it('a retry that joins the same recorded call-back reuses its key; a hand-off with no callbackId is keyed by sequence', async () => {
@@ -1241,7 +1274,7 @@ describe('round 10: urgent duty is never superseded', () => {
     const filed = await ticketCalls(c.callId);
     const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
     expect(JSON.stringify(filed)).toMatch(/routine oceanside question/);
-    expect(keys).toContain('azul-transfer-fail-' + c.callId + '-cb132');
+    expect(keys).toContain('azul-transfer-fail-' + c.callId + '-cb132-r3');
   });
 
   it('a queued routine ticket is dropped if a newer transfer connected while it waited', async () => {
@@ -1358,8 +1391,8 @@ describe('round 10: urgent duty is never superseded', () => {
     const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
     expect(filed).toHaveLength(2);
     const byKey = Object.fromEntries(filed.map((f, i) => [keys[i], JSON.stringify(f)]));
-    expect(byKey['azul-handoff-' + c.callId + '-cb115-u']).toMatch(/sudden vision loss/);
-    expect(byKey['azul-handoff-' + c.callId + '-cb116']).toMatch(/routine oceanside question/);
+    expect(byKey['azul-handoff-' + c.callId + '-cb115-u-r1']).toMatch(/sudden vision loss/);
+    expect(byKey['azul-handoff-' + c.callId + '-cb116-r2']).toMatch(/routine oceanside question/);
   });
 
   it('with no timeline at all, the sweep still files the routine obligation waiting behind an urgent one', async () => {
@@ -1396,8 +1429,29 @@ describe('round 10: urgent duty is never superseded', () => {
     await sweepAzulUnresolvedCall(c.callId);
     const filed = await ticketCalls(c.callId);
     const keys = filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
-    expect(keys).toContain('azul-handoff-' + c.callId + '-cb142');
+    expect(keys).toContain('azul-handoff-' + c.callId + '-cb142-r2');
     expect(JSON.stringify(filed)).toMatch(/oceanside transfer question/);
+  });
+
+  it('a call-back whose first post lost its response still covers only what that first post covered', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+      { body: { tool: 'sage_handoff', result: { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 145 } } },
+      { body: { tool: 'sage_handoff', result: callbackRecorded } },
+    ];
+    // The first post times out: the ticket may or may not have been saved.
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'first callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'oceanside transfer question' });
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'retry callback question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toContain('azul-handoff-' + c.callId + '-cb145-r2');
   });
 
   it('a queued call-back ticket is dropped when a live transfer connected, even if teardown ran before the queue drained', async () => {

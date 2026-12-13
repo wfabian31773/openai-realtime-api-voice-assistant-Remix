@@ -337,8 +337,14 @@ type TransferObligation = {
 function handoffTicketKey(callId: string, suffix: string): string {
   return `azul-handoff-${callId}-${suffix}`;
 }
+/**
+ * An obligation's own key carries its registration sequence (-r<seq>), so it
+ * never collides with a call-back ticket already filed under the same
+ * callbackId, and the sweep's retries of the same obligation stay stable.
+ */
 function obligationTicketKey(callId: string, o: TransferObligation): string {
-  return o.dialed ? `azul-transfer-fail-${callId}-${o.keySuffix}` : handoffTicketKey(callId, o.keySuffix);
+  const suffix = `${o.keySuffix}-r${o.seq}`;
+  return o.dialed ? `azul-transfer-fail-${callId}-${suffix}` : handoffTicketKey(callId, suffix);
 }
 /**
  * A hand-off is keyed by the call-back the service recorded for it, so a retry
@@ -400,10 +406,11 @@ async function drainTicketChain(callId: string): Promise<void> {
   }
 }
 
-// The covering sequence of each ticket key, taken from its FIRST successful
-// filing. The service replays a key's first ticket, so a retry under the same
+// The covering sequence of each ticket key, reserved by its FIRST post
+// (whatever that post's outcome: a lost response may still have saved the
+// ticket). The service replays a key's first ticket, so a retry under the same
 // key (a call-back retry that reuses its callbackId) covers only what that
-// first filing covered, never an obligation registered in between.
+// first post covered, never an obligation registered in between.
 const ticketKeySeqs = new Map<string, Map<string, number>>();
 function coveringSeqFor(callId: string, key: string, seq: number): number {
   let byKey = ticketKeySeqs.get(callId);
@@ -942,14 +949,19 @@ const ZERO_TOOL_DEAD_END_SECONDS = 45;
  * none is left: the most urgent, then the oldest, first. Each filing settles
  * what it covers (THE INVARIANT); a record whose filing failed is still
  * removed, so the loop ends. With a rebook note, the first ticket is the
- * merged transfer-plus-rebook ticket under the sweep's own key. True if
- * anything was filed.
+ * merged transfer-plus-rebook ticket under the sweep's own key; the note rides
+ * on each attempt until one succeeds. Reports whether the rebook note landed,
+ * so the caller can file a standalone rebook ticket if it did not.
  */
-async function fileOutstandingObligations(callId: string, callSid: string | undefined, rebookNote?: string): Promise<boolean> {
-  let filedAny = false;
+async function fileOutstandingObligations(
+  callId: string,
+  callSid: string | undefined,
+  rebookNote?: string,
+): Promise<{ rebookFiled: boolean }> {
+  let rebookFiled = false;
   for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
-    const merge = rebookNote !== undefined && !filedAny;
+    const merge = rebookNote !== undefined && !rebookFiled;
     const handoff = merge
       ? { ...o.handoff, callContext: { ...o.handoff.callContext, reasonForCall: rebookNote + ' Earlier request: ' + (o.handoff.callContext.reasonForCall ?? 'not recorded') } }
       : o.handoff;
@@ -961,13 +973,13 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
       o.dialed,
       urgent ? 'urgent' : undefined,
     );
-    filedAny = true;
+    if (merge && filed) rebookFiled = true;
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
     if (rest.length > 0) transferObligations.set(callId, rest);
     else transferObligations.delete(callId);
     if (filed) settleCoveredObligations(callId, o.seq, urgent);
   }
-  return filedAny;
+  return { rebookFiled };
 }
 
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
@@ -1130,8 +1142,10 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     if (owed && !transferred) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
-      await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
-      return;
+      const { rebookFiled } = await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
+      // A cancelled appointment with no successful merged ticket still gets
+      // its standalone urgent rebook ticket below.
+      if (!reschedulePartial || rebookFiled) return;
     }
     if (owed && transferred) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
@@ -1773,6 +1787,10 @@ export function createAzulSchedulingAgent(
           if (!urgent && handoffCallId && hasAzulTransferAccepted(handoffCallId)) {
             return false;
           }
+          // Reserved BEFORE the first post: a post whose response is lost may
+          // still have saved the ticket, and a later retry under the same key
+          // would then get that first ticket back.
+          const coveringSeq = handoffCallId && ticketKey ? coveringSeqFor(handoffCallId, ticketKey, sentGeneration) : sentGeneration;
           const filed = await fileLocationQueueTicket(
             handoffContext,
             result,
@@ -1789,7 +1807,7 @@ export function createAzulSchedulingAgent(
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.
           if (filed && handoffCallId && ticketKey) {
-            settleCoveredObligations(handoffCallId, coveringSeqFor(handoffCallId, ticketKey, sentGeneration), urgent);
+            settleCoveredObligations(handoffCallId, coveringSeq, urgent);
           }
           return filed;
         };
