@@ -114,6 +114,10 @@ describe('fully clean = Codex majors resolved, no conflicts, CI green', () => {
     expect(r.verdict).toBe('CHANGES');
     expect(fixStatusFor(pr({ codexReviews: [r] })).stage).toBe('blocked');
   });
+  it('codex-override does not waive an unreadable review', () => {
+    const r = parseCodexReview(`Codex review of head ${HEAD}\n\nNo findings.`)!;
+    expect(fixStatusFor(pr({ codexReviews: [r], labels: ['codex-override'] })).stage).toBe('blocked');
+  });
   it('conflicts block', () => {
     expect(fixStatusFor(pr({ mergeableState: 'dirty' })).blockers).toContain('merge conflicts with main');
   });

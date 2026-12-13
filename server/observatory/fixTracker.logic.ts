@@ -187,7 +187,7 @@ export function fixStatusFor(pr: PrFacts | null): FixStatus {
   else if (pr.ci === 'pending') blockers.push('CI is running');
   else if (pr.ci === 'missing') blockers.push('CI has not run on the latest commit');
   if (!latest) blockers.push('Codex has not reviewed the latest commit');
-  else if (unreadable && !overridden) blockers.push('the Codex review could not be read (no verdict, or changes with no readable finding)');
+  else if (unreadable) blockers.push('the Codex review could not be read (no verdict, or changes with no readable finding)');
   else if (majors > 0 && !overridden) {
     blockers.push(`${majors} Codex major finding${majors === 1 ? '' : 's'} open`);
   }

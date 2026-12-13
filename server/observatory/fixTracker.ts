@@ -119,6 +119,12 @@ async function hydrate(listed: PrFacts, buildSha: string | null): Promise<PrFact
   const detail = await gh<any>(`/pulls/${pr.number}`);
   base.headSha = detail.head?.sha ?? base.headSha;
   base.draft = !!detail.draft;
+  base.labels = (detail.labels ?? []).map((l: any) => String(l.name));
+  base.state = detail.state === 'closed' ? 'closed' : 'open';
+  base.merged = !!detail.merged_at;
+  base.mergedAt = detail.merged_at ?? null;
+  base.mergeCommitSha = detail.merge_commit_sha ?? base.mergeCommitSha;
+  if (base.state !== 'open') return base;
   const [runs, reviews] = await Promise.all([
     gh<{ workflow_runs: any[] }>(`/actions/runs?head_sha=${base.headSha}&per_page=50`),
     allPages<any>(`/pulls/${pr.number}/reviews?`).then((r) => r.items),
