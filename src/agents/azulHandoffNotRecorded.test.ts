@@ -237,6 +237,45 @@ describe('overlapping hand-offs: only the latest may register a transfer target'
   });
 });
 
+describe('a superseded recorded cold_transfer files no staff ticket', () => {
+  it('an older Encinitas transfer answering after a newer Oceanside one: no ticket, transfer goes to the newer target', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    let releaseFirst: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        count += 1;
+        if (count === 1) {
+          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+          return new Response(JSON.stringify({ tool, result: recordedTransfer }));
+        }
+        return new Response(JSON.stringify({ tool, result: { ...recordedTransfer, transferNumberE164: '+17605550122', queueTeam: 'Oceanside OCS', callbackId: 44 } }));
+      }),
+    );
+    const older = c.run('sage_handoff', HANDOFF_ARGS);
+    while (!releaseFirst) await new Promise((r) => setImmediate(r));
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside' });
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockClear();
+    vi.mocked(ticketingApiClient.createTicketExplicit).mockClear();
+    releaseFirst();
+    await older;
+    await new Promise((r) => setTimeout(r, 300));
+    // Other tests' fire-and-forget tickets can land late; only this call's count.
+    const forThisCall = (calls: unknown[][]) =>
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + c.callId);
+    expect(forThisCall(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls)).toHaveLength(0);
+    expect(forThisCall(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls)).toHaveLength(0);
+    await c.run('transfer_to_office', {});
+    expect(c.dial).toHaveBeenCalledTimes(1);
+    expect(c.dial.mock.calls[0][0]).toBe('+17605550122');
+    c.end();
+  });
+});
+
 describe('the remembered attemptRef follows the latest booking', () => {
   it('a sage_book answer without an attemptRef clears the previous one', async () => {
     const c = newCall();

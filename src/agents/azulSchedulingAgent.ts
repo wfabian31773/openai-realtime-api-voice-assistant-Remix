@@ -1474,17 +1474,23 @@ export function createAzulSchedulingAgent(
       // A not-recorded answer still carries the routing's method and number;
       // the service has said not to transfer, so no target is registered (any
       // earlier one was withdrawn when this hand-off started).
-      if (generation === handoffGeneration && isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164 && metadata?.callId) {
+      const handoffCallId = metadata?.callId;
+      if (handoffCallId && isRecordedOutcome(outcome) && parsed?.method === 'cold_transfer' && parsed?.transferNumberE164) {
         // Tier 2: routing says connect the caller live. Capture the target
         // for transfer_to_office (the model never supplies numbers). The
         // tier-3 ticket is NOT filed yet — a successful transfer needs no
         // ticket; transfer_to_office files one if the office doesn't answer.
-        transferTargets.set(metadata.callId, {
-          number: String(parsed.transferNumberE164),
-          team: parsed.queueTeam ? String(parsed.queueTeam) : null,
-          handoff: handoffContext,
-          resultRaw: result,
-        });
+        // Only the newest hand-off on the call registers it: an older one that
+        // answered late is superseded, and files no ticket either (the newer
+        // hand-off owns what happens next).
+        if (generation === handoffGeneration) {
+          transferTargets.set(handoffCallId, {
+            number: String(parsed.transferNumberE164),
+            team: parsed.queueTeam ? String(parsed.queueTeam) : null,
+            handoff: handoffContext,
+            resultRaw: result,
+          });
+        }
       } else {
         // Tier 3 directly (callback / urgent routing) — fire-and-forget;
         // never delays the live call.
