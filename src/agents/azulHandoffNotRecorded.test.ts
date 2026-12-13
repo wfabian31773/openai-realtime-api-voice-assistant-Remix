@@ -26,6 +26,7 @@ const {
   createAzulSchedulingAgent,
   registerAzulOfficeTransferCallback,
   unregisterAzulOfficeTransferCallback,
+  sweepAzulUnresolvedCall,
 } = await import('./azulSchedulingAgent');
 const { ASK_CALLER_TO_CALL_OFFICE, HANDOFF_NOT_RECORDED_SCRIPT, URGENT_HANDOFF_NOT_RECORDED_SCRIPT, RECORDED_CALLBACK_SCRIPT } = await import('./azulHandoffOutcome');
 
@@ -833,5 +834,119 @@ describe('urgent, not recorded', () => {
     const out = await c.run('sage_handoff', URGENT_ARGS);
     expect(out.instruction).toMatch(/on-call doctor will be paged/);
     c.end();
+  });
+});
+
+describe('round 10: urgent duty is never superseded', () => {
+  const URGENT = { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', method: 'urgent_escalation', reasonForCall: 'sudden vision loss' };
+  const urgentRecorded = { ok: true, method: 'urgent_escalation', callbackId: 91, next_action: 'urgent_escalation', say: 'Connecting you now.' };
+  const callbackRecorded = { ok: true, method: 'callback', callbackId: 92, next_action: 'promise_callback', say: 'We will call you.' };
+  function deferFirstThen(first: unknown, rest: unknown) {
+    let release: (() => void) | undefined;
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+        sent.push({ tool, body: JSON.parse(init.body) });
+        count += 1;
+        if (count === 1) {
+          await new Promise<void>((resolve) => { release = resolve; });
+          return new Response(JSON.stringify({ tool, result: first }));
+        }
+        return new Response(JSON.stringify({ tool, result: rest }));
+      }),
+    );
+    return async () => { while (!release) await new Promise((r) => setImmediate(r)); return release; };
+  }
+  const ticketCalls = async (callId: string) => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const mine = (calls: unknown[][]) =>
+      calls.filter((args) => (args[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey === 'azul-handoff-' + callId);
+    return [
+      ...mine(vi.mocked(ticketingApiClient.createLocationQueueTicket).mock.calls),
+      ...mine(vi.mocked(ticketingApiClient.createTicketExplicit).mock.calls),
+    ];
+  };
+
+  for (const [label, newer] of [
+    ['a non-urgent call-back', callbackRecorded],
+    ['a service identity refusal', { ok: false, error: 'identity_required', agent_instruction: 'Verify first.' }],
+    ['a failed hand-off', notRecorded],
+    ['a recorded live transfer', recordedTransfer],
+  ] as const) {
+    it('an urgent hand-off in flight, then ' + label + ': still pages once and files its ticket', async () => {
+      const page = vi.fn(async () => {});
+      const c = newCall(page);
+      const waitRelease = deferFirstThen(urgentRecorded, newer);
+      const older = c.run('sage_handoff', URGENT);
+      const release = await waitRelease();
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      release();
+      const out = await older;
+      expect(page).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(out)).toMatch(/nearest emergency room or call 911/);
+      await new Promise((r) => setTimeout(r, 300));
+      // Newer tickets share the call's idempotency key: the URGENT one must exist.
+      expect(JSON.stringify(await ticketCalls(c.callId))).toMatch(/sudden vision loss/);
+      c.end();
+    });
+  }
+
+  it('a superseded urgent hand-off that came back as a cold transfer files its urgent ticket, and does not register a target', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    const waitRelease = deferFirstThen({ ...recordedTransfer, callbackId: 93 }, callbackRecorded);
+    const older = c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    const release = await waitRelease();
+    await c.run('sage_handoff', HANDOFF_ARGS);
+    release();
+    const out = await older;
+    expect(out.result.superseded).toBe(true);
+    expect(JSON.stringify(out)).toMatch(/nearest emergency room or call 911/);
+    await new Promise((r) => setTimeout(r, 300));
+    // Newer tickets share the call's idempotency key: the URGENT one must exist.
+    expect(JSON.stringify(await ticketCalls(c.callId))).toMatch(/sudden vision loss/);
+    const t = await c.run('transfer_to_office', {});
+    expect(t).toMatchObject({ transferred: false, error: 'no_transfer_packet' });
+    c.end();
+  });
+
+  it('two urgent hand-offs (one routed by the service alone) page on-call only once', async () => {
+    const page = vi.fn(async () => {});
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: urgentRecorded } }, { body: { tool: 'sage_handoff', result: urgentRecorded } }];
+    await c.run('sage_handoff', URGENT);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+    expect(page).toHaveBeenCalledTimes(1);
+    c.end();
+  });
+
+  it('a failed page can be retried by the next urgent hand-off', async () => {
+    const page = vi.fn().mockRejectedValueOnce(new Error('handoff_failed:FAILED')).mockResolvedValue(undefined);
+    const c = newCall(page);
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: urgentRecorded } }, { body: { tool: 'sage_handoff', result: urgentRecorded } }];
+    await c.run('sage_handoff', URGENT);
+    await c.run('sage_handoff', URGENT);
+    expect(page).toHaveBeenCalledTimes(2);
+    c.end();
+  });
+
+  it('Option B: a withdrawn transfer is ticketed by the end-of-call sweep for its own office, not the generic default', async () => {
+    const c = newCall();
+    const oceanside = { ...recordedTransfer, queueTeam: 'Oceanside OCS', callbackId: 94 };
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: oceanside } }];
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, locationName: 'Oceanside', reasonForCall: 'wants an Oceanside appointment sooner' });
+    const refused = await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'patient_requested_human', schedulableHere: 'yes' });
+    expect(refused.result.error).toBe('offer_first');
+    expect(await ticketCalls(c.callId)).toHaveLength(0);
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const filed = await ticketCalls(c.callId);
+    expect(filed.length).toBeGreaterThan(0);
+    const text = JSON.stringify(filed);
+    expect(text).toMatch(/Oceanside/);
+    expect(text).toMatch(/wants an Oceanside appointment sooner/);
+    expect(text).not.toMatch(/unresolved_call_end/);
   });
 });
