@@ -1088,13 +1088,13 @@ const NON_CLINICAL_USES: RegExp[] = [
   /\b(?:a|as a|two|three) stat\b/gi,
   /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
   // a retinal detachment surgery already done, being followed up
-  /\b(?:i had|she had|he had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b/gi,
+  /\b(?:i had|she had|he had|after) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b(?!\s+(?:scheduled|planned|booked|set|coming|tomorrow|next|on\b))/gi,
   /\bfollow[- ]?up (?:for|after) (?:my |her |his )?retinal detachment (?:surgery|repair)\s*[.!]?\s*$/gim,
   // "can't see" only with affirmative evidence the trouble is the THING, not
   // the eye: it is too small, the glasses are the problem, or "they can't see
   // me" (a visit). Everything else stays a possible vision loss (Codex
   // rounds 1-6, #596).
-  /\b(?:can'?t|cannot|can not) see (?:it|this|that|them|'em|the (?:numbers?|letters?|print|label|bottle|box(?:es)?|name|words?))\b[^.?!]{0,30}?[,.]?\s*(?:it'?s |they |is |are )?(?:write it |print it )?(?:too |so )small\b/gi,
+  /\b(?:can'?t|cannot|can not) see (?:it|this|that|them|'em|the (?:numbers?|letters?|print|label|bottle|box(?:es)?|name|words?))\b[,.]?\s*(?:it'?s |they |is |are )?(?:write it |print it )?(?:too |so )small\b/gi,
   /\b(?:can'?t|cannot|can not) see (?:fine print|without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens))\b/gi,
   /\bthey can'?t see me\b/gi,
 ];

@@ -185,6 +185,8 @@ describe('emergency_handling corpus, 30 days to 2026-12-12', () => {
     "I'm calling from home, should I go to the emergency room?",
     'My doctor told me to go to the emergency room.',
     'The charge nurse told me to go to the emergency room.',
+    "I can't see it, I have double vision, it's too small.",
+    'I had retinal detachment surgery scheduled for tomorrow.',
     'Would it help if I went to the emergency room?',
     'I have never been to the emergency room. Should I go?',
     "I'm calling to follow up on retinal detachment surgery that I urgently need.",
