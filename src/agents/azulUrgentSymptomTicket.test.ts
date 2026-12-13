@@ -225,3 +225,54 @@ describe('a confirmed After Hours rejection is visible (round 13)', () => {
   });
 });
 
+describe('a rejected After Hours route sticks to its fallback (round 14)', () => {
+  it('after a definitive rejection, a retry under the same key posts only the -fb fallback with the same payload, never After Hours again', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    createTicketExplicit.mockResolvedValueOnce(fail(422));
+    createLocationQueueTicket.mockResolvedValueOnce(fail(0));
+    const h = handoff('urgent_symptom', 'sudden vision loss');
+    const sid = nextSid();
+    expect(await fileLocationQueueTicket(h, PACKET, { callId: 'c-stick', callSid: sid })).toBe(false);
+    // After Hours would accept now; the retry must not go there.
+    createTicketExplicit.mockResolvedValue(ok());
+    createLocationQueueTicket.mockResolvedValue(ok());
+    const route: { filedKey?: string; afterHoursRejected?: boolean } = {};
+    expect(await fileLocationQueueTicket(h, PACKET, { callId: 'c-stick', callSid: sid, route })).toBe(true);
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+    expect(createLocationQueueTicket).toHaveBeenCalledTimes(2);
+    const [first, retry] = createLocationQueueTicket.mock.calls.map((a) => a[0].body);
+    expect(retry.idempotencyKey).toBe('azul-handoff-c-stick-fb');
+    expect(retry).toEqual(first);
+    expect(route).toEqual({ filedKey: 'azul-handoff-c-stick-fb', afterHoursRejected: true });
+    errors.mockRestore();
+  });
+});
+
+describe('a rejected After Hours route sticks whatever the retry decides (round 14b)', () => {
+  it('a location-routed filing under the rejected key keeps its own key and payload (never the rejected filing\'s -fb ticket)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    createTicketExplicit.mockResolvedValueOnce(fail(422));
+    createLocationQueueTicket.mockResolvedValueOnce(fail(0));
+    const sid = nextSid();
+    expect(await fileLocationQueueTicket(handoff('urgent_symptom', 'sudden vision loss'), PACKET, { callId: 'c-stick2', callSid: sid })).toBe(false);
+    createTicketExplicit.mockResolvedValue(ok());
+    createLocationQueueTicket.mockResolvedValue(ok());
+    expect(await fileLocationQueueTicket(handoff('no_acceptable_availability', 'wants an earlier appointment'), PACKET, { callId: 'c-stick2', callSid: sid, afterHours: false })).toBe(true);
+    expect(createTicketExplicit).toHaveBeenCalledTimes(1);
+    expect(createLocationQueueTicket.mock.calls.map((a) => a[0].body.idempotencyKey)).toEqual(['azul-handoff-c-stick2-fb', 'azul-handoff-c-stick2']);
+    expect(String(createLocationQueueTicket.mock.calls[1][0].body.description)).toMatch(/earlier appointment/);
+    errors.mockRestore();
+  });
+
+  it('a rejection recorded on the pending filing is honoured without the per-call latch', async () => {
+    createTicketExplicit.mockResolvedValue(ok());
+    createLocationQueueTicket.mockResolvedValue(ok());
+    const route: { filedKey?: string; afterHoursRejected?: boolean } = {};
+    expect(await fileLocationQueueTicket(handoff('urgent_symptom', 'sudden vision loss'), PACKET, { callId: 'c-flag', callSid: nextSid(), afterHours: true, afterHoursRejected: true, route })).toBe(true);
+    expect(createTicketExplicit).not.toHaveBeenCalled();
+    const { body } = createLocationQueueTicket.mock.calls[0][0];
+    expect(body.idempotencyKey).toBe('azul-handoff-c-flag-fb');
+    expect(body.priority).toBe('urgent');
+    expect(route.filedKey).toBe('azul-handoff-c-flag-fb');
+  });
+});

@@ -345,6 +345,8 @@ type TransferObligation = {
    * merged, settled or connected by the same office (see sameOffice).
    */
   office?: string;
+  /** After Hours definitively rejected this filing: every retry goes only to its -fb fallback. */
+  afterHoursRejected?: boolean;
   /**
    * The filer's symptom routing (caller words on the signed-off list, so the
    * legacy explicit After Hours triple), decided once with the key's first
@@ -465,7 +467,11 @@ function notePendingFiling(callId: string, o: TransferObligation & { ticketKey: 
   let byKey = pendingFilings.get(callId);
   if (!byKey) pendingFilings.set(callId, (byKey = new Map()));
   const first = byKey.get(pendingKeyOf(o));
-  if (first) first.failures += 1;
+  if (first) {
+    // A repeat failure only counts the attempt, and records a rejection.
+    first.failures += 1;
+    if (o.afterHoursRejected) first.afterHoursRejected = true;
+  }
   else byKey.set(pendingKeyOf(o), { ...o, failures: 1 });
 }
 function settlePendingFiling(callId: string, ticketKey: string): void {
@@ -561,6 +567,7 @@ async function symptomUrgentFor(callId: string | undefined, callSid: string | un
 function forgetSweptCall(callId: string): void {
   sweptCalls.delete(callId);
   symptomHeard.delete(callId);
+  afterHoursRejectedKeys.delete(callId);
   const r = rebooks.get(callId);
   if (r?.filing) r.expired = true;
   else rebooks.delete(callId);
@@ -715,7 +722,24 @@ function needsAfterHours(callId: string, o: TransferObligation): boolean {
   return o.handoff.handoffReason === 'urgent_symptom' || o.symptomUrgent === true || symptomHeard.has(callId);
 }
 /** Out-parameter: the key the filer's successful post went under (its route is in the key). */
-type FilingRoute = { filedKey?: string };
+type FilingRoute = { filedKey?: string; afterHoursRejected?: boolean };
+/**
+ * Base keys whose After Hours post was definitively rejected, per call (ids
+ * only, kept as long as the swept marker). The route sticks: every later post
+ * under that key, from the hand-off path, the sweep or a retry, goes only to
+ * the location fallback under its original -fb key, never back to After Hours
+ * (a fallback that saved but timed out locally must not become two tickets).
+ */
+const afterHoursRejectedKeys = new Map<string, Set<string>>();
+function noteAfterHoursRejected(callId: string | undefined, baseKey: string | undefined): void {
+  if (!callId || !baseKey) return;
+  let keys = afterHoursRejectedKeys.get(callId);
+  if (!keys) afterHoursRejectedKeys.set(callId, (keys = new Set()));
+  keys.add(baseKey);
+}
+function afterHoursWasRejected(callId: string | undefined, baseKey: string | undefined): boolean {
+  return !!callId && !!baseKey && afterHoursRejectedKeys.get(callId)?.has(baseKey) === true;
+}
 function settleCoveredObligations(callId: string, coveringSeq: number, urgentTicket: boolean, office?: string, afterHoursTicket = false): void {
   // An obligation owed on the After Hours route is covered only by a ticket
   // that took that route: an urgent location-queue ticket is not the escalation.
@@ -1019,7 +1043,7 @@ export async function fileLocationQueueTicket(
     callContext: { reasonForCall?: string; patientResponse?: string; requestedLocation?: string };
   },
   handoffResultRaw: string,
-  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean; route?: FilingRoute; afterHours?: boolean } | undefined,
+  meta: { callId?: string; callSid?: string; ticketKey?: string; signal?: AbortSignal; office?: string; symptomUrgent?: boolean; route?: FilingRoute; afterHours?: boolean; afterHoursRejected?: boolean } | undefined,
   failedTransfer = false,
   priorityOverride?: 'urgent',
 ): Promise<boolean> {
@@ -1158,7 +1182,19 @@ export async function fileLocationQueueTicket(
       (await symptomUrgentFor(meta?.callId, meta?.callSid, [handoff.callContext.reasonForCall ?? '', handoff.callContext.patientResponse ?? ''])));
     // The route is final here: the key is chosen now (see afterHoursTicketKey).
     if (meta?.route) meta.route.filedKey = undefined;
-    if (urgent) {
+    // Rejected before under this key: the route sticks to the fallback, under
+    // its original -fb key, never back to After Hours.
+    // Only an After Hours-routed post is redirected (a location-routed filing
+    // under the same base key keeps its own key and payload); the latch or the
+    // pending filing's flag carries the rejection. file() keeps a rejected key
+    // on the After Hours route, so a hand-off retry lands here too.
+    if (urgent && (meta?.afterHoursRejected === true || afterHoursWasRejected(meta?.callId, body.idempotencyKey))) {
+      noteAfterHoursRejected(meta?.callId, body.idempotencyKey);
+      if (meta?.route) meta.route.afterHoursRejected = true;
+      body.priority = 'urgent';
+      body.description = AFTER_HOURS_REJECTED_NOTE + '\n' + body.description;
+      if (body.idempotencyKey) body.idempotencyKey = body.idempotencyKey + FALLBACK_KEY_SUFFIX;
+    } else if (urgent) {
       const { queue: _queue, locationName: _location, ...rest } = body;
       if (rest.idempotencyKey) rest.idempotencyKey = afterHoursTicketKey(rest.idempotencyKey);
       // A throw or timeout is caught here (status 0) rather than reaching the
@@ -1192,6 +1228,8 @@ export async function fileLocationQueueTicket(
       // files instead and settles the duty, so the rejection is made visible
       // (ids, status and key only, no PHI) and the fallback is marked for
       // on-call follow-up.
+      noteAfterHoursRejected(meta?.callId, body.idempotencyKey);
+      if (meta?.route) meta.route.afterHoursRejected = true;
       console.error(
         '[AZUL-SCHED] AFTER_HOURS_REJECTED ' +
           JSON.stringify({ status: explicit.status, callId: meta?.callId ?? null, routedKey: rest.idempotencyKey ?? null }),
@@ -1317,8 +1355,12 @@ async function fileTicketWithRetry(
   symptomUrgent?: boolean,
   route?: FilingRoute,
   afterHours?: boolean,
+  afterHoursRejected?: boolean,
 ): Promise<boolean> {
   const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
+  // A rejection seen on one attempt holds for every later attempt, even if the
+  // per-call latch is cleared meanwhile.
+  const seen: FilingRoute = route ?? {};
   let filed = false;
   let attempts = 0;
   while (!filed && attempts < maxAttempts) {
@@ -1326,7 +1368,9 @@ async function fileTicketWithRetry(
     attempts += 1;
     holdSweepTranscript(callId);
     filed = await boundedFiling((signal) =>
-      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}), ...(route ? { route } : {}), ...(afterHours !== undefined ? { afterHours } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
+      fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey, signal, office, ...(symptomUrgent !== undefined ? { symptomUrgent } : {}), route: seen,
+        // A rejected attempt was After Hours-routed: later attempts stay on that route.
+        ...(seen.afterHoursRejected ? { afterHours: true } : afterHours !== undefined ? { afterHours } : {}), ...(afterHoursRejected || seen.afterHoursRejected ? { afterHoursRejected: true } : {}) }, failedTransfer, urgent ? 'urgent' : undefined),
     );
   }
   if (!filed) {
@@ -1423,7 +1467,9 @@ async function fileOutstandingObligations(callId: string, callSid: string | unde
     const route: FilingRoute = {};
     const filed = await fileTicketWithRetry(callId, callSid, o.handoff, o.resultRaw, obligationTicketKey(callId, o), o.dialed, o.urgent, o.office, o.symptomUrgent, route,
       // A pending filing keeps the route its key was reserved under.
-      o.ticketKey ? o.symptomUrgent === true : undefined);
+      o.ticketKey ? o.symptomUrgent === true : undefined,
+      // A rejection recorded on the pending filing outlives the per-call latch.
+      'afterHoursRejected' in o && o.afterHoursRejected === true);
     if (o.ticketKey) settlePendingFiling(callId, pendingKeyOf({ ticketKey: o.ticketKey, symptomUrgent: o.symptomUrgent }));
     else {
       const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
@@ -2331,7 +2377,10 @@ export function createAzulSchedulingAgent(
           // key's first payload is reserved under the ROUTED key: an After
           // Hours ticket never takes a location ticket's payload or replay.
           const afterHoursNow =
-            handoffContext.handoffReason === 'urgent_symptom' || symptomUrgent || (handoffCallId ? symptomHeard.has(handoffCallId) : false);
+            handoffContext.handoffReason === 'urgent_symptom' || symptomUrgent || (handoffCallId ? symptomHeard.has(handoffCallId) : false) ||
+            // A key whose After Hours post was rejected keeps that route (and so
+            // its reserved payload and -fb fallback), whatever this retry says.
+            afterHoursWasRejected(handoffCallId, ticketKey);
           const routedKey = ticketKey && afterHoursNow ? afterHoursTicketKey(ticketKey) : ticketKey;
           const own: KeyCovering = { seq: sentGeneration, office: handoffOffice, handoff: handoffContext, resultRaw: result, symptomUrgent: afterHoursNow };
           const covering = handoffCallId && routedKey && !callOver ? coveringFor(handoffCallId, routedKey, own) : own;
@@ -2367,6 +2416,7 @@ export function createAzulSchedulingAgent(
             notePendingFiling(handoffCallId, {
               handoff: covering.handoff, resultRaw: covering.resultRaw, dialed: false, keySuffix: '', seq: coveringSeq, urgent: filingUrgent, ticketKey, symptomUrgent: afterHoursNow,
               coversUpTo: isRecordedOutcome(outcome) ? coveringSeq : undefined, office: covering.office,
+              ...(route.afterHoursRejected ? { afterHoursRejected: true } : {}),
             });
           }
           // A success under the key settles its pending entry.

@@ -3208,6 +3208,133 @@ describe('round 10: urgent duty is never superseded', () => {
     });
   });
 
+  describe('round 14: a rejected After Hours route sticks across hand-off retries and the sweep', () => {
+    it('never posts After Hours again after a definitive rejection; every retry is the original -fb fallback', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'refused' } as never);
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      // The fallback saves remotely but times out locally on every hand-off attempt.
+      loc.mockResolvedValue({ ok: false, status: 0, text: 'timeout' } as never);
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 480 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 300));
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb480';
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const ahKeys = exp.mock.calls.map(key).filter((k) => k?.startsWith(base));
+      const locKeys = loc.mock.calls.map(key).filter((k) => k?.startsWith(base));
+      expect(ahKeys).toHaveLength(1);
+      expect(ahKeys[0]).toMatch(/-ah$/);
+      const routed = ahKeys[0]!.replace(/-ah$/, '');
+      expect(locKeys.length).toBeGreaterThan(1);
+      expect(new Set(locKeys)).toEqual(new Set([routed + '-fb']));
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 14b: a hand-off retry under a rejected key keeps the After Hours route', () => {
+    it('an urgent-by-method retry without symptom words posts only the original -fb fallback with the symptom payload', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'refused' } as never);
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      const c = newCall();
+      replies.sage_handoff = [
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 481 } } },
+        { body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 481 } } },
+      ];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 200));
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, method: 'urgent_escalation', reasonForCall: 'wants an earlier appointment' });
+      await new Promise((r) => setTimeout(r, 200));
+      const base = 'azul-handoff-' + c.callId + '-cb481';
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const ahKeys = exp.mock.calls.map(key).filter((k) => k?.startsWith(base));
+      expect(ahKeys).toHaveLength(1);
+      const routed = ahKeys[0]!.replace(/-ah$/, '');
+      const locCalls = loc.mock.calls.filter((a) => key(a)?.startsWith(base));
+      expect(locCalls.map(key)).toEqual([routed + '-fb', routed + '-fb']);
+      expect(JSON.stringify(locCalls[1])).toMatch(/sudden vision loss/);
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 14c: a rejection seen on one sweep attempt holds for the next', () => {
+    it('a latch cleared between attempts does not send the retry back to After Hours', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      // Hand-off path: an ambiguous After Hours failure leaves the -ah filing pending.
+      exp.mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...callbackRecorded, callbackId: 482 } } }];
+      await c.run('sage_handoff', { ...HANDOFF_ARGS, handoffReason: 'urgent_symptom', reasonForCall: 'sudden vision loss' });
+      await new Promise((r) => setTimeout(r, 200));
+      // Sweep attempt 1: rejected, and the fallback saves but times out while the latch expires.
+      exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'refused' } as never);
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockImplementationOnce(async () => {
+        azulSweepInternals.forgetSweptCall(c.callId);
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const base = 'azul-handoff-' + c.callId + '-cb482';
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const ahKeys = exp.mock.calls.map(key).filter((k) => k?.startsWith(base));
+      expect(ahKeys).toHaveLength(2);
+      const routed = ahKeys[0]!.replace(/-ah$/, '');
+      expect(new Set(loc.mock.calls.map(key).filter((k) => k?.startsWith(base)))).toEqual(new Set([routed + '-fb']));
+      errors.mockRestore();
+    });
+  });
+
+  describe('round 14d: a speech-upgraded sweep filing keeps its rejected route across attempts', () => {
+    it('after a 422 and a latch expiry, the next attempt posts the -fb fallback, not the base key', async () => {
+      const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+      const { recordCallerSpeech, releaseCallerSpeech } = await import('../services/symptomCorroboration');
+      const exp = vi.mocked(ticketingApiClient.createTicketExplicit);
+      const loc = vi.mocked(ticketingApiClient.createLocationQueueTicket);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const c = newCall();
+      replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: { ...recordedTransfer, callbackId: 483 } } }];
+      await c.run('sage_handoff', HANDOFF_ARGS);
+      // The transfer is promised but never connects; the caller then reports a symptom.
+      recordCallerSpeech(c.callId, 'I have sudden vision loss in my right eye');
+      exp.mockResolvedValueOnce({ ok: false, status: 422, text: 'refused' } as never);
+      exp.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      loc.mockImplementationOnce(async () => {
+        azulSweepInternals.forgetSweptCall(c.callId);
+        releaseCallerSpeech(c.callId);
+        return { ok: false, status: 0, text: 'timeout' } as never;
+      });
+      loc.mockResolvedValue({ ok: true, status: 200, text: '{}' } as never);
+      c.end();
+      await sweepAzulUnresolvedCall(c.callId);
+      const prefix = 'azul-handoff-' + c.callId;
+      const key = (a: unknown[]) => (a[0] as { body?: { idempotencyKey?: string } })?.body?.idempotencyKey;
+      const ahKeys = exp.mock.calls.map(key).filter((k) => k?.startsWith(prefix));
+      expect(ahKeys).toHaveLength(1);
+      const routed = ahKeys[0]!.replace(/-ah$/, '');
+      const locKeys = loc.mock.calls.map(key).filter((k) => k?.startsWith(prefix));
+      expect(locKeys.length).toBeGreaterThan(1);
+      expect(new Set(locKeys)).toEqual(new Set([routed + '-fb']));
+      errors.mockRestore();
+    });
+  });
+
   describe('round 13b: symptoms reported during a routine post that fails', () => {
     it('a failed routine post leaves After Hours duty for the sweep', async () => {
       const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
