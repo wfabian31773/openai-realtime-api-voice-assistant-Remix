@@ -28,6 +28,7 @@ const {
   unregisterAzulOfficeTransferCallback,
   sweepAzulUnresolvedCall,
   azulSweepTiming,
+  azulSweepTranscriptHeld,
   registerAzulTranscriptProvider,
   unregisterAzulTranscriptProvider,
 } = await import('./azulSchedulingAgent');
@@ -44,6 +45,7 @@ beforeEach(() => {
   // No real backoff in tests; the in-flight hand-off wait keeps its default.
   azulSweepTiming.retryDelaysMs = [0, 0];
   azulSweepTiming.handoffWaitMs = 10_000;
+  azulSweepTiming.transcriptHoldMaxMs = 60_000;
   replies = {};
   sent = [];
   vi.stubGlobal(
@@ -1061,9 +1063,12 @@ describe('round 10: urgent duty is never superseded', () => {
     await new Promise((r) => setTimeout(r, 300));
     c.end();
     await sweepAzulUnresolvedCall(c.callId);
+    // The failed hand-off ticket is retried under its own key, and the older
+    // obligation is still filed.
     const filed = await ticketCalls(c.callId);
-    expect(filed).toHaveLength(2);
-    expect(JSON.stringify(filed.slice(-1))).toMatch(/oceanside question/);
+    expect(filed).toHaveLength(3);
+    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey).filter((k) => k === 'azul-handoff-' + c.callId + '-cb92')).toHaveLength(2);
+    expect(JSON.stringify(filed)).toMatch(/oceanside question/);
   });
 
   it('a partial reschedule keeps its urgent rebook ticket even when a transfer is owed (real tool path)', async () => {
@@ -1257,7 +1262,9 @@ describe('round 10: urgent duty is never superseded', () => {
       vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
     }
     await sweepAzulUnresolvedCall(c.callId);
-    expect(await ticketCalls(c.callId)).toHaveLength(3);
+    // Three attempts under its own key, then the generic sweep ticket as the fallback.
+    const filed = await ticketCalls(c.callId);
+    expect(filed.map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey)).toEqual([...Array(3).fill('azul-handoff-' + c.callId + '-cb153-r1'), 'azul-sweep-' + c.callId]);
     const lines = errors.mock.calls.map((a) => a.map(String).join(' ')).filter((l) => l.includes('SWEEP_TICKET_UNFILED'));
     expect(lines).toHaveLength(1);
     const payload = JSON.parse(lines[0].slice(lines[0].indexOf('{')));
@@ -1404,6 +1411,97 @@ describe('round 10: urgent duty is never superseded', () => {
     await sweeping;
     unregisterAzulTranscriptProvider(c.callId);
     expect(JSON.stringify(await ticketCalls(c.callId))).toMatch(/I need to move my appointment/);
+  });
+
+  it('a hand-off ticket whose post failed is retried under its own key by the sweep, before any generic ticket', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    const c = newCall();
+    replies.sage_handoff = [{ body: { tool: 'sage_handoff', result: callbackRecorded } }];
+    // The post times out: the ticket may have saved.
+    vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 0, text: 'timeout' } as never);
+    await c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'lost response question' });
+    await new Promise((r) => setTimeout(r, 300));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(['azul-handoff-' + c.callId + '-cb92', 'azul-handoff-' + c.callId + '-cb92']);
+  });
+
+  it('a late transfer answer whose filing fails goes through the sweep retry and its failure line', async () => {
+    const { ticketingApiClient } = await import('../../server/services/ticketingApiClient');
+    azulSweepTiming.handoffWaitMs = 50;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const c = newCall();
+    let release: (() => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'sage_handoff') await new Promise<void>((r) => { release = r; });
+      return new Response(JSON.stringify({ tool, result: tool === 'sage_handoff' ? { ...recordedTransfer, callbackId: 160 } : {} }));
+    }));
+    const running = c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late failing question' });
+    while (!release) await new Promise((r) => setImmediate(r));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    for (let i = 0; i < 3; i++) {
+      vi.mocked(ticketingApiClient.createLocationQueueTicket).mockResolvedValueOnce({ ok: false, status: 503, text: 'x' } as never);
+    }
+    release();
+    await running;
+    const keys = (await ticketCalls(c.callId)).map((f) => (f[0] as { body: { idempotencyKey: string } }).body.idempotencyKey);
+    expect(keys).toEqual(Array(3).fill('azul-handoff-' + c.callId + '-cb160-r1'));
+    expect(errors.mock.calls.filter((a) => String(a[0]).includes('SWEEP_TICKET_UNFILED'))).toHaveLength(1);
+    warns.mockRestore();
+    errors.mockRestore();
+  });
+
+  it('the transcript snapshot is released when the sweep ends with nothing pending', async () => {
+    const c = newCall();
+    registerAzulTranscriptProvider(c.callId, () => 'Caller: hello.');
+    c.end();
+    const sweeping = sweepAzulUnresolvedCall(c.callId);
+    expect(azulSweepTranscriptHeld(c.callId)).toBe(true);
+    await sweeping;
+    expect(azulSweepTranscriptHeld(c.callId)).toBe(false);
+    unregisterAzulTranscriptProvider(c.callId);
+  });
+
+  it('the transcript snapshot is held for a late hand-off until it finishes, and never past the hard cap', async () => {
+    azulSweepTiming.handoffWaitMs = 50;
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const c = newCall();
+    registerAzulTranscriptProvider(c.callId, () => 'Caller: hello.');
+    const releases: Array<() => void> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const tool = decodeURIComponent(String(url).split('/api/tools/')[1] ?? '');
+      if (tool === 'sage_handoff') await new Promise<void>((r) => { releases.push(r); });
+      return new Response(JSON.stringify({ tool, result: tool === 'sage_handoff' ? callbackRecorded : {} }));
+    }));
+    const running = c.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'late question' });
+    while (releases.length === 0) await new Promise((r) => setImmediate(r));
+    c.end();
+    await sweepAzulUnresolvedCall(c.callId);
+    expect(azulSweepTranscriptHeld(c.callId)).toBe(true);
+    releases[0]();
+    await running;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(azulSweepTranscriptHeld(c.callId)).toBe(false);
+
+    // Hard cap: a hand-off that never answers does not keep it.
+    azulSweepTiming.transcriptHoldMaxMs = 30;
+    const d = newCall();
+    registerAzulTranscriptProvider(d.callId, () => 'Caller: hello again.');
+    const stuck = d.run('sage_handoff', { ...HANDOFF_ARGS, reasonForCall: 'stuck question' });
+    while (releases.length < 2) await new Promise((r) => setImmediate(r));
+    d.end();
+    await sweepAzulUnresolvedCall(d.callId);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(azulSweepTranscriptHeld(d.callId)).toBe(false);
+    releases[1]();
+    await stuck;
+    unregisterAzulTranscriptProvider(c.callId);
+    unregisterAzulTranscriptProvider(d.callId);
+    warns.mockRestore();
   });
 
   it('a transfer registration that reuses an already-ticketed callbackId files its obligation under a key of its own', async () => {
@@ -1793,8 +1891,8 @@ describe('round 10: urgent duty is never superseded', () => {
     finish();
     await sweeping;
     const filed = await ticketCalls(c.callId);
-    expect(filed).toHaveLength(2);
-    expect(JSON.stringify(filed.slice(-1))).toMatch(/CAmetasnapshot/);
+    expect(filed).toHaveLength(3);
+    for (const f of filed.slice(1)) expect(JSON.stringify(f)).toMatch(/CAmetasnapshot/);
   });
 
   it('a ticket filed by a newer hand-off settles an older transfer obligation: no second ticket at the sweep', async () => {

@@ -326,6 +326,12 @@ type TransferObligation = {
   seq: number;
   /** The registering hand-off's computed urgency (isUrgentHandoff over its request and answer). */
   urgent: boolean;
+  /**
+   * Set for a hand-off's own ticket whose post failed (its response may have
+   * been lost after the ticket saved): the sweep retries this exact key before
+   * any generic ticket. Never replaced by a newer registration.
+   */
+  ticketKey?: string;
 };
 
 /**
@@ -343,6 +349,7 @@ function handoffTicketKey(callId: string, suffix: string): string {
  * callbackId, and the sweep's retries of the same obligation stay stable.
  */
 function obligationTicketKey(callId: string, o: TransferObligation): string {
+  if (o.ticketKey) return o.ticketKey;
   const suffix = `${o.keySuffix}-r${o.seq}`;
   return o.dialed ? `azul-transfer-fail-${callId}-${suffix}` : handoffTicketKey(callId, suffix);
 }
@@ -371,7 +378,7 @@ function promiseTransfer(
 ): void {
   // The handler's own urgency is passed in: the stored packet does not carry
   // the request's method, so recomputing it here could read urgent as routine.
-  const kept = packet.urgent ? [] : (transferObligations.get(callId) ?? []).filter((o) => o.urgent);
+  const kept = (transferObligations.get(callId) ?? []).filter((o) => o.ticketKey !== undefined || (!packet.urgent && o.urgent));
   transferObligations.set(callId, [...kept, { ...packet, dialed: false }]);
 }
 
@@ -405,18 +412,26 @@ async function drainTicketChain(callId: string): Promise<void> {
 // Calls whose sweep has stopped waiting for hand-offs. A hand-off answered
 // after that is past the last sweep: it registers no live target (nobody is
 // left to dial, and no later sweep would ticket it) and files its own ticket.
-// Kept a while after the sweep, with the transcript snapshot, for such
-// late answers, then dropped.
+// The marker (an id, no PHI) is kept a while for such late answers.
 const sweptCalls = new Set<string>();
-const sweepTranscripts = new Map<string, string>();
 const SWEPT_CALL_MEMORY_MS = 10 * 60_000;
 function markCallSwept(callId: string): void {
   sweptCalls.add(callId);
-  const timer = setTimeout(() => {
-    sweptCalls.delete(callId);
-    sweepTranscripts.delete(callId);
-  }, SWEPT_CALL_MEMORY_MS);
+  const timer = setTimeout(() => sweptCalls.delete(callId), SWEPT_CALL_MEMORY_MS);
   (timer as { unref?: () => void }).unref?.();
+}
+
+// The sweep's transcript snapshot is PHI: held only while the sweep runs or a
+// late hand-off of the call is still in flight (its ticket may need it), and
+// never longer than azulSweepTiming.transcriptHoldMaxMs.
+const sweepTranscripts = new Map<string, string>();
+const activeSweeps = new Set<string>();
+function releaseSweepTranscriptIfIdle(callId: string): void {
+  if (!activeSweeps.has(callId) && !inFlightHandoffs.get(callId)?.size) sweepTranscripts.delete(callId);
+}
+/** Exported for tests only: whether the sweep still holds the call's transcript snapshot. */
+export function azulSweepTranscriptHeld(callId: string): boolean {
+  return sweepTranscripts.has(callId);
 }
 
 // sage_handoff requests in flight per call, from the request until it has
@@ -434,6 +449,7 @@ function trackInFlightHandoff<T>(callId: string | undefined, run: Promise<T>): P
   void settled.then(() => {
     owner.delete(settled);
     if (owner.size === 0 && inFlightHandoffs.get(callId) === owner) inFlightHandoffs.delete(callId);
+    releaseSweepTranscriptIfIdle(callId);
   });
   return run;
 }
@@ -458,8 +474,9 @@ async function waitForInFlightHandoffs(callId: string, timeoutMs: number): Promi
  * - handoffWaitMs: how long the sweep waits for in-flight sage_handoff requests.
  * - retryDelaysMs: backoff between a failed sweep filing's attempts (3 attempts,
  *   about 10 s of backoff in all).
+ * - transcriptHoldMaxMs: hard cap on holding the sweep's transcript snapshot.
  */
-export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000] };
+export const azulSweepTiming = { handoffWaitMs: 10_000, retryDelaysMs: [3_000, 7_000], transcriptHoldMaxMs: 60_000 };
 
 // The covering sequence of each ticket key, reserved by its FIRST post
 // (whatever that post's outcome: a lost response may still have saved the
@@ -1001,6 +1018,52 @@ async function readPersistedTimeline(
 const ZERO_TOOL_DEAD_END_SECONDS = 45;
 
 /**
+ * A ticket the call still owes after hangup, retried with bounded backoff under
+ * the same key (a post that did land is replayed, never doubled). Location-
+ * queue tickets have no durable outbox (TicketOutboxService holds createTicket
+ * payloads only), so after the last attempt it is reported on one structured,
+ * PHI-free error line that ops alerting can match on. Used by the sweep and by
+ * a hand-off answered after the sweep.
+ */
+async function fileTicketWithRetry(
+  callId: string,
+  callSid: string | undefined,
+  handoff: TransferObligation['handoff'],
+  resultRaw: string,
+  ticketKey: string,
+  failedTransfer: boolean,
+  urgent: boolean,
+  rebookMerged = false,
+): Promise<boolean> {
+  const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
+  let filed = false;
+  let attempts = 0;
+  while (!filed && attempts < maxAttempts) {
+    if (attempts > 0) await new Promise((r) => setTimeout(r, azulSweepTiming.retryDelaysMs[attempts - 1]));
+    attempts += 1;
+    filed = await fileLocationQueueTicket(handoff, resultRaw, { callId, callSid, ticketKey }, failedTransfer, urgent ? 'urgent' : undefined);
+  }
+  if (!filed) {
+    console.error(
+      '[AZUL-SCHED] SWEEP_TICKET_UNFILED ' +
+        JSON.stringify({
+          event: 'azul_sweep_ticket_unfiled',
+          severity: 'critical',
+          callId,
+          callSid: callSid ?? null,
+          ticketKey,
+          attempts,
+          urgent,
+          failedTransfer,
+          rebookMerged,
+          durableFallback: 'none',
+        }),
+    );
+  }
+  return filed;
+}
+
+/**
  * File every outstanding transfer obligation, each under its own key, until
  * none is left: the most urgent, then the oldest, first. Each filing settles
  * what it covers (THE INVARIANT); a record whose filing failed is still
@@ -1013,8 +1076,9 @@ async function fileOutstandingObligations(
   callId: string,
   callSid: string | undefined,
   rebookNote?: string,
-): Promise<{ rebookFiled: boolean }> {
+): Promise<{ rebookFiled: boolean; unfiled: number }> {
   let rebookFiled = false;
+  let unfiled = 0;
   for (let list = transferObligations.get(callId); list && list.length > 0; list = transferObligations.get(callId)) {
     const o = [...list].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.seq - b.seq)[0];
     const merge = rebookNote !== undefined && !rebookFiled;
@@ -1025,44 +1089,15 @@ async function fileOutstandingObligations(
     // A merged ticket's key is specific to its obligation, so a merged post
     // whose response was lost is never replayed for a different obligation.
     const ticketKey = merge ? `${sweepTicketKey(callId)}-r${o.seq}` : obligationTicketKey(callId, o);
-    // A failed filing is retried with bounded backoff under the same key (a
-    // post that did land is replayed, never doubled). Location-queue tickets
-    // have no durable outbox (TicketOutboxService holds createTicket payloads
-    // only), so after the last attempt the obligation is reported on the
-    // structured error line below and dropped from memory.
-    const maxAttempts = 1 + azulSweepTiming.retryDelaysMs.length;
-    let filed = false;
-    let attempts = 0;
-    while (!filed && attempts < maxAttempts) {
-      if (attempts > 0) await new Promise((r) => setTimeout(r, azulSweepTiming.retryDelaysMs[attempts - 1]));
-      attempts += 1;
-      filed = await fileLocationQueueTicket(handoff, o.resultRaw, { callId, callSid, ticketKey }, o.dialed, urgent ? 'urgent' : undefined);
-    }
-    if (!filed) {
-      // No PHI: ids, key and flags only. One JSON line ops alerting can match on.
-      console.error(
-        '[AZUL-SCHED] SWEEP_TICKET_UNFILED ' +
-          JSON.stringify({
-            event: 'azul_sweep_ticket_unfiled',
-            severity: 'critical',
-            callId,
-            callSid: callSid ?? null,
-            ticketKey,
-            attempts,
-            urgent,
-            failedTransfer: o.dialed,
-            rebookMerged: merge,
-            durableFallback: 'none',
-          }),
-      );
-    }
+    const filed = await fileTicketWithRetry(callId, callSid, handoff, o.resultRaw, ticketKey, o.dialed, urgent, merge);
+    if (!filed) unfiled += 1;
     if (merge && filed) rebookFiled = true;
     const rest = (transferObligations.get(callId) ?? []).filter((x) => x !== o);
     if (rest.length > 0) transferObligations.set(callId, rest);
     else transferObligations.delete(callId);
     if (filed) settleCoveredObligations(callId, o.seq, urgent);
   }
-  return { rebookFiled };
+  return { rebookFiled, unfiled };
 }
 
 export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
@@ -1070,8 +1105,15 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
   // take it before any await.
   const metaAtEntry = callMetadataForDB.get(callId);
   // And the transcript, which teardown clears while the sweep waits.
+  activeSweeps.add(callId);
   const transcriptAtEntry = liveTranscriptFor(callId);
-  if (transcriptAtEntry) sweepTranscripts.set(callId, transcriptAtEntry);
+  if (transcriptAtEntry) {
+    sweepTranscripts.set(callId, transcriptAtEntry);
+    const cap = setTimeout(() => {
+      if (sweepTranscripts.get(callId) === transcriptAtEntry) sweepTranscripts.delete(callId);
+    }, azulSweepTiming.transcriptHoldMaxMs);
+    (cap as { unref?: () => void }).unref?.();
+  }
   try {
     // A hand-off ticket still being filed must land (on the timeline and in the
     // obligation) before the sweep decides what is still owed.
@@ -1237,10 +1279,11 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     if (owed && !transferred) {
       console.warn('[AZUL-SCHED] SWEEP: call ' + callId + ' ended with its transfer unresolved — filing every outstanding obligation now');
       const meta = callMetadataForDB.get(callId) ?? metaAtEntry;
-      const { rebookFiled } = await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
+      const { rebookFiled, unfiled } = await fileOutstandingObligations(callId, meta?.twilioCallSid, reschedulePartial ? rebookNote : undefined);
       // A cancelled appointment with no successful merged ticket still gets
-      // its standalone urgent rebook ticket below.
-      if (!reschedulePartial || rebookFiled) return;
+      // its standalone urgent rebook ticket below, and an obligation still
+      // unfiled after its own key's retries falls back to the generic ticket.
+      if ((!reschedulePartial || rebookFiled) && unfiled === 0) return;
     }
     if (owed && transferred) {
       console.info(`[AZUL-SCHED] SWEEP: call ${callId} had a failed dial but a later attempt connected — no ticket (this is the case that produced 9 of 12 spurious tickets on 2026-07-28)`);
@@ -1282,6 +1325,8 @@ export async function sweepAzulUnresolvedCall(callId: string): Promise<void> {
     settleTransferObligation(callId);
     ticketChains.delete(callId);
     ticketKeySeqs.delete(callId);
+    activeSweeps.delete(callId);
+    releaseSweepTranscriptIfIdle(callId);
   }
 }
 
@@ -1897,18 +1942,29 @@ export function createAzulSchedulingAgent(
           // Past the sweep there is nothing left to settle, and the per-call maps
           // are gone: a late filing must not recreate them.
           const coveringSeq = handoffCallId && ticketKey && !callOver ? coveringSeqFor(handoffCallId, ticketKey, sentGeneration) : sentGeneration;
-          const filed = await fileLocationQueueTicket(
-            handoffContext,
-            result,
-            {
-              callId: metadata?.callId,
-              callSid: metadata?.callSid,
-              ...(ticketKey ? { ticketKey } : {}),
-            },
-            false,
-            // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
-            urgent ? 'urgent' : undefined,
-          );
+          // Past the sweep, through the sweep's own retry and failure report.
+          const filed = handoffCallId && ticketKey && callOver
+            ? await fileTicketWithRetry(handoffCallId, metadata?.callSid, handoffContext, result, ticketKey, false, urgent)
+            : await fileLocationQueueTicket(
+                handoffContext,
+                result,
+                {
+                  callId: metadata?.callId,
+                  callSid: metadata?.callSid,
+                  ...(ticketKey ? { ticketKey } : {}),
+                },
+                false,
+                // The computed urgency reaches the ticket, so "at least as urgent" is true of the ticket.
+                urgent ? 'urgent' : undefined,
+              );
+          // The post failed, but the ticket may have saved: the sweep retries
+          // this exact key before any generic ticket.
+          if (!filed && handoffCallId && ticketKey && !callOver) {
+            transferObligations.set(handoffCallId, [
+              ...(transferObligations.get(handoffCallId) ?? []),
+              { handoff: handoffContext, resultRaw: result, dialed: false, keySuffix: '', seq: sentGeneration, urgent, ticketKey },
+            ]);
+          }
           // Once actually filed, it settles the obligations registered before
           // its key's first filing (THE INVARIANT); an urgent obligation only
           // if this ticket is urgent too.
@@ -1920,8 +1976,11 @@ export function createAzulSchedulingAgent(
           }
           return filed;
         };
-        // Past the sweep, filed directly: the call's filing queue is gone with it.
-        void (handoffCallId && !callOver ? enqueueTicket(handoffCallId, file) : file());
+        // Past the sweep, filed directly (the call's filing queue is gone with
+        // it) and awaited: the caller is gone, and the in-flight tracking then
+        // covers the filing, so the transcript snapshot outlives it.
+        if (callOver) await file();
+        else void (handoffCallId ? enqueueTicket(handoffCallId, file) : file());
       }
 
       // Urgent escalations additionally dial the on-call human into the
