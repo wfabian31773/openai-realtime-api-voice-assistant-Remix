@@ -262,6 +262,7 @@ interface ProofsResponse {
   off: string | null
   phoneConfigured?: boolean
   phoneOff?: string | null
+  phoneUnprovable?: string[]
   byKind: Record<string, ProofSummary>
 }
 function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
@@ -315,19 +316,20 @@ function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; pro
       <span className="text-muted-foreground">·</span>
       <span className={ok(call)}>{proofText(call, 'call')}</span>
       {!hasCalls ? null : proofs.configured ? (
-        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={run.isPending || run.isSuccess} onClick={() => run.mutate()}>
+        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={run.isPending || run.isSuccess} onClick={() => run.mutate()}>
           {run.isPending ? 'Starting…' : run.isSuccess ? 'Replaying…' : 'Replay in text'}
         </Button>
       ) : (
         <span className="text-muted-foreground">(off: {proofs.off})</span>
       )}
       {run.isError && <span className="text-red-600">could not start</span>}
-      {hasCalls && proofs.phoneConfigured ? (
-        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={dial.isPending || dial.isSuccess || Boolean(call?.pending)} onClick={() => dial.mutate()}>
+      {hasCalls && proofs.phoneConfigured && !proofs.phoneUnprovable?.includes(categoryKey.slice(categoryKey.indexOf(':') + 1)) ? (
+        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={dial.isPending || dial.isSuccess || Boolean(call?.pending)} onClick={() => dial.mutate()}>
           {dial.isPending ? 'Dialing…' : dial.isSuccess || call?.pending ? 'Call placed' : 'Prove by phone'}
         </Button>
       ) : null}
       {dial.isError && <span className="text-red-600">{errorMessage(dial.error)}</span>}
+      {dial.isSuccess && typeof dial.data?.message === 'string' && <span className="text-muted-foreground">{dial.data.message}</span>}
     </p>
   )
 }

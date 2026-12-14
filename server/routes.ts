@@ -294,6 +294,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         configured: cfg.ok, off: cfg.ok ? null : cfg.why,
         phoneConfigured: phone.ok, phoneOff: phone.ok ? null : phone.why,
+        // Checks a test call cannot judge (it files and transfers nothing): no phone button.
+        phoneUnprovable: [...(await import('./observatory/proof.logic')).PHONE_UNPROVABLE_CHECK],
         byKind: await latestProofs(),
       });
     } catch (error) {

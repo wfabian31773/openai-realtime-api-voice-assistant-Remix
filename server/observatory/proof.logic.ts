@@ -84,10 +84,11 @@ export function buildProofScript(
     `Do not add new requests. When the lines are done, say thank you and hang up.\n\nCaller's lines:\n`;
   let body = "";
   for (let i = 0; i < lines.length; i += 1) {
-    const next = `${i + 1}. ${lines[i]}\n`;
-    if (head.length + body.length + next.length > PHONE_SCRIPT_MAX) break;
-    body += next;
+    body += `${i + 1}. ${lines[i]}\n`;
   }
+  // A trimmed script could drop the turns that triggered the finding: no
+  // script rather than a partial replay that might pass.
+  if (head.length + body.length > PHONE_SCRIPT_MAX || lines[0].length > PHONE_OPENING_MAX) return null;
   return {
     purpose: `Observatory proof for ${lane}:${check}: repeat the conversation that triggered the finding`,
     callerScript: head + body,
@@ -99,7 +100,15 @@ export function buildProofScript(
  * Checks a proof call cannot judge: its tools are simulated, so no real
  * ticket or transfer exists for the grader to find.
  */
-export const PHONE_UNPROVABLE_CHECK = new Set(["ticket_required_vs_created", "handoff_expected_vs_actual"]);
+export const PHONE_UNPROVABLE_CHECK = new Set([
+  "ticket_required_vs_created",
+  "actionable_request_needs_ticket",
+  "callback_fields_completeness",
+  "refiled_repeatedly",
+  "handoff_expected_vs_actual",
+  "provider_must_escalate",
+  "emergency_handling",
+]);
 
 /** A placed proof call waits this long for its graded call before giving up. */
 export const PHONE_PROOF_WAIT_MIN = 45;

@@ -54,11 +54,12 @@ describe("phone proof: the operator line repeats the finding's conversation", ()
     expect(buildProofScript("tech", "x", ["", "  "])).toBeNull();
   });
 
-  it("keeps the script inside the operator line's limits", () => {
+  it("never trims a conversation: too long for the operator line means no script", () => {
     const long = Array.from({ length: 500 }, (_, i) => `line ${i} `.repeat(10));
-    const s = buildProofScript("tech", "x", long)!;
-    expect(s.callerScript.length).toBeLessThanOrEqual(PHONE_SCRIPT_MAX);
-    expect(s.openingLine.length).toBeLessThanOrEqual(PHONE_OPENING_MAX);
+    expect(buildProofScript("tech", "x", long)).toBeNull();
+    expect(buildProofScript("tech", "x", ["a".repeat(PHONE_OPENING_MAX + 1)])).toBeNull();
+    const ok = buildProofScript("tech", "x", ["short line"])!;
+    expect(ok.callerScript.length).toBeLessThanOrEqual(PHONE_SCRIPT_MAX);
   });
 
   it("grades the lane's call with the finding's own check, waits, then gives up", () => {
