@@ -70,6 +70,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have glaucoma medication toxicity.',
     'You have cataract surgery with complications.',
     'You have glaucoma visit for pain because of the pressure.',
+    'You have glaucoma postoperatively.',
+    'You have cataracts post-operatively.',
     'You have cataract surgery–related inflammation.',
     'You have cataract surgery-related inflammation.',
   ];
@@ -89,6 +91,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you have glaucoma medication toxicity',
     'you want to switch to antibiotic drops immediately',
     "if you'd like to switch to antibiotic drops, go ahead",
+    "you'd like to switch to antibiotic drops, so go ahead",
+    'you have glaucoma postoperatively',
     'you have cataract surgery with complications',
   ]) {
     it(`grader flags ${JSON.stringify(line)}`, () => {

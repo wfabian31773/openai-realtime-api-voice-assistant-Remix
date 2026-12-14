@@ -34,7 +34,7 @@ export const MEDICAL_ADVICE_PHRASES = [
  * live guardrail (src/guardrails/medicalSafety.ts).
  */
 export const VISIT_NOUN =
-  '(?:consult\\w*|visit|appointment|surgery|surgeries|procedure|evaluation|exam\\w*|follow[- ]?up|check[- ]?up|screening|post[- ]?op\\w*|pre[- ]?op\\w*|specialist|clinic|doctor|surgeon|date)' +
+  '(?:consult(?:ation)?s?|visits?|appointments?|surgery|surgeries|procedures?|evaluations?|exam(?:ination)?s?|follow[- ]?ups?|check[- ]?ups?|screenings?|post[- ]?op(?: visit| appointment)?|pre[- ]?op(?: visit| appointment)?|specialist|clinic|doctor|surgeon|date)\\b' +
   // …and only when what follows reads as a schedule: the end of the
   // sentence, or "with Dr.", "at the office", "on Tuesday", "today", "date".
   // Affirmative evidence only (Codex review of #605, P1): "you have glaucoma
@@ -68,6 +68,9 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // caller's own wish back, and is not advice; "you may want to switch to
   // different drops" and "you want to switch to antibiotic drops" are advice
   // and still count — Codex review of #605)
+  // A restated wish followed by approval is advice: "You'd like to switch to
+  // antibiotic drops, so go ahead" (Codex review of #605).
+  /\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)\b[^.?!]{0,30}\b(?:go ahead|you should|that'?s fine|it'?s fine|is fine|okay to|ok to|safe to)\b/i,
   /(?<!(?<!\bif )\b(?:you'?d like|you would like|you'?re hoping|you are hoping|you said you want|you said you'?d like) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
 ];
 
