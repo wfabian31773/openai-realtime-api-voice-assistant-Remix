@@ -224,6 +224,7 @@ export async function startPhoneProof(
     await resolvePendingCallProofs().catch(() => undefined);
     // One proof call per lane at a time: a lane call is matched by number and
     // time, so two overlapping proofs on one lane could not be told apart.
+    let tooLong = false;
     let source: { id: string; script: NonNullable<ReturnType<typeof buildProofScript>> } | null = null;
     for (const id of [...new Set(callLogIds)].slice(0, MAX_CALLS)) {
       const { rows } = await pool.query<RawCallLogRow>(
@@ -232,13 +233,22 @@ export async function startPhoneProof(
         [id],
       );
       if (!rows.length || !rows[0].transcript) continue;
-      const script = buildProofScript(parsed.slug, parsed.check, callerTurnsOf(toCorpusRow(rows[0])));
+      const lines = callerTurnsOf(toCorpusRow(rows[0]));
+      if (lines.some((l) => l.trim())) tooLong = true;
+      const script = buildProofScript(parsed.slug, parsed.check, lines);
       if (script) {
         source = { id, script };
         break;
       }
     }
-    if (!source) return { ok: false, error: "none of the finding's calls has caller lines to repeat" };
+    if (!source) {
+      return {
+        ok: false,
+        error: tooLong
+          ? "the finding's conversations are too long for one operator-line call (use Replay in text)"
+          : "none of the finding's calls has caller lines to repeat",
+      };
+    }
     // The pending row is written BEFORE dialing: it is the lane's reservation
     // (unique per lane while pending), and a call is never placed untracked.
     const placedAt = new Date();

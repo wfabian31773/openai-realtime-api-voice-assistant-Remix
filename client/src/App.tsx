@@ -33,7 +33,20 @@ import { SdPilotPage } from '@/pages/SdPilotPage'
 import { OnCallPage } from '@/pages/OnCallPage'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, error, refetch } = useAuth()
+
+  // The server could not be reached (restart, timeout): that is not a sign-out,
+  // so stay on this page and offer a retry instead of bouncing to /welcome.
+  if (!isAuthenticated && error) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center">
+          <p className="mb-4 text-muted-foreground">Can't reach the server right now. It may be restarting.</p>
+          <button className="rounded border px-3 py-1 text-sm" onClick={() => void refetch()}>Try again</button>
+        </div>
+      </div>
+    )
+  }
 
   if (isLoading) {
     return (

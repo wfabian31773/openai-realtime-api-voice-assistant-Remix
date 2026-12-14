@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import apiClient from '@/lib/apiClient'
+import { isSignedOutError } from '@/lib/authStatus'
 
 export interface User {
   id: string
@@ -13,11 +14,10 @@ export interface User {
 async function fetchCurrentUser(): Promise<User | null> {
   try {
     const { data } = await apiClient.get<User>('/auth/user')
-    console.log('[useAuth] User authenticated:', data)
     return data
   } catch (error) {
-    console.log('[useAuth] Not authenticated (expected for logged out users)')
-    return null
+    if (isSignedOutError(error)) return null
+    throw error
   }
 }
 
@@ -25,7 +25,9 @@ export function useAuth() {
   const { data: user, isLoading, error, refetch } = useQuery({
     queryKey: ['auth', 'user'],
     queryFn: fetchCurrentUser,
-    retry: false,
+    // Retry blips (a signed-out answer is data, not an error, so never retried).
+    retry: 3,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
   })
 
   return {
