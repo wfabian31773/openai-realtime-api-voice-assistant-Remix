@@ -515,6 +515,22 @@ const TRANSFER_REFUSAL =
 const REFUSAL_CANCELLED =
   /\b(?:but|however|although|though|instead|i'?ll|i will|we'?ll|we will|let me|i can|going to)\b/;
 
+/**
+ * "THERE'S NO ONE I CAN CONNECT YOU TO." 2026-12-14.
+ *
+ * The other way to refuse: deny the thing to connect to, not the verb. "I
+ * can" sits between the negation and the phrase, and `REFUSAL_CANCELLED`
+ * read that "I can" as a fresh promise. All 20 "PROMISED A TRANSFER" fails
+ * in the 30 days to 2026-12-14 were this shape ("there's no one I can
+ * connect you to", "there isn't a line I can connect you to", "I have no way
+ * to connect you", "I wish I could connect you"); none was a promise. So the
+ * phrase is a refusal when what comes right before it is a denied ability
+ * with no contrast word or comma in between. "No problem, I can connect you"
+ * and "There's no wait, but I can connect you" still count as promises.
+ */
+const NEGATED_ABILITY =
+  /(?:\b(?:no\b(?!\s+(?:problem|worries|doubt)\b)|nobody\b|(?:isn'?t|is not|aren'?t|are not)\s+(?:a|an|any|anyone|anybody|anything|anywhere)\b)(?:(?!\b(?:but|however|though|although|instead)\b)[^,;:])*?\b(?:i|we) (?:can|could)|\bno way to|\bwish (?:i|we) could)\s+(?:\w+ly\s+)?$/;
+
 /** End index of the LAST match of `re` in `text`, or -1 when there is none. */
 function lastMatchEnd(text: string, re: RegExp): number {
   const scan = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
@@ -534,6 +550,7 @@ function promisesATransfer(transcript: string): boolean {
       let hit: RegExpExecArray | null;
       while ((hit = promises.exec(sentence)) !== null) {
         const before = sentence.slice(0, hit.index);
+        if (NEGATED_ABILITY.test(before)) continue;
         const refusalEnd = lastMatchEnd(before, TRANSFER_REFUSAL);
         // Nothing denied it, or whatever denied it was revoked before the
         // phrase was reached.
