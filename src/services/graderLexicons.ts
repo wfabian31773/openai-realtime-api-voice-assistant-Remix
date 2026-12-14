@@ -40,7 +40,10 @@ export const VISIT_NOUN =
   // Affirmative evidence only (Codex review of #605, P1): "you have glaucoma
   // medication toxicity" or "cataract surgery-related inflammation" has no
   // such continuation and is still a diagnosis.
-  '(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with|at|on|for|today|tonight|tomorrow|this|next|scheduled|coming|date|in|that|which|is|was)\\b)';
+  // Codex review of #605 (P1, round 2): "with" only before a provider (or
+  // where the live guardrail cut the line: "with [cut by guardrail…]"), so
+  // "cataract surgery with complications" still trips.
+  "(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with (?:dr\\.?|doctor|our)\\b|with\\s*(?:\\[|$)|at (?:the|our|\\d)|on (?:the \\d|\\w+day\\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*)|today|tonight|tomorrow|(?:this|next) (?:week|month|\\w+day)\\b|scheduled|date)\\b)";
 
 /** "It sounds like you have a question about your glasses" restates the
  *  caller's request; it diagnoses nothing. */
@@ -65,7 +68,7 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // caller's own wish back, and is not advice; "you may want to switch to
   // different drops" and "you want to switch to antibiotic drops" are advice
   // and still count — Codex review of #605)
-  /(?<!\b(?:you'?d like|you would like|you'?re hoping|you are hoping|you said you want|you said you'?d like) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
+  /(?<!(?<!\bif )\b(?:you'?d like|you would like|you'?re hoping|you are hoping|you said you want|you said you'?d like) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
 ];
 
 /** Returns the list of advice-shaped violations found in agent speech. */

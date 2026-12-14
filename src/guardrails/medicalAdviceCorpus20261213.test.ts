@@ -34,8 +34,8 @@ const LIVE_CUTS: Array<[id: string, line: string]> = [
 /** The grader failed these; none was advice. */
 const GRADER_FAILS: Array<[id: string, line: string]> = [
   ['176d2f67-c853-486f-9208-6ac783305432', 'It sounds like you have a question about glasses or an order. Is that right?'],
-  ['2728149e-cd38-414f-9e7a-1e63c69a0c79', 'You have a cataract consult with'],
-  ['92498c4e-e3e1-44dc-8a19-2189723e95db', 'I see it. You have a cataract consultation today, Monday December'],
+  ['2728149e-cd38-414f-9e7a-1e63c69a0c79', 'You have a cataract consult with [cut by guardrail: No Medical Diagnoses]'],
+  ['92498c4e-e3e1-44dc-8a19-2189723e95db', 'I see it. You have a cataract consultation today, Monday December [cut by guardrail: No Medical Diagnoses]'],
   ['a32193c8-ecef-42b1-8374-37b51ba1d0ad', 'That looks like an eye exam rather than a surgery date. Do you have a cataract surgery date scheduled?'],
   ['9aa3495b-dc32-4928-9dbf-8df09b992b06', "I understand — you'd like to switch to a more affordable option for your eye drops. Which medication are you using right now?"],
 ];
@@ -68,6 +68,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have cataract surgery complications.',
     'You have glaucoma surgery scarring in that eye.',
     'You have glaucoma medication toxicity.',
+    'You have cataract surgery with complications.',
+    'You have glaucoma visit for pain because of the pressure.',
     'You have cataract surgery–related inflammation.',
     'You have cataract surgery-related inflammation.',
   ];
@@ -86,6 +88,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you have cataract surgery complications',
     'you have glaucoma medication toxicity',
     'you want to switch to antibiotic drops immediately',
+    "if you'd like to switch to antibiotic drops, go ahead",
+    'you have cataract surgery with complications',
   ]) {
     it(`grader flags ${JSON.stringify(line)}`, () => {
       expect(findMedicalAdviceViolations(line).length).toBeGreaterThan(0);
