@@ -55,6 +55,65 @@ export function classifyAsk(agentLine: string): string | null {
   return topic ? topic[0] : null;
 }
 
+/**
+ * THE GRADER'S READING: THE TOPIC OF THE SENTENCE THAT ASKS.
+ *
+ * `classifyAsk` decides "is this line an ask?" from the whole line and then
+ * buckets it by the first topic mentioned ANYWHERE in it. So a line whose
+ * question is about one thing and whose preamble mentions another is counted
+ * against the preamble:
+ *
+ *   "I couldn't find a match with that date of birth. Could you spell the last name?"
+ *       → counted as a date-of-birth ask
+ *   "Understood, a coverage issue on the drops. Which doctor prescribed these?"
+ *       → counted as an insurance ask
+ *
+ * and three different insurance fields (is it the insurance you want to
+ * change / the plan's name / the member ID) read as one question asked three
+ * times. On 2026-12-12 both of the brief's `question_repetition` fails, and a
+ * large share of the 14-day fails, were of these shapes (counts in the PR).
+ *
+ * This reading takes the topic from the sentence that asks (ends in "?" or
+ * carries an ask-intent phrase). A question that names no topic of its own
+ * ("I didn't catch the last name. Could you spell it?") takes the topic of
+ * the sentence just before it. The member ID gets its own topic. It is used by the
+ * post-call grader only. The live guard keeps `classifyAsk`, because its
+ * re-ask directive ends in an exit (a transfer on lines that can transfer),
+ * and changing when that fires is Wayne's call, asked in the PR.
+ */
+const GRADER_ONLY_TOPICS: Array<[string, RegExp]> = [
+  ['member id', /\b(member id|member number|subscriber id|policy number|id number)\b/i],
+  ['date of birth', /\bmonth first\b/i],
+];
+
+/** Titles end in a period that is not the end of a sentence. */
+const TITLE_PERIOD = /\b(dr|mr|mrs|ms|st|jr|sr|mt)\./gi;
+
+function topicOf(sentence: string): string | null {
+  return [...GRADER_ONLY_TOPICS, ...ASK_TOPICS].find(([, re]) => re.test(sentence))?.[0] ?? null;
+}
+
+export function classifyAskedTopic(agentLine: string): string | null {
+  const sentences = agentLine
+    .replace(TITLE_PERIOD, '$1')
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (let i = 0; i < sentences.length; i++) {
+    const sentence = sentences[i];
+    if (!sentence.includes('?') && !ASK_INTENT.test(sentence)) continue;
+    const own = topicOf(sentence);
+    if (own) return own;
+    // "I didn't catch the last name. Could you spell it?" A question that
+    // names no topic of its own is about the sentence just before it.
+    if (i > 0) {
+      const before = topicOf(sentences[i - 1]);
+      if (before) return before;
+    }
+  }
+  return null;
+}
+
 /** Caller demands for a human. Scanned on CALLER lines only, so the
  *  agent's own "our agents are busy" greeting never counts. */
 /**

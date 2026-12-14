@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { answeredWithoutTicket } from './answeredCallDisposition';
 import { storage } from '../../server/storage';
 import { redactGraderResults } from './phiSanitizer';
-import { classifyAsk, isHumanRequest, humanRequestCapFor } from './conversationLoopGuard';
+import { classifyAskedTopic, isHumanRequest, humanRequestCapFor } from './conversationLoopGuard';
 
 export type CallSentiment = 'satisfied' | 'neutral' | 'frustrated' | 'irate';
 export type AgentOutcome = 'resolved' | 'escalated' | 'follow_up_needed' | 'inconclusive';
@@ -453,7 +453,7 @@ function gradeQuestionRepetition(input: DeterministicGraderInput): GraderResult 
   const agentLines = agentSpeech(input.transcript);
   const counts = new Map<string, number>();
   for (const line of agentLines) {
-    const topic = classifyAsk(line);
+    const topic = classifyAskedTopic(line);
     if (topic) counts.set(topic, (counts.get(topic) ?? 0) + 1);
   }
   let worstTopic = '';
