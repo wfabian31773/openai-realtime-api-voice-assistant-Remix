@@ -531,7 +531,7 @@ const REFUSAL_CANCELLED =
  * promises (Codex review of #604).
  */
 const NEGATED_ABILITY =
-  /(?:\b(?:no\b(?!\s+(?:problem|worries|doubt)\b)|nobody\b|(?:isn'?t|is not|aren'?t|are not)\s+(?:a|an|any|anyone|anybody|anything|anywhere)\b)(?:(?!\b(?:but|however|though|although|instead|so|and|because|since|now|then)\b)[^,;:])*?\b(?:i|we) (?:can|could)|\bno way to|\bwish (?:i|we) could)\s+(?:\w+ly\s+)?$/;
+  /(?:\b(?:no\b(?!\s+(?:problem|worries|doubt)\b)|nobody\b|(?:isn'?t|is not|aren'?t|are not)\s+(?:a|an|any|anyone|anybody|anything|anywhere)\b)(?:(?!\b(?:but|however|though|although|instead|so|and|because|since|now|then|while|until)\b)[^,;:])*?\b(?:i|we) (?:can|could)|\bno way to|\bwish (?:i|we) could)\s+(?:\w+ly\s+)?$/;
 
 const CONDITIONAL = /\b(?:if|when|whenever|unless|in case|otherwise)\b/;
 
@@ -556,7 +556,11 @@ function promisesATransfer(transcript: string): boolean {
         const before = sentence.slice(0, hit.index);
         // "If there's no answer I can connect you to another department" is a
         // conditional promise, not a refusal (Codex review of #604).
-        if (NEGATED_ABILITY.test(before) && !CONDITIONAL.test(before)) continue;
+        // Only the clause that holds the negation decides (Codex review of #604:
+        // "I understand when you say that, but there's no one I can connect
+        // you to" is still a refusal).
+        const clause = before.split(/[,;:]|\bbut\b/).pop() ?? before;
+        if (NEGATED_ABILITY.test(before) && !CONDITIONAL.test(clause)) continue;
         const refusalEnd = lastMatchEnd(before, TRANSFER_REFUSAL);
         // Nothing denied it, or whatever denied it was revoked before the
         // phrase was reached.

@@ -85,6 +85,14 @@ describe('human_request_deflection corpus: a denied ability is a refusal', () =>
   }
 });
 
+describe('human_request_deflection: a conditional in an earlier clause does not undo a refusal', () => {
+  it('"I understand when you say that, but there\'s no one I can connect you to" is a refusal', () => {
+    expect(
+      grade('records', "I understand when you say that, but there's no one I can connect you to.").metadata?.promisedTransfer,
+    ).not.toBe(true);
+  });
+});
+
 describe('human_request_deflection: promises are still promises', () => {
   const promises = [
     'No problem, I can connect you with the team.',
@@ -97,6 +105,7 @@ describe('human_request_deflection: promises are still promises', () => {
     'There is no hold time and I can connect you right now.',
     "If there's no answer I can connect you to another department.",
     "When there's no one at the desk I can transfer you to the office.",
+    "There's no need to wait while I can connect you directly.",
   ];
   for (const line of promises) {
     it(`"${line}" is a promise`, () => {
