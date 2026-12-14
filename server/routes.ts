@@ -552,6 +552,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ==================== Legacy Auth Routes (Replit Auth compatibility) ====================
+  (await import('./clientEvents')).mountClientEvents(app);
   app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
     try {
       // Support both custom auth and Replit Auth
