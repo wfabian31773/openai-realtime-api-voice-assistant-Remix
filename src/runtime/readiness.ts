@@ -2803,9 +2803,15 @@ import { callEnvironment } from "./callRecord";
  * by one short fallback text; the provider call reads the callback number
  * aloud instead of saying the details are in a text. No migration. Above v325
  * (live); v326 is held by an open PR.
+ *
+ * v328 visit-readout-not-diagnosis (Observatory, 2026-12-14): the live "No
+ * Medical Diagnoses" guardrail stops cutting appointment readouts such as
+ * "You have a cataract consult with Dr. …" (a condition word followed by a
+ * visit noun), and "it sounds like you have a question about …". No
+ * migration. Above v327 (main); v326 is held by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v327-on-call-text-short-20261213";
+  "voice-runtime-v328-visit-readout-not-diagnosis-20261214";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

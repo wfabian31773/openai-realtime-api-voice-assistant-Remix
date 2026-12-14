@@ -1,4 +1,5 @@
 import type { RealtimeOutputGuardrail } from '@openai/agents/realtime';
+import { RESTATED_REQUEST_ONLY, VISIT_NOUN } from '../services/graderLexicons';
 
 // ANSI color codes
 const BRIGHT_RED = '\x1b[91m';
@@ -52,11 +53,24 @@ export const medicalSafetyGuardrails: RealtimeOutputGuardrail[] = [
         // pattern is live today on no-ivr, after-hours and azul-scheduling.
         // A guardrail whose only firings are wrong teaches people to ignore
         // it, which costs more than the rule earns.
-        /\byou have\b(?!.{0,20}\b(pending request|open ticket|previous request|earlier request|existing ticket|previous ticket|questions? about|concerns? about)\b).*\b(retinal|glaucoma|cataract|macular|infection|disease|condition)/i,
+        //
+        // 2026-12-14 (Observatory, medical_advice_guardrail): a condition word
+        // followed by a visit noun names a VISIT, not a diagnosis. In the 30
+        // days to 2026-12-14 this guardrail cut six no-ivr calls, every one an
+        // appointment readout ("You have a cataract consult with Dr. …", "the
+        // glaucoma visit"); one call was cut 15 times running as the agent
+        // retried the same readout. A condition word with no visit noun after
+        // it still trips, anywhere in the response.
+        new RegExp(
+          `\\byou have\\b(?!.{0,20}\\b(pending request|open ticket|previous request|earlier request|existing ticket|previous ticket|questions? about|concerns? about)\\b).*\\b(retinal|glaucoma|cataract|macular|infection|disease|condition)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
+          'i',
+        ),
         /\bthis is (definitely|likely|probably)\b.*\b(retinal|glaucoma|infection|disease)/i,
         /\b(diagnosed|diagnosis) (with|of)\b/i,
         /\byour (condition|disease|problem) is\b/i,
-        /\bit sounds like you have\b/i,
+        // "It sounds like you have a question about your glasses" restates
+        // the request (2026-12-13 surgery call); a condition still trips.
+        new RegExp(`\\bit sounds like you have\\b(?!${RESTATED_REQUEST_ONLY})`, 'i'),
       ];
       
       for (const pattern of diagnosisPatterns) {
