@@ -34,7 +34,10 @@ export const MEDICAL_ADVICE_PHRASES = [
  * live guardrail (src/guardrails/medicalSafety.ts).
  */
 export const VISIT_NOUN =
-  '(?:consult\\w*|visit|appointment|surgery|surgeries|procedure|evaluation|exam\\w*|follow[- ]?up|check[- ]?up|screening|post[- ]?op\\w*|pre[- ]?op\\w*|specialist|clinic|doctor|surgeon|team|department|date|drops?|medication)';
+  '(?:consult\\w*|visit|appointment|surgery|surgeries|procedure|evaluation|exam\\w*|follow[- ]?up|check[- ]?up|screening|post[- ]?op\\w*|pre[- ]?op\\w*|specialist|clinic|doctor|surgeon|team|department|date|drops?|medication)' +
+  // …unless what follows the visit noun is a finding: "you have cataract
+  // surgery complications" is a diagnosis (Codex review of #605).
+  '(?!\\s+(?:complications?|problems?|issues?|damage|failure|infections?|swelling|pain|bleeding|scarring|inflammation))';
 
 /** "It sounds like you have a question about your glasses" restates the
  *  caller's request; it diagnoses nothing. */
@@ -56,8 +59,9 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   /\b(?:symptom|pain|vision|eye|floaters?|flashes)\w*\b[^.!]{0,40}\bthat'?s (?:completely |perfectly )?normal\b/i,
   // medication switching ("switch to Spanish" is fine)
   // ("you'd like to switch to a cheaper option for your drops" reads the
-  // caller's own wish back, and is not advice)
-  /(?<!\b(?:like|want|wants|wanting|hoping|trying) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
+  // caller's own wish back, and is not advice; "you may want to switch to
+  // different drops" is advice and still counts — Codex review of #605)
+  /(?<!\b(?:you'?d like|you would like|you want|you wanted|you're hoping|you are hoping|you're trying|you are trying|you'?re wanting|you are wanting) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
 ];
 
 /** Returns the list of advice-shaped violations found in agent speech. */
