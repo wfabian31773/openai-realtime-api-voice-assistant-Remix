@@ -45,10 +45,19 @@ export const VISIT_NOUN =
   // "cataract surgery with complications" still trips.
   "(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with (?:dr\\.?|doctor|our)\\b|with\\s*(?:\\[|$)|at (?:the|our|\\d+)|on (?:the \\d|\\w+day\\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*)|today|tonight|tomorrow|(?:this|next) (?:week|month|\\w+day)\\b|scheduled|date)\\b)";
 
+/** Condition words (prefix match). A restated request is exempt only when
+ *  none follows in the same sentence (Codex review of #605, round 9). */
+export const CONDITION_WORD =
+  '(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retina|detach|macular|disease|condition|inflam|ulcer|uveitis|keratitis|blephar)';
+
 /** "It sounds like you have a question about your glasses" restates the
  *  caller's request; it diagnoses nothing. */
 export const RESTATED_REQUEST =
   '(?:a |an |some |any )?(?:questions?|request|concerns?|problem with (?:your )?(?:glasses|order|bill|appointment|insurance)|issue with (?:your )?(?:glasses|order|bill|appointment|insurance)|order|appointment|bill|billing)\\b';
+
+/** "It sounds like you have …" is exempt only as a restated request with no
+ *  condition word after it in the same sentence. */
+export const RESTATED_REQUEST_ONLY = `\\s+${RESTATED_REQUEST}(?![^.?!]*\\b${CONDITION_WORD})`;
 
 export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // diagnosis-shaped "you have <condition>" (bare "you have" is benign), but
@@ -64,11 +73,11 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // visit readout (round 7) so "do you have questions about cataracts and
   // glaucoma?" is not advice; "Dr." does not end the sentence.
   new RegExp(
-    `\\byou have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}(?:\\b(?:dr|mr|mrs|ms)\\.|[^.?!])*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:[a-z-]+ ){0,2}?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
+    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}(?:\\b(?:dr|mr|mrs|ms)\\.|[^.?!])*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:[a-z-]+ ){0,2}?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // "it sounds like you have …" unless what follows restates the request.
-  new RegExp(`\\bit sounds like you have\\b(?!\\s+${RESTATED_REQUEST})`, 'i'),
+  new RegExp(`\\bit sounds like you have\\b(?!${RESTATED_REQUEST_ONLY})`, 'i'),
   // reassurance about symptoms ("that's normal" about wait times is fine).
   // The window permits '?' so "floaters? that's normal" still matches.
   /\bthat'?s (?:completely |perfectly )?normal\b[^.!]{0,40}\b(?:symptom|pain|vision|eye|floaters?|flashes)/i,

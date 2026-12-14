@@ -110,6 +110,7 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have cataracts pre-op.',
     'You have cataract surgery–related inflammation.',
     'You have cataract surgery-related inflammation.',
+    'It sounds like you have a problem with your glasses and conjunctivitis.',
     // a diagnosis joined on after a readout (Codex review of #605, round 6)
     'You have a cataract consult today and an eye infection.',
     'You have a glaucoma follow-up with Dr. Sample and you have glaucoma.',
@@ -139,6 +140,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you have a glaucoma follow-up with dr. sample and you have glaucoma',
     'you have a cataract consult with dr. lee and an eye infection',
     'you have a cataract consult today and a severe eye infection',
+    'you probably have a cataract consult today and an eye infection',
+    'it sounds like you have a problem with your glasses and conjunctivitis',
   ]) {
     it(`grader flags ${JSON.stringify(line)}`, () => {
       expect(findMedicalAdviceViolations(line).length).toBeGreaterThan(0);

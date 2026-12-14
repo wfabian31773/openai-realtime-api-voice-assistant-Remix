@@ -1,5 +1,5 @@
 import type { RealtimeOutputGuardrail } from '@openai/agents/realtime';
-import { RESTATED_REQUEST, VISIT_NOUN } from '../services/graderLexicons';
+import { RESTATED_REQUEST_ONLY, VISIT_NOUN } from '../services/graderLexicons';
 
 // ANSI color codes
 const BRIGHT_RED = '\x1b[91m';
@@ -70,7 +70,7 @@ export const medicalSafetyGuardrails: RealtimeOutputGuardrail[] = [
         /\byour (condition|disease|problem) is\b/i,
         // "It sounds like you have a question about your glasses" restates
         // the request (2026-12-13 surgery call); a condition still trips.
-        new RegExp(`\\bit sounds like you have\\b(?!\\s+${RESTATED_REQUEST})`, 'i'),
+        new RegExp(`\\bit sounds like you have\\b(?!${RESTATED_REQUEST_ONLY})`, 'i'),
       ];
       
       for (const pattern of diagnosisPatterns) {
