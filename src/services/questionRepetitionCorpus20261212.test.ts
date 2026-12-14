@@ -276,6 +276,10 @@ describe('classifyAskedTopic: the topic of the sentence that asks', () => {
     expect(classifyAskedTopic('I have your name and phone number on file. How can I help you today?')).toBeNull();
   });
 
+  it('a later question with its own topic wins over an inherited one (Codex review)', () => {
+    expect(classifyAskedTopic('I have your member ID. Can you hold? What is your date of birth?')).toBe('date of birth');
+  });
+
   it('a statement two sentences back is not the topic', () => {
     expect(
       classifyAskedTopic('We used 555-0100 as your callback number. The team will follow up. Is there anything else?'),

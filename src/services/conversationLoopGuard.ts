@@ -102,19 +102,24 @@ export function classifyAskedTopic(agentLine: string): string | null {
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  for (let i = 0; i < sentences.length; i++) {
-    const sentence = sentences[i];
-    if (!sentence.includes('?') && !ASK_INTENT.test(sentence)) continue;
+  const asking = sentences
+    .map((sentence, i) => ({ sentence, i }))
+    .filter(({ sentence }) => sentence.includes('?') || ASK_INTENT.test(sentence));
+  // A question that names its own topic wins, wherever it sits in the line
+  // ("I have your member ID. Can you hold? What is your date of birth?" asks
+  // for the date of birth — Codex review of #603).
+  for (const { sentence } of asking) {
     const own = topicOf(sentence);
     if (own) return own;
-    // "I didn't catch the last name. Could you spell it?" A question that
-    // names no topic of its own is about the sentence just before it,
-    // unless it opens the floor ("I have your date of birth. Is there
-    // anything else?"), which asks for nothing that came before.
-    if (i > 0 && !OPENS_THE_FLOOR.test(sentence)) {
-      const before = topicOf(sentences[i - 1]);
-      if (before) return before;
-    }
+  }
+  // "I didn't catch the last name. Could you spell it?" A question that
+  // names no topic of its own is about the sentence just before it, unless
+  // it opens the floor ("I have your date of birth. Is there anything
+  // else?"), which asks for nothing that came before.
+  for (const { sentence, i } of asking) {
+    if (i === 0 || OPENS_THE_FLOOR.test(sentence)) continue;
+    const before = topicOf(sentences[i - 1]);
+    if (before) return before;
   }
   return null;
 }
