@@ -1,3 +1,4 @@
+import { reportClientEvent } from '@/lib/clientEvents'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from '@/lib/queryClient'
@@ -60,6 +61,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
+    reportClientEvent('redirect', { from: window.location.pathname, to: '/welcome', reason: 'not_signed_in' })
     return <Navigate to="/welcome" replace />
   }
 
@@ -81,6 +83,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (isAuthenticated) {
+    reportClientEvent('redirect', { from: window.location.pathname, to: '/', reason: 'already_signed_in' })
     return <Navigate to="/" replace />
   }
 
@@ -108,6 +111,7 @@ function RoleProtectedRoute({
   }
 
   if (!user?.role || !allowedRoles.includes(user.role)) {
+    reportClientEvent('redirect', { from: window.location.pathname, to: '/', reason: user ? 'role' : 'no_user' })
     return <Navigate to="/" replace />
   }
 

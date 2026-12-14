@@ -10,6 +10,7 @@ import type { Express, RequestHandler } from "express";
 import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { storage } from "./storage";
+import { sharedRefresh } from "./tokenRefresh";
 
 const getOidcConfig = memoize(
   async () => {
@@ -152,11 +153,12 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
   }
 
   try {
-    const config = await getOidcConfig();
-    const tokenResponse = await client.refreshTokenGrant(config, refreshToken);
+    const tokenResponse = await sharedRefresh(refreshToken, async (token) =>
+      client.refreshTokenGrant(await getOidcConfig(), token));
     updateUserSession(user, tokenResponse);
     return next();
   } catch (error) {
+    console.warn("[auth] token refresh failed; answering 401:", error instanceof Error ? error.message : error);
     res.status(401).json({ message: "Unauthorized" });
     return;
   }
