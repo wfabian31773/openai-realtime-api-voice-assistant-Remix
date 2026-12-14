@@ -525,11 +525,13 @@ const REFUSAL_CANCELLED =
  * connect you to", "there isn't a line I can connect you to", "I have no way
  * to connect you", "I wish I could connect you"); none was a promise. So the
  * phrase is a refusal when what comes right before it is a denied ability
- * with no contrast word or comma in between. "No problem, I can connect you"
- * and "There's no wait, but I can connect you" still count as promises.
+ * with no contrast word, connective ("so", "and", "because", …) or comma in
+ * between. "No problem, I can connect you", "There's no wait, but I can
+ * connect you" and "There's no wait so I can connect you" still count as
+ * promises (Codex review of #604).
  */
 const NEGATED_ABILITY =
-  /(?:\b(?:no\b(?!\s+(?:problem|worries|doubt)\b)|nobody\b|(?:isn'?t|is not|aren'?t|are not)\s+(?:a|an|any|anyone|anybody|anything|anywhere)\b)(?:(?!\b(?:but|however|though|although|instead)\b)[^,;:])*?\b(?:i|we) (?:can|could)|\bno way to|\bwish (?:i|we) could)\s+(?:\w+ly\s+)?$/;
+  /(?:\b(?:no\b(?!\s+(?:problem|worries|doubt)\b)|nobody\b|(?:isn'?t|is not|aren'?t|are not)\s+(?:a|an|any|anyone|anybody|anything|anywhere)\b)(?:(?!\b(?:but|however|though|although|instead|so|and|because|since|now|then)\b)[^,;:])*?\b(?:i|we) (?:can|could)|\bno way to|\bwish (?:i|we) could)\s+(?:\w+ly\s+)?$/;
 
 /** End index of the LAST match of `re` in `text`, or -1 when there is none. */
 function lastMatchEnd(text: string, re: RegExp): number {

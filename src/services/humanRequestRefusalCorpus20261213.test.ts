@@ -93,6 +93,8 @@ describe('human_request_deflection: promises are still promises', () => {
     'One moment while I connect you.',
     "I can't transfer you, but I can connect you with the team.",
     'If that is not right I can connect you to the office.',
+    "There's no wait so I can connect you immediately.",
+    'There is no hold time and I can connect you right now.',
   ];
   for (const line of promises) {
     it(`"${line}" is a promise`, () => {
