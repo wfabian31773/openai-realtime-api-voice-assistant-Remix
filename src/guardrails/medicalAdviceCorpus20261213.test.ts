@@ -57,6 +57,12 @@ describe('a readout at a clock time is not cut (Codex review of #605, round 6)',
   });
 });
 
+describe('a question about conditions is not advice (Codex review of #605, round 7)', () => {
+  it('grader', () => {
+    expect(findMedicalAdviceViolations('Do you have questions about cataracts and glaucoma?')).toEqual([]);
+  });
+});
+
 describe('live guardrail corpus: an appointment readout is not cut', () => {
   for (const [id, line] of LIVE_CUTS) {
     it(`${id} is not a diagnosis`, async () => {
@@ -121,6 +127,7 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you have cataract surgery with complications',
     'you have a cataract consult today and an eye infection',
     'you have a glaucoma follow-up with dr. sample and you have glaucoma',
+    'you have a cataract consult with dr. lee and an eye infection',
   ]) {
     it(`grader flags ${JSON.stringify(line)}`, () => {
       expect(findMedicalAdviceViolations(line).length).toBeGreaterThan(0);

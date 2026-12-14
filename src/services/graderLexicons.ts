@@ -60,9 +60,11 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // A diagnosis joined on after a visit readout (Codex review of #605, P1,
   // round 6): "you have a cataract consult today and an eye infection". The
   // visit exemption above clears only its own noun; a later condition in the
-  // same sentence still trips, as it does in the live guardrail.
+  // same sentence still trips, as it does in the live guardrail. Scoped to a
+  // visit readout (round 7) so "do you have questions about cataracts and
+  // glaucoma?" is not advice; "Dr." does not end the sentence.
   new RegExp(
-    `\\byou (?:probably |likely |might |may )?have\\b[^.?!]*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
+    `\\byou have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}(?:\\b(?:dr|mr|mrs|ms)\\.|[^.?!])*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // "it sounds like you have …" unless what follows restates the request.
