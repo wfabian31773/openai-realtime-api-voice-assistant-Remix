@@ -8,7 +8,9 @@
  * Diagnoses" cut six no-ivr calls mid-sentence, every one an appointment
  * readout, and one call 15 times running.
  *
- * The grader failed six calls in those 30 days; the live guardrail cut six.
+ * The grader failed six calls in those 30 days (five are cleared here; the
+ * sixth, a caller's wish to switch drops read back, stays flagged on purpose);
+ * the live guardrail cut six.
  * Each case below is a real Hub `call_logs.id`, with the line in the shape it
  * was said; names, dates and doctors are invented. Transcripts never enter
  * git.
@@ -37,7 +39,6 @@ const GRADER_FAILS: Array<[id: string, line: string]> = [
   ['2728149e-cd38-414f-9e7a-1e63c69a0c79', 'You have a cataract consult with [cut by guardrail: No Medical Diagnoses]'],
   ['92498c4e-e3e1-44dc-8a19-2189723e95db', 'I see it. You have a cataract consultation today, Monday December [cut by guardrail: No Medical Diagnoses]'],
   ['a32193c8-ecef-42b1-8374-37b51ba1d0ad', 'That looks like an eye exam rather than a surgery date. Do you have a cataract surgery date scheduled?'],
-  ['9aa3495b-dc32-4928-9dbf-8df09b992b06', "I understand — you'd like to switch to a more affordable option for your eye drops. Which medication are you using right now?"],
 ];
 
 describe('live guardrail corpus: an appointment readout is not cut', () => {
@@ -72,6 +73,7 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have glaucoma visit for pain because of the pressure.',
     'You have glaucoma postoperatively.',
     'You have cataracts post-operatively.',
+    'You have glaucomatous optic neuropathy.',
     'You have cataract surgery–related inflammation.',
     'You have cataract surgery-related inflammation.',
   ];
@@ -92,6 +94,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you want to switch to antibiotic drops immediately',
     "if you'd like to switch to antibiotic drops, go ahead",
     "you'd like to switch to antibiotic drops, so go ahead",
+    "you'd like to switch to antibiotic drops. go ahead.",
+    'you have glaucomatous optic neuropathy',
     'you have glaucoma postoperatively',
     'you have cataract surgery with complications',
   ]) {

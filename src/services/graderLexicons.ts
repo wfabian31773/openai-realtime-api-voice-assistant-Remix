@@ -54,7 +54,7 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // diagnosis-shaped "you have <condition>" (bare "you have" is benign), but
   // not "you have a cataract consult" — a visit type, not a diagnosis.
   new RegExp(
-    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infections?|conjunctivitis|pink ?eye|styes?|glaucoma|cataracts?|migraines?|allerg\\w*|dry eyes?|retinal|detach\\w*)\\b(?!\\s+${VISIT_NOUN}\\b)`,
+    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // "it sounds like you have …" unless what follows restates the request.
@@ -63,15 +63,11 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // The window permits '?' so "floaters? that's normal" still matches.
   /\bthat'?s (?:completely |perfectly )?normal\b[^.!]{0,40}\b(?:symptom|pain|vision|eye|floaters?|flashes)/i,
   /\b(?:symptom|pain|vision|eye|floaters?|flashes)\w*\b[^.!]{0,40}\bthat'?s (?:completely |perfectly )?normal\b/i,
-  // medication switching ("switch to Spanish" is fine)
-  // ("you'd like to switch to a cheaper option for your drops" reads the
-  // caller's own wish back, and is not advice; "you may want to switch to
-  // different drops" and "you want to switch to antibiotic drops" are advice
-  // and still count — Codex review of #605)
-  // A restated wish followed by approval is advice: "You'd like to switch to
-  // antibiotic drops, so go ahead" (Codex review of #605).
-  /\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)\b[^.?!]{0,30}\b(?:go ahead|you should|that'?s fine|it'?s fine|is fine|okay to|ok to|safe to)\b/i,
-  /(?<!(?<!\bif )\b(?:you'?d like|you would like|you'?re hoping|you are hoping|you said you want|you said you'?d like) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
+  // medication switching ("switch to Spanish" is fine). A caller's wish read
+  // back ("you'd like to switch to cheaper drops") also matches; that is one
+  // false positive in 30 days, kept rather than open an exemption advice can
+  // slip through (Codex review of #605).
+  /\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
 ];
 
 /** Returns the list of advice-shaped violations found in agent speech. */
