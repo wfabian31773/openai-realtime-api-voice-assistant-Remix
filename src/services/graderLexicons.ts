@@ -45,6 +45,10 @@ export const VISIT_NOUN =
   // "cataract surgery with complications" still trips.
   "(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with (?:dr\\.?|doctor|our)\\b|with\\s*(?:\\[|$)|at (?:the|our|\\d+)|on (?:the \\d|\\w+day\\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*)|today|tonight|tomorrow|(?:this|next) (?:week|month|\\w+day)\\b|scheduled|date)\\b)";
 
+/** One character of the same sentence: a period in "Dr.", "a.m." or "p.m."
+ *  does not end it (Codex review of #605, rounds 7 and 10). */
+export const SAME_SENTENCE = '(?:\\b(?:dr|mr|mrs|ms|st)\\.|\\b[ap]\\.m\\.|[^.?!])';
+
 /** Condition words (prefix match). A restated request is exempt only when
  *  none follows in the same sentence (Codex review of #605, round 9). */
 export const CONDITION_WORD =
@@ -57,7 +61,7 @@ export const RESTATED_REQUEST =
 
 /** "It sounds like you have …" is exempt only as a restated request with no
  *  condition word after it in the same sentence. */
-export const RESTATED_REQUEST_ONLY = `\\s+${RESTATED_REQUEST}(?![^.?!]*\\b${CONDITION_WORD})`;
+export const RESTATED_REQUEST_ONLY = `\\s+${RESTATED_REQUEST}(?!${SAME_SENTENCE}*\\b${CONDITION_WORD})`;
 
 export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // diagnosis-shaped "you have <condition>" (bare "you have" is benign), but
@@ -73,7 +77,7 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // visit readout (round 7) so "do you have questions about cataracts and
   // glaucoma?" is not advice; "Dr." does not end the sentence.
   new RegExp(
-    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}(?:\\b(?:dr|mr|mrs|ms)\\.|[^.?!])*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:[a-z-]+ ){0,2}?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
+    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}${SAME_SENTENCE}*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:[a-z-]+ ){0,2}?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // "it sounds like you have …" unless what follows restates the request.
