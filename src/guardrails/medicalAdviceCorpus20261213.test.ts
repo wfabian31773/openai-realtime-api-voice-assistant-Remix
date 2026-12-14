@@ -112,6 +112,7 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have cataract surgery-related inflammation.',
     'It sounds like you have a problem with your glasses and conjunctivitis.',
     'It sounds like you have a question about Dr. Lee and a corneal ulcer.',
+    'It sounds like you have a problem with your glasses and a corneal abrasion.',
     // a diagnosis joined on after a readout (Codex review of #605, round 6)
     'You have a cataract consult today and an eye infection.',
     'You have a glaucoma follow-up with Dr. Sample and you have glaucoma.',
