@@ -27,6 +27,9 @@ export function cleanClientEvent(body: unknown): { kind: string; detail: Record<
 }
 
 function allowed(ip: string, now = Date.now()): boolean {
+  // Bounded: drop expired entries once the map grows.
+  if (perIp.size > 1000) for (const [k, v] of perIp) if (v.reset < now) perIp.delete(k);
+  if (perIp.size > 5000) perIp.clear();
   const e = perIp.get(ip);
   if (!e || e.reset < now) {
     perIp.set(ip, { n: 1, reset: now + 60_000 });
