@@ -34,10 +34,13 @@ export const MEDICAL_ADVICE_PHRASES = [
  * live guardrail (src/guardrails/medicalSafety.ts).
  */
 export const VISIT_NOUN =
-  '(?:consult\\w*|visit|appointment|surgery|surgeries|procedure|evaluation|exam\\w*|follow[- ]?up|check[- ]?up|screening|post[- ]?op\\w*|pre[- ]?op\\w*|specialist|clinic|doctor|surgeon|team|department|date|drops?|medication)' +
-  // …unless what follows the visit noun is a finding: "you have cataract
-  // surgery complications" is a diagnosis (Codex review of #605).
-  '(?!\\s+(?:complications?|problems?|issues?|damage|failure|infections?|swelling|pain|bleeding|scarring|inflammation))';
+  '(?:consult\\w*|visit|appointment|surgery|surgeries|procedure|evaluation|exam\\w*|follow[- ]?up|check[- ]?up|screening|post[- ]?op\\w*|pre[- ]?op\\w*|specialist|clinic|doctor|surgeon|date)' +
+  // …and only when what follows reads as a schedule: the end of the
+  // sentence, or "with Dr.", "at the office", "on Tuesday", "today", "date".
+  // Affirmative evidence only (Codex review of #605, P1): "you have glaucoma
+  // medication toxicity" or "cataract surgery-related inflammation" has no
+  // such continuation and is still a diagnosis.
+  '(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with|at|on|for|today|tonight|tomorrow|this|next|scheduled|coming|date|in|that|which|is|was)\\b)';
 
 /** "It sounds like you have a question about your glasses" restates the
  *  caller's request; it diagnoses nothing. */
@@ -60,8 +63,9 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // medication switching ("switch to Spanish" is fine)
   // ("you'd like to switch to a cheaper option for your drops" reads the
   // caller's own wish back, and is not advice; "you may want to switch to
-  // different drops" is advice and still counts — Codex review of #605)
-  /(?<!\b(?:you'?d like|you would like|you want|you wanted|you're hoping|you are hoping|you're trying|you are trying|you'?re wanting|you are wanting) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
+  // different drops" and "you want to switch to antibiotic drops" are advice
+  // and still count — Codex review of #605)
+  /(?<!\b(?:you'?d like|you would like|you'?re hoping|you are hoping|you said you want|you said you'?d like) to )\bswitch(?:ing)? to\b[^.?!]{0,40}\b(?:medication|drops?|dose|prescription)/i,
 ];
 
 /** Returns the list of advice-shaped violations found in agent speech. */
