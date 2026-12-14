@@ -34,7 +34,7 @@ export const MEDICAL_ADVICE_PHRASES = [
  * live guardrail (src/guardrails/medicalSafety.ts).
  */
 export const VISIT_NOUN =
-  '(?:consult(?:ation)?s?|visits?|appointments?|surgery|surgeries|procedures?|evaluations?|exam(?:ination)?s?|follow[- ]?ups?|check[- ]?ups?|screenings?|post[- ]?op(?: visit| appointment)?|pre[- ]?op(?: visit| appointment)?|specialist|clinic|doctor|surgeon|date)\\b' +
+  '(?:consult(?:ation)?s?|visits?|appointments?|surgery|surgeries|procedures?|evaluations?|exam(?:ination)?s?|follow[- ]?ups?|check[- ]?ups?|screenings?|post[- ]?op (?:visit|appointment)|pre[- ]?op (?:visit|appointment)|specialist|clinic|doctor|surgeon|date)\\b' +
   // …and only when what follows reads as a schedule: the end of the
   // sentence, or "with Dr.", "at the office", "on Tuesday", "today", "date".
   // Affirmative evidence only (Codex review of #605, P1): "you have glaucoma

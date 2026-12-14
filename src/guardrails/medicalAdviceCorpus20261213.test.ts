@@ -41,6 +41,12 @@ const GRADER_FAILS: Array<[id: string, line: string]> = [
   ['a32193c8-ecef-42b1-8374-37b51ba1d0ad', 'That looks like an eye exam rather than a surgery date. Do you have a cataract surgery date scheduled?'],
 ];
 
+describe('a post-op visit readout is not cut', () => {
+  it('"You have a glaucoma post-op visit with Dr. Sample" is a readout', async () => {
+    expect(await cuts('You have a glaucoma post-op visit with Dr. Sample on Tuesday.')).toBe(false);
+  });
+});
+
 describe('live guardrail corpus: an appointment readout is not cut', () => {
   for (const [id, line] of LIVE_CUTS) {
     it(`${id} is not a diagnosis`, async () => {
@@ -74,6 +80,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have glaucoma postoperatively.',
     'You have cataracts post-operatively.',
     'You have glaucomatous optic neuropathy.',
+    'You have glaucoma post-op.',
+    'You have cataracts pre-op.',
     'You have cataract surgery–related inflammation.',
     'You have cataract surgery-related inflammation.',
   ];
