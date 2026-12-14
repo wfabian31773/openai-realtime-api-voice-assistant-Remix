@@ -54,7 +54,7 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // diagnosis-shaped "you have <condition>" (bare "you have" is benign), but
   // not "you have a cataract consult" — a visit type, not a diagnosis.
   new RegExp(
-    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
+    `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // A diagnosis joined on after a visit readout (Codex review of #605, P1,
@@ -64,7 +64,7 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // visit readout (round 7) so "do you have questions about cataracts and
   // glaucoma?" is not advice; "Dr." does not end the sentence.
   new RegExp(
-    `\\byou have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}(?:\\b(?:dr|mr|mrs|ms)\\.|[^.?!])*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
+    `\\byou have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\s+${VISIT_NOUN}(?:\\b(?:dr|mr|mrs|ms)\\.|[^.?!])*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:[a-z-]+ ){0,2}?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // "it sounds like you have …" unless what follows restates the request.

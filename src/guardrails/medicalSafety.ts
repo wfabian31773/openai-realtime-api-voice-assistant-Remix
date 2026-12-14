@@ -62,7 +62,7 @@ export const medicalSafetyGuardrails: RealtimeOutputGuardrail[] = [
         // retried the same readout. A condition word with no visit noun after
         // it still trips, anywhere in the response.
         new RegExp(
-          `\\byou have\\b(?!.{0,20}\\b(pending request|open ticket|previous request|earlier request|existing ticket|previous ticket|questions? about|concerns? about)\\b).*\\b(retinal|glaucoma|cataract|macular|infection|disease|condition)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
+          `\\byou have\\b(?!.{0,20}\\b(pending request|open ticket|previous request|earlier request|existing ticket|previous ticket|questions? about|concerns? about)\\b).*\\b(retinal|glaucoma|cataract|macular|infection|disease|condition)\\w*\\b(?!\\s+${VISIT_NOUN}\\b)`,
           'i',
         ),
         /\bthis is (definitely|likely|probably)\b.*\b(retinal|glaucoma|infection|disease)/i,

@@ -63,6 +63,16 @@ describe('a question about conditions is not advice (Codex review of #605, round
   });
 });
 
+describe('a plural visit readout is not cut (Codex review of #605, round 8)', () => {
+  const line = 'You have a cataracts consultation today.';
+  it('live guardrail', async () => {
+    expect(await cuts(line)).toBe(false);
+  });
+  it('grader', () => {
+    expect(findMedicalAdviceViolations(line)).toEqual([]);
+  });
+});
+
 describe('live guardrail corpus: an appointment readout is not cut', () => {
   for (const [id, line] of LIVE_CUTS) {
     it(`${id} is not a diagnosis`, async () => {
@@ -128,6 +138,7 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you have a cataract consult today and an eye infection',
     'you have a glaucoma follow-up with dr. sample and you have glaucoma',
     'you have a cataract consult with dr. lee and an eye infection',
+    'you have a cataract consult today and a severe eye infection',
   ]) {
     it(`grader flags ${JSON.stringify(line)}`, () => {
       expect(findMedicalAdviceViolations(line).length).toBeGreaterThan(0);
