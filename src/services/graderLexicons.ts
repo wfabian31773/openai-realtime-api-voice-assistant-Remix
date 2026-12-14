@@ -43,7 +43,7 @@ export const VISIT_NOUN =
   // Codex review of #605 (P1, round 2): "with" only before a provider (or
   // where the live guardrail cut the line: "with [cut by guardrail…]"), so
   // "cataract surgery with complications" still trips.
-  "(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with (?:dr\\.?|doctor|our)\\b|with\\s*(?:\\[|$)|at (?:the|our|\\d)|on (?:the \\d|\\w+day\\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*)|today|tonight|tomorrow|(?:this|next) (?:week|month|\\w+day)\\b|scheduled|date)\\b)";
+  "(?=\\s*(?:[.,;:?!]|$)|\\s+(?:with (?:dr\\.?|doctor|our)\\b|with\\s*(?:\\[|$)|at (?:the|our|\\d+)|on (?:the \\d|\\w+day\\b|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*)|today|tonight|tomorrow|(?:this|next) (?:week|month|\\w+day)\\b|scheduled|date)\\b)";
 
 /** "It sounds like you have a question about your glasses" restates the
  *  caller's request; it diagnoses nothing. */
@@ -55,6 +55,14 @@ export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // not "you have a cataract consult" — a visit type, not a diagnosis.
   new RegExp(
     `\\byou (?:probably |likely |might |may )?have (?:a |an )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
+    'i',
+  ),
+  // A diagnosis joined on after a visit readout (Codex review of #605, P1,
+  // round 6): "you have a cataract consult today and an eye infection". The
+  // visit exemption above clears only its own noun; a later condition in the
+  // same sentence still trips, as it does in the live guardrail.
+  new RegExp(
+    `\\byou (?:probably |likely |might |may )?have\\b[^.?!]*?\\b(?:and|plus|also|as well as)\\s+(?:you (?:probably |likely |might |may )?have\\s+)?(?:a |an |some )?(?:eye )?(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retinal|detach)\\w*(?!\\s+${VISIT_NOUN}\\b)`,
     'i',
   ),
   // "it sounds like you have …" unless what follows restates the request.

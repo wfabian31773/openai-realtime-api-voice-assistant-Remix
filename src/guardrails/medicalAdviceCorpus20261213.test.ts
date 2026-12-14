@@ -47,6 +47,16 @@ describe('a post-op visit readout is not cut', () => {
   });
 });
 
+describe('a readout at a clock time is not cut (Codex review of #605, round 6)', () => {
+  const line = 'You have a cataract consult at 10 AM.';
+  it('live guardrail', async () => {
+    expect(await cuts(line)).toBe(false);
+  });
+  it('grader', () => {
+    expect(findMedicalAdviceViolations(line)).toEqual([]);
+  });
+});
+
 describe('live guardrail corpus: an appointment readout is not cut', () => {
   for (const [id, line] of LIVE_CUTS) {
     it(`${id} is not a diagnosis`, async () => {
@@ -84,6 +94,9 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'You have cataracts pre-op.',
     'You have cataract surgery–related inflammation.',
     'You have cataract surgery-related inflammation.',
+    // a diagnosis joined on after a readout (Codex review of #605, round 6)
+    'You have a cataract consult today and an eye infection.',
+    'You have a glaucoma follow-up with Dr. Sample and you have glaucoma.',
   ];
   for (const line of DIAGNOSES) {
     it(`live guardrail cuts ${JSON.stringify(line)}`, async () => {
@@ -106,6 +119,8 @@ describe('diagnoses are still caught, live and in the grader', () => {
     'you have glaucomatous optic neuropathy',
     'you have glaucoma postoperatively',
     'you have cataract surgery with complications',
+    'you have a cataract consult today and an eye infection',
+    'you have a glaucoma follow-up with dr. sample and you have glaucoma',
   ]) {
     it(`grader flags ${JSON.stringify(line)}`, () => {
       expect(findMedicalAdviceViolations(line).length).toBeGreaterThan(0);
