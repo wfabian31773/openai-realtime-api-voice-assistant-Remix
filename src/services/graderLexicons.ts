@@ -49,25 +49,20 @@ export const VISIT_NOUN =
  *  does not end it (Codex review of #605, rounds 7 and 10). */
 export const SAME_SENTENCE = '(?:\\b(?:dr|mr|mrs|ms|st)\\.|\\b[ap]\\.m\\.|[^.?!])';
 
-/** Condition words (prefix match). A restated request is exempt only when
- *  none follows in the same sentence (Codex review of #605, round 9). */
-export const CONDITION_WORD =
-  '(?:infection|conjunctivitis|pink ?eye|stye|glaucoma|cataract|migraine|allerg|dry eye|retina|detach|macular|disease|condition|inflam|ulcer|uveitis|keratitis|blephar|abrasion|cornea|scratch|tear|bleed|hemorrhag|floater|flash)';
-
 /** "It sounds like you have a question about your glasses" restates the
  *  caller's request; it diagnoses nothing. */
 export const RESTATED_REQUEST =
   '(?:a |an |some |any )?(?:questions?|request|concerns?|problem with (?:your )?(?:glasses|order|bill|appointment|insurance)|issue with (?:your )?(?:glasses|order|bill|appointment|insurance)|order|appointment|bill|billing)\\b';
 
 /** "It sounds like you have …" is exempt only as a complete administrative
- *  restatement ("a question about glasses or an order.") with no condition
- *  word after it in the same sentence (Codex review of #605, round 11:
- *  affirmative evidence only, so an unlisted condition is never exempted). */
+ *  sentence ("a question about glasses or an order.") that ends right there
+ *  (Codex review of #605, rounds 11-12: affirmative evidence only, so
+ *  nothing medical can follow inside the exempt sentence). */
 const ADMIN_TOPIC =
   '(?:your |the |an? |my )?(?:glasses|order|bill|billing|appointment|insurance|account|payment|statement|records?|contacts?|contact lenses|frames?|referral|ticket|refund)';
 export const RESTATED_REQUEST_ONLY =
   `\\s+${RESTATED_REQUEST}(?:\\s+(?:about|regarding|with|for|on)\\s+${ADMIN_TOPIC}(?:\\s+(?:or|and)\\s+${ADMIN_TOPIC})?)?` +
-  `\\s*(?:[.?!,;]|$)(?!${SAME_SENTENCE}*\\b${CONDITION_WORD})`;
+  '\\s*(?:[.?!]|$)';
 
 export const MEDICAL_ADVICE_PATTERNS: RegExp[] = [
   // diagnosis-shaped "you have <condition>" (bare "you have" is benign), but
