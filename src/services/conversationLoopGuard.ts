@@ -89,6 +89,9 @@ const GRADER_ONLY_TOPICS: Array<[string, RegExp]> = [
 /** Titles end in a period that is not the end of a sentence. */
 const TITLE_PERIOD = /\b(dr|mr|mrs|ms|st|jr|sr|mt)\./gi;
 
+const OPENS_THE_FLOOR =
+  /\b(anything else|anything more|something else|how (?:can|may) i help|what (?:else )?can i (?:help|do)|is that all|what do you need|what you need)\b/i;
+
 function topicOf(sentence: string): string | null {
   return [...GRADER_ONLY_TOPICS, ...ASK_TOPICS].find(([, re]) => re.test(sentence))?.[0] ?? null;
 }
@@ -105,8 +108,10 @@ export function classifyAskedTopic(agentLine: string): string | null {
     const own = topicOf(sentence);
     if (own) return own;
     // "I didn't catch the last name. Could you spell it?" A question that
-    // names no topic of its own is about the sentence just before it.
-    if (i > 0) {
+    // names no topic of its own is about the sentence just before it,
+    // unless it opens the floor ("I have your date of birth. Is there
+    // anything else?"), which asks for nothing that came before.
+    if (i > 0 && !OPENS_THE_FLOOR.test(sentence)) {
       const before = topicOf(sentences[i - 1]);
       if (before) return before;
     }

@@ -5,11 +5,11 @@
  * 2026-12-12 brief). Every call the grader failed in the 14 days to
  * 2026-12-14 was re-graded offline with the old and new reading of "which
  * topic does this line ask about" (136 fails; the offline replay reproduced
- * all 136). The new reading clears 14 and adds 3; every one of the 17 was
- * read by hand. The 14 cleared are a question about one thing counted
+ * all 136). The new reading clears 15 and adds 3; every one of the 18 was
+ * read by hand. The 15 cleared are a question about one thing counted
  * against another thing its preamble mentioned, or three different insurance
  * fields read as one question. The 3 added are real re-asks the old reading
- * missed. The other 122 are unchanged.
+ * missed. The other 121 are unchanged.
  *
  * Each case is a real Hub `call_logs.id`. The agent lines keep the SHAPE of
  * what was said on that call; names, numbers, drugs and ticket ids are
@@ -161,6 +161,15 @@ const CLEARED: Array<{ id: string; agent: string; lines: string[] }> = [
     ],
   },
   {
+    id: '757a2c8b-1901-484e-9bfd-909f89e10d5c',
+    agent: 'surgery',
+    lines: [
+      DOB,
+      "I still can't confirm that match. Could you give me the date of birth one more time, month, day, and year?",
+      'I have your name and date of birth, Sam. What can I help you with today?',
+    ],
+  },
+  {
     id: '29e986ac-cf8c-4bdd-a92a-2abd9ad3d110',
     agent: 'tech',
     lines: [
@@ -260,6 +269,11 @@ describe('classifyAskedTopic: the topic of the sentence that asks', () => {
   it('a question with no topic of its own takes the sentence just before it', () => {
     expect(classifyAskedTopic("I didn't catch the last name. Could you spell it for me?")).toBe('last name');
     expect(classifyAskedTopic('I do still need your date of birth to pull up your record. What is it?')).toBe('date of birth');
+  });
+
+  it('a question that opens the floor is not about the sentence before it (Codex review)', () => {
+    expect(classifyAskedTopic('I have your date of birth. Is there anything else?')).toBeNull();
+    expect(classifyAskedTopic('I have your name and phone number on file. How can I help you today?')).toBeNull();
   });
 
   it('a statement two sentences back is not the topic', () => {
