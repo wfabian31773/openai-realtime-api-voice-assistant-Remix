@@ -91,5 +91,7 @@ describe('which recorded call a phone proof replays', () => {
     expect(proofSourceIds('surgery:question_repetition', brief, { id: other, lane: 'no-ivr' }).ok).toBe(false);
     expect(proofSourceIds('surgery:question_repetition', brief, { id: other, lane: null }).ok).toBe(false);
     expect(proofSourceIds('surgery:question_repetition', brief, { id: 'not-an-id', lane: 'surgery' }).ok).toBe(false);
+    // A named call never stands in for a finding the brief does not have.
+    expect(proofSourceIds('surgery:made_up_check', [], { id: other, lane: 'surgery' }).ok).toBe(false);
   });
 });

@@ -361,7 +361,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         const { proofSourceIds } = await import('./observatory/proof.logic');
         const source = proofSourceIds(key, briefIds, requested);
-        if (!source.ok) return res.status(requested ? 400 : 404).json({ message: source.error });
+        if (!source.ok) return res.status(briefIds.length ? 400 : 404).json({ message: source.error });
         started = true;
         const placed = await startPhoneProof(key, source.ids);
         if (!placed.ok) return res.status(503).json({ message: `Proof call not placed: ${placed.error}` });

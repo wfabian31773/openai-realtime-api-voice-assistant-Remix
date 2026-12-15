@@ -52,7 +52,9 @@ export function proofSourceIds(
 ): { ok: true; ids: string[] } | { ok: false; error: string } {
   const parsed = parseCategoryKey(categoryKey);
   if (!parsed) return { ok: false, error: "bad category key" };
-  if (!requested) return briefIds.length ? { ok: true, ids: briefIds } : { ok: false, error: "No example calls for this finding" };
+  // Only a finding the brief has today: a named call never stands in for one.
+  if (!briefIds.length) return { ok: false, error: "No example calls for this finding" };
+  if (!requested) return { ok: true, ids: briefIds };
   if (!CALL_LOG_ID.test(requested.id)) return { ok: false, error: "callLogId is not a call id" };
   if (requested.lane !== parsed.slug) return { ok: false, error: `that call was not answered on the ${parsed.slug} line` };
   return { ok: true, ids: [requested.id] };
