@@ -99,13 +99,15 @@ describe('the corpus: optical refills filed "not known" with no question asked',
 
 describe('guards', () => {
   it('a real answer is never treated as a placeholder', () => {
-    for (const v of ['latanoprost', 'CVS on Foothill', 'Walgreens near Mason', 'the one on file', 'Know-Rx Pharmacy']) {
+    for (const v of ['latanoprost', 'CVS on Foothill', 'Walgreens near Mason', 'the one on file', 'Know-Rx Pharmacy',
+      // A partial answer keeps what the caller did say (Codex P2 on #608).
+      'latanoprost, dosage unknown', 'CVS on Main, phone number not known', 'timolol (strength not sure)']) {
       expect(answered(v), v).toBe(true);
     }
   });
 
   it('placeholders the agent writes are not answers', () => {
-    for (const v of ['not known', 'Not Known', 'unknown', 'not specified', 'caller not sure', 'N/A', 'none', 'eye drops - name not known', 'no lo sabe', 'desconocida', '', '   ']) {
+    for (const v of ['not known', 'Not Known', 'unknown', 'not specified', 'caller not sure', 'N/A', 'none', 'eye drops - name not known', 'no lo sabe', 'desconocida', '', '   ', '-', '?']) {
       expect(answered(v), v).toBe(false);
     }
   });

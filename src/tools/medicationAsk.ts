@@ -117,11 +117,29 @@ function given(value: string): boolean {
  * files as the caller's "I don't know".
  */
 const A_PLACEHOLDER =
-  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|name\s+not|no\s+(?:lo\s+)?sabe|desconocid[oa])\b|^\s*(?:none|n\/?a|-+|\?+)\s*$/i;
+  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|none|no\s+(?:lo\s+)?sabe|desconocid[oa])\b/gi;
+/**
+ * Words that say only WHAT is unknown ("eye drops - name not known"). Any
+ * other word left over is something the caller said ("latanoprost, dosage
+ * unknown", "CVS on Main, phone not known"), so the field is an answer
+ * (Codex P2 on #608).
+ */
+const SAYS_ONLY_WHAT_IS_UNKNOWN = new Set([
+  'the', 'a', 'an', 'his', 'her', 'their', 'my', 'of', 'by', 'caller', 'patient', 'name', 'names', 'is', 'was',
+  'eye', 'eyes', 'drop', 'drops', 'medication', 'medications', 'medicine', 'pharmacy', 'ointment',
+  'prescription', 'prescribed', 'gotas', 'farmacia', 'medicamento', 'nombre', 'el', 'la', 'de',
+]);
+
+function onlyAPlaceholder(value: string): boolean {
+  if (!/[\p{L}\p{N}]/u.test(value)) return true;
+  if (!value.match(A_PLACEHOLDER)) return false;
+  const left = fold(value.replace(A_PLACEHOLDER, ' ')).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
+  return left.every((w) => SAYS_ONLY_WHAT_IS_UNKNOWN.has(w));
+}
 
 /** A field that holds what the caller said, not a placeholder the agent filled. */
 export function answered(value: string): boolean {
-  return given(value) && !A_PLACEHOLDER.test(value);
+  return given(value) && !onlyAPlaceholder(value);
 }
 
 /**
