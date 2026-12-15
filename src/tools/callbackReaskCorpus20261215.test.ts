@@ -5,8 +5,7 @@
  * Hub call 0f59d633). The agent read the caller's number back, the caller
  * said "Yes", and the filing gate (callbackConfirm.ts) still asked "Is the
  * number ending in … the best one to reach you?", because a word like
- * "office" or "ticket" sat in an EARLIER sentence of the read-back turn, or
- * the read-back said "the number ending 7751" without "in".
+ * "office" or "ticket" sat in an EARLIER sentence of the read-back turn.
  *
  * In the 14 days to 2026-12-15, 43 of the 590 calls the gate asked had
  * already heard a yes to that number. This reads 22 of them as confirmed.
@@ -46,10 +45,6 @@ describe('a yes to the read-back sentence confirms the number (real calls, synth
     });
   }
 
-  it('"the number ending 0142" without "in" is a read-back', () => {
-    const heard = heardAfter("I can put that in for the optical team. Is the number ending 0142 the best one to reach you?", 'Yeah.');
-    expect(wasConfirmed(heard, NUMBER)).toBe(true);
-  });
 });
 
 describe('what stays unconfirmed', () => {
@@ -94,6 +89,10 @@ describe('what stays unconfirmed', () => {
 
   it('a question about something else that is "still" true confirms nothing (Codex round 9 on #609)', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Is your number 626-555-0142 still disconnected?'), NUMBER)).toBe(false);
+  });
+
+  it('a second question joined with "and" reads nothing (Codex round 11 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Is 626-555-0142 the best number to reach you and are you available tomorrow?'), NUMBER)).toBe(false);
   });
 
   it('the validation must itself be the question (Codex round 10 on #609)', () => {

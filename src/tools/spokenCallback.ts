@@ -92,8 +92,7 @@ const CALLER_SAYS_ITS_THEIRS = /\b(call me|reach me|text me|my (cell|cellphone|p
 const READ_BACK_CUE = /\b(reach you|call you|callback|call back|best number|your (phone|number|cell|callback)|confirm|correct|is that right|devolucion|comunicarnos|comunicarse|su (numero|telefono|celular)|llamarle|contactarle|confirmo|confirmar|mejor numero|correcto)\b/;
 const YES = /\b(yes|yeah|yep|yup|correct|right|that'?s it|that'?s me|sure|uh huh|mm hmm|si|correcto|exacto|eso es|asi es|claro|perfecto|ok|okay)\b/;
 const TAKES_IT_BACK = /\b(no|nope|not|wrong|incorrect|different|actually|other|wait|instead|old|outdated|mal|equivocado|equivocada|incorrecta|viejo|anterior)\b/;
-// "the number ending 7751" (no "in") is a read-back too (v332, Observatory 2026-12-15).
-const ENDING_IN = /\b(?:ending in|ending|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
+const ENDING_IN = /\b(?:ending in|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
 
 /**
  * THE READ-BACK IS THE SENTENCE THAT HOLDS THE NUMBER (v332).
@@ -151,7 +150,7 @@ function sentenceReadBack(text: string): string[] | null {
   // ...and be that question from its first word, with no other question
   // hung on it ("If 626-… is the best number, do you need an interpreter?";
   // Codex round 10 on #609).
-  if (!/^(?:and |so |just to confirm,? |to confirm,? )?(?:is|can|may|could|should|shall|es|does)\b/.test(asked) || /,\s*(?:and |but |so )?(?:do|does|are|can|could|would|will|should|did|have|is) (?:you|we|they|i)\b/.test(asked)) return null;
+  if (!/^(?:and |so |just to confirm,? |to confirm,? )?(?:is|can|may|could|should|shall|es|does)\b/.test(asked) || /(?:,\s*|\b(?:and|but|or)\s+)(?:and |but |so )?(?:do|does|are|can|could|would|will|should|did|have|is) (?:you|we|they|i)\b/.test(asked)) return null;
   // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
   // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);

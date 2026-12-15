@@ -2826,8 +2826,8 @@ import { callEnvironment } from "./callRecord";
  *
  * v332 callback-yes-in-the-sentence (Observatory fix loop, 2026-12-15): a yes
  * to the sentence that reads the callback number back confirms it, even when
- * another sentence of the same turn names an office, a ticket or an order;
- * "the number ending 7751" is a read-back too (tools/spokenCallback.ts). The
+ * another sentence of the same turn names an office, a ticket or an order
+ * (tools/spokenCallback.ts). The
  * filing gate stops asking for a number the caller already confirmed. No
  * migration. Above v331 (main); v326 is held by an open PR.
  */
