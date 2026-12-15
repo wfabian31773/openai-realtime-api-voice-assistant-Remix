@@ -92,6 +92,10 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Are both your numbers ending 0142 and ending 0199 still active?'), NUMBER)).toBe(false);
   });
 
+  it('a question about something else that is "still" true confirms nothing (Codex round 9 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Is your number 626-555-0142 still disconnected?'), NUMBER)).toBe(false);
+  });
+
   it('"is that okay" must be the whole question (Codex P2 on #609, round 4)', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Is that okay if we call tomorrow?'), NUMBER)).toBe(false);
   });

@@ -120,7 +120,7 @@ const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|your (phone|number|cell|ca
 const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one|the 1|that 1)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one|1)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
 /** "Is 626-… the best number to reach you?" / "Is the best number to reach you still …?" */
 // fold() has turned "one" into "1" by now.
-const ASKS_IF_THE_NUMBER_IS_RIGHT = /\b(?:best|right|correct|good)\b.{0,20}\b(?:number|one|1)\b.{0,40}\?\s*$|\b(?:number|one|1)\b.{0,30}\bstill\b.{0,60}\?\s*$|^(?:can|may|could|should|shall) (?:i|we|they|the team|someone) (?:reach|call) you(?: back)? at (?:the |this |that )?(?:number )?(?:ending(?: in)? )?[\d\s,.-]+\?$/;
+const ASKS_IF_THE_NUMBER_IS_RIGHT = /\b(?:best|right|correct|good)\b.{0,20}\b(?:number|one|1)\b.{0,40}\?\s*$|\bbest (?:number|one|1)\b.{0,30}\bstill\b.{0,60}\?\s*$|^(?:can|may|could|should|shall) (?:i|we|they|the team|someone) (?:reach|call) you(?: back)? at (?:the |this |that )?(?:number )?(?:ending(?: in)? )?[\d\s,.-]+\?$/;
 /** "Is that still good?" after the read-back. */
 const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one|the 1)(?: for you)?[?.!]?$|^(?:is that|does that) (?:still )?(?:work|sound right)(?: for you)?[?.!]?$|^(?:es|sigue siendo) (?:correcto|ese)[?.!]?$/;
 
