@@ -599,8 +599,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       if (!found || !digits) return twimlResponse(200, `${say(PROVIDER_WHISPER_MISSED_LINE)}<Hangup/>`);
       found.a.providerJoined = true;
       await event(found.s, "provider_joined", { attempt: found.a.n });
-      // An empty reply ends the whisper and Twilio joins the two calls.
-      return twimlResponse(200, say("Connecting you now."));
+      // An empty reply ends the whisper and Twilio joins the two calls at once.
+      return twimlResponse(200, "");
     },
 
     async bridgeDone(req) {
@@ -609,11 +609,15 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       const found = find(req);
       if (!found) return twimlResponse(200, "<Hangup/>");
       const { s, a } = found;
-      if (a.providerJoined) {
+      const dialStatus = field(req.body as Record<string, unknown>, "DialCallStatus").trim().toLowerCase();
+      const bridged = field(req.body as Record<string, unknown>, "DialBridged").trim().toLowerCase();
+      // Connected only when Twilio says the two calls were joined: a key
+      // press followed by a hang-up before the join is a missed bridge
+      // (Codex review). Twilio's DialBridged says so; without it, completed.
+      if (a.providerJoined && (bridged ? bridged === "true" : dialStatus === "completed")) {
         await ended(s, a, "connected");
         return twimlResponse(200, "<Hangup/>");
       }
-      const dialStatus = field(req.body as Record<string, unknown>, "DialCallStatus").trim().toLowerCase();
       log(`[ON-CALL] escalation ${s.escalationId}: the provider did not join the bridge (${dialStatus || "no status"})`);
       await ended(s, a, "provider_missed");
       return twimlResponse(200, `${say(PATIENT_PROVIDER_MISSED_LINE)}<Hangup/>`);
@@ -633,7 +637,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       if (a.human) {
         // A person answered: the bridge's own webhook settles it. A patient who
         // hung up while holding, before the provider joined, lands here.
-        await ended(s, a, a.providerJoined ? "connected" : "provider_missed");
+        // Only the bridge's own webhook can say the calls were joined.
+        await ended(s, a, "provider_missed");
         return okEmpty;
       }
       const outcome: PatientCallOutcome =

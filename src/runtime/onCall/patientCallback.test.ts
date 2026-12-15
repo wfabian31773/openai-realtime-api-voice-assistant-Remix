@@ -215,9 +215,10 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(ackUrl).toContain(PROVIDER_WHISPER_ACK_PATH);
     const ack = await h.cb.whisperAck(signed(ackUrl, { Digits: "1" }));
     expect(ack.body).not.toContain("Hangup");
+    expect(ack.body).not.toContain("<Say");
     const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
     expect(doneUrl).toContain(PATIENT_BRIDGE_DONE_PATH);
-    await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "completed" }));
+    await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "completed", DialBridged: "true" }));
     expect(h.cb.active()).toBe(0);
     expect(h.patientTexts).toHaveLength(0);
   });
@@ -387,6 +388,23 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(h.patientTexts).toHaveLength(1);
     expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
     expect(h.cb.active()).toBe(0);
+  });
+
+  it("Codex round 5: a key press then a hang-up before the join is a missed bridge, not a connection", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    const answer = await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
+    const whisperUrl = /<Number url="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
+    const whisper = await h.cb.whisper(signed(whisperUrl, {}));
+    const ackUrl = /action="([^"]+)"/.exec(whisper.body)![1].replace(/&amp;/g, "&");
+    await h.cb.whisperAck(signed(ackUrl, { Digits: "1" }));
+    const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
+    await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "completed", DialBridged: "false" }));
+    expect(h.patientTexts).toHaveLength(1);
+    expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
+    expect(h.patientTexts[0].body).toContain("could not connect you");
   });
 
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
