@@ -55,6 +55,7 @@ const REVIEWED: Array<[file: string, wording: string, why: string]> = [
   ['src/runtime/voiceWebhook.ts', '"Please call us back when you can. Goodbye."', 'RULING NEEDED: a caller the line cannot hear at all'],
   ['src/agents/afterHoursAgent.ts', "I'm having difficulty understanding you. Please call back or dial 911", 'RULING NEEDED: a caller who cannot be understood after several tries'],
   ['src/agents/answeringServiceAgent.ts', '"I\'m having trouble hearing you. Please call back if you need assistance."', 'RULING NEEDED: second unclear response'],
+  ['src/runtime/onCall/patientCallback.ts', 'If you still need help, please call us back at ${prettyPhone(clinicNumber)}.', "Wayne, 2026-12-15: the text after 3 failed callback attempts tells the patient they can call back"],
   ['src/agents/noIvrAgent.ts', '"I\'m having trouble hearing you. If you need assistance, please call back."', 'RULING NEEDED: second unclear response (legacy body; the Grok body has none)'],
 ];
 

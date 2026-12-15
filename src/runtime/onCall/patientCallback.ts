@@ -189,7 +189,7 @@ export const PATIENT_HOLD_LINE = (who: string) =>
 export const PATIENT_PROVIDER_MISSED_LINE =
   "We're sorry, the doctor could not join the call just now. The doctor will call you back shortly. Thank you, goodbye.";
 export const PATIENT_UNKNOWN_SESSION_LINE =
-  "This is Azul Vision returning your call. We're sorry, we could not connect you just now. If you still need help, please call us back at this number. Goodbye.";
+  "This is Azul Vision returning your call. We're sorry, we could not connect you just now. The on-call doctor has your number. Goodbye.";
 export const PROVIDER_WHISPER_LINE =
   "Azul Vision on-call. Your urgent patient answered and is holding. Press any key to be connected.";
 export const PROVIDER_WHISPER_MISSED_LINE = "No key was pressed, so you were not connected. Goodbye.";
