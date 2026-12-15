@@ -81,6 +81,7 @@ describe('what stays unconfirmed', () => {
     const heard = heardAfter('I found your ticket. Should we reach you at 626-555-0142 or 626-555-0199?');
     expect(wasConfirmed(heard, NUMBER)).toBe(false);
     expect(wasConfirmed(heard, '6265550199')).toBe(false);
+    expect(wasConfirmed(heardAfter('I found your ticket. Should we call you at 626-555-0142 or the number ending 7751?'), NUMBER)).toBe(false);
   });
 
   it('"is that okay" must be the whole question (Codex P2 on #609, round 4)', () => {

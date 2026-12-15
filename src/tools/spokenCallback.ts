@@ -141,9 +141,11 @@ function sentenceReadBack(text: string): string[] | null {
   // best number…?"), not something else that mentions calling (Codex P2 on #609).
   const asked = sentences[sentences.length - 1];
   if (asked !== sentences[last] && !STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked)) return null;
-  // One number only: "…at 626-… or 626-…?" answered "yes" chose neither (Codex P1 on #609, round 5).
+  // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
+  // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);
-  if (full.length > 1) return null;
+  const suffix = ENDING_IN.exec(sentences[last]);
+  if (full.length > 1 || (full.length && suffix) || /\b(?:or|o)\b/.test(sentences[last])) return null;
   if (full.length) return full;
   const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
   return tail && tail.length === 4 ? [`tail:${tail}`] : null;
