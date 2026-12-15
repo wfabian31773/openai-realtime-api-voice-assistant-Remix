@@ -105,6 +105,10 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Is that the number you want removed?'), NUMBER)).toBe(false);
   });
 
+  it('an old number, or an ask for a new one, reads nothing (Codex round 14 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I checked with the office. Your old number is 626-555-0142. Can you give me the best number to reach you?'), NUMBER)).toBe(false);
+  });
+
   it('the validation must itself be the question (Codex round 10 on #609)', () => {
     expect(wasConfirmed(heardAfter('The office is closed. If 626-555-0142 is the best number to reach you, do you need an interpreter?'), NUMBER)).toBe(false);
   });

@@ -152,7 +152,9 @@ function sentenceReadBack(text: string): string[] | null {
   // Codex round 10 on #609).
   if (!/^(?:and |so |just to confirm,? |to confirm,? )?(?:is|can|may|could|should|shall|es|does)\b/.test(asked) || /(?:,\s*|\b(?:and|but|or)\s+)(?:and |but |so )?(?:do|does|are|can|could|would|will|should|did|have|is|was)\b/.test(asked)
     // A negated read-back ("…no longer the best number…?") is never a yes to the number (Codex round 12 on #609).
-    || /\b(?:no longer|not|isn'?t|aren'?t|wasn'?t|never|anymore|ya no|no es)\b/.test(sentences.slice(last).join(' '))) return null;
+    || /\b(?:no longer|not|isn'?t|aren'?t|wasn'?t|never|anymore|old|previous|former|outdated|ya no|no es)\b/.test(sentences.slice(last).join(' '))
+    // A request for a number is not a read-back of one (Codex round 14 on #609).
+    || /\b(?:give|tell|share|provide|send) (?:me|us)\b|\bwhat(?:'s| is)\b/.test(asked)) return null;
   // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
   // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);
