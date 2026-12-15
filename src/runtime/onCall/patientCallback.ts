@@ -685,11 +685,11 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         // provider who pressed the key is left to it (or to the bridge guard),
         // since this status can arrive first (Codex review).
         if (a.providerJoined) {
-          // Twilio can skip the Dial action when the patient hangs up after
-          // the join: settle it as connected shortly after instead of waiting
-          // an hour (Codex review).
+          // Twilio can skip the Dial action when the patient hangs up: settle
+          // it shortly after instead of waiting an hour, as unconfirmed, so the
+          // provider is asked to check (Codex review).
           setTimer(() => {
-            if (!a.outcome) void ended(s, a, "connected").catch(() => undefined);
+            if (!a.outcome) void ended(s, a, "unconfirmed").catch(() => undefined);
           }, BRIDGE_RECONCILE_MS);
           return okEmpty;
         }
