@@ -135,6 +135,8 @@ const SAYS_ONLY_WHAT_IS_UNKNOWN = new Set([
   'any', 'two', 'y', 'o', 'todavia', 'aun', 'who', 'he', 'she', 'they', 'it', 'i', 'lo', 'cual', 'ella', 'to', 'for', 'with', 'from', 'me', 'us', 'them', 'him',
   // What a possessive leaves once the apostrophe is gone ("patient's"; Codex P2 on #608, round 5).
   's',
+  // Spanish articles and possessives (Codex P2 on #608, round 6).
+  'los', 'las', 'del', 'al', 'su', 'sus', 'un', 'una', 'que', 'usa', 'paciente', 'medicina', 'pomada', 'receta',
 ]);
 
 function onlyAPlaceholder(value: string): boolean {

@@ -113,7 +113,7 @@ describe('guards', () => {
       // "Does not know" in its spellings (Codex P2 on #608, round 3).
       'patient does not know', "caller doesn't know", "don't remember", 'no sé', 'no se', 'no lo recuerda',
       // Round 4.
-      'pharmacy unknown to caller', 'medication name unknown to patient', "patient's pharmacy unknown", 'patient’s drops not known']) {
+      'pharmacy unknown to caller', 'medication name unknown to patient', "patient's pharmacy unknown", 'patient’s drops not known', 'nombre de las gotas desconocido', 'el paciente no sabe el nombre de la farmacia']) {
       expect(answered(v), v).toBe(false);
     }
   });
