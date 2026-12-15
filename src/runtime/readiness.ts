@@ -2830,9 +2830,16 @@ import { callEnvironment } from "./callRecord";
  * (tools/spokenCallback.ts). The
  * filing gate stops asking for a number the caller already confirmed. No
  * migration. Above v331 (main); v326 is held by an open PR.
+ *
+ * v333 day-before-howto (Wayne, 2026-12-15): the day-before on-call notice
+ * tells the provider how the on-call system works (onCall/dayBeforeNotice.ts):
+ * the email gets a "How it works" section, the text one how-to sentence and
+ * stays GSM-7 within 4 segments. Item 3 names the "Call patient" link when
+ * ON_CALL_PATIENT_CALLER_ID is set, the "Taken? Tap" link otherwise. No
+ * migration. Above v332 (main); v326 is held by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v332-callback-yes-in-the-sentence-20261215";
+  "voice-runtime-v333-day-before-howto-20261215";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
