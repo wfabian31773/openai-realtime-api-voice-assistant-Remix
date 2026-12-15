@@ -218,6 +218,9 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(ack.body).not.toContain("<Say");
     const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
     expect(doneUrl).toContain(PATIENT_BRIDGE_DONE_PATH);
+    // The patient leg's status can arrive before the bridge's: it settles nothing.
+    await h.cb.status(signed(h.patientCalls[0].statusCallback, { CallStatus: "completed", AnsweredBy: "human" }));
+    expect(h.patientTexts).toHaveLength(0);
     await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "completed", DialBridged: "true" }));
     expect(h.cb.active()).toBe(0);
     expect(h.patientTexts).toHaveLength(0);

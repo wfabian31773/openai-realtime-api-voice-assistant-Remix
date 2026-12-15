@@ -524,6 +524,9 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       const t = await deps.take(escalationId, levelIndex);
       if (t === "already_taken") return "already_taken";
       if (t === "closed") return "closed";
+      // Stopped while the take was written: the patient is this provider's, but
+      // nobody will call them, so say so (Codex review).
+      if (stopped) return "no_number";
       // Two taps in the same instant: only one starts the calls.
       if (byEscalation.has(escalationId)) return "already_calling";
       log(`[ON-CALL] escalation ${escalationId}: level ${levelIndex} tapped Call patient; the chain is closed and the patient is being called`);
@@ -637,7 +640,10 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       if (a.human) {
         // A person answered: the bridge's own webhook settles it. A patient who
         // hung up while holding, before the provider joined, lands here.
-        // Only the bridge's own webhook can say the calls were joined.
+        // Only the bridge's own webhook can say the calls were joined. A
+        // provider who pressed the key is left to it (or to the bridge guard),
+        // since this status can arrive first (Codex review).
+        if (a.providerJoined) return okEmpty;
         await ended(s, a, "provider_missed");
         return okEmpty;
       }
