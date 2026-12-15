@@ -70,6 +70,7 @@ describe('what stays unconfirmed', () => {
 
   it('"best number" alone does not say whose number it is (Codex P1 on #609, round 2)', () => {
     expect(wasConfirmed(heardAfter('Let me confirm the pharmacy number. Is 626-555-0142 the best number?'), NUMBER)).toBe(false);
+    expect(wasConfirmed(heardAfter('Let me confirm the pharmacy number. Is 626-555-0142 the callback number?'), NUMBER)).toBe(false);
   });
 
   it('a follow-up about calling, not about the number, confirms nothing (Codex P2 on #609, round 2)', () => {

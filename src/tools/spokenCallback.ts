@@ -115,7 +115,7 @@ const ENDING_IN = /\b(?:ending in|ending|ends in|ending with|last four|termina e
  * that right?" is not a cue: the same words read back fax numbers.)
  */
 /** A cue that the number is the CALLER's own (not a bare "correct?"). */
-const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|callback number|your (phone|number|cell|callback)|su (numero|telefono|celular)|llamarle|contactarle|comunicarnos con usted)\b/;
+const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|your (phone|number|cell|callback)|su (numero|telefono|celular)|llamarle|contactarle|comunicarnos con usted)\b/;
 /** "Is that the best number for them to call you back?" */
 const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
 /** "Is that still good?" after the read-back. */
