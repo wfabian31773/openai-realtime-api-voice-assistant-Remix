@@ -8,8 +8,20 @@ import type { GrokToolDefinition } from "../wireTypes";
 
 export const REQUEST_TIMEOUT_MS = 120_000;
 
-export function chatCompletionsClient(opts: { url: string; label: string; apiKey: string; model: string }): RegressionModelClient {
-  const { url, label, apiKey, model } = opts;
+/**
+ * OpenAI's reasoning models refuse function tools on /v1/chat/completions
+ * unless reasoning is off: "Function tools with reasoning_effort are not
+ * supported for gpt-5.6-luna … set reasoning_effort to 'none'" (400, every
+ * text proof on 2026-12-15). xAI takes no such field.
+ */
+export function chatCompletionsClient(opts: {
+  url: string;
+  label: string;
+  apiKey: string;
+  model: string;
+  reasoningEffort?: "none";
+}): RegressionModelClient {
+  const { url, label, apiKey, model, reasoningEffort } = opts;
   return {
     async chat({ system, tools, messages }) {
       const body = {
@@ -36,6 +48,7 @@ export function chatCompletionsClient(opts: { url: string; label: string; apiKey
           type: "function",
           function: { name: t.name, description: t.description, parameters: t.parameters },
         })),
+        ...(reasoningEffort && tools.length ? { reasoning_effort: reasoningEffort } : {}),
       };
       const res = await fetch(url, {
         method: "POST",
@@ -83,5 +96,5 @@ export function proofModelConfig(env: Record<string, string | undefined> = proce
 export function proofModelClient(cfg: ProofModelConfig): RegressionModelClient {
   return cfg.provider === "xai"
     ? chatCompletionsClient({ url: "https://api.x.ai/v1/chat/completions", label: "xAI", apiKey: cfg.apiKey, model: cfg.model })
-    : chatCompletionsClient({ url: "https://api.openai.com/v1/chat/completions", label: "OpenAI", apiKey: cfg.apiKey, model: cfg.model });
+    : chatCompletionsClient({ url: "https://api.openai.com/v1/chat/completions", label: "OpenAI", apiKey: cfg.apiKey, model: cfg.model, reasoningEffort: "none" });
 }
