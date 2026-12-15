@@ -2823,9 +2823,16 @@ import { callEnvironment } from "./callRecord";
  * the provider, who presses a key to join. 3 patient calls, then the patient
  * is texted to call back. Dormant until ON_CALL_PATIENT_CALLER_ID is set. No
  * migration. Above v330 (main); v326 is held by an open PR. (Was v329 on its PR.)
+ *
+ * v332 callback-yes-in-the-sentence (Observatory fix loop, 2026-12-15): a yes
+ * to the sentence that reads the callback number back confirms it, even when
+ * another sentence of the same turn names an office, a ticket or an order
+ * (tools/spokenCallback.ts). The
+ * filing gate stops asking for a number the caller already confirmed. No
+ * migration. Above v331 (main); v326 is held by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v331-on-call-call-patient-20261215";
+  "voice-runtime-v332-callback-yes-in-the-sentence-20261215";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

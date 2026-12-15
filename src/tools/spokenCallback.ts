@@ -94,6 +94,77 @@ const YES = /\b(yes|yeah|yep|yup|correct|right|that'?s it|that'?s me|sure|uh huh
 const TAKES_IT_BACK = /\b(no|nope|not|wrong|incorrect|different|actually|other|wait|instead|old|outdated|mal|equivocado|equivocada|incorrecta|viejo|anterior)\b/;
 const ENDING_IN = /\b(?:ending in|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
 
+/**
+ * THE READ-BACK IS THE SENTENCE THAT HOLDS THE NUMBER (v332).
+ *
+ * Observatory `surgery:question_repetition` (2026-12-12): "…the Pasadena
+ * office is where you've been seen before. Is 626-… the best number for them
+ * to reach you at?" answered "Yes" was not read as a confirmation, because
+ * "office" sat in an EARLIER sentence of the same turn; the gate then asked
+ * the caller to confirm the same number again (43 of 590 gated calls in 14
+ * days asked again after a yes).
+ *
+ * A turn the whole-turn test skips is read again from the last sentence that
+ * holds the number: that sentence and at most one after it (the question the
+ * caller answers) are the read-back. It must carry a callback cue and must
+ * name nobody else's number. Affirmative only: a turn the whole-turn test
+ * already reads is read exactly as before. Only the numbers in that window
+ * are read back: "Our office number is …. Is … the best number to reach
+ * you?" confirms the second number, never the office's. (A bare "Did I get
+ * that right?" is not a cue: the same words read back fax numbers.)
+ */
+/** A cue that the number is the CALLER's own (not a bare "correct?"). */
+const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|your (phone|number|cell|callback)|su (numero|telefono|celular)|llamarle|contactarle|comunicarnos con usted)\b/;
+/** "Is that the best number for them to call you back?" */
+const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one|the 1|that 1)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one|1)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best|right|correct|mejor) (?:number|numero)\b/;
+/** "Is 626-… the best number to reach you?" / "Is the best number to reach you still …?" */
+// fold() has turned "one" into "1" by now.
+const ASKS_IF_THE_NUMBER_IS_RIGHT = /\b(?:best|right|correct|good)\b.{0,20}\b(?:number|one|1)\b.{0,40}\?\s*$|\bbest (?:number|one|1)\b.{0,30}\bstill\b.{0,60}\?\s*$|^(?:can|may|could|should|shall) (?:i|we|they|the team|someone) (?:reach|call) you(?: back)? at (?:the |this |that )?(?:number )?(?:ending(?: in)? )?[\d\s,.-]+\?$/;
+/** "Is that still good?" after the read-back. */
+const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one|the 1)(?: for you)?[?.!]?$|^(?:is that|does that) (?:still )?(?:work|sound right)(?: for you)?[?.!]?$|^(?:es|sigue siendo) (?:correcto|ese)[?.!]?$/;
+
+function sentenceReadBack(text: string): string[] | null {
+  const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
+  let last = -1;
+  for (let k = 0; k < sentences.length; k += 1) {
+    const full = phoneNumbersIn(sentences[k]);
+    const tail = ENDING_IN.exec(sentences[k])?.[1]?.replace(/\D/g, '');
+    if (full.length || (tail && tail.length === 4)) last = k;
+  }
+  if (last < 0 || sentences.length - last > 2) return null;
+  const window = sentences.slice(last).join(' ')
+    .replace(/\b(?:for|on|about|regarding) (?:this|your|the) (?:ticket|request|case|order|claim)\b/g, ' ');
+  // Earlier sentences are dropped, so whose number it is must be said in the
+  // window itself ("…the pharmacy number. Is … correct?" is not ours; Codex
+  // P1 on #609), and the question the caller answered, the turn's last
+  // sentence, must be about the callback (Codex P2 on #609).
+  if (NOT_THE_CALLERS.test(window) || !CALLERS_OWN_NUMBER_CUE.test(window)) return null;
+  // A separate question must ask whether THE NUMBER is right ("Is that the
+  // best number…?"), not something else that mentions calling (Codex P2 on #609).
+  const asked = sentences[sentences.length - 1];
+  // The question answered must ask whether the number is right, in its own
+  // sentence or in the number's ("Is 626-… the best number to reach you?"),
+  // never something else said in the same breath ("Before we call you at
+  // 626-…, do you need an interpreter?"; Codex rounds 3-8 on #609).
+  if (!STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked) && !ASKS_IF_THE_NUMBER_IS_RIGHT.test(asked)) return null;
+  // ...and be that question from its first word, with no other question
+  // hung on it ("If 626-… is the best number, do you need an interpreter?";
+  // Codex round 10 on #609).
+  if (!/^(?:and |so |just to confirm,? |to confirm,? )?(?:is|can|may|could|should|shall|es|does)\b/.test(asked) || /(?:,\s*|\b(?:and|but|or)\s+)(?:and |but |so )?(?:do|does|are|can|could|would|will|should|did|have|is|was)\b/.test(asked)
+    // A negated read-back ("…no longer the best number…?") is never a yes to the number (Codex round 12 on #609).
+    || /\b(?:no longer|not|isn'?t|aren'?t|wasn'?t|never|anymore|old|previous|former|outdated|ya no|no es)\b/.test(sentences.slice(last).join(' '))
+    // A request for a number is not a read-back of one (Codex round 14 on #609).
+    || /\b(?:give|tell|share|provide|send) (?:me|us)\b|\b(?:can|may|could) (?:i|we) (?:get|have|grab|take)\b|\bwhat(?:'s| is)\b/.test(asked)) return null;
+  // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
+  // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
+  const full = phoneNumbersIn(sentences[last]);
+  const suffixes = sentences[last].match(new RegExp(ENDING_IN.source, 'g')) ?? [];
+  if (full.length > 1 || suffixes.length > 1 || (full.length && suffixes.length) || /\b(?:or|o)\b/.test(sentences.slice(last).join(' '))) return null;
+  if (full.length) return full;
+  const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
+  return tail && tail.length === 4 ? [`tail:${tail}`] : null;
+}
+
 type Line = { role: 'agent' | 'caller'; text: string };
 
 function parse(lines: readonly string[]): Line[] {
@@ -158,10 +229,12 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       // "…to reach you for this ticket?" is still a read-back of the callback
       // (Codex P1 on #577, e008c5fc): what the call is about is not whose number it is.
       const cueText = turn.text.replace(/\b(?:for|on|about|regarding) (?:this|your|the) (?:ticket|request|case|order|claim)\b/g, ' ');
-      if (!READ_BACK_CUE.test(cueText) || NOT_THE_CALLERS.test(cueText)) continue;
+      const wholeTurn = READ_BACK_CUE.test(cueText) && !NOT_THE_CALLERS.test(cueText);
+      const inSentence = wholeTurn ? null : sentenceReadBack(turn.text);
+      if (!wholeTurn && !inSentence) continue;
+      const readBack = inSentence ?? (full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : []);
       const answer = turns.slice(i + 1).find((t) => t.role === 'caller' || t.role === 'agent');
       if (!answer || answer.role !== 'caller') continue;
-      const readBack = full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : [];
       // A "no" rejects the read-back number even when the reply gives another,
       // and even when that other is not one we would file ("no, call my
       // office at …"; Codex P1 on #577).
