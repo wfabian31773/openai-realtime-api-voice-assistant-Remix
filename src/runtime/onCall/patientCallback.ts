@@ -206,9 +206,10 @@ export const PROVIDER_WHISPER_LINE =
   "Azul Vision on-call. Your urgent patient answered and is holding. Press any key to be connected.";
 export const PROVIDER_WHISPER_MISSED_LINE = "No key was pressed, so you were not connected. Goodbye.";
 
-export function patientExhaustedSms(clinicNumber: string): string {
+export function patientExhaustedSms(clinicNumber: string, callsThatRang = PATIENT_CALL_ATTEMPTS): string {
+  const times = callsThatRang === 1 ? "once" : callsThatRang === 2 ? "twice" : `${callsThatRang} times`;
   return (
-    `Azul Vision: We tried to call you back ${PATIENT_CALL_ATTEMPTS} times about your after-hours call and could not reach you. ` +
+    `Azul Vision: We tried to call you back ${times} about your after-hours call and could not reach you. ` +
     `If you still need help, please call us back at ${prettyPhone(clinicNumber)}.`
   );
 }
@@ -480,7 +481,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       await sms(s, s.providerPhone, deps.providerCallerId, providerNotPlacedSms(s.mode), "provider calls-not-placed");
       return;
     }
-    const patientTexted = await sms(s, s.patientPhone, deps.clinicNumber, patientExhaustedSms(deps.clinicNumber), "patient attempts-exhausted");
+    const patientTexted = await sms(s, s.patientPhone, deps.clinicNumber, patientExhaustedSms(deps.clinicNumber, s.attempts.length - failed), "patient attempts-exhausted");
     if (stopped) return;
     // Codex P1: a provider is never told the patient was texted when that text failed.
     await sms(s, s.providerPhone, deps.providerCallerId, providerExhaustedSms(s.mode, patientTexted, failed), "provider attempts-exhausted");
@@ -618,7 +619,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         `<Dial callerId="${xmlEscape(deps.providerCallerId)}" timeout="${PROVIDER_BRIDGE_RING_SECONDS}" ` +
         `timeLimit="${BRIDGE_CALL_LIMIT_SECONDS}" action="${xmlEscape(url(PATIENT_BRIDGE_DONE_PATH, s, a.n))}" method="POST">` +
         `<Number url="${xmlEscape(url(PROVIDER_WHISPER_PATH, s, a.n))}" method="POST">${xmlEscape(s.providerPhone)}</Number></Dial>`;
-      await event(s, "patient_answered", { attempt: a.n, answeredBy: a.answeredBy });
+      // Best effort, never awaited: the TwiML must not wait on the database (Codex review).
+      void event(s, "patient_answered", { attempt: a.n, answeredBy: a.answeredBy });
       return twimlResponse(200, `${say(PATIENT_HOLD_LINE(who))}${dial}`);
     },
 
@@ -641,7 +643,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       const digits = field(req.body as Record<string, unknown>, "Digits").trim();
       if (!found || !digits) return twimlResponse(200, `${say(PROVIDER_WHISPER_MISSED_LINE)}<Hangup/>`);
       found.a.providerJoined = true;
-      await event(found.s, "provider_joined", { attempt: found.a.n });
+      void event(found.s, "provider_joined", { attempt: found.a.n });
       // An empty reply ends the whisper and Twilio joins the two calls at once.
       return twimlResponse(200, "");
     },
