@@ -92,7 +92,45 @@ const CALLER_SAYS_ITS_THEIRS = /\b(call me|reach me|text me|my (cell|cellphone|p
 const READ_BACK_CUE = /\b(reach you|call you|callback|call back|best number|your (phone|number|cell|callback)|confirm|correct|is that right|devolucion|comunicarnos|comunicarse|su (numero|telefono|celular)|llamarle|contactarle|confirmo|confirmar|mejor numero|correcto)\b/;
 const YES = /\b(yes|yeah|yep|yup|correct|right|that'?s it|that'?s me|sure|uh huh|mm hmm|si|correcto|exacto|eso es|asi es|claro|perfecto|ok|okay)\b/;
 const TAKES_IT_BACK = /\b(no|nope|not|wrong|incorrect|different|actually|other|wait|instead|old|outdated|mal|equivocado|equivocada|incorrecta|viejo|anterior)\b/;
-const ENDING_IN = /\b(?:ending in|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
+// "the number ending 7751" (no "in") is a read-back too (v332, Observatory 2026-12-15).
+const ENDING_IN = /\b(?:ending in|ending|ends in|ending with|last four|termina en|que termina en|terminado en)\b[^0-9]{0,12}((?:\d[\s,.-]*){4})/;
+
+/**
+ * THE READ-BACK IS THE SENTENCE THAT HOLDS THE NUMBER (v332).
+ *
+ * Observatory `surgery:question_repetition` (2026-12-12): "…the Pasadena
+ * office is where you've been seen before. Is 626-… the best number for them
+ * to reach you at?" answered "Yes" was not read as a confirmation, because
+ * "office" sat in an EARLIER sentence of the same turn; the gate then asked
+ * the caller to confirm the same number again (43 of 590 gated calls in 14
+ * days asked again after a yes).
+ *
+ * A turn the whole-turn test skips is read again from the last sentence that
+ * holds the number: that sentence and at most one after it (the question the
+ * caller answers) are the read-back. It must carry a callback cue and must
+ * name nobody else's number. Affirmative only: a turn the whole-turn test
+ * already reads is read exactly as before. Only the numbers in that window
+ * are read back: "Our office number is …. Is … the best number to reach
+ * you?" confirms the second number, never the office's. (A bare "Did I get
+ * that right?" is not a cue: the same words read back fax numbers.)
+ */
+function sentenceReadBack(text: string): string[] | null {
+  const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
+  let last = -1;
+  for (let k = 0; k < sentences.length; k += 1) {
+    const full = phoneNumbersIn(sentences[k]);
+    const tail = ENDING_IN.exec(sentences[k])?.[1]?.replace(/\D/g, '');
+    if (full.length || (tail && tail.length === 4)) last = k;
+  }
+  if (last < 0 || sentences.length - last > 2) return null;
+  const window = sentences.slice(last).join(' ')
+    .replace(/\b(?:for|on|about|regarding) (?:this|your|the) (?:ticket|request|case|order|claim)\b/g, ' ');
+  if (NOT_THE_CALLERS.test(window) || !READ_BACK_CUE.test(window)) return null;
+  const full = phoneNumbersIn(sentences[last]);
+  if (full.length) return full;
+  const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
+  return tail && tail.length === 4 ? [`tail:${tail}`] : null;
+}
 
 type Line = { role: 'agent' | 'caller'; text: string };
 
@@ -158,10 +196,12 @@ export function readCallback(lines: readonly string[]): HeardCallback {
       // "…to reach you for this ticket?" is still a read-back of the callback
       // (Codex P1 on #577, e008c5fc): what the call is about is not whose number it is.
       const cueText = turn.text.replace(/\b(?:for|on|about|regarding) (?:this|your|the) (?:ticket|request|case|order|claim)\b/g, ' ');
-      if (!READ_BACK_CUE.test(cueText) || NOT_THE_CALLERS.test(cueText)) continue;
+      const wholeTurn = READ_BACK_CUE.test(cueText) && !NOT_THE_CALLERS.test(cueText);
+      const inSentence = wholeTurn ? null : sentenceReadBack(turn.text);
+      if (!wholeTurn && !inSentence) continue;
+      const readBack = inSentence ?? (full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : []);
       const answer = turns.slice(i + 1).find((t) => t.role === 'caller' || t.role === 'agent');
       if (!answer || answer.role !== 'caller') continue;
-      const readBack = full.length ? full : tail && tail.length === 4 ? [`tail:${tail}`] : [];
       // A "no" rejects the read-back number even when the reply gives another,
       // and even when that other is not one we would file ("no, call my
       // office at …"; Codex P1 on #577).
