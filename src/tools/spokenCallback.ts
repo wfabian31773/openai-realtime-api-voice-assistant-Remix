@@ -119,7 +119,7 @@ const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|your (phone|number|cell|ca
 /** "Is that the best number for them to call you back?" */
 const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
 /** "Is that still good?" after the read-back. */
-const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one)\b|^(?:is that|does that) (?:still )?(?:work|sound right)\b|^(?:es|sigue siendo) (?:correcto|ese)\b/;
+const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one)(?: for you)?[?.!]?$|^(?:is that|does that) (?:still )?(?:work|sound right)(?: for you)?[?.!]?$|^(?:es|sigue siendo) (?:correcto|ese)[?.!]?$/;
 
 function sentenceReadBack(text: string): string[] | null {
   const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);

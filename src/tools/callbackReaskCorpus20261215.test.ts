@@ -77,6 +77,10 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Can we call you tomorrow?'), NUMBER)).toBe(false);
   });
 
+  it('"is that okay" must be the whole question (Codex P2 on #609, round 4)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Is that okay if we call tomorrow?'), NUMBER)).toBe(false);
+  });
+
   it('a yes to a follow-up question that is not about the number confirms nothing (Codex P2 on #609)', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Are you available tomorrow?'), NUMBER)).toBe(false);
   });
