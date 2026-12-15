@@ -111,7 +111,9 @@ describe('guards', () => {
       // Qualified placeholders (Codex P2 on #608, round 2).
       'medication name and dosage unknown', 'pharmacy name not known by the caller yet', 'dosage unknown', 'which one not sure',
       // "Does not know" in its spellings (Codex P2 on #608, round 3).
-      'patient does not know', "caller doesn't know", "don't remember", 'no sé', 'no se', 'no lo recuerda']) {
+      'patient does not know', "caller doesn't know", "don't remember", 'no sé', 'no se', 'no lo recuerda',
+      // Round 4.
+      'pharmacy unknown to caller', 'medication name unknown to patient']) {
       expect(answered(v), v).toBe(false);
     }
   });
