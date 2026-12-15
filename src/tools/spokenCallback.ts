@@ -114,6 +114,11 @@ const ENDING_IN = /\b(?:ending in|ending|ends in|ending with|last four|termina e
  * you?" confirms the second number, never the office's. (A bare "Did I get
  * that right?" is not a cue: the same words read back fax numbers.)
  */
+/** A cue that the number is the CALLER's own (not a bare "correct?"). */
+const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|callback|call back|best number|best one|your (phone|number|cell|callback)|devolucion|comunicarnos|comunicarse|su (numero|telefono|celular)|llamarle|contactarle|mejor numero)\b/;
+/** "Is that still good?" after the read-back. */
+const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one)\b|^(?:is that|does that) (?:still )?(?:work|sound right)\b|^(?:es|sigue siendo) (?:correcto|ese)\b/;
+
 function sentenceReadBack(text: string): string[] | null {
   const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
   let last = -1;
@@ -125,7 +130,13 @@ function sentenceReadBack(text: string): string[] | null {
   if (last < 0 || sentences.length - last > 2) return null;
   const window = sentences.slice(last).join(' ')
     .replace(/\b(?:for|on|about|regarding) (?:this|your|the) (?:ticket|request|case|order|claim)\b/g, ' ');
-  if (NOT_THE_CALLERS.test(window) || !READ_BACK_CUE.test(window)) return null;
+  // Earlier sentences are dropped, so whose number it is must be said in the
+  // window itself ("…the pharmacy number. Is … correct?" is not ours; Codex
+  // P1 on #609), and the question the caller answered, the turn's last
+  // sentence, must be about the callback (Codex P2 on #609).
+  if (NOT_THE_CALLERS.test(window) || !CALLERS_OWN_NUMBER_CUE.test(window)) return null;
+  const asked = sentences[sentences.length - 1];
+  if (!CALLERS_OWN_NUMBER_CUE.test(asked) && !STILL_RIGHT.test(asked)) return null;
   const full = phoneNumbersIn(sentences[last]);
   if (full.length) return full;
   const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');

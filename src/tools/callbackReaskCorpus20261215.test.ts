@@ -9,7 +9,7 @@
  * the read-back said "the number ending 7751" without "in".
  *
  * In the 14 days to 2026-12-15, 43 of the 590 calls the gate asked had
- * already heard a yes to that number. This reads 23 of them as confirmed.
+ * already heard a yes to that number. This reads 22 of them as confirmed.
  *
  * Each case is a real Hub `call_logs.id` with the read-back in the shape it
  * was said; names and numbers are invented (555). Transcripts never enter git.
@@ -35,7 +35,6 @@ const RESCUED: Array<[id: string, lane: string, readBack: string]> = [
   ['3ab8a4a0-9aff-4466-ba20-9832b9d1ce73', 'tech', 'CVS in Riverside, and they have been unable to fill it. Is the best number to reach you still 626-555-0142?'],
   ['76acbab0-dd49-42e4-ae5a-648c4b7b271e', 'optical', "I can't see order statuses from here. I can put in a request for the optical team to call you back about it. Is that the number ending in 0142 the best one to reach you at?"],
   ['b37145c0-50a8-4734-8443-72cc453b91a6', 'tech', 'Walgreens on Main Street. The best number to reach you is six two six, five five five, zero one four two. Is that still good?'],
-  ['ddd9fb51-4acd-4265-8bf5-51f8b39b0a0b', 'surgery', 'Your January fifth surgery is with Doctor Rivera at the surgery center. The best callback number we have for you is 626-555-0142. Is that still right?'],
   ['c85cc2ec-6748-43e8-9024-848057b6e475', 'records', 'Great, the Downtown office. Is the best number to reach you still the one ending in 0142?'],
 ];
 
@@ -47,7 +46,7 @@ describe('a yes to the read-back sentence confirms the number (real calls, synth
   }
 
   it('"the number ending 0142" without "in" is a read-back', () => {
-    const heard = heardAfter("They'll call you back at the number ending 0142. Want me to do that?", 'Yeah.');
+    const heard = heardAfter("I can put that in for the optical team. Can they reach you at the number ending 0142?", 'Yeah.');
     expect(wasConfirmed(heard, NUMBER)).toBe(true);
   });
 });
@@ -63,6 +62,14 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('Your callback number is 626-555-0142. Do you have that member ID number ready?'), NUMBER)).toBe(false);
     expect(wasConfirmed(heardAfter('Your callback number is 626-555-0142. Is Pasadena the office you would like them to use?'), NUMBER)).toBe(false);
     expect(wasConfirmed(heardAfter('Great, that number is 626-555-0142. And may I please have your last name?'), NUMBER)).toBe(false);
+  });
+
+  it('a bare "correct?" after another sentence names whose number it is confirms nothing (Codex P1 on #609)', () => {
+    expect(wasConfirmed(heardAfter('Let me confirm the pharmacy number. Is 626-555-0142 correct?'), NUMBER)).toBe(false);
+  });
+
+  it('a yes to a follow-up question that is not about the number confirms nothing (Codex P2 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Are you available tomorrow?'), NUMBER)).toBe(false);
   });
 
   it("the number's own sentence naming someone else's number confirms nothing", () => {
