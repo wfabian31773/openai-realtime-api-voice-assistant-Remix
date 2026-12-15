@@ -740,6 +740,8 @@ export function publicTransferDomain(
 
 /** The on-call runner the latest mount started (see `mountVoiceRuntime`). */
 let liveOnCallRunner: { stop(): void } | null = null;
+/** The "Call patient" engine the latest mount built; a re-mount stops the last one's retries. */
+let livePatientCallback: PatientCallback | null = null;
 
 /**
  * What an app's on-call webhooks answer with. The two routes are registered
@@ -920,9 +922,15 @@ export function mountVoiceRuntime(
   liveOnCallRunner?.stop();
   liveOnCallRunner = onCall.runner ?? null;
   onCall.runner?.start();
+  // Likewise the Call patient engine: the last mount's pending retries are
+  // cancelled, so a switched-off or replaced engine calls nobody (Codex review).
+  livePatientCallback?.stop();
+  livePatientCallback = onCall.patientCallback ?? null;
   server.once("close", () => {
     onCall.runner?.stop();
     if (liveOnCallRunner === onCall.runner) liveOnCallRunner = null;
+    onCall.patientCallback?.stop();
+    if (livePatientCallback === onCall.patientCallback) livePatientCallback = null;
   });
   console.log(
     transfer.unavailableReason

@@ -69,6 +69,8 @@ export const PATIENT_SESSION_TTL_MS = 2 * 3_600_000;
  * webhook cannot leave a callback running for good (Codex review).
  */
 export const PATIENT_CALL_GUARD_MS = (PATIENT_RING_SECONDS + 150) * 1000;
+/** A provider leg that neither presses the whisper key nor ends the bridge by then has missed it. */
+export const PROVIDER_BRIDGE_GUARD_MS = (PROVIDER_BRIDGE_RING_SECONDS + 120) * 1000;
 /** A bridged call that never reports its end is forgotten after its time limit and slack. */
 export const BRIDGE_GUARD_MS = (BRIDGE_CALL_LIMIT_SECONDS + 300) * 1000;
 
@@ -308,6 +310,8 @@ export interface PatientCallback {
   whisperAck(req: WebhookRequest): Promise<WebhookResponse>;
   /** For tests and health: how many callbacks are still running. */
   active(): number;
+  /** Cancel every pending retry and end every callback (a re-mount or shutdown). */
+  stop(): void;
 }
 
 function query(originalUrl: string): URLSearchParams {
@@ -333,6 +337,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t));
   const sessions = new Map<string, Session>();
+  let stopped = false;
   const byEscalation = new Map<number, string>();
 
   const url = (path: string, s: Session, n: number) => `https://${deps.host}${path}?s=${s.id}&n=${n}`;
@@ -380,6 +385,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
   }
 
   async function dial(s: Session) {
+    if (stopped || s.state === "done") return;
     const n = s.attempts.length + 1;
     const a: Attempt = { n, callSid: null, answeredBy: null, human: false, providerJoined: false, outcome: null };
     s.attempts.push(a);
@@ -475,14 +481,16 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
 
   return {
     async onCallPatient(escalationId, levelIndex) {
+      if (stopped) return "not_set_up";
       prune();
       // A callback already started for this escalation: still running, or over
       // and started again from the numbers kept in memory (a provider who
       // missed the bridge taps the link again).
       const prior = sessions.get(byEscalation.get(escalationId) ?? "");
       if (prior) {
-        if (prior.state !== "done") return "already_calling";
+        // Another level's provider is never told we will call them (Codex review).
         if (prior.levelIndex !== levelIndex) return "already_taken";
+        if (prior.state !== "done") return "already_calling";
         const { id: _i, attempts: _a, state: _s, timer: _t, createdAt, lastMoveAt: _m, ...again } = prior;
         sessions.delete(prior.id);
         log(`[ON-CALL] escalation ${escalationId}: the provider asked us to call the patient again`);
@@ -545,6 +553,19 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       }
       a.human = true;
       s.state = "bridging";
+      s.lastMoveAt = now();
+      // The bridge guard: if neither the whisper key nor the bridge's end ever
+      // comes back, the provider missed it (and is texted), or a joined call is
+      // settled once its time limit has passed (Codex review).
+      setTimer(() => {
+        if (!a.outcome && !a.providerJoined) {
+          log(`[ON-CALL] escalation ${s.escalationId}: the bridge for patient call ${a.n} never reported back; treated as missed`);
+          void ended(s, a, "provider_missed").catch(() => undefined);
+        }
+      }, PROVIDER_BRIDGE_GUARD_MS);
+      setTimer(() => {
+        if (!a.outcome) void ended(s, a, "connected").catch(() => undefined);
+      }, BRIDGE_GUARD_MS);
       const who = s.providerName ? s.providerName : "the on-call doctor";
       const dial =
         `<Dial callerId="${xmlEscape(deps.providerCallerId)}" timeout="${PROVIDER_BRIDGE_RING_SECONDS}" ` +
@@ -615,6 +636,15 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         status === "completed" ? "voicemail" : status === "no-answer" ? "no_answer" : status === "busy" ? "busy" : "failed";
       await ended(s, a, outcome);
       return okEmpty;
+    },
+
+    stop() {
+      stopped = true;
+      for (const s of sessions.values()) {
+        if (s.timer) clearTimer(s.timer);
+        s.timer = null;
+        s.state = "done";
+      }
     },
 
     active() {

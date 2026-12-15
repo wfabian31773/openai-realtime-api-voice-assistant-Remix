@@ -353,6 +353,42 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(errorCode(new Error(PATIENT))).not.toContain(PATIENT);
   });
 
+  it("Codex round 3: stop() cancels a pending retry, and a stopped engine calls nobody", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    await h.cb.status(signed(h.patientCalls[0].statusCallback, { CallStatus: "no-answer" }));
+    expect(h.timers).toHaveLength(1);
+    h.cb.stop();
+    await h.runTimers();
+    expect(h.patientCalls).toHaveLength(1);
+    expect(await h.cb.onCallPatient(esc.id, 0)).toBe("not_set_up");
+  });
+
+  it("Codex round 3: another level's provider is told it is taken, not that we will call them", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    expect(await h.cb.onCallPatient(esc.id, 1)).toBe("already_taken");
+  });
+
+  it("Codex round 3: a bridge whose webhooks are all lost is settled as missed and the provider is texted", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    h.guards.splice(0);
+    await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
+    expect(h.guards).toHaveLength(1);
+    h.guards.splice(0).forEach((g) => g());
+    await flush();
+    expect(h.patientTexts).toHaveLength(1);
+    expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
+    expect(h.cb.active()).toBe(0);
+  });
+
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
     const h = harness();
     const esc = await h.open();
