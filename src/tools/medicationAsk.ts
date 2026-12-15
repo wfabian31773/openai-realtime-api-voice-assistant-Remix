@@ -117,7 +117,7 @@ function given(value: string): boolean {
  * files as the caller's "I don't know".
  */
 const A_PLACEHOLDER =
-  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|none|no\s+(?:lo\s+)?sabe|desconocid[oa])\b/gi;
+  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|none|(?:does\s+not|doesn['’]?t|do\s+not|don['’]?t|did\s+not|didn['’]?t|can['’]?t|cannot)\s+(?:know|remember|recall|say)|no\s+(?:lo\s+)?(?:sabe|se|recuerda|recuerdo)|desconocid[oa])\b/gi;
 /**
  * Words that say only WHAT is unknown ("eye drops - name not known"). Any
  * other word left over is something the caller said ("latanoprost, dosage
@@ -132,13 +132,14 @@ const SAYS_ONLY_WHAT_IS_UNKNOWN = new Set([
   // unknown", "pharmacy name not known by the caller yet" (Codex P2 on #608, round 2).
   'and', 'or', 'dosage', 'dose', 'strength', 'yet', 'still', 'exact', 'exactly', 'at', 'this', 'time', 'right', 'now',
   'store', 'location', 'address', 'phone', 'number', 'brand', 'type', 'kind', 'which', 'one', 'ones', 'either', 'both',
-  'any', 'two', 'y', 'o', 'todavia', 'aun',
+  'any', 'two', 'y', 'o', 'todavia', 'aun', 'who', 'he', 'she', 'they', 'it', 'i', 'lo', 'cual', 'ella',
 ]);
 
 function onlyAPlaceholder(value: string): boolean {
   if (!/[\p{L}\p{N}]/u.test(value)) return true;
-  if (!value.match(A_PLACEHOLDER)) return false;
-  const left = fold(value.replace(A_PLACEHOLDER, ' ')).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
+  const v = fold(value);
+  if (!v.match(A_PLACEHOLDER)) return false;
+  const left = v.replace(A_PLACEHOLDER, ' ').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(Boolean);
   return left.every((w) => SAYS_ONLY_WHAT_IS_UNKNOWN.has(w));
 }
 
