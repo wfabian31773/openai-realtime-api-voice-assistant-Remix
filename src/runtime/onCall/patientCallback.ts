@@ -488,6 +488,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
   }
 
   function linkForSession(s: Session): string | null {
+    // Past the window a tap could no longer call anyone, so no link (Codex review).
+    if (now() - s.createdAt >= PATIENT_SESSION_TTL_MS) return null;
     const token = callPatientToken(deps.env, s.escalationId, s.levelIndex);
     return token ? `https://${deps.host}${ON_CALL_CALL_PATIENT_PATH}/${token}` : null;
   }
@@ -695,12 +697,13 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
           }, BRIDGE_RECONCILE_MS);
           return okEmpty;
         }
-        await ended(s, a, "provider_missed");
+        // Acknowledged at once; the texts go after (Codex review).
+        void ended(s, a, "provider_missed").catch(() => undefined);
         return okEmpty;
       }
       const outcome: PatientCallOutcome =
         status === "completed" ? "voicemail" : status === "no-answer" ? "no_answer" : status === "busy" ? "busy" : "failed";
-      await ended(s, a, outcome);
+      void ended(s, a, outcome).catch(() => undefined);
       return okEmpty;
     },
 

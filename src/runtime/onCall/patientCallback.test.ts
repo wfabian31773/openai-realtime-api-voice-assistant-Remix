@@ -244,6 +244,7 @@ describe("calling the patient first, provider only on a live answer", () => {
         await h.runTimers();
       }
     }
+    await flush();
     expect(h.patientCalls).toHaveLength(PATIENT_CALL_ATTEMPTS);
     expect(h.timers).toHaveLength(0);
     expect(h.patientTexts).toHaveLength(2);
@@ -284,6 +285,8 @@ describe("calling the patient first, provider only on a live answer", () => {
       await h.cb.status(signed(h.patientCalls[n - 1].statusCallback, { CallStatus: "no-answer" }));
       if (n < PATIENT_CALL_ATTEMPTS) await h.runTimers();
     }
+    await flush();
+    await flush();
     expect(h.patientTexts).toHaveLength(1);
     expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
     expect(h.patientTexts[0].body).toContain("FAILED");
