@@ -117,7 +117,7 @@ function given(value: string): boolean {
  * files as the caller's "I don't know".
  */
 const A_PLACEHOLDER =
-  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|none|(?:does\s+not|doesn['’]?t|do\s+not|don['’]?t|did\s+not|didn['’]?t|can['’]?t|cannot)\s+(?:know|remember|recall|say)|no\s+(?:lo\s+)?(?:sabe|se|recuerda|recuerdo)|desconocid[oa]s?)\b/gi;
+  /\b(?:not\s+known|unknown|not\s+(?:yet\s+)?(?:given|specified|provided|stated|sure|asked|collected|obtained|confirmed)|to\s+be\s+(?:confirmed|determined)|tbd|n\/a|none|(?:does\s+not|doesn['’]?t|do\s+not|don['’]?t|did\s+not|didn['’]?t|can['’]?t|cannot)\s+(?:know|remember|recall|say)|no\s+(?:lo\s+)?(?:sabe|se|recuerda|recuerdo)|desconocid[oa]s?)\b/gi;
 /**
  * Words that say only WHAT is unknown ("eye drops - name not known"). Any
  * other word left over is something the caller said ("latanoprost, dosage
