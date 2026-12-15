@@ -430,7 +430,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         }
       }, PATIENT_CALL_GUARD_MS);
       log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} of ${PATIENT_CALL_ATTEMPTS} placed (${call.sid})`);
-      await event(s, "patient_call_placed", { attempt: n, patientCallSid: call.sid });
+      void event(s, "patient_call_placed", { attempt: n, patientCallSid: call.sid });
     } catch (err) {
       log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} could not be placed: ${errorCode(err)}`);
       await ended(s, a, "failed");
@@ -442,7 +442,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     if (a.outcome || stopped) return; // a late or duplicate webhook, or a stopped engine, moves nothing
     a.outcome = outcome;
     s.lastMoveAt = now();
-    await event(s, "patient_call_ended", { attempt: a.n, outcome, answeredBy: a.answeredBy });
+    void event(s, "patient_call_ended", { attempt: a.n, outcome, answeredBy: a.answeredBy });
     log(`[ON-CALL] escalation ${s.escalationId}: patient call ${a.n} ended ${outcome}`);
     // Stopped while the event was written: send nothing more (Codex review).
     if (stopped) return;
@@ -469,7 +469,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       return;
     }
     s.state = "done";
-    await event(s, "patient_callback_exhausted", { attempts: s.attempts.length });
+    void event(s, "patient_callback_exhausted", { attempts: s.attempts.length });
     if (stopped) return;
     // Judged by how each call ended, not by whether Twilio created it: a call
     // that "failed" (refused, or never reached the phone) is our failure, not
