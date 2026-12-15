@@ -148,6 +148,10 @@ function sentenceReadBack(text: string): string[] | null {
   // never something else said in the same breath ("Before we call you at
   // 626-…, do you need an interpreter?"; Codex rounds 3-8 on #609).
   if (!STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked) && !ASKS_IF_THE_NUMBER_IS_RIGHT.test(asked)) return null;
+  // ...and be that question from its first word, with no other question
+  // hung on it ("If 626-… is the best number, do you need an interpreter?";
+  // Codex round 10 on #609).
+  if (!/^(?:and |so |just to confirm,? |to confirm,? )?(?:is|can|may|could|should|shall|es|does)\b/.test(asked) || /,\s*(?:and |but |so )?(?:do|does|are|can|could|would|will|should|did|have|is) (?:you|we|they|i)\b/.test(asked)) return null;
   // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
   // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);

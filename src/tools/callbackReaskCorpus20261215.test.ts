@@ -96,6 +96,10 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Is your number 626-555-0142 still disconnected?'), NUMBER)).toBe(false);
   });
 
+  it('the validation must itself be the question (Codex round 10 on #609)', () => {
+    expect(wasConfirmed(heardAfter('The office is closed. If 626-555-0142 is the best number to reach you, do you need an interpreter?'), NUMBER)).toBe(false);
+  });
+
   it('"is that okay" must be the whole question (Codex P2 on #609, round 4)', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Is that okay if we call tomorrow?'), NUMBER)).toBe(false);
   });
