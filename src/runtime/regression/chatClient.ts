@@ -12,8 +12,13 @@ export const REQUEST_TIMEOUT_MS = 120_000;
  * OpenAI's reasoning models refuse function tools on /v1/chat/completions
  * unless reasoning is off: "Function tools with reasoning_effort are not
  * supported for gpt-5.6-luna … set reasoning_effort to 'none'" (400, every
- * text proof on 2026-12-15). xAI takes no such field.
+ * text proof on 2026-12-15). xAI takes no such field, and older OpenAI
+ * models (gpt-4o, gpt-5) reject "none", so it is sent only to gpt-5.1 and up.
  */
+export function takesReasoningNone(model: string): boolean {
+  return /^gpt-5\.[1-9]/.test(model);
+}
+
 export function chatCompletionsClient(opts: {
   url: string;
   label: string;
@@ -96,5 +101,5 @@ export function proofModelConfig(env: Record<string, string | undefined> = proce
 export function proofModelClient(cfg: ProofModelConfig): RegressionModelClient {
   return cfg.provider === "xai"
     ? chatCompletionsClient({ url: "https://api.x.ai/v1/chat/completions", label: "xAI", apiKey: cfg.apiKey, model: cfg.model })
-    : chatCompletionsClient({ url: "https://api.openai.com/v1/chat/completions", label: "OpenAI", apiKey: cfg.apiKey, model: cfg.model, reasoningEffort: "none" });
+    : chatCompletionsClient({ url: "https://api.openai.com/v1/chat/completions", label: "OpenAI", apiKey: cfg.apiKey, model: cfg.model, ...(takesReasoningNone(cfg.model) ? { reasoningEffort: "none" as const } : {}) });
 }

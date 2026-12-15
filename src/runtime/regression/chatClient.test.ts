@@ -20,8 +20,16 @@ afterEach(() => vi.unstubAllGlobals());
 describe("text proof model client", () => {
   it("turns reasoning off for OpenAI when the replay carries tools (400 otherwise)", async () => {
     const seen = captureBody();
-    await proofModelClient({ provider: "openai", model: "m", apiKey: "k" }).chat({ system: "s", tools: [TOOL], messages: [] });
+    await proofModelClient({ provider: "openai", model: "gpt-5.6-luna", apiKey: "k" }).chat({ system: "s", tools: [TOOL], messages: [] });
     expect(seen.bodies[0].reasoning_effort).toBe("none");
+  });
+
+  it("leaves an older OpenAI override alone (gpt-4o and gpt-5 reject 'none')", async () => {
+    for (const model of ["gpt-4o", "gpt-5", "gpt-5-mini"]) {
+      const seen = captureBody();
+      await proofModelClient({ provider: "openai", model, apiKey: "k" }).chat({ system: "s", tools: [TOOL], messages: [] });
+      expect(seen.bodies[0]).not.toHaveProperty("reasoning_effort");
+    }
   });
 
   it("sends no reasoning field to xAI", async () => {
