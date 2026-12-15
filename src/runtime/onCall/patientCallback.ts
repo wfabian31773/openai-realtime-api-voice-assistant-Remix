@@ -420,7 +420,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
 
   /** One patient call is over without a person reaching the provider: retry, or stop and text. */
   async function ended(s: Session, a: Attempt, outcome: PatientCallOutcome) {
-    if (a.outcome) return; // a late or duplicate webhook moves nothing
+    if (a.outcome || stopped) return; // a late or duplicate webhook, or a stopped engine, moves nothing
     a.outcome = outcome;
     s.lastMoveAt = now();
     await event(s, "patient_call_ended", { attempt: a.n, outcome, answeredBy: a.answeredBy });
@@ -504,7 +504,11 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       if (e.status !== "active") {
         // The row drops its numbers when it closes, so a patient taken some
         // other way (Taken, a key press) cannot be dialled from here.
-        return e.status === "accepted" ? "no_number" : "closed";
+        // Whose it is comes from the row (the runner answers that without
+        // writing anything): only the provider who has it is told to use the
+        // text's number; any other is told it is taken (Codex review).
+        if (e.status !== "accepted") return "closed";
+        return (await deps.take(escalationId, levelIndex)) === "already_yours" ? "no_number" : "already_taken";
       }
       // Read before the take: closing the row clears its numbers.
       const patientPhone = preferredCallbackNumber({ collected: e.details?.callbackNumber, callerId: e.callerNumber }) ?? null;

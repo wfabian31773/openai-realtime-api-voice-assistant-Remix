@@ -402,12 +402,26 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(h.timers).toHaveLength(1);
   });
 
-  it("another provider took it first: nobody is called", async () => {
+  it("taken some other way: its owner is told to use the text's number, any other provider that it is taken", async () => {
     const h = harness();
     const esc = await h.open();
     expect(await h.runner.onProviderTap(esc.id, 0)).toBe("taken");
     expect(await h.cb.onCallPatient(esc.id, 0)).toBe("no_number");
+    expect(await h.cb.onCallPatient(esc.id, 1)).not.toBe("no_number");
     expect(h.patientCalls).toHaveLength(0);
+  });
+
+  it("Codex round 4: a stopped engine's bridge guard sends nothing", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    h.guards.splice(0);
+    await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
+    h.cb.stop();
+    h.guards.splice(0).forEach((g) => g());
+    await flush();
+    expect(h.patientTexts).toHaveLength(0);
   });
 
   it("test mode never calls a number outside the test list", async () => {
