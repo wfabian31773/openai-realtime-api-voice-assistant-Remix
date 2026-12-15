@@ -226,6 +226,13 @@ export function providerMissedSms(mode: OnCallMode, link: string | null): string
   return mode === "test" ? `[TEST MODE] ${t}` : t;
 }
 
+export function providerUnconfirmedSms(mode: OnCallMode, link: string | null): string {
+  const t =
+    `ON-CALL UPDATE: we could not confirm you were connected to the patient.` +
+    (link ? ` If you did not speak with them, tap to have us call them again: ${link}` : ` If you did not speak with them, please call them back from the number in the first text.`);
+  return mode === "test" ? `[TEST MODE] ${t}` : t;
+}
+
 function prettyPhone(p: string): string {
   const d = p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
   return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : p;
@@ -240,7 +247,7 @@ export function answeredByAPerson(answeredBy: string): boolean {
   return a === "" || a === "human" || a === "unknown";
 }
 
-export type PatientCallOutcome = "connected" | "provider_missed" | "voicemail" | "no_answer" | "busy" | "failed";
+export type PatientCallOutcome = "connected" | "unconfirmed" | "provider_missed" | "voicemail" | "no_answer" | "busy" | "failed";
 
 interface Attempt {
   n: number;
@@ -429,6 +436,11 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       s.state = "done";
       return;
     }
+    if (outcome === "unconfirmed") {
+      s.state = "done";
+      await sms(s, s.providerPhone, deps.providerCallerId, providerUnconfirmedSms(s.mode, linkForSession(s)), "provider-unconfirmed");
+      return;
+    }
     if (outcome === "provider_missed") {
       s.state = "done";
       await sms(s, s.providerPhone, deps.providerCallerId, providerMissedSms(s.mode, linkForSession(s)), "provider-missed");
@@ -571,7 +583,9 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         }
       }, PROVIDER_BRIDGE_GUARD_MS);
       setTimer(() => {
-        if (!a.outcome) void ended(s, a, "connected").catch(() => undefined);
+        // Twilio never said the calls were joined: the provider is asked to
+        // check, not told it worked (Codex review).
+        if (!a.outcome) void ended(s, a, "unconfirmed").catch(() => undefined);
       }, BRIDGE_GUARD_MS);
       const who = s.providerName ? s.providerName : "the on-call doctor";
       const dial =

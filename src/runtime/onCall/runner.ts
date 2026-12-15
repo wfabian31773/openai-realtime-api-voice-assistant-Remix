@@ -1614,8 +1614,10 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       const body = buildFallbackSms({
         ticketNumber: await ticketFor(callSid),
         callbackNumber: callback,
-        link: callLinkFor(e) ? null : linkFor(e),
-        callLink: callLinkFor(e),
+        // Signed for the level the refused text went to, not the level the
+        // chain has moved on to since (Codex review).
+        link: callLinkFor({ id: e.id, levelIndex: sms.levelIndex }) ? null : linkFor({ id: e.id, levelIndex: sms.levelIndex }),
+        callLink: callLinkFor({ id: e.id, levelIndex: sms.levelIndex }),
       });
       try {
         const sent = await deps.sendSms({ to: sms.dialedTo, from: config.callerId, body, callSid });

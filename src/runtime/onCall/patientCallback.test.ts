@@ -410,6 +410,39 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(h.patientTexts[0].body).toContain("could not connect you");
   });
 
+  it("Codex round 7: a late refused text's fallback carries the link for the level it went to", async () => {
+    const h = harness();
+    const esc = await h.open();
+    const sms = [...h.store.attempts.values()].filter((x) => (x.kind === "sms" || x.kind === "nudge_sms") && x.levelIndex === 0 && x.smsSid).pop()!;
+    const cur = (await h.store.getEscalation(esc.id))!;
+    await h.store.updateEscalation(cur.id, cur.version, { levelIndex: 1 });
+    const before = h.texts.length;
+    await h.runner.onSmsStatus(sms.callSid, sms.smsSid!, "undelivered", "30019");
+    const fallback = h.texts.slice(before).pop()!;
+    const token = /call-patient\/(\S+)/.exec(fallback.body)![1];
+    expect(readCallPatientToken(ENV, token)).toEqual({ escalationId: esc.id, levelIndex: 0 });
+  });
+
+  it("Codex round 7: a joined bridge Twilio never confirms is reported as unconfirmed, with the link", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    const answer = await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
+    const whisperUrl = /<Number url="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
+    const whisper = await h.cb.whisper(signed(whisperUrl, {}));
+    const ackUrl = /action="([^"]+)"/.exec(whisper.body)![1].replace(/&amp;/g, "&");
+    await h.cb.whisperAck(signed(ackUrl, { Digits: "1" }));
+    h.guards.splice(0).forEach((g) => g()); // the provider guard: joined, so nothing
+    await flush();
+    expect(h.patientTexts).toHaveLength(0);
+    h.prunes.splice(0).forEach((p) => p()); // includes the bridge guard
+    await flush();
+    expect(h.patientTexts).toHaveLength(1);
+    expect(h.patientTexts[0].body).toContain("could not confirm you were connected");
+    expect(h.patientTexts[0].body).toContain(ON_CALL_CALL_PATIENT_PATH);
+  });
+
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
     const h = harness();
     const esc = await h.open();
