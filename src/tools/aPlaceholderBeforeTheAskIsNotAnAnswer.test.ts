@@ -107,7 +107,9 @@ describe('guards', () => {
   });
 
   it('placeholders the agent writes are not answers', () => {
-    for (const v of ['not known', 'Not Known', 'unknown', 'not specified', 'caller not sure', 'N/A', 'none', 'eye drops - name not known', 'no lo sabe', 'desconocida', '', '   ', '-', '?']) {
+    for (const v of ['not known', 'Not Known', 'unknown', 'not specified', 'caller not sure', 'N/A', 'none', 'eye drops - name not known', 'no lo sabe', 'desconocida', '', '   ', '-', '?',
+      // Qualified placeholders (Codex P2 on #608, round 2).
+      'medication name and dosage unknown', 'pharmacy name not known by the caller yet', 'dosage unknown', 'which one not sure']) {
       expect(answered(v), v).toBe(false);
     }
   });

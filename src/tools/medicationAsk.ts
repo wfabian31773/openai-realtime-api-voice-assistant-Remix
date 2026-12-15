@@ -128,6 +128,11 @@ const SAYS_ONLY_WHAT_IS_UNKNOWN = new Set([
   'the', 'a', 'an', 'his', 'her', 'their', 'my', 'of', 'by', 'caller', 'patient', 'name', 'names', 'is', 'was',
   'eye', 'eyes', 'drop', 'drops', 'medication', 'medications', 'medicine', 'pharmacy', 'ointment',
   'prescription', 'prescribed', 'gotas', 'farmacia', 'medicamento', 'nombre', 'el', 'la', 'de',
+  // Qualifiers of the unknown, not answers: "medication name and dosage
+  // unknown", "pharmacy name not known by the caller yet" (Codex P2 on #608, round 2).
+  'and', 'or', 'dosage', 'dose', 'strength', 'yet', 'still', 'exact', 'exactly', 'at', 'this', 'time', 'right', 'now',
+  'store', 'location', 'address', 'phone', 'number', 'brand', 'type', 'kind', 'which', 'one', 'ones', 'either', 'both',
+  'any', 'two', 'y', 'o', 'todavia', 'aun',
 ]);
 
 function onlyAPlaceholder(value: string): boolean {
