@@ -117,7 +117,7 @@ function given(value: string): boolean {
  * files as the caller's "I don't know".
  */
 const A_PLACEHOLDER =
-  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|none|(?:does\s+not|doesn['’]?t|do\s+not|don['’]?t|did\s+not|didn['’]?t|can['’]?t|cannot)\s+(?:know|remember|recall|say)|no\s+(?:lo\s+)?(?:sabe|se|recuerda|recuerdo)|desconocid[oa])\b/gi;
+  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|none|(?:does\s+not|doesn['’]?t|do\s+not|don['’]?t|did\s+not|didn['’]?t|can['’]?t|cannot)\s+(?:know|remember|recall|say)|no\s+(?:lo\s+)?(?:sabe|se|recuerda|recuerdo)|desconocid[oa]s?)\b/gi;
 /**
  * Words that say only WHAT is unknown ("eye drops - name not known"). Any
  * other word left over is something the caller said ("latanoprost, dosage
@@ -136,7 +136,7 @@ const SAYS_ONLY_WHAT_IS_UNKNOWN = new Set([
   // What a possessive leaves once the apostrophe is gone ("patient's"; Codex P2 on #608, round 5).
   's',
   // Spanish articles and possessives (Codex P2 on #608, round 6).
-  'los', 'las', 'del', 'al', 'su', 'sus', 'un', 'una', 'que', 'usa', 'paciente', 'medicina', 'pomada', 'receta',
+  'los', 'las', 'del', 'al', 'su', 'sus', 'un', 'una', 'que', 'usa', 'paciente', 'medicina', 'pomada', 'receta', 'medicamentos', 'medicinas', 'recetas', 'farmacias', 'nombres',
 ]);
 
 function onlyAPlaceholder(value: string): boolean {
