@@ -76,3 +76,22 @@ describe("phone proof: the operator line repeats the finding's conversation", ()
     for (const check of PHONE_UNPROVABLE_CHECK) expect(callProofOutcome(check, graded, 5)).toBe("not_replayable");
   });
 });
+
+describe('which recorded call a phone proof replays', () => {
+  const brief = ['aaaaaaaa-0000-4000-8000-000000000001'];
+  const other = 'bbbbbbbb-0000-4000-8000-000000000002';
+  it("defaults to the finding's example calls", async () => {
+    const { proofSourceIds } = await import('./proof.logic');
+    expect(proofSourceIds('surgery:question_repetition', brief, null)).toEqual({ ok: true, ids: brief });
+    expect(proofSourceIds('surgery:question_repetition', [], null).ok).toBe(false);
+  });
+  it('replays a named real call only when it was answered on the same lane', async () => {
+    const { proofSourceIds } = await import('./proof.logic');
+    expect(proofSourceIds('surgery:question_repetition', brief, { id: other, lane: 'surgery' })).toEqual({ ok: true, ids: [other] });
+    expect(proofSourceIds('surgery:question_repetition', brief, { id: other, lane: 'no-ivr' }).ok).toBe(false);
+    expect(proofSourceIds('surgery:question_repetition', brief, { id: other, lane: null }).ok).toBe(false);
+    expect(proofSourceIds('surgery:question_repetition', brief, { id: 'not-an-id', lane: 'surgery' }).ok).toBe(false);
+    // A named call never stands in for a finding the brief does not have.
+    expect(proofSourceIds('surgery:made_up_check', [], { id: other, lane: 'surgery' }).ok).toBe(false);
+  });
+});

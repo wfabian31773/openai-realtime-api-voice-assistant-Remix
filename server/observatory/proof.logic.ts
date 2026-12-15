@@ -36,6 +36,30 @@ export function parseCategoryKey(key: string): { slug: string; check: string } |
   return { slug: key.slice(0, i), check: key.slice(i + 1) };
 }
 
+const CALL_LOG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Which recorded call a phone proof replays. By default the finding's own
+ * example calls, in brief order. A caller may name one real call instead
+ * (the brief's first example often never reaches the turn the fix changed),
+ * but only a call that was answered on the finding's own lane: a proof is
+ * still a real caller's lines on that agent's number (Wayne 2026-12-13).
+ */
+export function proofSourceIds(
+  categoryKey: string,
+  briefIds: string[],
+  requested: { id: string; lane: string | null } | null,
+): { ok: true; ids: string[] } | { ok: false; error: string } {
+  const parsed = parseCategoryKey(categoryKey);
+  if (!parsed) return { ok: false, error: "bad category key" };
+  // Only a finding the brief has today: a named call never stands in for one.
+  if (!briefIds.length) return { ok: false, error: "No example calls for this finding" };
+  if (!requested) return { ok: true, ids: briefIds };
+  if (!CALL_LOG_ID.test(requested.id)) return { ok: false, error: "callLogId is not a call id" };
+  if (requested.lane !== parsed.slug) return { ok: false, error: `that call was not answered on the ${parsed.slug} line` };
+  return { ok: true, ids: [requested.id] };
+}
+
 export type ProofOutcome = "passes" | "still_fails" | "not_replayable";
 
 /**
