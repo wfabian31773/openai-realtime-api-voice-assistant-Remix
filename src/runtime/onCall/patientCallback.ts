@@ -213,7 +213,7 @@ export function providerExhaustedSms(mode: OnCallMode, patientTexted = true): st
     `ON-CALL UPDATE: we called the patient ${PATIENT_CALL_ATTEMPTS} times from the clinic line and could not reach them ` +
     `(no answer or voicemail). ` +
     (patientTexted
-      ? `We texted them to call back if they still need help. Nothing else is needed from you.`
+      ? `We sent them a text asking them to call back if they still need help.`
       : `Our text to the patient FAILED, so they have not heard from us. Please try them again from the number in the first text.`);
   return mode === "test" ? `[TEST MODE] ${t}` : t;
 }
@@ -315,6 +315,16 @@ function query(originalUrl: string): URLSearchParams {
   return new URLSearchParams(q < 0 ? "" : originalUrl.slice(q + 1));
 }
 
+/**
+ * A Twilio error as its code and HTTP status only: Twilio's messages quote
+ * the phone number, which must not reach the log (Codex review).
+ */
+export function errorCode(err: unknown): string {
+  const e = (err ?? {}) as { code?: unknown; status?: unknown };
+  const parts = [e.code !== undefined ? `code ${String(e.code)}` : "", e.status !== undefined ? `status ${String(e.status)}` : ""].filter(Boolean);
+  return parts.length ? parts.join(", ") : "no error code";
+}
+
 const isPhone = (p: unknown): p is string => typeof p === "string" && /^\+\d{10,15}$/.test(p);
 
 export function createPatientCallback(deps: PatientCallbackDeps): PatientCallback {
@@ -364,7 +374,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       log(`[ON-CALL] escalation ${s.escalationId}: ${what} text sent (${sent.sid})`);
       return true;
     } catch (err) {
-      log(`[ON-CALL] escalation ${s.escalationId}: ${what} text failed: ${(err as Error)?.message ?? err}`);
+      log(`[ON-CALL] escalation ${s.escalationId}: ${what} text failed: ${errorCode(err)}`);
       return false;
     }
   }
@@ -397,7 +407,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} of ${PATIENT_CALL_ATTEMPTS} placed (${call.sid})`);
       await event(s, "patient_call_placed", { attempt: n, patientCallSid: call.sid });
     } catch (err) {
-      log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} could not be placed: ${(err as Error)?.message ?? err}`);
+      log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} could not be placed: ${errorCode(err)}`);
       await ended(s, a, "failed");
     }
   }
@@ -422,7 +432,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       s.state = "waiting";
       s.timer = setTimer(() => {
         s.timer = null;
-        void dial(s).catch((err) => log(`[ON-CALL] escalation ${s.escalationId}: retry failed: ${(err as Error)?.message ?? err}`));
+        void dial(s).catch((err) => log(`[ON-CALL] escalation ${s.escalationId}: retry failed: ${errorCode(err)}`));
       }, PATIENT_RETRY_GAP_MS);
       return;
     }
@@ -456,7 +466,10 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     };
     sessions.set(s.id, s);
     byEscalation.set(s.escalationId, s.id);
-    void dial(s).catch((err) => log(`[ON-CALL] escalation ${s.escalationId}: first patient call failed: ${(err as Error)?.message ?? err}`));
+    // The numbers are dropped on time even if nobody taps again (Codex review).
+    setTimer(() => prune(), Math.max(0, createdAt + PATIENT_SESSION_TTL_MS - now()) + 1000);
+    setTimer(() => prune(), Math.max(0, createdAt + PATIENT_SESSION_TTL_MS - now()) + BRIDGE_GUARD_MS + 1000);
+    void dial(s).catch((err) => log(`[ON-CALL] escalation ${s.escalationId}: first patient call failed: ${errorCode(err)}`));
     return "calling";
   }
 
@@ -519,6 +532,11 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       const found = find(req);
       if (!found) return twimlResponse(200, `${say(PATIENT_UNKNOWN_SESSION_LINE)}<Hangup/>`);
       const { s, a } = found;
+      // An attempt already ended (the stall guard, a status) or superseded by a
+      // later one never rings the provider (Codex review).
+      if (a.outcome || a !== s.attempts[s.attempts.length - 1] || s.state === "done") {
+        return twimlResponse(200, `${say(PATIENT_UNKNOWN_SESSION_LINE)}<Hangup/>`);
+      }
       a.answeredBy = field(req.body as Record<string, unknown>, "AnsweredBy").trim().toLowerCase() || null;
       if (!answeredByAPerson(a.answeredBy ?? "")) {
         // A voicemail or fax: nothing is said, so nothing about the call is

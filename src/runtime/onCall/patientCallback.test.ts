@@ -79,6 +79,7 @@ function harness(config: OnCallConfig = LIVE) {
   const patientTexts: Array<{ to: string; from: string; body: string }> = [];
   const timers: Array<() => void> = [];
   const guards: Array<() => void> = [];
+  const prunes: Array<() => void> = [];
   let failPatientText = false;
   const lines: string[] = [];
   const cb = createPatientCallback({
@@ -100,7 +101,8 @@ function harness(config: OnCallConfig = LIVE) {
       return { sid: `SMP${patientTexts.length}` };
     },
     setTimer: (fn, ms) => {
-      (ms === PATIENT_RETRY_GAP_MS ? timers : guards).push(fn);
+      if (ms >= PATIENT_SESSION_TTL_MS - 3_600_000) prunes.push(fn);
+      else (ms === PATIENT_RETRY_GAP_MS ? timers : guards).push(fn);
       return 0 as any;
     },
     now: () => clock.getTime(),
@@ -129,7 +131,7 @@ function harness(config: OnCallConfig = LIVE) {
     for (const t of due) t();
     await new Promise((r) => setTimeout(r, 0));
   };
-  return { guards, failPatientTextNow: () => (failPatientText = true), store, runner, cb, texts, providerCalls, patientCalls, patientTexts, timers, runTimers, lines, open, plan, advance: (ms: number) => (clock = new Date(clock.getTime() + ms)) };
+  return { prunes, guards, failPatientTextNow: () => (failPatientText = true), store, runner, cb, texts, providerCalls, patientCalls, patientTexts, timers, runTimers, lines, open, plan, advance: (ms: number) => (clock = new Date(clock.getTime() + ms)) };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -318,6 +320,37 @@ describe("calling the patient first, provider only on a live answer", () => {
     // Past two hours from the FIRST tap: the numbers are gone, nobody is called.
     expect(await h.cb.onCallPatient(esc.id, 0)).toBe("no_number");
     expect(h.patientCalls).toHaveLength(2);
+  });
+
+  it("Codex round 2: a late answer on an attempt the guard ended never rings the provider", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    h.guards.splice(0).forEach((g) => g());
+    await flush();
+    const late = await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
+    expect(late.body).not.toContain("<Dial");
+  });
+
+  it("Codex round 2: numbers are dropped on time with no further taps", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    await h.cb.status(signed(h.patientCalls[0].statusCallback, { CallStatus: "completed", AnsweredBy: "human" }));
+    // (a person answered then hung up while holding: done)
+    expect(h.prunes.length).toBeGreaterThan(0);
+    h.advance(PATIENT_SESSION_TTL_MS + 5_000);
+    h.prunes.splice(0).forEach((p) => p());
+    expect(await h.cb.onCallPatient(esc.id, 0)).toBe("no_number");
+  });
+
+  it("Codex round 2: a Twilio error is logged by code, never by its message (which quotes the number)", async () => {
+    const { errorCode } = await import("./patientCallback");
+    const err = Object.assign(new Error(`The 'To' number ${PATIENT} is not valid`), { code: 21211, status: 400 });
+    expect(errorCode(err)).toBe("code 21211, status 400");
+    expect(errorCode(new Error(PATIENT))).not.toContain(PATIENT);
   });
 
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
