@@ -902,9 +902,15 @@ calls and texts from:
 ```
 Azul Vision On-Call: Hi Dr. <name>, you're on call starting Tue Dec 1, 5:00 PM PT.
 Calls and texts from the on-call service will come from (XXX) XXX-XXXX. Please
-save it as a contact named "On Call Service". Need anything? Wayne Fabian:
-(845) 531-7471.
+save it as a contact named "On Call Service". How it works: we text the patient
+details, then call you. Press any key on our call to take the patient. Need
+anything? Wayne Fabian: (845) 531-7471.
 ```
+
+The text is passed through `toGsm7` (`onCallText.ts`), so a provider name with
+an accent or a curly apostrophe cannot turn it into UCS-2, and it stays at most
+4 segments even for a very long name: AT&T rejects long texts (Twilio error
+30019).
 
 The email (from notifications@me.azulvision.com) has the subject
 `You're on call starting Tue Dec 1, 5:00 PM PT: save "On Call Service"`, the
@@ -912,6 +918,30 @@ same facts, Wayne's number, and an attached contact card `On-Call-Service.vcf`
 (vCard 3.0: `FN:On Call Service`, `ORG:Azul Vision`, the number as
 `TEL;TYPE=CELL,VOICE,TEXT`). A provider with no email gets the text only; with
 no phone, the email only. No patient data is in either.
+
+#### The email's "How it works" section
+
+After the numbers and the "save it" paragraph, before "Need anything?", the
+email carries a "How it works" heading and six numbered items: the text comes
+first (ticket number, callback number, patient details), then the call from
+the same number; any key takes the patient, and a pick-up with no key is a
+decline that pages the next provider; a live transfer whose patient hangs up
+first lets the provider leave a note of up to 2 minutes after the tone; a
+Spanish caller is flagged "Caller speaks SPANISH"; a text that does not arrive
+gets a short backup text, and with no text at all the call reads the callback
+number after the key.
+
+Item 3 has two states:
+
+- `ON_CALL_PATIENT_CALLER_ID` names a usable number (`patientCallerId`, never
+  the operator line): later texts carry a "Call patient" link; a tap takes the
+  patient, calls the patient from the clinic number, and rings the provider to
+  join with a key once the patient answers.
+- otherwise: later texts carry a "Taken? Tap" link, tapped after the provider
+  calls the patient back themselves so nobody else is paged.
+
+The state follows `ON_CALL_PATIENT_CALLER_ID` as read at boot
+(`readNoticeConfig` sets `callPatient`), so a change needs a restart.
 
 ### The switch
 
