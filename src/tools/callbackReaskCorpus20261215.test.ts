@@ -95,6 +95,11 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Is 626-555-0142 the best number to reach you and are you available tomorrow?'), NUMBER)).toBe(false);
   });
 
+  it('a negated read-back or any joined second question reads nothing (Codex round 12 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Is 626-555-0142 no longer the best number to reach you?'), NUMBER)).toBe(false);
+    expect(wasConfirmed(heardAfter('I found your ticket. Is 626-555-0142 the best number to reach you and is tomorrow okay?'), NUMBER)).toBe(false);
+  });
+
   it('the validation must itself be the question (Codex round 10 on #609)', () => {
     expect(wasConfirmed(heardAfter('The office is closed. If 626-555-0142 is the best number to reach you, do you need an interpreter?'), NUMBER)).toBe(false);
   });
