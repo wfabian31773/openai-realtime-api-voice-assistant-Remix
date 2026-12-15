@@ -2809,9 +2809,15 @@ import { callEnvironment } from "./callRecord";
  * "You have a cataract consult with Dr. …" (a condition word followed by a
  * visit noun), and "it sounds like you have a question about …". No
  * migration. Above v327 (main); v326 is held by an open PR.
+ *
+ * v330 not-known-before-the-ask (overnight pass, 2026-12-15): a refill the
+ * surgery or optical line files into Technicians with "not known" for the
+ * drug or the pharmacy is asked once, as an empty field is; after that one
+ * ask "not known" files (tools/medicationAsk.ts). No migration. Above v328
+ * (main); v326 and v329 are held by open PRs.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v328-visit-readout-not-diagnosis-20261214";
+  "voice-runtime-v330-not-known-before-the-ask-20261215";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

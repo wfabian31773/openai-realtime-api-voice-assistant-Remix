@@ -108,6 +108,23 @@ function given(value: string): boolean {
 }
 
 /**
+ * v330: "not known" BEFORE THE ASK IS NOT AN ANSWER. The optical agent fills
+ * `pharmacy: "not known"` (or `medication`) on its first call without ever
+ * asking, and a filled field skipped the one-time ask. Daybook 2026-12-14:
+ * VA-97718, VA-97723 and VA-97782 filed "Pharmacy: not known" and VA-97792
+ * "Medication: not known" with no question asked on the call. Until the
+ * one-time ask has happened, a placeholder counts as missing; after it, it
+ * files as the caller's "I don't know".
+ */
+const A_PLACEHOLDER =
+  /\b(?:not\s+known|unknown|not\s+(?:given|specified|provided|stated|sure)|n\/a|name\s+not|no\s+(?:lo\s+)?sabe|desconocid[oa])\b|^\s*(?:none|n\/?a|-+|\?+)\s*$/i;
+
+/** A field that holds what the caller said, not a placeholder the agent filled. */
+export function answered(value: string): boolean {
+  return given(value) && !A_PLACEHOLDER.test(value);
+}
+
+/**
  * The one-time ask, or null to file. Only for a request filed into Clinical
  * Tech Support that a pharmacy has to act on, and only for what is missing
  * from both the field and the caller's own words.
@@ -124,10 +141,10 @@ export function medicationAskBeforeFiling(
   const t = fold(input.text);
   if (!NEEDS_A_PHARMACY.test(t)) return null;
   const want: string[] = [];
-  if (!given(input.medication) && !(A_DRUG_NAME.test(t) && !A_DRUG_REFUSED.test(t))) want.push('medication');
+  if (!answered(input.medication) && !(A_DRUG_NAME.test(t) && !A_DRUG_REFUSED.test(t))) want.push('medication');
   const pharmacyInWords = A_PHARMACY_NAME.test(t) && !A_PHARMACY_CHANGE.test(t) && !A_PHARMACY_REFUSED.test(t)
     && (!A_PHARMACY_SOURCE.test(t) || A_PHARMACY_DESTINATION.test(t));
-  if (!given(input.pharmacy) && !pharmacyInWords) want.push('pharmacy');
+  if (!answered(input.pharmacy) && !pharmacyInWords) want.push('pharmacy');
   if (want.length === 0) return null;
   if (gateRefusalsSoFar(callSid, tool, 'medication') >= 1) return null;
   noteGateRefusal(callSid, tool, 'medication');
@@ -138,6 +155,7 @@ export function medicationAskBeforeFiling(
     `Not filed yet. Ask one question at a time: ${want
       .map((f) => `"${MEDICATION_FIELDS[f as 'medication' | 'pharmacy'].askAs}"`)
       .join(', then ')}. Then call ${tool} again with the same fields plus ${want.join(' and ')}. ` +
+      'Skip any of these the caller already told you on this call they do not know. ' +
       'If the caller does not know, pass "not known" and it files. Do not ask for anything else again.',
   );
 }
