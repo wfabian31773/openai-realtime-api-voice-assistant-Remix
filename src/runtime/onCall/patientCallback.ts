@@ -226,6 +226,13 @@ export function providerMissedSms(mode: OnCallMode, link: string | null): string
   return mode === "test" ? `[TEST MODE] ${t}` : t;
 }
 
+export function providerNotPlacedSms(mode: OnCallMode): string {
+  const t =
+    `ON-CALL UPDATE: our phone system could not place the calls to the patient. ` +
+    `Please call them back yourself from the number in the first text.`;
+  return mode === "test" ? `[TEST MODE] ${t}` : t;
+}
+
 export function providerUnconfirmedSms(mode: OnCallMode, link: string | null): string {
   const t =
     `ON-CALL UPDATE: we could not confirm you were connected to the patient.` +
@@ -432,6 +439,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     s.lastMoveAt = now();
     await event(s, "patient_call_ended", { attempt: a.n, outcome, answeredBy: a.answeredBy });
     log(`[ON-CALL] escalation ${s.escalationId}: patient call ${a.n} ended ${outcome}`);
+    // Stopped while the event was written: send nothing more (Codex review).
+    if (stopped) return;
     if (outcome === "connected") {
       s.state = "done";
       return;
@@ -456,6 +465,14 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     }
     s.state = "done";
     await event(s, "patient_callback_exhausted", { attempts: s.attempts.length });
+    if (stopped) return;
+    if (s.attempts.every((x) => !x.callSid)) {
+      // Not one call was placed (Twilio refused every request): the patient
+      // was never rung, so they are not told we tried, and the provider is
+      // told to call them (Codex review).
+      await sms(s, s.providerPhone, deps.providerCallerId, providerNotPlacedSms(s.mode), "provider calls-not-placed");
+      return;
+    }
     const patientTexted = await sms(s, s.patientPhone, deps.clinicNumber, patientExhaustedSms(deps.clinicNumber), "patient attempts-exhausted");
     // Codex P1: a provider is never told the patient was texted when that text failed.
     await sms(s, s.providerPhone, deps.providerCallerId, providerExhaustedSms(s.mode, patientTexted), "provider attempts-exhausted");

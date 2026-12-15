@@ -443,6 +443,35 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(h.patientTexts[0].body).toContain(ON_CALL_CALL_PATIENT_PATH);
   });
 
+  it("Codex round 8: when Twilio refuses every call, the patient is not told we tried and the provider is told to call", async () => {
+    const h = harness();
+    const esc = await h.open();
+    const refuse = vi.fn(async () => {
+      throw Object.assign(new Error("refused"), { status: 400, code: 21211 });
+    });
+    const cb = createPatientCallback({
+      env: ENV, host: HOST, clinicNumber: CLINIC, providerCallerId: LIVE.callerId, rotationMode: "live", testPhones: [],
+      getEscalation: (id) => h.store.getEscalation(id),
+      take: (id, level) => h.runner.onProviderTap(id, level),
+      placeCall: refuse,
+      sendSms: async (m) => {
+        h.patientTexts.push(m);
+        return { sid: "SMX" };
+      },
+      setTimer: (fn, ms) => {
+        if (ms === PATIENT_RETRY_GAP_MS) setTimeout(fn, 0);
+        return 0 as any;
+      },
+      log: () => {},
+    });
+    await cb.onCallPatient(esc.id, 0);
+    for (let i = 0; i < 6; i++) await flush();
+    expect(refuse).toHaveBeenCalledTimes(PATIENT_CALL_ATTEMPTS);
+    expect(h.patientTexts).toHaveLength(1);
+    expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
+    expect(h.patientTexts[0].body).toContain("could not place the calls");
+  });
+
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
     const h = harness();
     const esc = await h.open();
