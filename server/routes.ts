@@ -349,10 +349,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
             WHERE c->>'key' = $1 ORDER BY b.brief_date DESC LIMIT 1`,
           [key],
         );
-        const ids: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
-        if (!ids.length) return res.status(404).json({ message: 'No example calls for this finding' });
+        const briefIds: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
+        // Optional: replay one named real call from the same lane instead.
+        const wanted = typeof req.body?.callLogId === 'string' ? req.body.callLogId.trim() : '';
+        let requested: { id: string; lane: string | null } | null = null;
+        if (wanted) {
+          const lane = /^[0-9a-f-]{36}$/i.test(wanted)
+            ? (await pool.query(`SELECT agent_used FROM call_logs WHERE id::text = $1`, [wanted])).rows[0]?.agent_used ?? null
+            : null;
+          requested = { id: wanted, lane };
+        }
+        const { proofSourceIds } = await import('./observatory/proof.logic');
+        const source = proofSourceIds(key, briefIds, requested);
+        if (!source.ok) return res.status(requested ? 400 : 404).json({ message: source.error });
         started = true;
-        const placed = await startPhoneProof(key, ids);
+        const placed = await startPhoneProof(key, source.ids);
         if (!placed.ok) return res.status(503).json({ message: `Proof call not placed: ${placed.error}` });
         res.status(202).json({
           message: placed.uncertain
