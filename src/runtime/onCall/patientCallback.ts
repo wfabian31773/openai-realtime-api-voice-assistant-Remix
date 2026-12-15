@@ -210,10 +210,12 @@ export function patientExhaustedSms(clinicNumber: string): string {
     `If you still need help, please call us back at ${prettyPhone(clinicNumber)}.`
   );
 }
-export function providerExhaustedSms(mode: OnCallMode, patientTexted = true): string {
+export function providerExhaustedSms(mode: OnCallMode, patientTexted = true, failedOnOurSide = 0): string {
   const t =
     `ON-CALL UPDATE: we called the patient ${PATIENT_CALL_ATTEMPTS} times from the clinic line and could not reach them ` +
-    `(no answer or voicemail). ` +
+    (failedOnOurSide > 0
+      ? `(${failedOnOurSide} of the calls failed on our side, so please also try them yourself from the number in the first text). `
+      : `(no answer or voicemail). `) +
     (patientTexted
       ? `We sent them a text asking them to call back if they still need help.`
       : `Our text to the patient FAILED, so they have not heard from us. Please try them again from the number in the first text.`);
@@ -228,7 +230,7 @@ export function providerMissedSms(mode: OnCallMode, link: string | null): string
 
 export function providerNotPlacedSms(mode: OnCallMode): string {
   const t =
-    `ON-CALL UPDATE: our phone system could not place the calls to the patient. ` +
+    `ON-CALL UPDATE: our phone system could not get any call through to the patient. ` +
     `Please call them back yourself from the number in the first text.`;
   return mode === "test" ? `[TEST MODE] ${t}` : t;
 }
@@ -466,16 +468,20 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     s.state = "done";
     await event(s, "patient_callback_exhausted", { attempts: s.attempts.length });
     if (stopped) return;
-    if (s.attempts.every((x) => !x.callSid)) {
-      // Not one call was placed (Twilio refused every request): the patient
-      // was never rung, so they are not told we tried, and the provider is
-      // told to call them (Codex review).
+    // Judged by how each call ended, not by whether Twilio created it: a call
+    // that "failed" (refused, or never reached the phone) is our failure, not
+    // the patient not answering (Codex review).
+    const failed = s.attempts.filter((x) => x.outcome === "failed").length;
+    if (failed === s.attempts.length) {
+      // No call reached the patient's phone: they are not told we tried, and
+      // the provider is told to call them.
       await sms(s, s.providerPhone, deps.providerCallerId, providerNotPlacedSms(s.mode), "provider calls-not-placed");
       return;
     }
     const patientTexted = await sms(s, s.patientPhone, deps.clinicNumber, patientExhaustedSms(deps.clinicNumber), "patient attempts-exhausted");
+    if (stopped) return;
     // Codex P1: a provider is never told the patient was texted when that text failed.
-    await sms(s, s.providerPhone, deps.providerCallerId, providerExhaustedSms(s.mode, patientTexted), "provider attempts-exhausted");
+    await sms(s, s.providerPhone, deps.providerCallerId, providerExhaustedSms(s.mode, patientTexted, failed), "provider attempts-exhausted");
   }
 
   function linkForSession(s: Session): string | null {

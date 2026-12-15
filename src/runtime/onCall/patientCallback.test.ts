@@ -469,7 +469,21 @@ describe("calling the patient first, provider only on a live answer", () => {
     expect(refuse).toHaveBeenCalledTimes(PATIENT_CALL_ATTEMPTS);
     expect(h.patientTexts).toHaveLength(1);
     expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
-    expect(h.patientTexts[0].body).toContain("could not place the calls");
+    expect(h.patientTexts[0].body).toContain("could not get any call through");
+  });
+
+  it("Codex round 9: three created calls that all end failed are our failure, not an unanswered patient", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    for (let n = 1; n <= PATIENT_CALL_ATTEMPTS; n++) {
+      await h.cb.status(signed(h.patientCalls[n - 1].statusCallback, { CallStatus: "failed" }));
+      if (n < PATIENT_CALL_ATTEMPTS) await h.runTimers();
+    }
+    expect(h.patientTexts).toHaveLength(1);
+    expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
+    expect(h.patientTexts[0].body).toContain("could not get any call through");
   });
 
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
