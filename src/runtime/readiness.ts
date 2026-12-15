@@ -2809,9 +2809,17 @@ import { callEnvironment } from "./callRecord";
  * "You have a cataract consult with Dr. …" (a condition word followed by a
  * visit noun), and "it sounds like you have a question about …". No
  * migration. Above v327 (main); v326 is held by an open PR.
+ *
+ * v329 on-call-call-patient (Wayne, 2026-12-15): the on-call text carries a
+ * "Call patient" link beside "Taken" (onCall/patientCallback.ts). A tap takes
+ * the patient as Taken does, then calls the PATIENT from the clinic number
+ * (ON_CALL_PATIENT_CALLER_ID) with machine detection; only a live answer rings
+ * the provider, who presses a key to join. 3 patient calls, then the patient
+ * is texted to call back. Dormant until ON_CALL_PATIENT_CALLER_ID is set. No
+ * migration. Above v328 (main); v326 is held by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v328-visit-readout-not-diagnosis-20261214";
+  "voice-runtime-v329-on-call-call-patient-20261215";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

@@ -154,6 +154,8 @@ export const SWITCHED_OFF_REASON = "the on-call rotation was switched off while 
 
 /** Short on purpose: the text's budget is 4 segments (onCallText.ts), and the taken link below it does the same job. */
 const PRESS_A_KEY = "Press any key on our call, or tap Taken below, to stop the escalation.";
+/** The same, when the text carries Call patient in place of Taken (patientCallback.ts). */
+export const PRESS_A_KEY_OR_CALL = "Press any key on our call, or tap Call patient below, to stop the escalation.";
 
 /** A synthetic test level's id is negative; the foreign keys take a real one or nothing. */
 function storedProviderId(id: number): number | null {
@@ -199,6 +201,11 @@ export interface OnCallRunnerDeps {
   host: string;
   /** The env the "Taken" link is signed from (providerTakeLink.ts). Absent: texts carry no link. */
   linkEnv?: Record<string, string | undefined>;
+  /**
+   * The "Call patient" link for one level (patientCallback.ts), or null when
+   * no clinic number is set. Absent: texts carry no such link.
+   */
+  callPatientLink?: (escalationId: number, levelIndex: number) => string | null;
   /**
    * `callSid` names the caller's call: the wiring puts it on the text's
    * delivery-status callback, so a text the carrier refuses can be found again.
@@ -488,18 +495,28 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
   const linkFor = (e: Pick<EscalationRow, "id" | "levelIndex">) =>
     deps.linkEnv && !deps.draining ? takeLink(deps.linkEnv, deps.host, e.id, e.levelIndex) : null;
 
-  const textFor = (e: EscalationRow, note: string, withTakeLink = false, ticketNumber?: string) =>
-    buildOnCallSms({
+  /** The "Call patient" link a level's text carries, or null. Never from a draining runner. */
+  const callLinkFor = (e: Pick<EscalationRow, "id" | "levelIndex">) =>
+    deps.callPatientLink && !deps.draining ? deps.callPatientLink(e.id, e.levelIndex) : null;
+
+  const textFor = (e: EscalationRow, note: string, withTakeLink = false, ticketNumber?: string) => {
+    // Wayne, 2026-12-15: call the patient from a clinic number, provider joined
+    // only once they answer. "There is no need for a taken button any longer":
+    // once the clinic number is set, Call patient replaces Taken (it takes the
+    // patient the same way). Without it, the Taken link stays (2026-12-12).
+    // Only a level's own text carries either; notices about a closed chain do not.
+    const callLink = withTakeLink ? callLinkFor(e) : null;
+    return buildOnCallSms({
       kind: "callback",
       time: urgentAlertTime(now()),
       ...(ticketNumber ? { ticketNumber } : {}),
       callerNumber: e.callerNumber ?? undefined,
       details: (e.details ?? undefined) as any,
-      note,
-      // Wayne, 2026-12-12: one tap says "I have this patient" and stops the chain.
-      // Only a level's own text carries it; notices about a closed chain do not.
-      link: withTakeLink ? linkFor(e) : null,
+      note: callLink ? note.replace(PRESS_A_KEY, PRESS_A_KEY_OR_CALL) : note,
+      link: withTakeLink && !callLink ? linkFor(e) : null,
+      callLink,
     });
+  };
 
   /**
    * Never rings a number outside the test list while either side is in test
@@ -1597,7 +1614,8 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       const body = buildFallbackSms({
         ticketNumber: await ticketFor(callSid),
         callbackNumber: callback,
-        link: linkFor(e),
+        link: callLinkFor(e) ? null : linkFor(e),
+        callLink: callLinkFor(e),
       });
       try {
         const sent = await deps.sendSms({ to: sms.dialedTo, from: config.callerId, body, callSid });

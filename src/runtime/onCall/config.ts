@@ -20,6 +20,11 @@
  *                            is the Wayne Operator Line (OPERATOR_LINE_FROM_
  *                            NUMBER): "Never use the Wayne Operator Line
  *                            number as caller ID for provider calls."
+ *   ON_CALL_PATIENT_CALLER_ID
+ *                            the clinic number a patient sees when a provider
+ *                            taps "Call patient" (patientCallback.ts). Unset,
+ *                            and the texts carry no such button. Wayne picks
+ *                            it; never the Wayne Operator Line.
  *   ON_CALL_FINAL_FALLBACK_NUMBER
  *                            E.164 or 10 digits. When set, one more level is
  *                            rung after the final director, before the chain
