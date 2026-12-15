@@ -35,6 +35,7 @@ const RESCUED: Array<[id: string, lane: string, readBack: string]> = [
   ['3ab8a4a0-9aff-4466-ba20-9832b9d1ce73', 'tech', 'CVS in Riverside, and they have been unable to fill it. Is the best number to reach you still 626-555-0142?'],
   ['76acbab0-dd49-42e4-ae5a-648c4b7b271e', 'optical', "I can't see order statuses from here. I can put in a request for the optical team to call you back about it. Is that the number ending in 0142 the best one to reach you at?"],
   ['b37145c0-50a8-4734-8443-72cc453b91a6', 'tech', 'Walgreens on Main Street. The best number to reach you is six two six, five five five, zero one four two. Is that still good?'],
+  ['e84e4040-8ef1-4021-982d-d603d27c9c36', 'tech', "I'm still seeing a confirmation gap on my end. Can I reach you back at the number ending in 0142?"],
   ['c85cc2ec-6748-43e8-9024-848057b6e475', 'records', 'Great, the Downtown office. Is the best number to reach you still the one ending in 0142?'],
 ];
 
@@ -46,7 +47,7 @@ describe('a yes to the read-back sentence confirms the number (real calls, synth
   }
 
   it('"the number ending 0142" without "in" is a read-back', () => {
-    const heard = heardAfter("I can put that in for the optical team. Can they reach you at the number ending 0142?", 'Yeah.');
+    const heard = heardAfter("I can put that in for the optical team. Is the number ending 0142 the best one to reach you?", 'Yeah.');
     expect(wasConfirmed(heard, NUMBER)).toBe(true);
   });
 });
@@ -83,6 +84,12 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heard, '6265550199')).toBe(false);
     expect(wasConfirmed(heardAfter('I found your ticket. Should we call you at 626-555-0142 or the number ending 7751?'), NUMBER)).toBe(false);
     expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Is that the best number or should we use another one?'), NUMBER)).toBe(false);
+  });
+
+  it('a yes to another question said with the number confirms nothing (Codex rounds 3-8 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Before we call you at 626-555-0142, do you need an interpreter?'), NUMBER)).toBe(false);
+    expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142, can we call you tomorrow?'), NUMBER)).toBe(false);
+    expect(wasConfirmed(heardAfter('I found your ticket. Are both your numbers ending 0142 and ending 0199 still active?'), NUMBER)).toBe(false);
   });
 
   it('"is that okay" must be the whole question (Codex P2 on #609, round 4)', () => {

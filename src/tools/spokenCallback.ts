@@ -117,9 +117,12 @@ const ENDING_IN = /\b(?:ending in|ending|ends in|ending with|last four|termina e
 /** A cue that the number is the CALLER's own (not a bare "correct?"). */
 const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|your (phone|number|cell|callback)|su (numero|telefono|celular)|llamarle|contactarle|comunicarnos con usted)\b/;
 /** "Is that the best number for them to call you back?" */
-const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
+const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one|the 1|that 1)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one|1)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
+/** "Is 626-… the best number to reach you?" / "Is the best number to reach you still …?" */
+// fold() has turned "one" into "1" by now.
+const ASKS_IF_THE_NUMBER_IS_RIGHT = /\b(?:best|right|correct|good)\b.{0,20}\b(?:number|one|1)\b.{0,40}\?\s*$|\b(?:number|one|1)\b.{0,30}\bstill\b.{0,60}\?\s*$|^(?:can|may|could|should|shall) (?:i|we|they|the team|someone) (?:reach|call) you(?: back)? at (?:the |this |that )?(?:number )?(?:ending(?: in)? )?[\d\s,.-]+\?$/;
 /** "Is that still good?" after the read-back. */
-const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one)(?: for you)?[?.!]?$|^(?:is that|does that) (?:still )?(?:work|sound right)(?: for you)?[?.!]?$|^(?:es|sigue siendo) (?:correcto|ese)[?.!]?$/;
+const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one|the 1)(?: for you)?[?.!]?$|^(?:is that|does that) (?:still )?(?:work|sound right)(?: for you)?[?.!]?$|^(?:es|sigue siendo) (?:correcto|ese)[?.!]?$/;
 
 function sentenceReadBack(text: string): string[] | null {
   const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
@@ -140,12 +143,16 @@ function sentenceReadBack(text: string): string[] | null {
   // A separate question must ask whether THE NUMBER is right ("Is that the
   // best number…?"), not something else that mentions calling (Codex P2 on #609).
   const asked = sentences[sentences.length - 1];
-  if (asked !== sentences[last] && !STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked)) return null;
+  // The question answered must ask whether the number is right, in its own
+  // sentence or in the number's ("Is 626-… the best number to reach you?"),
+  // never something else said in the same breath ("Before we call you at
+  // 626-…, do you need an interpreter?"; Codex rounds 3-8 on #609).
+  if (!STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked) && !ASKS_IF_THE_NUMBER_IS_RIGHT.test(asked)) return null;
   // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
   // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);
-  const suffix = ENDING_IN.exec(sentences[last]);
-  if (full.length > 1 || (full.length && suffix) || /\b(?:or|o)\b/.test(sentences.slice(last).join(' '))) return null;
+  const suffixes = sentences[last].match(new RegExp(ENDING_IN.source, 'g')) ?? [];
+  if (full.length > 1 || suffixes.length > 1 || (full.length && suffixes.length) || /\b(?:or|o)\b/.test(sentences.slice(last).join(' '))) return null;
   if (full.length) return full;
   const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
   return tail && tail.length === 4 ? [`tail:${tail}`] : null;
