@@ -145,7 +145,7 @@ function sentenceReadBack(text: string): string[] | null {
   // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);
   const suffix = ENDING_IN.exec(sentences[last]);
-  if (full.length > 1 || (full.length && suffix) || /\b(?:or|o)\b/.test(sentences[last])) return null;
+  if (full.length > 1 || (full.length && suffix) || /\b(?:or|o)\b/.test(sentences.slice(last).join(' '))) return null;
   if (full.length) return full;
   const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
   return tail && tail.length === 4 ? [`tail:${tail}`] : null;
