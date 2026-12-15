@@ -115,7 +115,9 @@ const ENDING_IN = /\b(?:ending in|ending|ends in|ending with|last four|termina e
  * that right?" is not a cue: the same words read back fax numbers.)
  */
 /** A cue that the number is the CALLER's own (not a bare "correct?"). */
-const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|callback|call back|best number|best one|your (phone|number|cell|callback)|devolucion|comunicarnos|comunicarse|su (numero|telefono|celular)|llamarle|contactarle|mejor numero)\b/;
+const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|callback number|your (phone|number|cell|callback)|su (numero|telefono|celular)|llamarle|contactarle|comunicarnos con usted)\b/;
+/** "Is that the best number for them to call you back?" */
+const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
 /** "Is that still good?" after the read-back. */
 const STILL_RIGHT = /^(?:and )?(?:is )?(?:that|this|it) (?:still )?(?:right|correct|good|ok|okay|the one)\b|^(?:is that|does that) (?:still )?(?:work|sound right)\b|^(?:es|sigue siendo) (?:correcto|ese)\b/;
 
@@ -135,8 +137,10 @@ function sentenceReadBack(text: string): string[] | null {
   // P1 on #609), and the question the caller answered, the turn's last
   // sentence, must be about the callback (Codex P2 on #609).
   if (NOT_THE_CALLERS.test(window) || !CALLERS_OWN_NUMBER_CUE.test(window)) return null;
+  // A separate question must ask whether THE NUMBER is right ("Is that the
+  // best number…?"), not something else that mentions calling (Codex P2 on #609).
   const asked = sentences[sentences.length - 1];
-  if (!CALLERS_OWN_NUMBER_CUE.test(asked) && !STILL_RIGHT.test(asked)) return null;
+  if (asked !== sentences[last] && !STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked)) return null;
   const full = phoneNumbersIn(sentences[last]);
   if (full.length) return full;
   const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
