@@ -223,7 +223,7 @@ export function providerExhaustedSms(mode: OnCallMode, patientTexted = true, fai
 }
 export function providerMissedSms(mode: OnCallMode, link: string | null): string {
   const t =
-    `ON-CALL UPDATE: the patient answered but we could not connect you, so they were told the doctor will call back.` +
+    `ON-CALL UPDATE: the patient answered but we could not connect you (the bridge did not complete or they hung up while holding).` +
     (link ? ` Tap to have us call them again: ${link}` : ` Please call them back from the number in the first text.`);
   return mode === "test" ? `[TEST MODE] ${t}` : t;
 }
@@ -626,7 +626,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       if (!found) return twimlResponse(200, "<Hangup/>");
       const { s, a } = found;
       const gather =
-        `<Gather numDigits="1" timeout="8" action="${xmlEscape(url(PROVIDER_WHISPER_ACK_PATH, s, a.n))}" method="POST">` +
+        `<Gather input="dtmf" numDigits="1" finishOnKey="" timeout="8" action="${xmlEscape(url(PROVIDER_WHISPER_ACK_PATH, s, a.n))}" method="POST">` +
         `${say(PROVIDER_WHISPER_LINE)}${say(PROVIDER_WHISPER_LINE)}</Gather>`;
       return twimlResponse(200, `${gather}${say(PROVIDER_WHISPER_MISSED_LINE)}<Hangup/>`);
     },
