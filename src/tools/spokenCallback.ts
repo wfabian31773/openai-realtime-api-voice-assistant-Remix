@@ -141,7 +141,9 @@ function sentenceReadBack(text: string): string[] | null {
   // best number…?"), not something else that mentions calling (Codex P2 on #609).
   const asked = sentences[sentences.length - 1];
   if (asked !== sentences[last] && !STILL_RIGHT.test(asked) && !VALIDATES_THE_NUMBER.test(asked)) return null;
+  // One number only: "…at 626-… or 626-…?" answered "yes" chose neither (Codex P1 on #609, round 5).
   const full = phoneNumbersIn(sentences[last]);
+  if (full.length > 1) return null;
   if (full.length) return full;
   const tail = ENDING_IN.exec(sentences[last])?.[1]?.replace(/\D/g, '');
   return tail && tail.length === 4 ? [`tail:${tail}`] : null;
