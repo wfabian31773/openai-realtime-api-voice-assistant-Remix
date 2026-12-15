@@ -71,6 +71,8 @@ export const PATIENT_SESSION_TTL_MS = 2 * 3_600_000;
 export const PATIENT_CALL_GUARD_MS = (PATIENT_RING_SECONDS + 150) * 1000;
 /** A provider leg that neither presses the whisper key nor ends the bridge by then has missed it. */
 export const PROVIDER_BRIDGE_GUARD_MS = (PROVIDER_BRIDGE_RING_SECONDS + 120) * 1000;
+/** How long after the patient's call ends a joined bridge waits for its own webhook. */
+export const BRIDGE_RECONCILE_MS = 60_000;
 /** A bridged call that never reports its end is forgotten after its time limit and slack. */
 export const BRIDGE_GUARD_MS = (BRIDGE_CALL_LIMIT_SECONDS + 300) * 1000;
 
@@ -602,7 +604,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       setTimer(() => {
         if (!a.outcome && !a.providerJoined) {
           log(`[ON-CALL] escalation ${s.escalationId}: the bridge for patient call ${a.n} never reported back; treated as missed`);
-          void ended(s, a, "provider_missed").catch(() => undefined);
+          s.state = "done";
+      void ended(s, a, "provider_missed").catch(() => undefined);
         }
       }, PROVIDER_BRIDGE_GUARD_MS);
       setTimer(() => {
@@ -659,7 +662,8 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         return twimlResponse(200, "<Hangup/>");
       }
       log(`[ON-CALL] escalation ${s.escalationId}: the provider did not join the bridge (${dialStatus || "no status"})`);
-      await ended(s, a, "provider_missed");
+      // The patient's goodbye is answered at once; the texts go after (Codex review).
+      void ended(s, a, "provider_missed").catch(() => undefined);
       return twimlResponse(200, `${say(PATIENT_PROVIDER_MISSED_LINE)}<Hangup/>`);
     },
 
@@ -680,7 +684,15 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         // Only the bridge's own webhook can say the calls were joined. A
         // provider who pressed the key is left to it (or to the bridge guard),
         // since this status can arrive first (Codex review).
-        if (a.providerJoined) return okEmpty;
+        if (a.providerJoined) {
+          // Twilio can skip the Dial action when the patient hangs up after
+          // the join: settle it as connected shortly after instead of waiting
+          // an hour (Codex review).
+          setTimer(() => {
+            if (!a.outcome) void ended(s, a, "connected").catch(() => undefined);
+          }, BRIDGE_RECONCILE_MS);
+          return okEmpty;
+        }
         await ended(s, a, "provider_missed");
         return okEmpty;
       }

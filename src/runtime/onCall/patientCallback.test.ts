@@ -261,6 +261,8 @@ describe("calling the patient first, provider only on a live answer", () => {
     const answer = await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
     const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
     const done = await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "no-answer" }));
+    await flush();
+    await flush();
     expect(done.body).toContain("the doctor could not join the call just now");
     expect(h.patientTexts).toHaveLength(1);
     expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
@@ -314,12 +316,14 @@ describe("calling the patient first, provider only on a live answer", () => {
     const answer = await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
     const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
     await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "no-answer" }));
+    await flush();
     h.advance(PATIENT_SESSION_TTL_MS - 60_000);
     expect(await h.cb.onCallPatient(esc.id, 0)).toBe("calling");
     await flush();
     const again = await h.cb.answer(signed(h.patientCalls[1].url, { AnsweredBy: "human" }));
     const doneAgain = /action="([^"]+)"/.exec(again.body)![1].replace(/&amp;/g, "&");
     await h.cb.bridgeDone(signed(doneAgain, { DialCallStatus: "no-answer" }));
+    await flush();
     h.advance(120_000);
     // Past two hours from the FIRST tap: the numbers are gone, nobody is called.
     expect(await h.cb.onCallPatient(esc.id, 0)).toBe("no_number");
@@ -405,6 +409,7 @@ describe("calling the patient first, provider only on a live answer", () => {
     await h.cb.whisperAck(signed(ackUrl, { Digits: "1" }));
     const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
     await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "completed", DialBridged: "false" }));
+    await flush();
     expect(h.patientTexts).toHaveLength(1);
     expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
     expect(h.patientTexts[0].body).toContain("could not connect you");
