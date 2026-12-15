@@ -61,8 +61,16 @@ export const PATIENT_RING_SECONDS = 30;
 export const PROVIDER_BRIDGE_RING_SECONDS = 30;
 /** The longest a bridged call may run. */
 export const BRIDGE_CALL_LIMIT_SECONDS = 3600;
-/** How long the numbers stay in memory so a second tap can start again. */
+/** How long the numbers stay in memory so a second tap can start again. Counted from the first tap. */
 export const PATIENT_SESSION_TTL_MS = 2 * 3_600_000;
+/**
+ * A patient call whose answer or status never comes back is ended as failed
+ * this long after it was placed (ring, machine detection and slack), so a lost
+ * webhook cannot leave a callback running for good (Codex review).
+ */
+export const PATIENT_CALL_GUARD_MS = (PATIENT_RING_SECONDS + 150) * 1000;
+/** A bridged call that never reports its end is forgotten after its time limit and slack. */
+export const BRIDGE_GUARD_MS = (BRIDGE_CALL_LIMIT_SECONDS + 300) * 1000;
 
 const VOICE = "Polly.Joanna";
 const say = (line: string) => `<Say voice="${VOICE}">${xmlEscape(line)}</Say>`;
@@ -200,10 +208,13 @@ export function patientExhaustedSms(clinicNumber: string): string {
     `If you still need help, please call us back at ${prettyPhone(clinicNumber)}.`
   );
 }
-export function providerExhaustedSms(mode: OnCallMode): string {
+export function providerExhaustedSms(mode: OnCallMode, patientTexted = true): string {
   const t =
     `ON-CALL UPDATE: we called the patient ${PATIENT_CALL_ATTEMPTS} times from the clinic line and could not reach them ` +
-    `(no answer or voicemail). We texted them to call back if they still need help. Nothing else is needed from you.`;
+    `(no answer or voicemail). ` +
+    (patientTexted
+      ? `We texted them to call back if they still need help. Nothing else is needed from you.`
+      : `Our text to the patient FAILED, so they have not heard from us. Please try them again from the number in the first text.`);
   return mode === "test" ? `[TEST MODE] ${t}` : t;
 }
 export function providerMissedSms(mode: OnCallMode, link: string | null): string {
@@ -252,7 +263,10 @@ interface Session {
   attempts: Attempt[];
   state: "calling" | "waiting" | "bridging" | "done";
   timer: ReturnType<typeof setTimeout> | null;
+  /** The first tap: a repeat tap keeps it, so the link cannot extend the window (Codex review). */
   createdAt: number;
+  /** When the callback last moved; a session idle past BRIDGE_GUARD_MS is stale. */
+  lastMoveAt: number;
 }
 
 export interface PatientCallbackDeps {
@@ -315,9 +329,13 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
   const okEmpty: WebhookResponse = { status: 200, contentType: "text/plain", body: "" };
 
   function prune() {
-    const cutoff = now() - PATIENT_SESSION_TTL_MS;
+    const t = now();
     for (const [id, s] of sessions) {
-      if (s.createdAt < cutoff && s.state === "done") {
+      // Done and past the window, or still "running" past anything a real call
+      // could take (every webhook lost): either way the numbers are dropped.
+      const stale = s.createdAt < t - PATIENT_SESSION_TTL_MS && (s.state === "done" || s.lastMoveAt < t - BRIDGE_GUARD_MS);
+      if (stale) {
+        if (s.timer) clearTimer(s.timer);
         sessions.delete(id);
         if (byEscalation.get(s.escalationId) === id) byEscalation.delete(s.escalationId);
       }
@@ -340,12 +358,14 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     }
   }
 
-  async function sms(s: Session, to: string, from: string, body: string, what: string) {
+  async function sms(s: Session, to: string, from: string, body: string, what: string): Promise<boolean> {
     try {
       const sent = await deps.sendSms({ to, from, body });
       log(`[ON-CALL] escalation ${s.escalationId}: ${what} text sent (${sent.sid})`);
+      return true;
     } catch (err) {
       log(`[ON-CALL] escalation ${s.escalationId}: ${what} text failed: ${(err as Error)?.message ?? err}`);
+      return false;
     }
   }
 
@@ -365,6 +385,15 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
         machineDetection: "Enable",
       });
       a.callSid = call.sid;
+      s.lastMoveAt = now();
+      // The stall guard: no answer webhook and no status by then ends it failed.
+      // ended() ignores it once the call has an outcome or a person answered.
+      setTimer(() => {
+        if (!a.outcome && !a.human) {
+          log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} never reported back; treated as failed`);
+          void ended(s, a, "failed").catch(() => undefined);
+        }
+      }, PATIENT_CALL_GUARD_MS);
       log(`[ON-CALL] escalation ${s.escalationId}: patient call ${n} of ${PATIENT_CALL_ATTEMPTS} placed (${call.sid})`);
       await event(s, "patient_call_placed", { attempt: n, patientCallSid: call.sid });
     } catch (err) {
@@ -377,6 +406,7 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
   async function ended(s: Session, a: Attempt, outcome: PatientCallOutcome) {
     if (a.outcome) return; // a late or duplicate webhook moves nothing
     a.outcome = outcome;
+    s.lastMoveAt = now();
     await event(s, "patient_call_ended", { attempt: a.n, outcome, answeredBy: a.answeredBy });
     log(`[ON-CALL] escalation ${s.escalationId}: patient call ${a.n} ended ${outcome}`);
     if (outcome === "connected") {
@@ -398,8 +428,9 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
     }
     s.state = "done";
     await event(s, "patient_callback_exhausted", { attempts: s.attempts.length });
-    await sms(s, s.patientPhone, deps.clinicNumber, patientExhaustedSms(deps.clinicNumber), "patient attempts-exhausted");
-    await sms(s, s.providerPhone, deps.providerCallerId, providerExhaustedSms(s.mode), "provider attempts-exhausted");
+    const patientTexted = await sms(s, s.patientPhone, deps.clinicNumber, patientExhaustedSms(deps.clinicNumber), "patient attempts-exhausted");
+    // Codex P1: a provider is never told the patient was texted when that text failed.
+    await sms(s, s.providerPhone, deps.providerCallerId, providerExhaustedSms(s.mode, patientTexted), "provider attempts-exhausted");
   }
 
   function linkForSession(s: Session): string | null {
@@ -410,14 +441,18 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
   const outsideTestList = (mode: OnCallMode, phones: string[]) =>
     (mode === "test" || deps.rotationMode === "test") && phones.some((p) => !deps.testPhones.includes(p));
 
-  function start(base: Omit<Session, "id" | "attempts" | "state" | "timer" | "createdAt">): CallPatientResult {
+  function start(
+    base: Omit<Session, "id" | "attempts" | "state" | "timer" | "createdAt" | "lastMoveAt">,
+    createdAt = now(),
+  ): CallPatientResult {
     const s: Session = {
       ...base,
       id: randomBytes(16).toString("base64url"),
       attempts: [],
       state: "calling",
       timer: null,
-      createdAt: now(),
+      createdAt,
+      lastMoveAt: now(),
     };
     sessions.set(s.id, s);
     byEscalation.set(s.escalationId, s.id);
@@ -435,9 +470,10 @@ export function createPatientCallback(deps: PatientCallbackDeps): PatientCallbac
       if (prior) {
         if (prior.state !== "done") return "already_calling";
         if (prior.levelIndex !== levelIndex) return "already_taken";
-        const { id: _i, attempts: _a, state: _s, timer: _t, createdAt: _c, ...again } = prior;
+        const { id: _i, attempts: _a, state: _s, timer: _t, createdAt, lastMoveAt: _m, ...again } = prior;
+        sessions.delete(prior.id);
         log(`[ON-CALL] escalation ${escalationId}: the provider asked us to call the patient again`);
-        return start(again);
+        return start(again, createdAt);
       }
 
       const e = await deps.getEscalation(escalationId);

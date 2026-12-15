@@ -12,6 +12,7 @@ import {
   PATIENT_BRIDGE_DONE_PATH,
   PATIENT_CALL_ATTEMPTS,
   PATIENT_RETRY_GAP_MS,
+  PATIENT_SESSION_TTL_MS,
   PATIENT_STATUS_PATH,
   PROVIDER_WHISPER_ACK_PATH,
   PROVIDER_WHISPER_PATH,
@@ -77,6 +78,8 @@ function harness(config: OnCallConfig = LIVE) {
   const patientCalls: any[] = [];
   const patientTexts: Array<{ to: string; from: string; body: string }> = [];
   const timers: Array<() => void> = [];
+  const guards: Array<() => void> = [];
+  let failPatientText = false;
   const lines: string[] = [];
   const cb = createPatientCallback({
     env: ENV,
@@ -92,11 +95,12 @@ function harness(config: OnCallConfig = LIVE) {
       return { sid: `CAP${String(patientCalls.length).padStart(31, "0")}` };
     }),
     sendSms: async (m) => {
+      if (failPatientText && m.to === PATIENT) throw new Error("carrier refused");
       patientTexts.push(m);
       return { sid: `SMP${patientTexts.length}` };
     },
-    setTimer: (fn) => {
-      timers.push(fn);
+    setTimer: (fn, ms) => {
+      (ms === PATIENT_RETRY_GAP_MS ? timers : guards).push(fn);
       return 0 as any;
     },
     now: () => clock.getTime(),
@@ -125,7 +129,7 @@ function harness(config: OnCallConfig = LIVE) {
     for (const t of due) t();
     await new Promise((r) => setTimeout(r, 0));
   };
-  return { store, runner, cb, texts, providerCalls, patientCalls, patientTexts, timers, runTimers, lines, open, plan, advance: (ms: number) => (clock = new Date(clock.getTime() + ms)) };
+  return { guards, failPatientTextNow: () => (failPatientText = true), store, runner, cb, texts, providerCalls, patientCalls, patientTexts, timers, runTimers, lines, open, plan, advance: (ms: number) => (clock = new Date(clock.getTime() + ms)) };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -260,6 +264,60 @@ describe("calling the patient first, provider only on a live answer", () => {
     await flush();
     expect(h.patientCalls).toHaveLength(2);
     expect(h.patientCalls[1].to).toBe(PATIENT);
+  });
+
+  it("Codex P1: when the patient text fails, the provider is told so, not that nothing else is needed", async () => {
+    const h = harness();
+    const esc = await h.open();
+    h.failPatientTextNow();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    for (let n = 1; n <= PATIENT_CALL_ATTEMPTS; n++) {
+      await h.cb.status(signed(h.patientCalls[n - 1].statusCallback, { CallStatus: "no-answer" }));
+      if (n < PATIENT_CALL_ATTEMPTS) await h.runTimers();
+    }
+    expect(h.patientTexts).toHaveLength(1);
+    expect(h.patientTexts[0].to).toBe(h.plan.levels[0].phone);
+    expect(h.patientTexts[0].body).toContain("FAILED");
+    expect(h.patientTexts[0].body).not.toContain("Nothing else is needed");
+  });
+
+  it("Codex P2: a call whose webhooks never come back is ended by the guard and retried", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    expect(h.guards).toHaveLength(1);
+    h.guards.splice(0).forEach((g) => g());
+    await flush();
+    expect(h.timers).toHaveLength(1);
+    await h.runTimers();
+    expect(h.patientCalls).toHaveLength(2);
+    // A guard that fires after the call reported back moves nothing.
+    await h.cb.status(signed(h.patientCalls[1].statusCallback, { CallStatus: "busy" }));
+    h.guards.splice(0).forEach((g) => g());
+    await flush();
+    expect(h.timers).toHaveLength(1);
+  });
+
+  it("Codex P2: a repeat tap keeps the first tap's window, so the link expires", async () => {
+    const h = harness();
+    const esc = await h.open();
+    await h.cb.onCallPatient(esc.id, 0);
+    await flush();
+    const answer = await h.cb.answer(signed(h.patientCalls[0].url, { AnsweredBy: "human" }));
+    const doneUrl = /action="([^"]+)"/.exec(answer.body)![1].replace(/&amp;/g, "&");
+    await h.cb.bridgeDone(signed(doneUrl, { DialCallStatus: "no-answer" }));
+    h.advance(PATIENT_SESSION_TTL_MS - 60_000);
+    expect(await h.cb.onCallPatient(esc.id, 0)).toBe("calling");
+    await flush();
+    const again = await h.cb.answer(signed(h.patientCalls[1].url, { AnsweredBy: "human" }));
+    const doneAgain = /action="([^"]+)"/.exec(again.body)![1].replace(/&amp;/g, "&");
+    await h.cb.bridgeDone(signed(doneAgain, { DialCallStatus: "no-answer" }));
+    h.advance(120_000);
+    // Past two hours from the FIRST tap: the numbers are gone, nobody is called.
+    expect(await h.cb.onCallPatient(esc.id, 0)).toBe("no_number");
+    expect(h.patientCalls).toHaveLength(2);
   });
 
   it("refuses unsigned webhooks and never moves on a duplicate status", async () => {
