@@ -100,6 +100,11 @@ describe('what stays unconfirmed', () => {
     expect(wasConfirmed(heardAfter('I found your ticket. Is 626-555-0142 the best number to reach you and is tomorrow okay?'), NUMBER)).toBe(false);
   });
 
+  it('negation anywhere in the read-back, or a question about something else, reads nothing (Codex round 13 on #609)', () => {
+    expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is no longer 626-555-0142. Is that correct?'), NUMBER)).toBe(false);
+    expect(wasConfirmed(heardAfter('I found your ticket. Your callback number is 626-555-0142. Is that the number you want removed?'), NUMBER)).toBe(false);
+  });
+
   it('the validation must itself be the question (Codex round 10 on #609)', () => {
     expect(wasConfirmed(heardAfter('The office is closed. If 626-555-0142 is the best number to reach you, do you need an interpreter?'), NUMBER)).toBe(false);
   });

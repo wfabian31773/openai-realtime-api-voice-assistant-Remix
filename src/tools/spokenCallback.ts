@@ -116,7 +116,7 @@ const ENDING_IN = /\b(?:ending in|ends in|ending with|last four|termina en|que t
 /** A cue that the number is the CALLER's own (not a bare "correct?"). */
 const CALLERS_OWN_NUMBER_CUE = /\b(reach you|call you|your (phone|number|cell|callback)|su (numero|telefono|celular)|llamarle|contactarle|comunicarnos con usted)\b/;
 /** "Is that the best number for them to call you back?" */
-const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one|the 1|that 1)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one|1)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best |right |correct |mejor )?(?:number|numero)\b/;
+const VALIDATES_THE_NUMBER = /\b(?:that|this|it|the one|that one|the 1|that 1)\b.{0,20}\b(?:best|right|correct|good)\b.{0,12}\b(?:number|one|1)\b|\b(?:is|es) (?:that|this|ese) (?:the )?(?:best|right|correct|mejor) (?:number|numero)\b/;
 /** "Is 626-… the best number to reach you?" / "Is the best number to reach you still …?" */
 // fold() has turned "one" into "1" by now.
 const ASKS_IF_THE_NUMBER_IS_RIGHT = /\b(?:best|right|correct|good)\b.{0,20}\b(?:number|one|1)\b.{0,40}\?\s*$|\bbest (?:number|one|1)\b.{0,30}\bstill\b.{0,60}\?\s*$|^(?:can|may|could|should|shall) (?:i|we|they|the team|someone) (?:reach|call) you(?: back)? at (?:the |this |that )?(?:number )?(?:ending(?: in)? )?[\d\s,.-]+\?$/;
@@ -152,7 +152,7 @@ function sentenceReadBack(text: string): string[] | null {
   // Codex round 10 on #609).
   if (!/^(?:and |so |just to confirm,? |to confirm,? )?(?:is|can|may|could|should|shall|es|does)\b/.test(asked) || /(?:,\s*|\b(?:and|but|or)\s+)(?:and |but |so )?(?:do|does|are|can|could|would|will|should|did|have|is|was)\b/.test(asked)
     // A negated read-back ("…no longer the best number…?") is never a yes to the number (Codex round 12 on #609).
-    || /\b(?:no longer|not|isn'?t|aren'?t|wasn'?t|never|anymore|ya no|no es)\b/.test(asked)) return null;
+    || /\b(?:no longer|not|isn'?t|aren'?t|wasn'?t|never|anymore|ya no|no es)\b/.test(sentences.slice(last).join(' '))) return null;
   // One number only, offered as no choice: "…at 626-… or 626-…?" or "…or the
   // number ending 7751?" answered "yes" chose neither (Codex P1 on #609, rounds 5-6).
   const full = phoneNumbersIn(sentences[last]);
