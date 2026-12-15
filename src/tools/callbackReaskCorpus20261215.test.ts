@@ -107,6 +107,7 @@ describe('what stays unconfirmed', () => {
 
   it('an old number, or an ask for a new one, reads nothing (Codex round 14 on #609)', () => {
     expect(wasConfirmed(heardAfter('I checked with the office. Your old number is 626-555-0142. Can you give me the best number to reach you?'), NUMBER)).toBe(false);
+    expect(wasConfirmed(heardAfter('I found your ticket. Your number on file is 626-555-0142. Can I get the best number to reach you?'), NUMBER)).toBe(false);
   });
 
   it('the validation must itself be the question (Codex round 10 on #609)', () => {
