@@ -2815,9 +2815,17 @@ import { callEnvironment } from "./callRecord";
  * drug or the pharmacy is asked once, as an empty field is; after that one
  * ask "not known" files (tools/medicationAsk.ts). No migration. Above v328
  * (main); v326 and v329 are held by open PRs.
+ *
+ * v331 on-call-call-patient (Wayne, 2026-12-15): the on-call text carries a
+ * "Call patient" link in place of "Taken" (onCall/patientCallback.ts). A tap takes
+ * the patient as Taken does, then calls the PATIENT from the clinic number
+ * (ON_CALL_PATIENT_CALLER_ID) with machine detection; only a live answer rings
+ * the provider, who presses a key to join. 3 patient calls, then the patient
+ * is texted to call back. Dormant until ON_CALL_PATIENT_CALLER_ID is set. No
+ * migration. Above v330 (main); v326 is held by an open PR. (Was v329 on its PR.)
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v330-not-known-before-the-ask-20261215";
+  "voice-runtime-v331-on-call-call-patient-20261215";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

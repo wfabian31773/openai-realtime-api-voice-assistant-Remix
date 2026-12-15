@@ -146,6 +146,8 @@ export interface OnCallTextInput {
   note?: string;
   /** The one-tap "Taken" link. Never cut. */
   link?: string | null;
+  /** The one-tap "Call patient" link (patientCallback.ts). Never cut. */
+  callLink?: string | null;
   details?: {
     callerType?: string;
     callerName?: string;
@@ -211,6 +213,7 @@ function lines(i: OnCallTextInput, caps: Caps): string[] {
       : CLOSING[kind],
   );
   if (i.link) out.push(`Taken? Tap: ${i.link}`);
+  if (i.callLink) out.push(`Call patient from clinic line? Tap: ${i.callLink}`);
   return out;
 }
 
@@ -239,11 +242,17 @@ export function buildOnCallSms(input: OnCallTextInput): string {
  * what to do, the ticket id, the callback number and the link. It fits one or
  * two segments, so the same carrier limit cannot refuse it.
  */
-export function buildFallbackSms(input: { ticketNumber?: string; callbackNumber?: string; link?: string | null }): string {
+export function buildFallbackSms(input: {
+  ticketNumber?: string;
+  callbackNumber?: string;
+  link?: string | null;
+  callLink?: string | null;
+}): string {
   const out = ["URGENT - PATIENT NEEDS A CALL BACK. Our first text may not have reached you."];
   if (input.ticketNumber) out.push(`Ticket: ${toGsm7(input.ticketNumber)}`);
   const cb = toGsm7(input.callbackNumber ?? "");
   out.push(cb ? `Callback: ${cb}` : "Callback: see the ticket");
   if (input.link) out.push(`Taken? Tap: ${input.link}`);
+  if (input.callLink) out.push(`Call patient from clinic line? Tap: ${input.callLink}`);
   return out.join("\n");
 }

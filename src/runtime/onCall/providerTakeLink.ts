@@ -76,7 +76,8 @@ export interface TakePageResponse {
   body: string;
 }
 
-function page(title: string, body: string, status = 200): TakePageResponse {
+/** The small mobile page both on-call links answer with. */
+export function linkPage(title: string, body: string, status = 200): TakePageResponse {
   return {
     status,
     contentType: "text/html; charset=utf-8",
@@ -90,12 +91,12 @@ function page(title: string, body: string, status = 200): TakePageResponse {
   };
 }
 
-const NOT_FOUND = () => page("Link not valid", `<h1>This link is not valid.</h1><p>Use the link in the latest on-call text, or press any key on the call.</p>`, 404);
+const NOT_FOUND = () => linkPage("Link not valid", `<h1>This link is not valid.</h1><p>Use the link in the latest on-call text, or press any key on the call.</p>`, 404);
 
 /** GET: one button. Opening the link takes nothing. */
 export function takePageGet(env: Record<string, string | undefined>, token: string): TakePageResponse {
   if (!readTakeToken(env, token)) return NOT_FOUND();
-  return page(
+  return linkPage(
     "Take this patient",
     `<h1>Take this urgent patient?</h1>` +
       `<p>Press the button if you are calling this patient, or already have. The system then stops calling and texting other providers about this patient.</p>` +
@@ -119,13 +120,13 @@ export async function takePagePost(
 ): Promise<TakePageResponse> {
   const named = readTakeToken(env, token);
   if (!named) return NOT_FOUND();
-  if (!onProviderTap) return page(...RESULT.closed);
+  if (!onProviderTap) return linkPage(...RESULT.closed);
   try {
     const result = await onProviderTap(named.escalationId, named.levelIndex);
-    return page(...RESULT[result]);
+    return linkPage(...RESULT[result]);
   } catch (e) {
     log(`[ON-CALL] take link for escalation ${named.escalationId} failed: ${(e as Error)?.message ?? e}`);
-    return page(
+    return linkPage(
       "Try again",
       `<h1>We could not record that.</h1><p>Please press any key on the next call from us, or tap again in a moment.</p>`,
       503,

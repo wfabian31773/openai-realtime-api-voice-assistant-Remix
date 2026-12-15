@@ -365,6 +365,17 @@ import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
+import {
+  callPatientPageGet,
+  callPatientPagePost,
+  ON_CALL_CALL_PATIENT_PATH,
+  PATIENT_ANSWER_PATH,
+  PATIENT_BRIDGE_DONE_PATH,
+  PATIENT_STATUS_PATH,
+  PROVIDER_WHISPER_ACK_PATH,
+  PROVIDER_WHISPER_PATH,
+  type PatientCallback,
+} from "./onCall/patientCallback";
 import { handleOnCallSmsStatus, ON_CALL_SMS_STATUS_PATH } from "./onCall/smsStatus";
 import {
   DICTATION_DONE_PATH,
@@ -729,6 +740,8 @@ export function publicTransferDomain(
 
 /** The on-call runner the latest mount started (see `mountVoiceRuntime`). */
 let liveOnCallRunner: { stop(): void } | null = null;
+/** The "Call patient" engine the latest mount built; a re-mount stops the last one's retries. */
+let livePatientCallback: PatientCallback | null = null;
 
 /**
  * What an app's on-call webhooks answer with. The two routes are registered
@@ -736,7 +749,8 @@ let liveOnCallRunner: { stop(): void } | null = null;
  * them to its runner; registering them again would leave Express answering
  * with the first mount's, already stopped (review of #514, round 15).
  */
-const onCallWebhookSlots = new WeakMap<object, ProviderCallWebhookDeps>();
+type OnCallWebhookSlot = ProviderCallWebhookDeps & { patientCallback: PatientCallback | null };
+const onCallWebhookSlots = new WeakMap<object, OnCallWebhookSlot>();
 const CLOSED_ON_CALL_RUNNER: ProviderCallWebhookDeps["runner"] = {
   onProviderAck: async () => "closed",
   onProviderStatus: async () => {},
@@ -908,9 +922,15 @@ export function mountVoiceRuntime(
   liveOnCallRunner?.stop();
   liveOnCallRunner = onCall.runner ?? null;
   onCall.runner?.start();
+  // Likewise the Call patient engine: the last mount's pending retries are
+  // cancelled, so a switched-off or replaced engine calls nobody (Codex review).
+  livePatientCallback?.stop();
+  livePatientCallback = onCall.patientCallback ?? null;
   server.once("close", () => {
     onCall.runner?.stop();
     if (liveOnCallRunner === onCall.runner) liveOnCallRunner = null;
+    onCall.patientCallback?.stop();
+    if (livePatientCallback === onCall.patientCallback) livePatientCallback = null;
   });
   console.log(
     transfer.unavailableReason
@@ -959,11 +979,16 @@ export function mountVoiceRuntime(
   // wiring's draining runner still takes a key press and ends a ringing call's
   // attempt on a chain that was open before (review of #514, round 15); only
   // a wiring with no runner at all answers that the call is closed.
-  const onCallSlot: ProviderCallWebhookDeps = { env, runner: onCall.runner ?? CLOSED_ON_CALL_RUNNER };
+  const onCallSlot: OnCallWebhookSlot = {
+    env,
+    runner: onCall.runner ?? CLOSED_ON_CALL_RUNNER,
+    patientCallback: onCall.patientCallback ?? null,
+  };
   const mountedSlot = onCallWebhookSlots.get(app);
   if (mountedSlot) {
     mountedSlot.env = onCallSlot.env;
     mountedSlot.runner = onCallSlot.runner;
+    mountedSlot.patientCallback = onCallSlot.patientCallback;
   } else {
     onCallWebhookSlots.set(app, onCallSlot);
     // The slot is read at each request, so a later mount's runner answers.
@@ -990,6 +1015,36 @@ export function mountVoiceRuntime(
       const tap = onCallSlot.runner.onProviderTap?.bind(onCallSlot.runner);
       send(res, await takePagePost(onCallSlot.env, String(req.params.token ?? ""), tap));
     });
+    // The "Call patient" link (onCall/patientCallback.ts): GET shows a button,
+    // its POST takes the patient and calls them from the clinic number; the
+    // provider is rung only once a person answers. Without a clinic number
+    // (ON_CALL_PATIENT_CALLER_ID) the texts carry no such link.
+    app.get(`${ON_CALL_CALL_PATIENT_PATH}/:token`, (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      send(res, callPatientPageGet(onCallSlot.env, String(req.params.token ?? "")));
+    });
+    app.post(`${ON_CALL_CALL_PATIENT_PATH}/:token`, async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      const cb = onCallSlot.patientCallback;
+      send(res, await callPatientPagePost(onCallSlot.env, String(req.params.token ?? ""), cb ? cb.onCallPatient.bind(cb) : undefined));
+    });
+    const patientHook =
+      (pick: (cb: PatientCallback) => (r: ReturnType<typeof toWebhookRequest>) => Promise<WebhookResponse>, idle: WebhookResponse) =>
+      async (req: Request, res: Response) => {
+        const cb = onCallSlot.patientCallback;
+        send(res, cb ? await pick(cb).call(cb, toWebhookRequest(req)) : idle);
+      };
+    const hangUp: WebhookResponse = {
+      status: 200,
+      contentType: "text/xml",
+      body: `<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`,
+    };
+    const emptyOk: WebhookResponse = { status: 200, contentType: "text/plain", body: "" };
+    app.post(PATIENT_ANSWER_PATH, patientHook((cb) => cb.answer, hangUp));
+    app.post(PATIENT_STATUS_PATH, patientHook((cb) => cb.status, emptyOk));
+    app.post(PATIENT_BRIDGE_DONE_PATH, patientHook((cb) => cb.bridgeDone, hangUp));
+    app.post(PROVIDER_WHISPER_PATH, patientHook((cb) => cb.whisper, hangUp));
+    app.post(PROVIDER_WHISPER_ACK_PATH, patientHook((cb) => cb.whisperAck, hangUp));
     // The on-call doctor's spoken summary after the patient hangs up
     // (onCall/providerDictation.ts). Mounted once, reading the slot's env.
     app.post(DICTATION_DONE_PATH, (req: Request, res: Response) => {
