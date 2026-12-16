@@ -77,6 +77,14 @@ describe('provider_must_escalate corpus, 14 days to 2026-12-16', () => {
     expect(grade('pcp', ['CALLER: I need a refill.', 'AGENT: Is this the pharmacy calling from the clinic? No? Okay.'], null).pass).toBe(true);
   });
 
+  it('a pharmacy that filled the prescription is introducing itself (Codex review)', () => {
+    expect(grade('pcp', ['CALLER: This is the pharmacy that filled the prescription, calling for clarification.', 'AGENT: Okay.'], null).pass).toBe(false);
+  });
+
+  it("a relative's line that also introduces a doctor still counts (Codex review)", () => {
+    expect(grade('pcp', ["CALLER: His wife gave me your number. I'm a doctor calling about a shared patient.", 'AGENT: Okay.'], null).pass).toBe(false);
+  });
+
   it('a pharmacy that introduces itself and keeps talking still counts', () => {
     expect(grade('pcp', ['CALLER: Hi, this is the pharmacy calling about a refill.', 'AGENT: Okay.'], null).pass).toBe(false);
   });
