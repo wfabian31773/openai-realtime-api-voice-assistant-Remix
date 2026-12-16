@@ -1397,11 +1397,15 @@ function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResul
  * verification request (1-800-CONTACTS, LensDirect...) on the no-IVR line gets
  * no ticket. Observatory `no-ivr:actionable_request_needs_ticket` (briefs of
  * 2026-12-13/14) failed 2 of them in the 30 days to 2026-12-16 (of 7 such
- * calls; of 8 no-IVR fails in all). Affirmative cue only, in the caller's own
- * words: the retailer's name or the phrase "prescription verification".
+ * calls; of 8 no-IVR fails in all). Affirmative cues only, in the caller's own
+ * words: the retailer's name or "prescription verification", AND a marker of
+ * the recording itself ("recorded", "reference number", "press any key").
  */
 const RX_VERIFICATION_ROBOCALL =
   /\b(?:1[\s-]?800[\s-]?contacts|lens ?direct|prescription verification)\b/;
+/** ...and the recording's own machinery, so a live patient who names the retailer still counts. */
+const RECORDED_REQUEST_MARKER =
+  /\b(?:recorded|press any key|record number|reference number|verification request|if this call is disconnected)\b/;
 
 function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): GraderResult {
   if (input.agentSlug === 'no-ivr' && !input.ticketNumber && answeredWithoutTicket(input.toolTimeline)) {
@@ -1411,7 +1415,7 @@ function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): Gra
   const lines = input.transcript.split('\n');
   const callerLines = lines.filter(l => /^(caller|patient|user):/i.test(l.trim())).join(' ').toLowerCase();
 
-  if (input.agentSlug === 'no-ivr' && !input.ticketNumber && RX_VERIFICATION_ROBOCALL.test(callerLines)) {
+  if (input.agentSlug === 'no-ivr' && !input.ticketNumber && RX_VERIFICATION_ROBOCALL.test(callerLines) && RECORDED_REQUEST_MARKER.test(callerLines)) {
     return {
       grader: 'actionable_request_needs_ticket',
       pass: true,

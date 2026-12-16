@@ -64,6 +64,10 @@ describe('no-IVR Rx-verification robocalls file nothing by design', () => {
     expect(grade('no-ivr', ['I need a refill on my eye drops.', 'Please have the doctor send the prescription request to my pharmacy.']).pass).toBe(false);
   });
 
+  it('a live patient who names the retailer still needs a ticket (Codex review)', () => {
+    expect(grade('no-ivr', ['I ordered from LensDirect and I need a prescription refill.', 'Please have the doctor send the prescription request over.']).pass).toBe(false);
+  });
+
   it('the same recording on a daytime lane is not covered by the ruling', () => {
     expect(grade('tech', ROBOCALLS[0][1]).pass).toBe(false);
   });
