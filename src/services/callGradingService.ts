@@ -1370,14 +1370,14 @@ const CALLBACK_REQUIRED_FIELDS = ['name', 'phone', 'reason'];
  *   - 1 was a son "calling from the hospital" about his mother.
  * The cues are read from CALLER lines only, and a cue is set aside only on
  * affirmative evidence that it is not a self-introduction: a pronoun-led
- * relative clause right after "this is the pharmacy" ("...that he'll be
- * sending it to"), or a where-I-am cue on a caller line that opens by naming
+ * relative clause with a routing verb right after "this is the pharmacy"
+ * ("...that he'll be sending it to"), or a where-I-am cue on a caller line that opens by naming
  * a family relation. A relative's line that also introduces a professional
  * ("I'm a doctor") still counts.
  * A transfer-capable line (PCP) still has to hand the professional over.
  */
 const PROVIDER_CUE_IS_A_DESTINATION =
-  /\bthis is the pharmacy (?:(?:that|where|which) )?(?:he|she|they|we|i|you)\b/;
+  /\bthis is the pharmacy (?:(?:that|where|which) )?(?:he|she|they|we|i|you)\b[^.]{0,40}?\b(?:send|sends|sending|sent|deliver|delivers|delivering|delivered|go|goes|use|uses|pick|picks)\b/;
 /** Where-the-caller-is cues a relative can say of themselves. */
 const PROVIDER_LOCATION_CUES = new Set([
   'calling from the hospital', 'calling from the clinic', 'calling from surgery', 'operating room',
