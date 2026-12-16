@@ -371,7 +371,7 @@ export const RECOVERED_AFTER_REFUSAL_FIX =
  * is available" and "it's captured in this call's recording for the team".
  */
 export const NAMELESS_RECORDS_CLOSE =
-  "I understand. Without the patient's name I can't put in a records request, so nothing was filed from this call. Thank you for calling Azul Vision.";
+  "I understand. Without the patient's name I can't put in this records request, so this one was not filed. Thank you for calling Azul Vision.";
 export const NAMELESS_RECORDS_CLOSE_FIX =
   'If the caller still cannot or will not give the name, close with exactly: "' +
   NAMELESS_RECORDS_CLOSE +

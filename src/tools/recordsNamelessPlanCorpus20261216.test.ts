@@ -63,7 +63,7 @@ describe('records: a nameless health-plan request closes without "call back" (Wa
     expect(second.error).toBe('patient_name_not_given');
     expect(create).not.toHaveBeenCalled();
     const fix = String(second.fix);
-    expect(fix).toContain("nothing was filed from this call. Thank you for calling Azul Vision.");
+    expect(fix).toContain("so this one was not filed. Thank you for calling Azul Vision.");
     expect(fix).toMatch(/never tell them to call back/i);
     expect(fix).toMatch(/live representative/i);
     expect(fix).toMatch(/recording/i);
