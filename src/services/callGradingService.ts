@@ -1405,7 +1405,7 @@ const RX_VERIFICATION_ROBOCALL =
   /\b(?:1[\s-]?800[\s-]?contacts|lens ?direct|prescription verification)\b/;
 /** ...and the recording's own machinery, so a live patient who names the retailer still counts. */
 const RECORDED_REQUEST_MARKER =
-  /\b(?:recorded|press any key|record number|reference number|verification request|if this call is disconnected)\b/;
+  /\b(?:recorded|press any key|record number|reference number|if this call is disconnected)\b/;
 
 function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): GraderResult {
   if (input.agentSlug === 'no-ivr' && !input.ticketNumber && answeredWithoutTicket(input.toolTimeline)) {
