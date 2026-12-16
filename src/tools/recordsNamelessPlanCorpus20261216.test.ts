@@ -67,5 +67,9 @@ describe('records: a nameless health-plan request closes without "call back" (Wa
     expect(fix).toMatch(/never tell them to call back/i);
     expect(fix).toMatch(/live representative/i);
     expect(fix).toMatch(/recording/i);
+    // The words the model reads out are the close itself: no second invitation to give the name.
+    expect(String(second.message)).toBe(
+      "I'm sorry, I can't put in a records request without the patient's name, so this one was not filed. Thank you for calling Azul Vision.",
+    );
   });
 });

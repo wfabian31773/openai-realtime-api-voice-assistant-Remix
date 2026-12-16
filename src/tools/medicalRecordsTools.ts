@@ -371,7 +371,7 @@ export const RECOVERED_AFTER_REFUSAL_FIX =
  * is available" and "it's captured in this call's recording for the team".
  */
 export const NAMELESS_RECORDS_CLOSE =
-  "I understand. Without the patient's name I can't put in this records request, so this one was not filed. Thank you for calling Azul Vision.";
+  "I'm sorry, I can't put in a records request without the patient's name, so this one was not filed. Thank you for calling Azul Vision.";
 export const NAMELESS_RECORDS_CLOSE_FIX =
   'If the caller still cannot or will not give the name, close with exactly: "' +
   NAMELESS_RECORDS_CLOSE +
@@ -804,9 +804,7 @@ registerTool({
             '(operator ruling 2026-12-04). Do NOT call file_records_ticket again unless the caller now gives ' +
             'both names. Do not promise a callback or say anything was logged. ' +
             NAMELESS_RECORDS_CLOSE_FIX,
-          message:
-            "I'm sorry, I can't put in a records request without the patient's name. If you can give me the " +
-            "patient's first and last name, I'll take it down now.",
+          message: NAMELESS_RECORDS_CLOSE,
         });
       } else {
         // 'ask' spent the one ask; 'sibling' is a batched invocation inside
