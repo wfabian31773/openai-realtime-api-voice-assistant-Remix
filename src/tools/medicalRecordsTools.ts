@@ -359,6 +359,25 @@ export const RECOVERED_AFTER_REFUSAL_FIX =
   'about it. Tell the caller their request has been taken and the team will follow up with them. ' +
   'Never tell them to call back.';
 
+/**
+ * A NAMELESS RECORDS REQUEST ENDS WITHOUT "CALL BACK". Wayne, 2026-12-16
+ * (card, "No ticket, but stop 'call back'"): a health plan or other third
+ * party that will not name the patient (Optum, Humana, Blue Shield cite HIPAA
+ * on a recorded line) still gets no ticket, but is never told to call back
+ * with the name. Observatory `records:actionable_request_needs_ticket` (brief
+ * of 2026-12-14): 11 of 114 health-plan records calls in the 30 days to
+ * 2026-12-16 were not filed; on them the model improvised "if you can call
+ * back with that information", "share it with a live representative when one
+ * is available" and "it's captured in this call's recording for the team".
+ */
+export const NAMELESS_RECORDS_CLOSE =
+  "I understand. Without the patient's name I can't put in a records request, so nothing was filed from this call. Thank you for calling Azul Vision.";
+export const NAMELESS_RECORDS_CLOSE_FIX =
+  'If the caller still cannot or will not give the name, close with exactly: "' +
+  NAMELESS_RECORDS_CLOSE +
+  '" Never tell them to call back, to call again with the name, or to give it to a live ' +
+  'representative later, and never say the call recording or a note will reach the team.';
+
 export const REFUSAL_NOT_LOGGED_FIX =
   'The ticketing system turned this filing down, and the backup filing was not taken either, so ' +
   'this request is NOT logged. Do not tell the caller it was taken or that the team will follow ' +
@@ -783,7 +802,8 @@ registerTool({
           fix:
             'Nothing was filed: no records request is taken without the patient\'s first and last name ' +
             '(operator ruling 2026-12-04). Do NOT call file_records_ticket again unless the caller now gives ' +
-            'both names. Do not promise a callback or say anything was logged.',
+            'both names. Do not promise a callback or say anything was logged. ' +
+            NAMELESS_RECORDS_CLOSE_FIX,
           message:
             "I'm sorry, I can't put in a records request without the patient's name. If you can give me the " +
             "patient's first and last name, I'll take it down now.",

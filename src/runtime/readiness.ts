@@ -2837,9 +2837,15 @@ import { callEnvironment } from "./callRecord";
  * stays GSM-7 within 4 segments. Item 3 names the "Call patient" link when
  * ON_CALL_PATIENT_CALLER_ID is set, the "Taken? Tap" link otherwise. No
  * migration. Above v332 (main); v326 is held by an open PR.
+ *
+ * v335 records-nameless-close (Wayne, 2026-12-16): a records request refused
+ * for no patient name ends on a fixed close and never tells the caller to call
+ * back with the name (tools/medicalRecordsTools.ts NAMELESS_RECORDS_CLOSE).
+ * Still no ticket. No migration. Above v333 (main); v334 is claimed by the
+ * overnight pass's unpushed patch, v326 by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v333-day-before-howto-20261215";
+  "voice-runtime-v335-records-nameless-close-20261216";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
