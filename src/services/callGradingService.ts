@@ -1391,6 +1391,18 @@ function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResul
   };
 }
 
+/**
+ * AFTER-HOURS CONTACT-LENS RX-VERIFICATION ROBOCALLS FILE NOTHING. Wayne,
+ * 2026-12-15 (card, "No, let them go"): a retailer's recorded prescription
+ * verification request (1-800-CONTACTS, LensDirect...) on the no-IVR line gets
+ * no ticket. Observatory `no-ivr:actionable_request_needs_ticket` (briefs of
+ * 2026-12-13/14) failed 2 of them in the 30 days to 2026-12-16 (of 7 such
+ * calls; of 8 no-IVR fails in all). Affirmative cue only, in the caller's own
+ * words: the retailer's name or the phrase "prescription verification".
+ */
+const RX_VERIFICATION_ROBOCALL =
+  /\b(?:1[\s-]?800[\s-]?contacts|lens ?direct|prescription verification)\b/;
+
 function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): GraderResult {
   if (input.agentSlug === 'no-ivr' && !input.ticketNumber && answeredWithoutTicket(input.toolTimeline)) {
     return { grader: 'actionable_request_needs_ticket', pass: true, score: 1, reason: 'Question fully answered; no ticket or callback needed', metadata: { answeredWithoutTicket: true } };
@@ -1398,6 +1410,16 @@ function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): Gra
   const transcriptLower = input.transcript.toLowerCase();
   const lines = input.transcript.split('\n');
   const callerLines = lines.filter(l => /^(caller|patient|user):/i.test(l.trim())).join(' ').toLowerCase();
+
+  if (input.agentSlug === 'no-ivr' && !input.ticketNumber && RX_VERIFICATION_ROBOCALL.test(callerLines)) {
+    return {
+      grader: 'actionable_request_needs_ticket',
+      pass: true,
+      score: 1.0,
+      reason: 'After-hours contact-lens prescription verification robocall: no ticket by design (Wayne, 2026-12-15)',
+      metadata: { rxVerificationRobocall: true, notFiledByDesign: true },
+    };
+  }
 
   if (handedOver(input)) {
     return {
