@@ -2862,9 +2862,13 @@ import { callEnvironment } from "./callRecord";
  * on the call record under INTERPRETER. Off unless ON_CALL_INTERPRETER_NUMBER
  * is set and that number's Voice URL is /voice/on-call/interpreter. Above
  * v337 (main). No migration. (Was v326 on its PR.)
+ *
+ * v339 interpreter-health (2026-12-17): /voice/health reports
+ * onCallInterpreter { on, last4 }, so a publish shows whether
+ * ON_CALL_INTERPRETER_NUMBER took. No migration. Above v338 (main).
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v338-on-call-interpreter-20261217";
+  "voice-runtime-v339-interpreter-health-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

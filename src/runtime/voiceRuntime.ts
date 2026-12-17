@@ -365,7 +365,7 @@ import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
-import { INTERPRETER_STREAM_PATH, INTERPRETER_VOICE_PATH, deliverInterpreterRecord, handleInterpreterVoice } from "./onCall/interpreter";
+import { INTERPRETER_STREAM_PATH, INTERPRETER_VOICE_PATH, deliverInterpreterRecord, handleInterpreterVoice, interpreterHealth } from "./onCall/interpreter";
 import { grokInterpreterSession, runInterpreterStream } from "./onCall/interpreterStream";
 import {
   callPatientPageGet,
@@ -1129,6 +1129,9 @@ export function mountVoiceRuntime(
       // (v282): off, test or live, its send hour, and why it is off. Read
       // from the same environment the notice job reads; never a whole number.
       onCallNotice: noticeHealth(readNoticeConfig(env)),
+      // The Spanish on-call interpreter (v338): on when ON_CALL_INTERPRETER_NUMBER
+      // holds a valid number. Last 4 only.
+      onCallInterpreter: interpreterHealth(env),
       // Per lane: can this deployment answer a call on it, and if not, the
       // sentence why. `transferWarning` is the second gate — a lane that IS
       // served but whose transfer has nowhere to dial, which reads as
