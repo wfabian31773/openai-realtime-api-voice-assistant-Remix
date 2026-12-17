@@ -41,7 +41,13 @@ const API=${JSON.stringify(api)};
 // Every request gives up after 5 s, so a stalled server can't hold the page.
 const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():Promise.reject(r.status));
 const STOP_RETRY_MS=20000;
-function sendStop(at,done){post({op:"stop"}).then(done).catch(()=>{if(Date.now()-at<STOP_RETRY_MS)setTimeout(()=>sendStop(at,done),2000);});}
+// Start and Stop from this page go out one at a time, in the order pressed,
+// so a Stop can't overtake the Start before it. Pressing Start cancels any
+// Stop still retrying.
+let chain=Promise.resolve(), stopTry=0;
+const inOrder=(b)=>(chain=chain.catch(()=>{}).then(()=>post(b)));
+function sendStart(){stopTry++;return inOrder({op:"start"});}
+function sendStop(done){const my=++stopTry,at=Date.now();const go=()=>{if(my!==stopTry)return;inOrder({op:"stop"}).then(done).catch(()=>{if(my===stopTry&&Date.now()-at<STOP_RETRY_MS)setTimeout(go,2000);});};go();}
 // The microphone stays connected only while the server keeps saying "on":
 // with no fresh answer for STALE_MS it hangs up on its own.
 const STALE_MS=8000;
@@ -94,7 +100,7 @@ async function tick(){
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
     // After a local Stop the mic stays off until Start is pressed here or a
     // different visit begins (someone started the next patient).
-    if(held&&heldVisit>0&&on&&s.visit!==heldVisit){held=false;heldVisit=0;}
+    if(held&&heldVisit!==-1&&on&&s.visit!==heldVisit){held=false;heldVisit=0;}
     if(on&&!held&&!pc)connect(); if((!on||held)&&(pc||connecting))disconnect();}
   catch{}
   if((pc||connecting)&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}
@@ -103,11 +109,11 @@ async function tick(){
 // A watchdog apart from the poll, in case a request never settles.
 setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
 $("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
-$("start").onclick=()=>{held=false;heldVisit=0;post({op:"start"}).catch(()=>{});};
+$("start").onclick=()=>{held=false;heldVisit=0;sendStart().catch(()=>{});};
 // Stop means "off now", whatever visit is running: it names no visit. It is
 // retried only when no answer came back, for STOP_RETRY_MS after the press.
 // The room stays off here until Start is pressed here or a later visit begins.
-$("stop").onclick=()=>{held=true;heldVisit=-1;disconnect();sendStop(Date.now(),(r)=>{if(held)heldVisit=r.visit||0;});};
+$("stop").onclick=()=>{held=true;heldVisit=-1;disconnect();sendStop((r)=>{if(held)heldVisit=r.visit||0;});};
 let heldVisit=0;
 </script></body></html>`;
 }
@@ -127,7 +133,13 @@ export function scribePageHtml(room: string, api: string): string {
 const API=${JSON.stringify(api)};
 const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():Promise.reject(r.status));
 const STOP_RETRY_MS=20000;
-function sendStop(at,done){post({op:"stop"}).then(done).catch(()=>{if(Date.now()-at<STOP_RETRY_MS)setTimeout(()=>sendStop(at,done),2000);});}
+// Start and Stop from this page go out one at a time, in the order pressed,
+// so a Stop can't overtake the Start before it. Pressing Start cancels any
+// Stop still retrying.
+let chain=Promise.resolve(), stopTry=0;
+const inOrder=(b)=>(chain=chain.catch(()=>{}).then(()=>post(b)));
+function sendStart(){stopTry++;return inOrder({op:"start"});}
+function sendStop(done){const my=++stopTry,at=Date.now();const go=()=>{if(my!==stopTry)return;inOrder({op:"stop"}).then(done).catch(()=>{if(my===stopTry&&Date.now()-at<STOP_RETRY_MS)setTimeout(go,2000);});};go();}
 const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now(), stopping=false;
 const LOST_MS=30000;
 function clearLines(){$("lines").textContent="";since=0;visit=null;}
@@ -147,10 +159,10 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
  // Out of touch with the server for LOST_MS: the words come off this screen.
  if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
  setTimeout(tick,1500);}
-$("start").onclick=()=>{stopping=false;post({op:"start"}).catch(()=>{});};
+$("start").onclick=()=>{stopping=false;sendStart().catch(()=>{});};
 // Stop means "off now", whatever visit is running: it names no visit, and is
 // retried only when no answer came back, for STOP_RETRY_MS after the press.
-$("stop").onclick=()=>{stopping=true;sendStop(Date.now(),()=>{stopping=false;});};
+$("stop").onclick=()=>{stopping=true;sendStop(()=>{stopping=false;});};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;
