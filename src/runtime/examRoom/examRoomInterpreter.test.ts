@@ -132,6 +132,33 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(await scribeSees()).toBe("absent");
   });
 
+  it("a Stop naming an old visit leaves the new one running", () => {
+    const store = new ExamRoomStore(clock().now);
+    store.start("r1");
+    const old = store.view("r1", 0).visit;
+    store.stop("r1");
+    store.start("r1");
+    store.stop("r1", old);
+    expect(store.isOn("r1")).toBe(true);
+    store.stop("r1", store.view("r1", 0).visit);
+    expect(store.isOn("r1")).toBe(false);
+  });
+
+  it("no voice key is handed out if the room stopped while it was being made", async () => {
+    const store = new ExamRoomStore(clock().now);
+    store.start("encinitas-1");
+    const r = await examRoomApiPost(ENV, "room", room(), { op: "session" }, {
+      store,
+      log: () => {},
+      mint: async () => {
+        store.stop("encinitas-1");
+        return { value: "ek_x", expiresAt: 1 };
+      },
+    });
+    expect(r.status).toBe(409);
+    expect(r.body).not.toContain("ek_x");
+  });
+
   it("visit ids don't repeat after a restart", () => {
     const c = clock();
     const before = new ExamRoomStore(c.now);

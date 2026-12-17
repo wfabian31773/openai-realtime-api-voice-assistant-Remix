@@ -150,8 +150,10 @@ export class ExamRoomStore {
     r.on = true;
   }
 
-  stop(room: string): void {
+  /** Stops the room; with `visit`, only if that visit is still the current one. */
+  stop(room: string, visit?: number): void {
     const r = this.get(room);
+    if (visit !== undefined && visit !== r.visit) return;
     if (r.on) r.offAt = this.now();
     r.on = false;
   }
@@ -328,7 +330,8 @@ export async function examRoomApiPost(
       log(`[EXAM-ROOM] ${room}: on (${role})`);
       return json(200, { on: true });
     case "stop":
-      store.stop(room);
+      // A retried Stop names its visit, so it can't end the next patient's.
+      store.stop(room, Number.isInteger(body.visit) ? Number(body.visit) : undefined);
       log(`[EXAM-ROOM] ${room}: off (${role})`);
       return json(200, { on: false });
     case "line": {
@@ -344,6 +347,7 @@ export async function examRoomApiPost(
       if (role !== "room") return json(403, { error: "room only" });
       if (!store.isOn(room)) return json(409, { error: "off" });
       if (!store.takeSessionSlot(room)) return json(429, { error: "too soon" });
+      const visitAtMint = store.view(room, Infinity).visit;
       const model = (env.EXAM_ROOM_INTERPRETER_MODEL ?? "").trim() || DEFAULT_EXAM_ROOM_MODEL;
       const voice = (env.EXAM_ROOM_INTERPRETER_VOICE ?? "").trim() || DEFAULT_EXAM_ROOM_VOICE;
       try {
@@ -354,8 +358,9 @@ export async function examRoomApiPost(
           instructions: interpreterInstructions("exam_room"),
         });
         log(`[EXAM-ROOM] ${room}: voice session opened`);
-        const visit = store.view(room, Infinity).visit;
-        return json(200, { key: key.value, model, visit, expiresAt: key.expiresAt });
+        // Stopped, or a new visit, while the key was being made: don't hand it out.
+        if (!store.isOn(room) || store.view(room, Infinity).visit !== visitAtMint) return json(409, { error: "off" });
+        return json(200, { key: key.value, model, visit: visitAtMint, expiresAt: key.expiresAt });
       } catch (e) {
         log(`[EXAM-ROOM] ${room}: voice session failed: ${(e as Error)?.message ?? "error"}`);
         return json(502, { error: "voice unavailable" });

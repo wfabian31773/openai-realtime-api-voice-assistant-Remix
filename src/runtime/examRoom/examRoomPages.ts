@@ -43,7 +43,8 @@ const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/js
 const STALE_MS=8000;
 let pc=null, mic=null, on=false, gen=0, connecting=0, lastOk=0, polling=false, visit=0, live=0, held=false, pending=null;
 const $=(id)=>document.getElementById(id);
-function show(){const s=$("status");s.textContent=pc?"Interpreter ON":(held&&on?"Stopping... (not confirmed yet)":on?"Interpreter starting...":"Interpreter off");s.className="status "+(pc||(on&&!held)?"on":"off");}
+const up=()=>!!pc&&pc.connectionState==="connected";
+function show(){const s=$("status");s.textContent=up()?"Interpreter ON":pc?"Interpreter connecting...":(held&&on?"Stopping... (not confirmed yet)":on?"Interpreter starting...":"Interpreter off");s.className="status "+(pc||(on&&!held)?"on":"off");}
 async function connect(){
   if(pc||connecting)return;
   const my=++gen; connecting=my;
@@ -69,7 +70,7 @@ async function connect(){
     const answer=await r.text(); if(stale())return;
     await p.setRemoteDescription({type:"answer",sdp:answer}); if(stale()||v!==visit||held)return;
     const kept=p;
-    kept.onconnectionstatechange=()=>{if(pc===kept&&["failed","disconnected","closed"].includes(kept.connectionState))disconnect();};
+    kept.onconnectionstatechange=()=>{if(pc!==kept)return; if(["failed","disconnected","closed"].includes(kept.connectionState))disconnect(); else show();};
     pc=kept; mic=m; live=v; p=null; m=null;
   }catch(e){}
   finally{
@@ -80,7 +81,7 @@ async function connect(){
 }
 function disconnect(){gen++; connecting=0; live=0; if(pending){pending.close();pending=null;} try{pc&&pc.close();}catch{} pc=null; if(mic){mic.getTracks().forEach(t=>t.stop());mic=null;} show();}
 async function tick(){
-  try{const s=await post({op:"state",since:1e12,live:!!pc}); lastOk=Date.now(); on=s.on;
+  try{const s=await post({op:"state",since:1e12,live:up()}); lastOk=Date.now(); on=s.on;
     // A new visit (stopped and started between polls) gets a fresh session,
     // so nothing from the last patient carries over.
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
@@ -95,7 +96,7 @@ async function tick(){
 setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
 $("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
 $("start").onclick=()=>{held=false;post({op:"start"}).catch(()=>{});};
-$("stop").onclick=()=>{held=true;disconnect();const retry=()=>{if(held&&on)post({op:"stop"}).catch(()=>setTimeout(retry,2000));};post({op:"stop"}).catch(()=>setTimeout(retry,2000));};
+$("stop").onclick=()=>{held=true;disconnect();const v=visit;const retry=()=>{if(held&&on&&v===visit)post({op:"stop",visit:v}).catch(()=>setTimeout(retry,2000));};post({op:"stop",visit:v}).catch(()=>setTimeout(retry,2000));};
 </script></body></html>`;
 }
 
@@ -133,7 +134,7 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
  setTimeout(tick,1500);}
 $("start").onclick=()=>{stopping=false;post({op:"start"}).catch(()=>{});};
 // Stop keeps trying until the server confirms the interpreter is off.
-$("stop").onclick=()=>{stopping=true;const go=()=>{if(stopping)post({op:"stop"}).catch(()=>setTimeout(go,2000));};go();};
+$("stop").onclick=()=>{stopping=true;const v=visit;const go=()=>{if(stopping&&v===visit)post({op:"stop",visit:v}).catch(()=>setTimeout(go,2000));};go();};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;
