@@ -264,6 +264,10 @@ registerTool({
     );
     const providerVerdict = sanitizeProviderName(str(input.provider));
     const cleanProvider = providerVerdict.value;
+    // Only an explicit "not known" answer means the caller was asked. A
+    // schedule word dropped as not-a-provider ("A-Scan", "technician") says
+    // nothing about the prescriber (Codex review of #618).
+    const callerDoesNotKnowPrescriber = (providerVerdict.reason ?? '').startsWith('no-provider-known:');
     const cleanLocation = sanitizeLocationName(str(input.location)).value;
 
     const { ticketingApiClient, lookupWasUnavailable } = await import(
@@ -616,7 +620,7 @@ registerTool({
       // after reading the ticket number: 14 tech calls in the 14 days to
       // 2026-12-17 (src/tools/prescriberAskedOnce20261217.test.ts). A provider
       // the agent passed as "unknown" means it asked: no note at all.
-      ...(cleanProvider || redirect || providerVerdict.dropped ? {} : { note: PRESCRIBER_NOTE }),
+      ...(cleanProvider || redirect || callerDoesNotKnowPrescriber ? {} : { note: PRESCRIBER_NOTE }),
       ...(redirect
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
