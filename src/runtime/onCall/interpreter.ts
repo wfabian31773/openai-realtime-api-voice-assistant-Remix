@@ -267,6 +267,7 @@ export async function startOnCallInterpreter(
     log(`[ON-CALL] ${input.callerCallSid}: interpreter busy with another call; the doctor and patient stay connected without one`);
     return "busy";
   }
+  let dialStarted = false;
   try {
     // The doctor and the patient may have finished while this call waited its
     // turn: dial only into their conference, and only while it is still live.
@@ -284,11 +285,16 @@ export async function startOnCallInterpreter(
       return "ended";
     }
     desk.arm(input.callerCallSid);
+    dialStarted = true;
     await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceSid, to, from: input.from });
     log(`[ON-CALL] ${input.callerCallSid}: interpreter dialled into the doctor's call`);
     return "dialled";
   } catch (e) {
-    desk.cancel(input.callerCallSid);
+    // Once the dial has started, a failure is ambiguous: Twilio may have placed
+    // the leg before the error. Keep the reservation until that leg claims it
+    // or it expires, so it can never be taken for the next patient's request.
+    // A failure before the dial (the conference lookup) frees it at once.
+    if (!dialStarted) desk.cancel(input.callerCallSid);
     log(`[ON-CALL] ${input.callerCallSid}: interpreter could not join: ${(e as Error)?.message ?? e}`);
     return "failed";
   }

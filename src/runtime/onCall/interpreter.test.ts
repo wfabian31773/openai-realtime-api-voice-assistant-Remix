@@ -64,7 +64,7 @@ describe("joining the doctor's call", () => {
     expect(desk.pending()).toBe(1);
   });
 
-  it("does nothing when off, and forgets the request when the dial fails", async () => {
+  it("does nothing when off, and holds the line after a failed dial so a late leg cannot reach the next patient", async () => {
     const desk = new InterpreterDesk();
     const dial = vi.fn(async () => {
       throw new Error("twilio said no");
@@ -72,7 +72,9 @@ describe("joining the doctor's call", () => {
     expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c", from: FROM }, { env: {}, desk, dial, findConference: live })).toBe("off");
     expect(dial).not.toHaveBeenCalled();
     expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c", from: FROM }, { env: ENV, desk, dial, findConference: live, log: () => {} })).toBe("failed");
-    expect(desk.pending()).toBe(0);
+    expect(desk.pending()).toBe(1);
+    // The first dial's leg turns up after all: it goes to its own patient, never to a later one.
+    expect(desk.claim(FROM, "CA9")).toMatchObject({ callerCallSid: "CA1" });
   });
 });
 
