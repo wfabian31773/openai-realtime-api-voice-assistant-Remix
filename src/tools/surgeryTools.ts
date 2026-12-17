@@ -48,6 +48,7 @@ import { SURGERY_FILES_WITHOUT_DOB } from '../config/surgeryIntakeRules';
 import { isOptometrySpecialty, isSurgeonSpecialty } from '../services/surgeonTie';
 import type { SurgeonCandidate } from '../services/scheduleLookupService';
 import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
+import { hubBookingOfficeAsk } from './hubBookingOffice';
 
 /** The ticketing app's specialty for the provider a /lookup matched, when it says. */
 const specialtyOf = (l: unknown): string | undefined =>
@@ -548,6 +549,13 @@ registerTool({
      * refusal should fall from 7 a day toward the 3 the concurrent pairs
      * still cost.
      */
+    // v336: a booking redirected to the HVA Hub asks for the office once when
+    // neither the caller nor the record holds one (hubBookingOffice.ts).
+    const hubOfficeAsk = hubBookingOfficeAsk({
+      callSid, tool: SURGERY_FILE_TOOL, filedDepartmentId, redirected: Boolean(redirect),
+      namedOffice: cleanLocation, first, last, dob,
+    });
+    if (hubOfficeAsk) return hubOfficeAsk;
     const surgeonAskExhausted = gateRefusalsSoFar(callSid, SURGERY_FILE_TOOL, 'surgeon') >= 1;
     const officeAskExhausted = filedDepartmentId === 1
       && gateRefusalsSoFar(callSid, SURGERY_FILE_TOOL, 'location') >= 1;

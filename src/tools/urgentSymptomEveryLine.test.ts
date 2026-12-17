@@ -115,7 +115,8 @@ describe.each(LINES)('$line line', ({ tool, extra }) => {
     ['English: gradual worsening, wants an appointment', 'my vision has been getting worse over the months and I want an appointment'],
     ['Spanish: gradual worsening, wants an appointment', 'mi vista ha empeorado poco a poco y quiero una cita'],
   ])('%s stays routine, with no question', async (_label, text) => {
-    const { p, res } = await file(tool, text, extra);
+    // v336: a Hub booking with no office asks for one first; the office is not what this pins.
+    const { p, res } = await file(tool, text, { location: 'Synthetic Clinic', ...extra });
     expect(res.missingFields ?? []).not.toEqual(expect.arrayContaining(['symptom_severity']));
     expect(res.missingFields ?? []).not.toEqual(expect.arrayContaining(['symptom_details']));
     expect(res.missingFields ?? []).not.toEqual(expect.arrayContaining(['symptom_onset']));
