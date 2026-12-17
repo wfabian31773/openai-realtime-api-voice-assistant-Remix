@@ -196,6 +196,10 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(page).toContain("if(on&&!held&&!pc)connect()");
     expect(page).toContain("if((pc||connecting)&&live!==visit)disconnect()");
     expect(page).toContain("v!==visit||held");
+    expect(page).toContain("await starting");
+    expect(page).toContain("s.visit!==heldVisit");
+    const scribePage = examRoomPageGet(env, "scribe", examRoomToken(env, "scribe", "r1")!).body;
+    expect(scribePage).toContain("await starting");
   });
 
   it("drops a late line from the last visit", () => {

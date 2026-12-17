@@ -87,7 +87,8 @@ async function tick(){
     if(s.visit)target=s.visit;
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
     // After a local Stop the mic stays off until the server agrees or Start is pressed.
-    if(held&&!on)held=false;
+    // ...or a different visit has begun since (someone started a new patient).
+    if(held&&(!on||(heldVisit>0&&s.visit&&s.visit!==heldVisit))){held=false;heldVisit=0;}
     if(on&&!held&&!pc)connect(); if((!on||held)&&(pc||connecting))disconnect();}
   catch{}
   if((pc||connecting)&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}
@@ -96,11 +97,12 @@ async function tick(){
 // A watchdog apart from the poll, in case a request never settles.
 setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
 $("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
-$("start").onclick=()=>{held=false;post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
-$("stop").onclick=()=>{held=true;disconnect();stopVisit(target);};
+$("start").onclick=()=>{held=false;heldVisit=0;starting=post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
+// A Stop pressed while Start is still on its way waits for Start's visit.
+$("stop").onclick=async()=>{held=true;heldVisit=-1;disconnect();await starting;if(!held)return;heldVisit=target;stopVisit(target);};
 // Stop the visit last known (from Start or a poll); retry while unconfirmed,
 // but never stop a visit someone started after this press.
-let target=0;
+let target=0, heldVisit=0, starting=Promise.resolve();
 function stopVisit(v){if(!held)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(()=>stopVisit(v),2000);}).catch(()=>setTimeout(()=>stopVisit(v),2000));}
 </script></body></html>`;
 }
@@ -138,11 +140,13 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
  // Out of touch with the server for LOST_MS: the words come off this screen.
  if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
  setTimeout(tick,1500);}
-$("start").onclick=()=>{stopping=false;post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
+let starting=Promise.resolve();
+$("start").onclick=()=>{stopping=false;starting=post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
 // Stop keeps trying until the server confirms the interpreter is off.
 // Stop the visit last known (from Start or a poll, kept apart from the
 // transcript); retry while unconfirmed, never a visit started after the press.
-$("stop").onclick=()=>{stopping=true;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else if(r.on)stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
+// A Stop pressed while Start is still on its way waits for Start's visit.
+$("stop").onclick=async()=>{stopping=true;await starting;if(!stopping)return;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else if(r.on)stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;
