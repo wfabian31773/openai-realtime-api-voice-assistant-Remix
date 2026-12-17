@@ -196,15 +196,17 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(page).toContain("if(on&&!held&&!pc)connect()");
     expect(page).toContain("if((pc||connecting)&&live!==visit)disconnect()");
     expect(page).toContain("v!==visit||held");
-    expect(page).toContain("await starting");
     expect(page).toContain("s.visit!==heldVisit");
     const scribePage = examRoomPageGet(env, "scribe", examRoomToken(env, "scribe", "r1")!).body;
-    expect(scribePage).toContain("await starting");
     expect(scribePage).toContain("children.length>600");
     // Only the server's answer to Stop ends a pending Stop, never a poll.
     expect(scribePage).not.toMatch(/if\(stopping&&[^)]*!s\.on\)stopping=false/);
     expect(page).toContain("t.onended");
-    expect(page).toContain("held&&heldVisit>0&&s.visit&&s.visit!==heldVisit");
+    // Stop names no visit (it means "off now") and retries only on no answer.
+    for (const html of [page, scribePage]) {
+      expect(html).toContain('post({op:"stop"})');
+      expect(html).not.toContain('op:"stop",visit');
+    }
   });
 
   it("drops a late line from the last visit", () => {
