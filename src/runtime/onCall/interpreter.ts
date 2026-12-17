@@ -71,6 +71,16 @@ export function interpreterNumber(env: Record<string, string | undefined>): stri
   return /^\+[1-9]\d{7,14}$/.test(n) ? n : null;
 }
 
+/**
+ * For /voice/health: is the interpreter on, and the last 4 of its number.
+ * Never the whole number. Being on here does not prove the number's Voice URL
+ * points at INTERPRETER_VOICE_PATH; only a call does.
+ */
+export function interpreterHealth(env: Record<string, string | undefined>): { on: boolean; last4: string | null } {
+  const n = interpreterNumber(env);
+  return { on: n !== null, last4: n ? n.slice(-4) : null };
+}
+
 /** The interpreter's whole job, and nothing else. */
 export function interpreterInstructions(): string {
   return `## Role & Persona

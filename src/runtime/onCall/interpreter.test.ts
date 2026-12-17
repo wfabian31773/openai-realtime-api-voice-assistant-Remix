@@ -14,6 +14,7 @@ import {
   deliverInterpreterRecord,
   handleInterpreterVoice,
   interpreterInstructions,
+  interpreterHealth,
   interpreterNumber,
   startOnCallInterpreter,
   withInterpreterRecord,
@@ -45,6 +46,12 @@ describe("the interpreter's job is interpreting, nothing else", () => {
     expect(p).toMatch(/Stay silent between turns/);
     expect(INTERPRETER_OPENING).toMatch(/intérprete/);
     expect(INTERPRETER_OPENING).toMatch(/interpreter/);
+  });
+
+  it("tells /voice/health whether it is on, with only the last 4 of its number", () => {
+    expect(interpreterHealth(ENV)).toEqual({ on: true, last4: "2000" });
+    expect(interpreterHealth({})).toEqual({ on: false, last4: null });
+    expect(interpreterHealth({ ON_CALL_INTERPRETER_NUMBER: "7145550123" })).toEqual({ on: false, last4: null });
   });
 
   it("is off without a valid number of its own", () => {
