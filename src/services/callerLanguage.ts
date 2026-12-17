@@ -69,7 +69,6 @@ const LANGUAGES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["K'iche'", ["quc", "quiche", "k'iche", "kiche"]],
   ["Q'anjob'al", ["kjb", "kanjobal", "q'anjob'al"]],
   ["Mam", ["mam"]],
-  ["American Sign Language", ["asl", "sign language"]],
 ];
 
 const BY_KEY = new Map<string, string>();
@@ -86,19 +85,28 @@ export const OTHER_LANGUAGE = "Other";
  * from the model is ever repeated.
  */
 export function callerLanguageName(language: string | null | undefined): string | null {
-  const key = (language ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  let key = (language ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  // A locale code is its language: en-US is English, es-MX Spanish, zh-TW Chinese.
+  const locale = /^([a-z]{2,3})[-_][a-z0-9]{2,8}$/.exec(key);
+  if (locale) key = locale[1];
   if (!key || /^(en|eng|english|ingl[eé]s|unknown|none|n\/?a)$/.test(key)) return null;
+  // A signed language is not for a voice interpreter on a phone line.
+  if (/^(asl|.*sign language)$/.test(key)) return null;
   if (key === OTHER_LANGUAGE.toLowerCase()) return OTHER_LANGUAGE;
   return BY_KEY.get(key) ?? OTHER_LANGUAGE;
 }
 
 /**
- * The language stored on an escalation: "es" when the caller's own lines are
- * Spanish, otherwise the non-English language the agent named, otherwise none.
+ * The language stored on an escalation: a recognised non-Spanish language the
+ * agent named; else "es" when the caller's own lines are Spanish; else any
+ * other non-English language the agent named; else none.
  */
 export function escalationCallerLanguage(lines: readonly string[], named?: string | null): string | undefined {
-  if (callerSpokeSpanish(lines)) return "es";
   const name = callerLanguageName(named);
+  // A language the agent named and we recognise outranks the Spanish reader,
+  // which a Portuguese "por favor" can trip.
+  if (name && name !== OTHER_LANGUAGE && name !== "Spanish") return name;
+  if (callerSpokeSpanish(lines)) return "es";
   if (!name) return undefined;
   return name === "Spanish" ? "es" : name;
 }

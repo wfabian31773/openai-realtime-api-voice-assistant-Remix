@@ -39,7 +39,7 @@ describe("the on-call provider is told the caller speaks Spanish", () => {
 describe("any language, not only Spanish (Wayne, 2026-12-17)", () => {
   it("stores Spanish from the caller's own lines, else the non-English language the agent named", () => {
     expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], undefined)).toBe("es");
-    expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], "Tagalog")).toBe("es");
+    expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], "Other")).toBe("es");
     expect(escalationCallerLanguage(["Masakit ang mata ko"], "Tagalog")).toBe("Tagalog");
     expect(escalationCallerLanguage(["我的眼睛很痛"], "mandarin")).toBe("Mandarin");
     expect(escalationCallerLanguage(["una linea"], "Spanish")).toBe("es");
@@ -87,5 +87,23 @@ describe("only a recognised language name is ever repeated (Codex on #621)", () 
     expect(callerLanguageName("हिन्दी")).toBe("Hindi");
     expect(callerLanguageName("বাংলা")).toBe("Bengali");
     expect(callerLanguageName("Tiếng Việt")).toBe("Vietnamese");
+  });
+});
+
+describe("Codex on #621, round 3", () => {
+  it("a recognised language the agent named outranks the Spanish reader", () => {
+    expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], "Portuguese")).toBe("Portuguese");
+  });
+
+  it("reads a locale code as its language", () => {
+    expect(callerLanguageName("en-US")).toBeNull();
+    expect(callerLanguageName("en_GB")).toBeNull();
+    expect(callerLanguageName("es-MX")).toBe("Spanish");
+    expect(callerLanguageName("zh-TW")).toBe("Mandarin");
+  });
+
+  it("never sends a voice interpreter for a signed language", () => {
+    expect(callerLanguageName("ASL")).toBeNull();
+    expect(callerLanguageName("American Sign Language")).toBeNull();
   });
 });
