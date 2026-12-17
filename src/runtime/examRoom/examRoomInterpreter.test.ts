@@ -99,6 +99,34 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(store.view("r1", 0).lines).toEqual([]);
   });
 
+  it("names the visit, so a page clears on a new patient or when the words expire", () => {
+    const c = clock();
+    const store = new ExamRoomStore(c.now);
+    store.start("r1");
+    const first = store.view("r1", 0).visit;
+    expect(first).toBeGreaterThan(0);
+    store.stop("r1");
+    store.start("r1");
+    const second = store.view("r1", 0).visit;
+    expect(second).not.toBe(first);
+    store.stop("r1");
+    c.advance(EXAM_ROOM_KEEP_MS + 1);
+    expect(store.view("r1", 0).visit).toBe(0);
+  });
+
+  it("the pages clear on a visit change, keep one poll loop, and hang up without the server", () => {
+    const env = { EXAM_ROOM_INTERPRETER_SECRET: "x".repeat(40), OPENAI_API_KEY: "k" };
+    const room = examRoomPageGet(env, "room", examRoomToken(env, "room", "r1")!).body;
+    expect(room).toContain("STALE_MS");
+    expect(room).toContain("AbortSignal.timeout");
+    expect(room).toContain("if(!polling){polling=true;tick();}");
+    expect(room).not.toMatch(/onclick=\(\)=>post\(\{op:"start"\}\)\.then\(tick\)/);
+    const scribe = examRoomPageGet(env, "scribe", examRoomToken(env, "scribe", "r1")!).body;
+    expect(scribe).toContain("s.visit!==visit");
+    // Both page scripts are valid JavaScript.
+    for (const html of [room, scribe]) new Function(html.split("<script>")[1].split("</script>")[0]);
+  });
+
   it("turns itself off after the longest visit, and paces new voice keys", () => {
     const c = clock();
     const store = new ExamRoomStore(c.now);

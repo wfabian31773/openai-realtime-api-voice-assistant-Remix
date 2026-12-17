@@ -36,36 +36,56 @@ export function roomPageHtml(room: string, api: string): string {
 <audio id="voice" autoplay></audio>
 <script>
 const API=${JSON.stringify(api)};
-const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.ok?r.json():Promise.reject(r.status));
-let pc=null, mic=null, connecting=false, on=false;
+// Every request gives up after 5 s, so a stalled server can't hold the page.
+const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():Promise.reject(r.status));
+// The microphone stays connected only while the server keeps saying "on":
+// with no fresh answer for STALE_MS it hangs up on its own.
+const STALE_MS=8000;
+let pc=null, mic=null, on=false, gen=0, connecting=0, lastOk=0, polling=false;
 const $=(id)=>document.getElementById(id);
 function show(){const s=$("status");s.textContent=pc?"Interpreter ON":(on?"Interpreter starting...":"Interpreter off");s.className="status "+(pc||on?"on":"off");}
 async function connect(){
-  if(pc||connecting)return; connecting=true;
+  if(pc||connecting)return;
+  const my=++gen; connecting=my;
+  let p=null, m=null;
+  const stale=()=>my!==gen;
   try{
-    const s=await post({op:"session"});
-    const p=new RTCPeerConnection();
+    const s=await post({op:"session"}); if(stale())return;
+    p=new RTCPeerConnection();
     p.ontrack=(e)=>{$("voice").srcObject=e.streams[0];};
-    mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-    mic.getTracks().forEach(t=>p.addTrack(t,mic));
+    m=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    if(stale())return;
+    m.getTracks().forEach(t=>p.addTrack(t,m));
     const dc=p.createDataChannel("oai-events");
-    dc.onmessage=(m)=>{let e;try{e=JSON.parse(m.data);}catch{return;}
+    dc.onmessage=(ev)=>{let e;try{e=JSON.parse(ev.data);}catch{return;}
       if(e.type==="conversation.item.input_audio_transcription.completed"&&e.transcript)post({op:"line",kind:"heard",text:e.transcript}).catch(()=>{});
       if((e.type==="response.output_audio_transcript.done"||e.type==="response.audio_transcript.done")&&e.transcript)post({op:"line",kind:"said",text:e.transcript}).catch(()=>{});};
-    p.onconnectionstatechange=()=>{if(["failed","disconnected","closed"].includes(p.connectionState))disconnect();};
-    const offer=await p.createOffer(); await p.setLocalDescription(offer);
-    const r=await fetch("https://api.openai.com/v1/realtime/calls?model="+encodeURIComponent(s.model),{method:"POST",body:offer.sdp,headers:{Authorization:"Bearer "+s.key,"Content-Type":"application/sdp"}});
+    const offer=await p.createOffer(); await p.setLocalDescription(offer); if(stale())return;
+    const r=await fetch("https://api.openai.com/v1/realtime/calls?model="+encodeURIComponent(s.model),{method:"POST",body:offer.sdp,headers:{Authorization:"Bearer "+s.key,"Content-Type":"application/sdp"},signal:AbortSignal.timeout(10000)});
     if(!r.ok)throw new Error("voice "+r.status);
-    await p.setRemoteDescription({type:"answer",sdp:await r.text()});
-    pc=p;
-  }catch(e){disconnect();}
-  finally{connecting=false;show();}
+    const answer=await r.text(); if(stale())return;
+    await p.setRemoteDescription({type:"answer",sdp:answer}); if(stale())return;
+    p.onconnectionstatechange=()=>{if(pc===p&&["failed","disconnected","closed"].includes(p.connectionState))disconnect();};
+    pc=p; mic=m; p=null; m=null;
+  }catch(e){}
+  finally{
+    // Anything not handed over (stopped, failed or superseded) is released now.
+    try{p&&p.close();}catch{} if(m)m.getTracks().forEach(t=>t.stop());
+    if(connecting===my)connecting=0; show();
+  }
 }
-function disconnect(){try{pc&&pc.close();}catch{} pc=null; if(mic){mic.getTracks().forEach(t=>t.stop());mic=null;} show();}
-async function tick(){try{const s=await post({op:"state",since:1e12});on=s.on;if(on&&!pc)connect();if(!on&&pc)disconnect();show();}catch{} setTimeout(tick,1500);}
-$("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; tick();};
-$("start").onclick=()=>post({op:"start"}).then(tick).catch(()=>{});
-$("stop").onclick=()=>post({op:"stop"}).then(()=>{on=false;disconnect();}).catch(()=>{});
+function disconnect(){gen++; connecting=0; try{pc&&pc.close();}catch{} pc=null; if(mic){mic.getTracks().forEach(t=>t.stop());mic=null;} show();}
+async function tick(){
+  try{const s=await post({op:"state",since:1e12}); lastOk=Date.now(); on=s.on; if(on&&!pc)connect(); if(!on&&(pc||connecting))disconnect();}
+  catch{}
+  if((pc||connecting)&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}
+  show(); setTimeout(tick,1500);
+}
+// A watchdog apart from the poll, in case a request never settles.
+setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
+$("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
+$("start").onclick=()=>post({op:"start"}).catch(()=>{});
+$("stop").onclick=()=>{on=false;disconnect();post({op:"stop"}).catch(()=>{});};
 </script></body></html>`;
 }
 
@@ -83,11 +103,14 @@ export function scribePageHtml(room: string, api: string): string {
 <script>
 const API=${JSON.stringify(api)};
 const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.ok?r.json():Promise.reject(r.status));
-const $=(id)=>document.getElementById(id); let since=0, wasOn=false;
+const $=(id)=>document.getElementById(id); let since=0, visit=null;
+// The server names the visit its words belong to (0 = none kept). When that
+// changes (a new patient, or the words expired) the page clears.
 async function tick(){try{const s=await post({op:"state",since});
   const st=$("status"); st.textContent=s.on?"Interpreter ON":"Interpreter off"; st.className="status "+(s.on?"on":"off");
-  if(s.on&&!wasOn){$("lines").textContent="";since=0;} wasOn=s.on;
-  for(const l of s.lines){const d=document.createElement("div");d.className=l.kind;d.textContent=l.text;$("lines").appendChild(d);since=Math.max(since,l.seq);}
+  // On a change, clear and read the new visit from its start on the next poll.
+  if(s.visit!==visit){$("lines").textContent="";since=0;visit=s.visit;s.lines=[];}
+  for(const l of s.lines){if(l.seq<=since)continue;const d=document.createElement("div");d.className=l.kind;d.textContent=l.text;$("lines").appendChild(d);since=l.seq;}
   if(s.lines.length)$("lines").scrollTop=$("lines").scrollHeight;
  }catch{} setTimeout(tick,1500);}
 $("start").onclick=()=>post({op:"start"}).catch(()=>{});

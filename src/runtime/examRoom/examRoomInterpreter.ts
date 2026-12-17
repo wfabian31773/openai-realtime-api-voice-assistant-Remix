@@ -109,6 +109,8 @@ interface RoomState {
   onAt: number;
   offAt: number;
   seq: number;
+  /** The visit whose words are held; 0 when none are. Unique per process. */
+  visit: number;
   lines: ExamRoomLine[];
   lastSessionAt: number;
 }
@@ -116,13 +118,14 @@ interface RoomState {
 /** One per process, like the on-call interpreter desk. */
 export class ExamRoomStore {
   private rooms = new Map<string, RoomState>();
+  private visits = 0;
   constructor(private readonly now: () => number = () => Date.now()) {}
 
   private get(room: string): RoomState {
     this.prune();
     let r = this.rooms.get(room);
     if (!r) {
-      r = { on: false, onAt: 0, offAt: 0, seq: 0, lines: [], lastSessionAt: 0 };
+      r = { on: false, onAt: 0, offAt: 0, seq: 0, visit: 0, lines: [], lastSessionAt: 0 };
       this.rooms.set(room, r);
     }
     return r;
@@ -134,6 +137,8 @@ export class ExamRoomStore {
       // A new visit starts with an empty page.
       r.lines = [];
       r.onAt = this.now();
+      this.visits += 1;
+      r.visit = this.visits;
     }
     r.on = true;
   }
@@ -158,9 +163,13 @@ export class ExamRoomStore {
     return true;
   }
 
-  view(room: string, since: number): { on: boolean; seq: number; lines: ExamRoomLine[] } {
+  /**
+   * `visit` changes when a new visit starts and drops to 0 when the words
+   * expire, so a page showing another visit's words clears them.
+   */
+  view(room: string, since: number): { on: boolean; visit: number; seq: number; lines: ExamRoomLine[] } {
     const r = this.get(room);
-    return { on: r.on, seq: r.seq, lines: r.lines.filter((l) => l.seq > since) };
+    return { on: r.on, visit: r.visit, seq: r.seq, lines: r.lines.filter((l) => l.seq > since) };
   }
 
   /** True when the room may mint a voice key now (and records it). */
@@ -179,8 +188,11 @@ export class ExamRoomStore {
         r.on = false;
         r.offAt = now;
       }
-      if (!r.on && r.lines.length && now - r.offAt > EXAM_ROOM_KEEP_MS) r.lines = [];
-      if (!r.on && !r.lines.length && now - r.offAt > EXAM_ROOM_KEEP_MS) this.rooms.delete(name);
+      if (!r.on && r.visit && now - r.offAt > EXAM_ROOM_KEEP_MS) {
+        r.lines = [];
+        r.visit = 0;
+      }
+      if (!r.on && !r.visit && now - r.offAt > EXAM_ROOM_KEEP_MS) this.rooms.delete(name);
     }
   }
 }
