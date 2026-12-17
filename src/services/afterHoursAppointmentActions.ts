@@ -412,7 +412,10 @@ export function pickTheAppointments(
   input: { day?: string; time?: string; now?: Date },
 ): { targets: ActionableAppointment[] } | { refusal: LiveActionRefusal; readBackTime?: string; readBackDate?: string } {
   const { isoDate: today, minutes: nowMinutes } = pacificNow(input.now);
-  const live = facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today);
+  // A surgery's time is a placeholder (surgeryTime.ts): it is unknown here, so a
+  // clock time the caller says can never pick between it and a visit that day (Codex on #623).
+  const live = facts.filter((f) => !f.cancelled && !f.rescheduled && !f.kept && f.isoDate >= today)
+    .map((f) => (isSurgeryFact(f) ? { ...f, begin: null } : f));
   if (live.length === 0) return { refusal: 'appointment_not_found' };
   if (daysNamedIn(input.day, today).size > 1) return { refusal: 'appointment_ambiguous' };
   const named = appointmentDayOf(input.day, today);
@@ -424,6 +427,8 @@ export function pickTheAppointments(
   if (!day) return { refusal: 'appointment_ambiguous' };
   const onDay = live.filter((f) => f.isoDate === day);
   if (onDay.length === 0) return { refusal: 'appointment_not_found' };
+  // Only surgeries that day: the surgery team's, whatever time was said.
+  if (onDay.every(isSurgeryFact)) return { refusal: 'procedure_appointment' };
   // Wayne, Dec 10: nothing is written without a read-back date AND start time. A lone visit is read back
   // (its real date and time) and the tool is called again with both; several visits file.
   const readBack = (): { refusal: LiveActionRefusal; readBackTime?: string; readBackDate?: string } => {

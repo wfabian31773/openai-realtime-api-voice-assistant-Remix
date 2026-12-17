@@ -24,12 +24,16 @@ export const SURGERY_TIME_INSTRUCTION =
   'A surgery shows its DATE only. Its time on our schedule is a placeholder: never say or write a surgery time or arrival time. ' +
   'If asked, say the surgery center sets the time and calls about 48 hours before the surgery date.';
 
+const AROUND_THE_OPERATION = /\b(?:consult\w*|evaluat\w*|eval|pre[- ]?op\w*|post[- ]?op\w*|clearance|counsel\w*|h\s*&\s*p)\b/i;
+
 export function isSurgeryAppointment(a: {
   eventName?: string | null;
   officeLocationType?: string | null;
 }): boolean {
   const event = (a.eventName ?? '').trim();
   if (event && SURGERY_EVENTS.some((e) => e.toLowerCase() === event.toLowerCase())) return true;
-  if (/\bsurg(?:ery|ical)\b/i.test(event)) return true;
+  // "Surgery Consultation", "Surgical Evaluation", "Pre-Op Surgery Visit" are
+  // clinic visits with real times, not the operation (Codex on #623).
+  if (/\bsurg(?:ery|ical)\b/i.test(event) && !AROUND_THE_OPERATION.test(event)) return true;
   return /^asc\b/i.test((a.officeLocationType ?? '').trim());
 }

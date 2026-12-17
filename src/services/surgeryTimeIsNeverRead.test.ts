@@ -54,6 +54,10 @@ describe('a surgery time is never read to a caller', () => {
     expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'Clinic' })).toBe(false);
     expect(isSurgeryAppointment({ eventName: 'Dilated Exam' })).toBe(false);
     expect(isSurgeryAppointment({ eventName: 'Post Op' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Surgery Consultation' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Surgical Evaluation' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Pre-Op Surgery Visit' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Cataract Surgery' })).toBe(true);
   });
 
   it('the schedule read keeps the surgery date and drops its time; an exam keeps its time', () => {
@@ -104,6 +108,17 @@ describe('a surgery time is never read to a caller', () => {
     // The same clinic visit is still read back with its real time.
     const clinic = pickTheAppointments('confirm', [{ ...fact, officeLocationType: hubOfficeType('clinic') }], { day: SURGERY_DAY }) as any;
     expect(clinic.readBackTime).toBe('7:30 AM');
+  });
+
+  it('a time said on a day with a surgery and a visit picks neither (Codex on #623)', () => {
+    const base = { personId: person.personId, isoDate: SURGERY_DAY, cancelled: false, rescheduled: false, kept: false };
+    const facts = [
+      { ...base, appointmentId: 's', begin: '0730', eventName: 'Surgery', officeLocationType: 'ASC - Prof' },
+      { ...base, appointmentId: 'v', begin: '1000', eventName: 'Follow Up', officeLocationType: 'Clinic' },
+    ] as ActionableAppointment[];
+    const picked = pickTheAppointments('cancel', facts, { day: SURGERY_DAY, time: '10:00 AM' }) as any;
+    expect(picked.targets).toBeUndefined();
+    expect(picked.refusal).toBe('appointment_ambiguous');
   });
 
   it('"what time is my surgery" is still answered on the call (by the note), not filed', () => {
