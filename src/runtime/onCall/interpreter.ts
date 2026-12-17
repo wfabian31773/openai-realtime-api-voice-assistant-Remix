@@ -103,6 +103,8 @@ export interface InterpreterRequest {
   /** The number the interpreter line was dialled from; its inbound leg shows it. */
   from: string;
   at: number;
+  /** Set when the dial starts; until then no inbound leg can claim it. */
+  armed?: boolean;
 }
 
 /**
@@ -115,9 +117,15 @@ export class InterpreterDesk {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  request(req: Omit<InterpreterRequest, "at">): void {
+  /** A request whose dial is already under way (claimable at once). */
+  request(req: Omit<InterpreterRequest, "at" | "armed">): void {
     this.prune();
-    this.waiting.push({ ...req, at: this.now() });
+    this.waiting.push({ ...req, at: this.now(), armed: true });
+  }
+
+  /** Makes a held request claimable: called only as its own dial starts. */
+  arm(callerCallSid: string): void {
+    for (const r of this.waiting) if (r.callerCallSid === callerCallSid) r.armed = true;
   }
 
   /**
@@ -127,17 +135,19 @@ export class InterpreterDesk {
    * exactly one patient's call: a second Spanish acceptance waits its turn
    * instead of racing the first for a leg that may be the other's.
    */
-  tryRequest(req: Omit<InterpreterRequest, "at">): boolean {
+  tryRequest(req: Omit<InterpreterRequest, "at" | "armed">): boolean {
     this.prune();
     if (this.waiting.some((r) => r.from === req.from)) return false;
-    this.waiting.push({ ...req, at: this.now() });
+    this.waiting.push({ ...req, at: this.now(), armed: false });
     return true;
   }
 
   /** The oldest live request dialled from `from`, taken off the desk. */
   claim(from: string): InterpreterRequest | null {
     this.prune();
-    const i = this.waiting.findIndex((r) => r.from === from);
+    // Only a request whose dial has started: nothing can claim one that is
+    // still waiting for its conference.
+    const i = this.waiting.findIndex((r) => r.from === from && r.armed);
     if (i < 0) return null;
     return this.waiting.splice(i, 1)[0];
   }
@@ -264,6 +274,7 @@ export async function startOnCallInterpreter(
       log(`[ON-CALL] ${input.callerCallSid}: the doctor's call had already ended; no interpreter dialled`);
       return "ended";
     }
+    desk.arm(input.callerCallSid);
     await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceSid, to, from: input.from });
     log(`[ON-CALL] ${input.callerCallSid}: interpreter dialled into the doctor's call`);
     return "dialled";

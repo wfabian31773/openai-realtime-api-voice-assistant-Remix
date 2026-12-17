@@ -137,6 +137,20 @@ describe("two Spanish acceptances at once never share a leg", () => {
     expect(dial).toHaveBeenCalledWith({ conferenceSid: "CF-c2", to: "+15550002000", from: FROM });
   });
 
+  it("no leg can claim a request before its own dial starts", async () => {
+    const desk = new InterpreterDesk();
+    let release!: () => void;
+    const findConference = (name: string) =>
+      new Promise<string>((r) => (release = () => r(`CF-${name}`)));
+    const dial = vi.fn(async () => {});
+    const run = startOnCallInterpreter({ callerCallSid: "CA2", conferenceName: "c2", from: FROM }, { env: ENV, desk, dial, findConference, log: () => {} });
+    await settle();
+    expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA66" }), { env: ENV, desk }).body).toContain("<Hangup/>");
+    release();
+    expect(await run).toBe("dialled");
+    expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA10" }), { env: ENV, desk }).body).toContain("<Stream");
+  });
+
   it("goes without an interpreter rather than wait past the claim window", async () => {
     let t = 0;
     const desk = new InterpreterDesk(() => t);
