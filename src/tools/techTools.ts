@@ -56,6 +56,9 @@ const FILED_PRIORITY = 'tech_filed_priority';
  * One ask, never a second: a caller who already said they do not know is not
  * asked again, and the team finds the prescriber from the chart.
  */
+/** A provider value that is the caller saying they do not know who it was. */
+const CALLER_DOES_NOT_KNOW =
+  /^\s*(?:unknown|unspecified|not (?:known|sure|specified|provided|identified|remembered)|(?:caller )?(?:does ?n[o']t|do ?n[o']t) (?:know|remember)|can'?t remember|cannot remember|desconocido|no recuerda|no especificado)\b/i;
 export const PRESCRIBER_NOTE =
   'No prescriber captured. Only if you have not asked yet, ask once who prescribed it. ' +
   'If the caller already said they do not know or cannot remember, do not ask again: ' +
@@ -267,7 +270,10 @@ registerTool({
     // Only an explicit "not known" answer means the caller was asked. A
     // schedule word dropped as not-a-provider ("A-Scan", "technician") says
     // nothing about the prescriber (Codex review of #618).
-    const callerDoesNotKnowPrescriber = (providerVerdict.reason ?? '').startsWith('no-provider-known:');
+    // "First available", "on-call", "any doctor" are scheduling wishes, not an
+    // answer to who prescribed it (Codex round 2, #618).
+    const callerDoesNotKnowPrescriber =
+      providerVerdict.dropped && CALLER_DOES_NOT_KNOW.test(str(input.provider));
     const cleanLocation = sanitizeLocationName(str(input.location)).value;
 
     const { ticketingApiClient, lookupWasUnavailable } = await import(

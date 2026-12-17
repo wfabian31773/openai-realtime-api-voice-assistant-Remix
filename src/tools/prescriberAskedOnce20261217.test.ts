@@ -78,6 +78,11 @@ describe('file_tech_ticket never sends the agent back for a prescriber the calle
     expect(out.note).toBeUndefined();
   });
 
+  it.each(['first available', 'on-call', 'any doctor'])('a scheduling wish (%s) is not an answer: still one ask (Codex #618 r2)', async (provider) => {
+    const out = (await runTool('file_tech_ticket', { ...BASE, provider })) as Record<string, unknown>;
+    expect(String(out.note)).toMatch(/only if you have not asked/i);
+  });
+
   it.each(['A-Scan', 'technician'])('a schedule word dropped as not-a-provider (%s) still gets the one ask (Codex #618)', async (provider) => {
     const out = (await runTool('file_tech_ticket', { ...BASE, provider })) as Record<string, unknown>;
     expect(String(out.note)).toMatch(/only if you have not asked/i);
