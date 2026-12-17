@@ -1507,6 +1507,22 @@ function gradeCallbackFieldsCompleteness(input: DeterministicGraderInput): Grade
     };
   }
 
+  // NO TRANSCRIPT, NO VERDICT (Observatory, 2026-12-17). A call whose
+  // transcript never reached call_logs reads here as a caller who gave no
+  // name, no phone and no reason, so it was graded CRITICAL "patient may not
+  // receive callback" while the ticket it filed carried all three. That was 5
+  // of the 9 critical fails of this check in the 14 days to 2026-12-17. The
+  // lost record is transcript_coverage's finding, not this one's.
+  if (!input.transcript || !input.transcript.trim()) {
+    return {
+      grader: 'callback_fields_completeness',
+      pass: true,
+      score: 0.5,
+      reason: 'No transcript recorded - callback fields cannot be read from this call',
+      metadata: { ticketCreated: true, transcriptAvailable: false },
+    };
+  }
+
   const transcriptLower = input.transcript.toLowerCase();
   const collectedFields: string[] = [];
   const missingFields: string[] = [];
