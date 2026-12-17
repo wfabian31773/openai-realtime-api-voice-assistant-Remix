@@ -15,6 +15,7 @@ import {
   handleInterpreterVoice,
   interpreterInstructions,
   interpreterHealth,
+  interpreterOpening,
   interpreterNumber,
   startOnCallInterpreter,
   withInterpreterRecord,
@@ -244,18 +245,20 @@ class FakeSocket {
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("the interpreter's stream", () => {
-  async function started() {
+  async function started(language?: string) {
     const desk = new InterpreterDesk();
-    desk.request({ callerCallSid: "CA1", conferenceName: "c", from: FROM });
+    desk.request({ callerCallSid: "CA1", conferenceName: "c", from: FROM, ...(language ? { language } : {}) });
     const token = desk.issueToken(desk.claim(FROM)!);
     const ws = new FakeSocket();
     let h!: InterpreterSessionHandlers;
+    let opened: { language?: string } | undefined;
     const session = { appendAudio: vi.fn(), speak: vi.fn(), close: vi.fn() };
     const delivered: Array<[string, InterpreterLine[]]> = [];
     runInterpreterStream(ws as never, {
       desk,
-      openSession: async (handlers) => {
+      openSession: async (handlers, opts) => {
         h = handlers;
+        opened = opts;
         return session;
       },
       deliver: async (sid, lines) => {
@@ -265,8 +268,22 @@ describe("the interpreter's stream", () => {
     });
     ws.emit("message", JSON.stringify({ event: "start", streamSid: "MZ1", start: { streamSid: "MZ1", callSid: "CA9", customParameters: { token } } }));
     await settle();
-    return { ws, session, delivered, h: () => h };
+    return { ws, session, delivered, h: () => h, opened: () => opened };
   }
+
+  it("a caller whose language is known gets an interpreter told that language, opening in English when it is not Spanish", async () => {
+    const tl = await started("Tagalog");
+    expect(tl.opened()).toEqual({ language: "Tagalog" });
+    tl.h().onConfigured();
+    expect(tl.session.speak).toHaveBeenCalledWith(interpreterOpening("Tagalog"), { interruptible: false });
+    expect(interpreterOpening("Tagalog")).not.toMatch(/Hola/);
+    tl.h().onSaid(interpreterOpening("Tagalog"));
+    tl.ws.emit("message", JSON.stringify({ event: "stop", streamSid: "MZ1" }));
+    expect(tl.delivered).toEqual([["CA1", []]]);
+    const es = await started("es");
+    es.h().onConfigured();
+    expect(es.session.speak).toHaveBeenCalledWith(INTERPRETER_OPENING, { interruptible: false });
+  });
 
   it("opens in both languages, moves audio both ways, and adds what it heard and said to the patient's record", async () => {
     const { ws, session, delivered, h } = await started();
@@ -363,5 +380,26 @@ describe("the interpreter's record on the patient's call", () => {
     const readCall = vi.fn();
     expect(await deliverInterpreterRecord("CA1", [{ kind: "said", text: "x" }], { readCall, writeTranscript: vi.fn(), sendToTicket: vi.fn() })).toBe("empty");
     expect(readCall).not.toHaveBeenCalled();
+  });
+});
+
+describe("the language a caller is known to speak reaches the interpreter (Codex on #621)", () => {
+  it("is told the patient's language from its first sentence", () => {
+    const p = interpreterInstructions("phone", "Tagalog");
+    expect(p).toMatch(/The patient speaks Tagalog\. Interpret English into Tagalog from your first sentence/);
+    expect(p).not.toMatch(/Until the patient has spoken, interpret English into Spanish/);
+    expect(interpreterInstructions("phone", "es")).toMatch(/The patient speaks Spanish\./);
+    expect(interpreterInstructions("phone")).toMatch(/Until the patient has spoken, interpret English into Spanish/);
+  });
+
+  it("keeps the patient's language through a short English word from the patient", () => {
+    for (const setting of ["phone", "exam_room"] as const) {
+      expect(interpreterInstructions(setting)).toMatch(/short English word from the patient .* does not change it/);
+    }
+  });
+
+  it("labels the record without naming two languages", () => {
+    expect(INTERPRETER_HEADER).toBe("=== INTERPRETER (live) ===");
+    expect(INTERPRETER_HEADER).not.toMatch(/Spanish/);
   });
 });

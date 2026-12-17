@@ -1178,7 +1178,12 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
           // Spanish. Never awaited; never stops the transfer.
           if (warmOutcome.ok && run && callerLanguageName(details?.callerLanguage)) {
             void startOnCallInterpreter(
-              { callerCallSid: metadata.callSid, conferenceName: conferenceNameFor(metadata.callSid), from: warmFrom },
+              {
+                callerCallSid: metadata.callSid,
+                conferenceName: conferenceNameFor(metadata.callSid),
+                from: warmFrom,
+                ...(details?.callerLanguage ? { language: details.callerLanguage } : {}),
+              },
               { env, log },
             );
           }

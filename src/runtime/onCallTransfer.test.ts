@@ -1530,7 +1530,7 @@ describe("a Spanish caller handed to the on-call doctor gets our agent as interp
   it("asks for the interpreter once the doctor accepted and the caller joined", async () => {
     await acceptedTransfer("es");
     expect(interp.calls).toEqual([
-      { callerCallSid: "CAcaller", conferenceName: expect.stringContaining("CAcaller"), from: ROTATION_CALLER_ID },
+      { callerCallSid: "CAcaller", conferenceName: expect.stringContaining("CAcaller"), from: ROTATION_CALLER_ID, language: "es" },
     ]);
   });
 
@@ -1544,7 +1544,7 @@ describe("a Spanish caller handed to the on-call doctor gets our agent as interp
   it("asks for one for any other language, not only Spanish (Wayne, 2026-12-17)", async () => {
     for (const language of ["Tagalog", "Mandarin", "Vietnamese"]) {
       await acceptedTransfer(language);
-      expect(interp.calls).toHaveLength(1);
+      expect(interp.calls).toEqual([expect.objectContaining({ callerCallSid: "CAcaller", language })]);
     }
   });
 });
