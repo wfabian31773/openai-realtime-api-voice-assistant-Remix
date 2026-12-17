@@ -2874,9 +2874,16 @@ import { callEnvironment } from "./callRecord";
  * escalate_to_human), and the doctor's text and briefing name that language.
  * Adds an eye-care word list and an exam-room setting for the coming Teams
  * interpreter. No migration. Above v339 (main).
+ *
+ * v342 surgery-date-not-time (Wayne, 2026-12-17: "times are set by the
+ * surgery center, not what's on our schedule. That's just a filler."): a
+ * surgery's clock time never reaches a model. The schedule read, the
+ * appointment tool and the after-hours confirm read-back give its date only
+ * and say the surgery center calls about 48 hours before with the time
+ * (services/surgeryTime.ts). No migration. Above v340 (main); v341 is #622.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v340-interpreter-any-language-20261217";
+  "voice-runtime-v342-surgery-date-not-time-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

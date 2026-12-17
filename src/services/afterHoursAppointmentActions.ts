@@ -36,6 +36,7 @@
  */
 import { eyecareServiceTool } from './outreachAzulCancel';
 import { pacificNow, spokenTimeOf } from './afterHoursRouting';
+import { isSurgeryAppointment } from './surgeryTime';
 
 export type LiveAppointmentAction = 'cancel' | 'confirm';
 
@@ -418,6 +419,8 @@ export function pickTheAppointments(
   // (its real date and time) and the tool is called again with both; several visits file.
   const readBack = (): { refusal: LiveActionRefusal; readBackTime?: string; readBackDate?: string } => {
     if (onDay.length === 1) {
+      // A surgery's time is a placeholder (surgeryTime.ts) and the agent does not act on one: never read it back.
+      if (isProcedureVisit(onDay[0].eventName) || isSurgeryAppointment({ eventName: onDay[0].eventName })) return { refusal: 'procedure_appointment' };
       return onDay[0].begin
         ? { refusal: 'time_unclear', readBackTime: spoken(onDay[0].begin), readBackDate: onDay[0].isoDate }
         : { refusal: 'appointment_ambiguous' };
@@ -567,7 +570,7 @@ export async function actOnTheAppointment(
     action,
     already: alreadyAll,
     isoDate: targets[0].isoDate,
-    startTimes: targets.map((t) => (t.begin ? spoken(t.begin) : '')).filter(Boolean),
+    startTimes: targets.map((t) => (t.begin && !isSurgeryAppointment({ eventName: t.eventName }) ? spoken(t.begin) : '')).filter(Boolean),
     count: targets.length,
     appointmentIds: ids,
     handled: targets.map((t) => ({ isoDate: t.isoDate, begin: t.begin })),

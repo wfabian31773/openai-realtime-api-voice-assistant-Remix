@@ -1,0 +1,96 @@
+import { describe, it, expect, vi } from 'vitest';
+
+vi.hoisted(() => {
+  process.env.DATABASE_URL ??= 'postgres://test:test@127.0.0.1:5432/test';
+});
+
+import { ScheduleLookupService } from './scheduleLookupService';
+import { appointmentAccess } from './appointmentAccess';
+import { pickTheAppointments, type ActionableAppointment } from './afterHoursAppointmentActions';
+import { isSurgeryAppointment, SURGERY_TIME_NOTE } from './surgeryTime';
+import { visitsTheAskCanMean } from '../tools/heldAppointmentAsk';
+
+/**
+ * Wayne, 2026-12-17: a patient complained the voice agent gave out a surgery
+ * date AND time. The date is fine. The time on our schedule is a filler: the
+ * surgery center sets the real time about 48 hours before the surgery. No
+ * reader may hand a surgery's clock time to a model. Synthetic rows only.
+ */
+
+function isoDaysFromToday(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const SURGERY_DAY = isoDaysFromToday(20);
+const EXAM_DAY = isoDaysFromToday(40);
+
+const person = { personId: '00000000-0000-4000-8000-000000000001', patientFirstName: 'Test', patientLastName: 'Patient' };
+const SURGERY_ROW = {
+  ...person, appointmentDate: SURGERY_DAY, appointmentStart: '0730', appointmentEnd: '0830', appointmentStatus: 'Active',
+  renderingPhysician: 'Ada Quill, MD', doctorType: 'MD', officeLocation: 'Montebello ASC', officeLocationType: 'ASC - Prof',
+  serviceCategory1: 'Surgery',
+};
+const EXAM_ROW = {
+  ...person, appointmentDate: EXAM_DAY, appointmentStart: '1015', appointmentEnd: '1045', appointmentStatus: 'Active',
+  renderingPhysician: 'Ada Quill, MD', doctorType: 'MD', officeLocation: 'Whittier', officeLocationType: 'Clinic',
+  serviceCategory1: 'Follow Up',
+};
+
+function build(rows: unknown[]) {
+  const svc = new ScheduleLookupService();
+  return (svc as unknown as { buildContext: (r: unknown[], m: string, o?: unknown) => any })
+    .buildContext(rows, 'name_and_dob', { keyedByPerson: true });
+}
+
+describe('a surgery time is never read to a caller', () => {
+  it('knows a surgery by its visit type or by a surgery center booking', () => {
+    expect(isSurgeryAppointment({ eventName: 'Surgery' })).toBe(true);
+    expect(isSurgeryAppointment({ eventName: 'Lasik Surgery' })).toBe(true);
+    expect(isSurgeryAppointment({ eventName: 'Bleph Procedure' })).toBe(true);
+    expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'ASC - Prof' })).toBe(true);
+    expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'Clinic' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Dilated Exam' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Post Op' })).toBe(false);
+  });
+
+  it('the schedule read keeps the surgery date and drops its time; an exam keeps its time', () => {
+    const ctx = build([SURGERY_ROW, EXAM_ROW]);
+    const [surgery, exam] = ctx.upcomingAppointments;
+    expect(surgery.isoDate).toBe(SURGERY_DAY);
+    expect(surgery.startTime).toBeUndefined();
+    expect(surgery.endTime).toBeUndefined();
+    expect(surgery.timeOfDay).toBe(SURGERY_TIME_NOTE);
+    expect(exam.startTime).toBe('10:15 AM');
+
+    const text = new ScheduleLookupService().formatContextForAgent(ctx);
+    expect(text).not.toMatch(/7:30|8:30/);
+    expect(text).toMatch(/48 hours/);
+    expect(text).toMatch(/10:15 AM/);
+  });
+
+  it('the appointment tool shows no surgery time and says who sets it', () => {
+    const out = appointmentAccess(build([SURGERY_ROW]), true) as any;
+    expect(out.next_appointment.date).toBe(SURGERY_DAY);
+    expect(out.next_appointment.time).toBeNull();
+    expect(out.next_appointment.time_note).toBe(SURGERY_TIME_NOTE);
+    expect(JSON.stringify(out)).not.toMatch(/7:30|8:30/);
+    expect(out.appointment_instruction).toMatch(/surgery center sets the time and calls about 48 hours before/);
+  });
+
+  it('the after-hours cancel/confirm never reads a lone surgery time back', () => {
+    const fact: ActionableAppointment = {
+      appointmentId: 'a1', personId: person.personId, isoDate: SURGERY_DAY, begin: '0730',
+      cancelled: false, rescheduled: false, kept: false, eventName: 'Surgery',
+    } as ActionableAppointment;
+    const picked = pickTheAppointments('confirm', [fact], { day: SURGERY_DAY }) as any;
+    expect(picked.readBackTime).toBeUndefined();
+    expect(picked.refusal).toBe('procedure_appointment');
+  });
+
+  it('"what time is my surgery" is still answered on the call (by the note), not filed', () => {
+    const held = [{ date: SURGERY_DAY, time: SURGERY_TIME_NOTE, office: 'Montebello ASC', kind: 'Surgery Surgery' }];
+    expect(visitsTheAskCanMean('what time is my surgery', held)).toHaveLength(1);
+  });
+});
