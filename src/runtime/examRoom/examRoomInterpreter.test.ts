@@ -124,12 +124,32 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
       examRoomApiPost(ENV, role, role === "room" ? room() : scribe(), body, { store, log: () => {} });
     const scribeSees = async () => JSON.parse((await call("scribe", { op: "state", since: 0 })).body).room;
     expect(await scribeSees()).toBe("absent");
-    await call("room", { op: "state", since: 0, live: false });
+    await call("scribe", { op: "start" });
+    await call("room", { op: "state", since: 0, live: 0 });
     expect(await scribeSees()).toBe("waiting");
-    await call("room", { op: "state", since: 0, live: true });
+    const v = store.view("encinitas-1", 0).visit;
+    await call("room", { op: "state", since: 0, live: v - 1 });
+    expect(await scribeSees()).toBe("waiting");
+    await call("room", { op: "state", since: 0, live: v });
+    expect(await scribeSees()).toBe("live");
+    // A new visit isn't live until the room connects again.
+    await call("scribe", { op: "stop" });
+    await call("scribe", { op: "start" });
+    expect(await scribeSees()).toBe("waiting");
+    await call("room", { op: "state", since: 0, live: v });
+    expect(await scribeSees()).toBe("waiting");
+    await call("room", { op: "state", since: 0, live: store.view("encinitas-1", 0).visit });
     expect(await scribeSees()).toBe("live");
     c.advance(EXAM_ROOM_HEARTBEAT_MS + 1);
     expect(await scribeSees()).toBe("absent");
+  });
+
+  it("Start names its visit, so an immediate Stop ends it", async () => {
+    const store = new ExamRoomStore(clock().now);
+    const call = (body: unknown) => examRoomApiPost(ENV, "scribe", scribe(), body, { store, log: () => {} });
+    const started = JSON.parse((await call({ op: "start" })).body);
+    expect(started.visit).toBeGreaterThan(0);
+    expect(JSON.parse((await call({ op: "stop", visit: started.visit })).body)).toMatchObject({ on: false });
   });
 
   it("a Stop naming an old visit leaves the new one running", () => {

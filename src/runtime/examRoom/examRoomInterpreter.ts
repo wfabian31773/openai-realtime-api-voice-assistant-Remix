@@ -146,6 +146,7 @@ export class ExamRoomStore {
       // across one must never take a new patient's visit for the last one's).
       this.visits = Math.max(this.visits + 1, this.now());
       r.visit = this.visits;
+      r.roomLive = false;
     }
     r.on = true;
   }
@@ -183,10 +184,11 @@ export class ExamRoomStore {
   }
 
   /** The room page's heartbeat, sent with each of its polls. */
-  roomHeartbeat(room: string, live: boolean): void {
+  roomHeartbeat(room: string, liveVisit: number): void {
     const r = this.get(room);
     r.roomSeenAt = this.now();
-    r.roomLive = live;
+    // Live only for the current visit: an old patient's connection doesn't count.
+    r.roomLive = r.on && liveVisit > 0 && liveVisit === r.visit;
   }
 
   /** What the scribe sees of the room page: connected, open but not connected, or not open. */
@@ -297,7 +299,7 @@ function parseBody(raw: unknown): Record<string, unknown> {
 /**
  * POST EXAM_ROOM_PATH/:role/:token — the pages' only API. `op`:
  *   state   {since, live?}  both roles: on/off and the lines after `since`;
- *                           the room says whether its audio is live, the
+ *                           the room names the visit its audio is live for, the
  *                           scribe hears back `room`: live | waiting | absent
  *   start / stop            both roles: turn the room's interpreter on or off
  *   line    {kind, text, visit}  room only: what was heard or said in that visit
@@ -321,19 +323,19 @@ export async function examRoomApiPost(
   switch (op) {
     case "state": {
       const since = Number(body.since);
-      if (role === "room") store.roomHeartbeat(room, body.live === true);
+      if (role === "room") store.roomHeartbeat(room, Number.isInteger(body.live) ? Number(body.live) : 0);
       const view = store.view(room, Number.isFinite(since) ? since : 0);
       return json(200, role === "scribe" ? { ...view, room: store.roomStatus(room) } : view);
     }
     case "start":
       store.start(room);
       log(`[EXAM-ROOM] ${room}: on (${role})`);
-      return json(200, { on: true });
+      return json(200, { on: true, visit: store.view(room, Infinity).visit });
     case "stop":
       // A retried Stop names its visit, so it can't end the next patient's.
       store.stop(room, Number.isInteger(body.visit) ? Number(body.visit) : undefined);
       log(`[EXAM-ROOM] ${room}: off (${role})`);
-      return json(200, { on: false });
+      return json(200, { on: store.isOn(room), visit: store.view(room, Infinity).visit });
     case "line": {
       if (role !== "room") return json(403, { error: "room only" });
       const kind = body.kind === "said" ? "said" : body.kind === "heard" ? "heard" : null;

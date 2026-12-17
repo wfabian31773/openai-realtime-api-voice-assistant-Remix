@@ -81,9 +81,10 @@ async function connect(){
 }
 function disconnect(){gen++; connecting=0; live=0; if(pending){pending.close();pending=null;} try{pc&&pc.close();}catch{} pc=null; if(mic){mic.getTracks().forEach(t=>t.stop());mic=null;} show();}
 async function tick(){
-  try{const s=await post({op:"state",since:1e12,live:up()}); lastOk=Date.now(); on=s.on;
+  try{const s=await post({op:"state",since:1e12,live:up()?live:0}); lastOk=Date.now(); on=s.on;
     // A new visit (stopped and started between polls) gets a fresh session,
     // so nothing from the last patient carries over.
+    if(s.visit)target=s.visit;
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
     // After a local Stop the mic stays off until the server agrees or Start is pressed.
     if(held&&!on)held=false;
@@ -95,8 +96,12 @@ async function tick(){
 // A watchdog apart from the poll, in case a request never settles.
 setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
 $("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
-$("start").onclick=()=>{held=false;post({op:"start"}).catch(()=>{});};
-$("stop").onclick=()=>{held=true;disconnect();const v=visit;const retry=()=>{if(held&&on&&v===visit)post({op:"stop",visit:v}).catch(()=>setTimeout(retry,2000));};post({op:"stop",visit:v}).catch(()=>setTimeout(retry,2000));};
+$("start").onclick=()=>{held=false;post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
+$("stop").onclick=()=>{held=true;disconnect();stopVisit(target);};
+// Stop the visit last known (from Start or a poll); retry while unconfirmed,
+// but never stop a visit someone started after this press.
+let target=0;
+function stopVisit(v){if(!held)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(()=>stopVisit(v),2000);}).catch(()=>setTimeout(()=>stopVisit(v),2000));}
 </script></body></html>`;
 }
 
@@ -114,12 +119,13 @@ export function scribePageHtml(room: string, api: string): string {
 <script>
 const API=${JSON.stringify(api)};
 const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():Promise.reject(r.status));
-const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now(), stopping=false;
+const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now(), stopping=false, target=0;
 const LOST_MS=30000;
 function clearLines(){$("lines").textContent="";since=0;visit=null;}
 // The server names the visit its words belong to (0 = none kept). When that
 // changes (a new patient, or the words expired) the page clears.
 async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.now();
+  if(s.visit)target=s.visit;
   if(stopping&&!s.on)stopping=false;
   const st=$("status");
   st.textContent=stopping?"Stopping... (not confirmed yet)":!s.on?"Interpreter off":s.room==="live"?"Interpreter ON":s.room==="waiting"?"Starting... (room computer connecting)":"Room computer not open";
@@ -132,9 +138,11 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
  // Out of touch with the server for LOST_MS: the words come off this screen.
  if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
  setTimeout(tick,1500);}
-$("start").onclick=()=>{stopping=false;post({op:"start"}).catch(()=>{});};
+$("start").onclick=()=>{stopping=false;post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
 // Stop keeps trying until the server confirms the interpreter is off.
-$("stop").onclick=()=>{stopping=true;const v=visit;const go=()=>{if(stopping&&v===visit)post({op:"stop",visit:v}).catch(()=>setTimeout(go,2000));};go();};
+// Stop the visit last known (from Start or a poll, kept apart from the
+// transcript); retry while unconfirmed, never a visit started after the press.
+$("stop").onclick=()=>{stopping=true;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else if(r.on)stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;
