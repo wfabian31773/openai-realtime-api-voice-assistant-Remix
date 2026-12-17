@@ -207,6 +207,7 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
       expect(html).toContain('inOrder({op:"stop"})');
       expect(html).not.toContain('op:"stop",visit');
       expect(html).toContain("const inOrder=");
+      expect(html).toContain("else gaveUp()");
       expect(html).toContain("function sendStart(){stopTry++;");
     }
   });

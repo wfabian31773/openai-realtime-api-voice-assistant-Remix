@@ -47,7 +47,7 @@ const STOP_RETRY_MS=20000;
 let chain=Promise.resolve(), stopTry=0;
 const inOrder=(b)=>(chain=chain.catch(()=>{}).then(()=>post(b)));
 function sendStart(){stopTry++;return inOrder({op:"start"});}
-function sendStop(done){const my=++stopTry,at=Date.now();const go=()=>{if(my!==stopTry)return;inOrder({op:"stop"}).then(done).catch(()=>{if(my===stopTry&&Date.now()-at<STOP_RETRY_MS)setTimeout(go,2000);});};go();}
+function sendStop(done,gaveUp){const my=++stopTry,at=Date.now();const go=()=>{if(my!==stopTry)return;inOrder({op:"stop"}).then(done).catch(()=>{if(my!==stopTry)return;if(Date.now()-at<STOP_RETRY_MS)setTimeout(go,2000);else gaveUp();});};go();}
 // The microphone stays connected only while the server keeps saying "on":
 // with no fresh answer for STALE_MS it hangs up on its own.
 const STALE_MS=8000;
@@ -113,7 +113,7 @@ $("start").onclick=()=>{held=false;heldVisit=0;sendStart().catch(()=>{});};
 // Stop means "off now", whatever visit is running: it names no visit. It is
 // retried only when no answer came back, for STOP_RETRY_MS after the press.
 // The room stays off here until Start is pressed here or a later visit begins.
-$("stop").onclick=()=>{held=true;heldVisit=-1;disconnect();sendStop((r)=>{if(held)heldVisit=r.visit||0;});};
+$("stop").onclick=()=>{held=true;heldVisit=-1;disconnect();sendStop((r)=>{if(held)heldVisit=r.visit||0;},()=>{if(held&&heldVisit===-1)heldVisit=visit;});};
 let heldVisit=0;
 </script></body></html>`;
 }
@@ -139,15 +139,16 @@ const STOP_RETRY_MS=20000;
 let chain=Promise.resolve(), stopTry=0;
 const inOrder=(b)=>(chain=chain.catch(()=>{}).then(()=>post(b)));
 function sendStart(){stopTry++;return inOrder({op:"start"});}
-function sendStop(done){const my=++stopTry,at=Date.now();const go=()=>{if(my!==stopTry)return;inOrder({op:"stop"}).then(done).catch(()=>{if(my===stopTry&&Date.now()-at<STOP_RETRY_MS)setTimeout(go,2000);});};go();}
-const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now(), stopping=false;
+function sendStop(done,gaveUp){const my=++stopTry,at=Date.now();const go=()=>{if(my!==stopTry)return;inOrder({op:"stop"}).then(done).catch(()=>{if(my!==stopTry)return;if(Date.now()-at<STOP_RETRY_MS)setTimeout(go,2000);else gaveUp();});};go();}
+const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now(), stopping=false, stopFailed=false;
 const LOST_MS=30000;
 function clearLines(){$("lines").textContent="";since=0;visit=null;}
 // The server names the visit its words belong to (0 = none kept). When that
 // changes (a new patient, or the words expired) the page clears.
 async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.now();
   const st=$("status");
-  st.textContent=stopping?"Stopping... (not confirmed yet)":!s.on?"Interpreter off":s.room==="live"?"Interpreter ON":s.room==="waiting"?"Starting... (room computer connecting)":"Room computer not open";
+  if(!s.on)stopFailed=false;
+  st.textContent=stopping?"Stopping... (not confirmed yet)":stopFailed?"Stop didn't go through. Press Stop again":!s.on?"Interpreter off":s.room==="live"?"Interpreter ON":s.room==="waiting"?"Starting... (room computer connecting)":"Room computer not open";
   st.className="status "+(s.on&&s.room==="live"&&!stopping?"on":"off");
   // On a change, clear and read the new visit from its start on the next poll.
   if(s.visit!==visit){$("lines").textContent="";since=0;visit=s.visit;s.lines=[];}
@@ -159,10 +160,10 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
  // Out of touch with the server for LOST_MS: the words come off this screen.
  if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
  setTimeout(tick,1500);}
-$("start").onclick=()=>{stopping=false;sendStart().catch(()=>{});};
+$("start").onclick=()=>{stopping=false;stopFailed=false;sendStart().catch(()=>{});};
 // Stop means "off now", whatever visit is running: it names no visit, and is
 // retried only when no answer came back, for STOP_RETRY_MS after the press.
-$("stop").onclick=()=>{stopping=true;sendStop(()=>{stopping=false;});};
+$("stop").onclick=()=>{stopping=true;sendStop(()=>{stopping=false;},()=>{stopping=false;stopFailed=true;});};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;
