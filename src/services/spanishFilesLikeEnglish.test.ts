@@ -208,6 +208,8 @@ function toolArgs(sid: string, reason: string) {
   return {
     call_sid: sid, first_name: 'Test', last_name: 'Sample', date_of_birth: '01/02/1960',
     callback_number: '5555550100', request_description: WORDS[reason],
+    // v336: a Hub booking with no office asks for one first; the office is not what this pins.
+    location: 'Synthetic Clinic',
   };
 }
 

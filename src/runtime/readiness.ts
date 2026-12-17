@@ -2843,9 +2843,15 @@ import { callEnvironment } from "./callRecord";
  * back with the name (tools/medicalRecordsTools.ts NAMELESS_RECORDS_CLOSE).
  * Still no ticket. No migration. Above v333 (main); v334 is claimed by the
  * overnight pass's unpushed patch, v326 by an open PR.
+ *
+ * v336 hub-booking-office (overnight pass, 2026-12-17): a booking the surgery
+ * or tech line redirects to the HVA Hub asks once for the office when neither
+ * the caller nor the record holds one, then files whatever it has
+ * (tools/hubBookingOffice.ts). No migration. Above v335 (main); v326 is held
+ * by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v335-records-nameless-close-20261216";
+  "voice-runtime-v336-hub-booking-office-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
