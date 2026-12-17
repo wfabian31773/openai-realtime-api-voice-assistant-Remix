@@ -1302,6 +1302,17 @@ export function mountVoiceRuntime(
       // The on-call interpreter's stream: its own small bridge, claimed by a
       // single-use token from INTERPRETER_VOICE_PATH (onCall/interpreterStream.ts).
       interpreterWss.handleUpgrade(req, socket as never, head, (ws) => {
+        // Before anything else: a bad or oversized frame from anyone must
+        // close this socket, never surface as an unhandled 'error' that takes
+        // the runtime (and every live call) down.
+        ws.on("error", (e) => {
+          console.warn(`[voice-runtime] interpreter stream socket error: ${(e as Error)?.message ?? e}`);
+          try {
+            ws.terminate();
+          } catch {
+            /* already gone */
+          }
+        });
         runInterpreterStream(ws as never, {
           openSession: grokInterpreterSession(env),
           deliver: (sid, lines) => deliverInterpreterRecord(sid, lines, productionDeliveryDeps(env)),

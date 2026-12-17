@@ -56,6 +56,10 @@ export const INTERPRETER_OPENING =
 
 /** How long a request waits for its line to ring back in. */
 export const INTERPRETER_CLAIM_MS = 120_000;
+/** How long Twilio rings the interpreter number before giving up. */
+export const INTERPRETER_RING_S = 30;
+/** How often a second request checks whether the line is free. */
+export const INTERPRETER_TURN_POLL_MS = 2_000;
 /** The longest an interpreter stays on one call. */
 export const INTERPRETER_MAX_MS = 30 * 60_000;
 
@@ -112,6 +116,20 @@ export class InterpreterDesk {
   request(req: Omit<InterpreterRequest, "at">): void {
     this.prune();
     this.waiting.push({ ...req, at: this.now() });
+  }
+
+  /**
+   * Puts the request on the desk only when no other request dialled from the
+   * same number is still waiting for its line. The inbound leg carries only
+   * `From`, so one waiting request per number is what makes a leg belong to
+   * exactly one patient's call: a second Spanish acceptance waits its turn
+   * instead of racing the first for a leg that may be the other's.
+   */
+  tryRequest(req: Omit<InterpreterRequest, "at">): boolean {
+    this.prune();
+    if (this.waiting.some((r) => r.from === req.from)) return false;
+    this.waiting.push({ ...req, at: this.now() });
+    return true;
   }
 
   /** The oldest live request dialled from `from`, taken off the desk. */
@@ -174,6 +192,9 @@ async function dialWithTwilio(
     // The interpreter leaving never ends the doctor's call with the patient.
     endConferenceOnExit: false,
     label: "interpreter",
+    // A leg that never answers gives up long before its request expires, so
+    // it can never turn up late and be taken for the next patient's leg.
+    timeout: INTERPRETER_RING_S,
   });
 }
 
@@ -189,13 +210,26 @@ export async function startOnCallInterpreter(
     desk?: InterpreterDesk;
     dial?: DialInterpreter;
     log?: (line: string) => void;
+    sleep?: (ms: number) => Promise<void>;
   },
-): Promise<"dialled" | "off" | "failed"> {
+): Promise<"dialled" | "off" | "busy" | "failed"> {
   const log = deps.log ?? ((l: string) => console.log(l));
   const to = interpreterNumber(deps.env);
   if (!to || !input.from) return "off";
   const desk = deps.desk ?? interpreterDesk;
-  desk.request(input);
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  // One waiting request per dialling number (see InterpreterDesk.tryRequest).
+  // A leg rings for at most INTERPRETER_RING_S, so the line is free again well
+  // inside the claim window; past that window this call goes without.
+  let turn = desk.tryRequest(input);
+  for (let waited = 0; !turn && waited < INTERPRETER_CLAIM_MS; waited += INTERPRETER_TURN_POLL_MS) {
+    await sleep(INTERPRETER_TURN_POLL_MS);
+    turn = desk.tryRequest(input);
+  }
+  if (!turn) {
+    log(`[ON-CALL] ${input.callerCallSid}: interpreter busy with another call; the doctor and patient stay connected without one`);
+    return "busy";
+  }
   try {
     await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceName: input.conferenceName, to, from: input.from });
     log(`[ON-CALL] ${input.callerCallSid}: interpreter dialled into the doctor's call`);

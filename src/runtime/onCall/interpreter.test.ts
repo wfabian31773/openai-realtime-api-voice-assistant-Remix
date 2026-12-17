@@ -75,6 +75,56 @@ describe("joining the doctor's call", () => {
   });
 });
 
+describe("two Spanish acceptances at once never share a leg", () => {
+  it("the second waits until the first patient's leg is answered, so each leg goes to its own patient", async () => {
+    let t = 0;
+    const desk = new InterpreterDesk(() => t);
+    const dial = vi.fn(async () => {});
+    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c1", from: FROM }, { env: ENV, desk, dial, log: () => {} })).toBe("dialled");
+    let slept = 0;
+    const second = startOnCallInterpreter(
+      { callerCallSid: "CA2", conferenceName: "c2", from: FROM },
+      {
+        env: ENV,
+        desk,
+        dial,
+        log: () => {},
+        sleep: async (ms) => {
+          slept++;
+          t += ms;
+          // While the second waits, nothing new is on the desk: a leg arriving now is the first patient's.
+          expect(desk.pending()).toBe(1);
+          if (slept === 2) {
+            const leg = handleInterpreterVoice(signed({ From: FROM, CallSid: "CA9" }), { env: ENV, desk });
+            const token = /name="token" value="([^"]+)"/.exec(leg.body)![1];
+            expect(desk.takeToken(token)).toMatchObject({ callerCallSid: "CA1" });
+          }
+        },
+      },
+    );
+    expect(await second).toBe("dialled");
+    expect(dial).toHaveBeenCalledTimes(2);
+    expect(dial).toHaveBeenLastCalledWith({ conferenceName: "c2", to: "+15550002000", from: FROM });
+    const leg = handleInterpreterVoice(signed({ From: FROM, CallSid: "CA10" }), { env: ENV, desk });
+    const token = /name="token" value="([^"]+)"/.exec(leg.body)![1];
+    expect(desk.takeToken(token)).toMatchObject({ callerCallSid: "CA2" });
+  });
+
+  it("goes without an interpreter rather than wait past the claim window", async () => {
+    let t = 0;
+    const desk = new InterpreterDesk(() => t);
+    desk.request({ callerCallSid: "CA1", conferenceName: "c1", from: FROM });
+    // The first leg never arrives, but each check sees a fresh request (another call keeps the line).
+    const sleep = async (ms: number) => {
+      t += ms;
+      if (desk.pending() === 0) desk.request({ callerCallSid: "CA3", conferenceName: "c3", from: FROM });
+    };
+    const dial = vi.fn(async () => {});
+    expect(await startOnCallInterpreter({ callerCallSid: "CA2", conferenceName: "c2", from: FROM }, { env: ENV, desk, dial, log: () => {}, sleep })).toBe("busy");
+    expect(dial).not.toHaveBeenCalled();
+  });
+});
+
 describe("the interpreter number's webhook answers only the leg we dialled", () => {
   it("streams a leg from our number with a request waiting, once", () => {
     const desk = new InterpreterDesk();
