@@ -2849,9 +2849,14 @@ import { callEnvironment } from "./callRecord";
  * the caller nor the record holds one, then files whatever it has
  * (tools/hubBookingOffice.ts). No migration. Above v335 (main); v326 is held
  * by an open PR.
+ *
+ * v337 prescriber-ask-once (Observatory fix loop, 2026-12-17): file_tech_ticket
+ * no longer sends the agent back for a prescriber the caller already said they
+ * do not know (tools/techTools.ts PRESCRIBER_NOTE). No migration. Above v336
+ * (main); v326 is held by an open PR.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v336-hub-booking-office-20261217";
+  "voice-runtime-v337-prescriber-ask-once-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
