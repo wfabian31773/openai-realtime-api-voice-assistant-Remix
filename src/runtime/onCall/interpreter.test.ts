@@ -38,8 +38,8 @@ function signed(body: Record<string, string>) {
 describe("the interpreter's job is interpreting, nothing else", () => {
   it("is told to translate both ways, give no advice, never end the call and stay quiet between turns", () => {
     const p = interpreterInstructions();
-    expect(p).toMatch(/Spanish, say it in English/);
-    expect(p).toMatch(/English, say it in Spanish/);
+    expect(p).toMatch(/other than English, say it in English/);
+    expect(p).toMatch(/English, say it in the patient.s language/);
     expect(p).toMatch(/no medical advice/);
     expect(p).toMatch(/never end the call/);
     expect(p).toMatch(/Never guess/);

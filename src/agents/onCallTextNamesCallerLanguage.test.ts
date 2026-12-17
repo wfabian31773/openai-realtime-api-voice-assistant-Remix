@@ -4,7 +4,7 @@
  * in the warm transfer's spoken briefing. Synthetic words only.
  */
 import { describe, expect, it } from "vitest";
-import { callerSpokeSpanish } from "../services/callerLanguage";
+import { callerLanguageName, callerSpokeSpanish, escalationCallerLanguage } from "../services/callerLanguage";
 import { buildUrgentTransferSms } from "../services/urgentTransferAlert";
 import { briefingFor } from "../runtime/runtimeTransfer";
 
@@ -33,5 +33,35 @@ describe("the on-call provider is told the caller speaks Spanish", () => {
     expect(text).toContain("The caller speaks Spanish.");
     expect(text.indexOf("Spanish")).toBeLessThan(text.indexOf("Eye pain"));
     expect(briefingFor("no-ivr", META, { reason: "Eye pain" })).not.toContain("Spanish");
+  });
+});
+
+describe("any language, not only Spanish (Wayne, 2026-12-17)", () => {
+  it("stores Spanish from the caller's own lines, else the non-English language the agent named", () => {
+    expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], undefined)).toBe("es");
+    expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], "Tagalog")).toBe("es");
+    expect(escalationCallerLanguage(["Masakit ang mata ko"], "Tagalog")).toBe("Tagalog");
+    expect(escalationCallerLanguage(["我的眼睛很痛"], "mandarin")).toBe("Mandarin");
+    expect(escalationCallerLanguage(["una linea"], "Spanish")).toBe("es");
+    expect(escalationCallerLanguage(["My eye hurts"], "English")).toBeUndefined();
+    expect(escalationCallerLanguage(["My eye hurts"], undefined)).toBeUndefined();
+    expect(escalationCallerLanguage(["My eye hurts"], "unknown")).toBeUndefined();
+  });
+
+  it("names the language plainly and keeps nothing but letters", () => {
+    expect(callerLanguageName("es")).toBe("Spanish");
+    expect(callerLanguageName("tagalog")).toBe("Tagalog");
+    expect(callerLanguageName("Vietnamese<script>")).toBe("Vietnamesescript");
+    expect(callerLanguageName("")).toBeNull();
+    expect(callerLanguageName("en")).toBeNull();
+  });
+
+  it("the text and the briefing name the language the caller speaks", () => {
+    const sms = buildUrgentTransferSms(
+      { callerNumber: "+15550199999", escalationDetails: { reason: "Eye pain", callerLanguage: "Tagalog" } as any },
+      "9:45 PM",
+    );
+    expect(sms).toContain("CALLER SPEAKS TAGALOG");
+    expect(briefingFor("no-ivr", META, { reason: "Eye pain", callerLanguage: "Mandarin" })).toContain("The caller speaks Mandarin.");
   });
 });

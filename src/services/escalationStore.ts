@@ -14,11 +14,14 @@ export interface EscalationDetails {
   /** Who is on the phone. Reaches the warm-transfer briefing (2026-09-08). */
   callerName?: string;
   /**
-   * The caller spoke Spanish on this call (Dr. Koudsi, 2026-12-12: an on-call
-   * doctor took a Spanish-only caller with no warning). Shown on the doctor's
-   * text and said in the transfer briefing, so they know before they accept.
+   * The caller spoke a language other than English on this call (Dr. Koudsi,
+   * 2026-12-12: an on-call doctor took a Spanish-only caller with no
+   * warning). "es" for Spanish, else the language's name
+   * (services/callerLanguage.ts). Shown on the doctor's text and said in the
+   * transfer briefing, so they know before they accept; it also brings the
+   * interpreter onto the call.
    */
-  callerLanguage?: 'es';
+  callerLanguage?: string;
   /**
    * What we still did not know when we dialled, after the one round of intake
    * a transfer is allowed to cost (src/pcp/preTransferIntake.ts). Empty means

@@ -1510,7 +1510,7 @@ describe("the on-call doctor's summary after the patient hangs up", () => {
 });
 
 describe("a Spanish caller handed to the on-call doctor gets our agent as interpreter (Wayne, 2026-12-12)", () => {
-  async function acceptedTransfer(language?: "es") {
+  async function acceptedTransfer(language?: string) {
     interp.calls = [];
     const { ops } = fakeOps();
     const built = buildWiring();
@@ -1537,5 +1537,14 @@ describe("a Spanish caller handed to the on-call doctor gets our agent as interp
   it("asks for none for an English caller", async () => {
     await acceptedTransfer();
     expect(interp.calls).toEqual([]);
+    await acceptedTransfer("English");
+    expect(interp.calls).toEqual([]);
+  });
+
+  it("asks for one for any other language, not only Spanish (Wayne, 2026-12-17)", async () => {
+    for (const language of ["Tagalog", "Mandarin", "Vietnamese"]) {
+      await acceptedTransfer(language);
+      expect(interp.calls).toHaveLength(1);
+    }
   });
 });

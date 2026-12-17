@@ -56,6 +56,7 @@ import { handleTransferAccept, handleTransferStatus } from "./transferAcceptWebh
 import { dictationTwimlAfterDial, providerDictationOn } from "./onCall/providerDictation";
 import type { LaneCallMetadata } from "./laneRegistry";
 import type { WebhookRequest, WebhookResponse } from "./voiceWebhook";
+import { callerLanguageName } from "../services/callerLanguage";
 
 /** The path the office leg's <Gather> posts to. Mounted by voiceRuntime. */
 export const TRANSFER_ACCEPT_PATH = "/voice/transfer-accept";
@@ -784,7 +785,7 @@ export function briefingFor(
   return [
     "This is the Azul Vision assistant with a live caller transfer.",
     last4 ? `Caller number ending ${last4}.` : null,
-    details?.callerLanguage === "es" ? "The caller speaks Spanish." : null,
+    callerLanguageName(details?.callerLanguage) ? `The caller speaks ${callerLanguageName(details?.callerLanguage)}.` : null,
     details?.reason ? `Reason: ${details.reason}.` : null,
   ]
     .filter(Boolean)
@@ -1173,8 +1174,9 @@ export function createRuntimeTransfer(options: RuntimeTransferOptions): RuntimeT
           );
           // Wayne, 2026-12-12: a Spanish caller handed to the on-call doctor
           // gets our own agent on the line as the interpreter
-          // (onCall/interpreter.ts). Never awaited; never stops the transfer.
-          if (warmOutcome.ok && run && details?.callerLanguage === "es") {
+          // (onCall/interpreter.ts); 2026-12-17: any language, not only
+          // Spanish. Never awaited; never stops the transfer.
+          if (warmOutcome.ok && run && callerLanguageName(details?.callerLanguage)) {
             void startOnCallInterpreter(
               { callerCallSid: metadata.callSid, conferenceName: conferenceNameFor(metadata.callSid), from: warmFrom },
               { env, log },
