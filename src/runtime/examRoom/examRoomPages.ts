@@ -41,9 +41,9 @@ const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/js
 // The microphone stays connected only while the server keeps saying "on":
 // with no fresh answer for STALE_MS it hangs up on its own.
 const STALE_MS=8000;
-let pc=null, mic=null, on=false, gen=0, connecting=0, lastOk=0, polling=false, visit=0, live=0;
+let pc=null, mic=null, on=false, gen=0, connecting=0, lastOk=0, polling=false, visit=0, live=0, held=false;
 const $=(id)=>document.getElementById(id);
-function show(){const s=$("status");s.textContent=pc?"Interpreter ON":(on?"Interpreter starting...":"Interpreter off");s.className="status "+(pc||on?"on":"off");}
+function show(){const s=$("status");s.textContent=pc?"Interpreter ON":(held&&on?"Stopping... (not confirmed yet)":on?"Interpreter starting...":"Interpreter off");s.className="status "+(pc||(on&&!held)?"on":"off");}
 async function connect(){
   if(pc||connecting)return;
   const my=++gen; connecting=my;
@@ -51,7 +51,7 @@ async function connect(){
   const stale=()=>my!==gen;
   try{
     const s=await post({op:"session"}); if(stale())return;
-    const v=s.visit;
+    const v=s.visit; if(v!==visit||held)return;
     p=new RTCPeerConnection();
     p.ontrack=(e)=>{$("voice").srcObject=e.streams[0];};
     m=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
@@ -65,7 +65,7 @@ async function connect(){
     const r=await fetch("https://api.openai.com/v1/realtime/calls?model="+encodeURIComponent(s.model),{method:"POST",body:offer.sdp,headers:{Authorization:"Bearer "+s.key,"Content-Type":"application/sdp"},signal:AbortSignal.timeout(10000)});
     if(!r.ok)throw new Error("voice "+r.status);
     const answer=await r.text(); if(stale())return;
-    await p.setRemoteDescription({type:"answer",sdp:answer}); if(stale())return;
+    await p.setRemoteDescription({type:"answer",sdp:answer}); if(stale()||v!==visit||held)return;
     const kept=p;
     kept.onconnectionstatechange=()=>{if(pc===kept&&["failed","disconnected","closed"].includes(kept.connectionState))disconnect();};
     pc=kept; mic=m; live=v; p=null; m=null;
@@ -81,8 +81,10 @@ async function tick(){
   try{const s=await post({op:"state",since:1e12}); lastOk=Date.now(); on=s.on;
     // A new visit (stopped and started between polls) gets a fresh session,
     // so nothing from the last patient carries over.
-    if(s.visit!==visit){visit=s.visit; if(pc&&live!==visit)disconnect();}
-    if(on&&!pc)connect(); if(!on&&(pc||connecting))disconnect();}
+    if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
+    // After a local Stop the mic stays off until the server agrees or Start is pressed.
+    if(held&&!on)held=false;
+    if(on&&!held&&!pc)connect(); if((!on||held)&&(pc||connecting))disconnect();}
   catch{}
   if((pc||connecting)&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}
   show(); setTimeout(tick,1500);
@@ -90,8 +92,8 @@ async function tick(){
 // A watchdog apart from the poll, in case a request never settles.
 setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
 $("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
-$("start").onclick=()=>post({op:"start"}).catch(()=>{});
-$("stop").onclick=()=>{on=false;disconnect();post({op:"stop"}).catch(()=>{});};
+$("start").onclick=()=>{held=false;post({op:"start"}).catch(()=>{});};
+$("stop").onclick=()=>{held=true;disconnect();const retry=()=>{if(held&&on)post({op:"stop"}).catch(()=>setTimeout(retry,2000));};post({op:"stop"}).catch(()=>setTimeout(retry,2000));};
 </script></body></html>`;
 }
 

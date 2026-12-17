@@ -137,7 +137,9 @@ export class ExamRoomStore {
       // A new visit starts with an empty page.
       r.lines = [];
       r.onAt = this.now();
-      this.visits += 1;
+      // Clock-based, so ids don't repeat after a restart (a page left open
+      // across one must never take a new patient's visit for the last one's).
+      this.visits = Math.max(this.visits + 1, this.now());
       r.visit = this.visits;
     }
     r.on = true;

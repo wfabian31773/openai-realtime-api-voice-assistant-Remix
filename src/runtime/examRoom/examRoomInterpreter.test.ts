@@ -116,6 +116,25 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(store.view("r1", 0).visit).toBe(0);
   });
 
+  it("visit ids don't repeat after a restart", () => {
+    const c = clock();
+    const before = new ExamRoomStore(c.now);
+    before.start("r1");
+    const old = before.view("r1", 0).visit;
+    c.advance(1);
+    const after = new ExamRoomStore(c.now);
+    after.start("r1");
+    expect(after.view("r1", 0).visit).not.toBe(old);
+  });
+
+  it("the room page holds a local Stop and checks the visit before going live", () => {
+    const env = { EXAM_ROOM_INTERPRETER_SECRET: "x".repeat(40), OPENAI_API_KEY: "k" };
+    const page = examRoomPageGet(env, "room", examRoomToken(env, "room", "r1")!).body;
+    expect(page).toContain("if(on&&!held&&!pc)connect()");
+    expect(page).toContain("if((pc||connecting)&&live!==visit)disconnect()");
+    expect(page).toContain("v!==visit||held");
+  });
+
   it("drops a late line from the last visit", () => {
     const store = new ExamRoomStore(clock().now);
     store.start("r1");
