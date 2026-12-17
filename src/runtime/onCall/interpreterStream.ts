@@ -51,6 +51,9 @@ export interface InterpreterStreamDeps {
   log?: (line: string) => void;
 }
 
+/** Up to 10 s of 20 ms frames held while the voice session opens. */
+export const INTERPRETER_EARLY_FRAMES = 500;
+
 /** Runs one interpreter socket to its end. */
 export function runInterpreterStream(ws: InterpreterSocket, deps: InterpreterStreamDeps): void {
   const log = deps.log ?? ((l: string) => console.log(l));
@@ -59,6 +62,9 @@ export function runInterpreterStream(ws: InterpreterSocket, deps: InterpreterStr
   let streamSid: string | null = null;
   let callerCallSid: string | null = null;
   let session: InterpreterSession | null = null;
+  // Audio that arrives while the voice session is still opening, kept in
+  // order so the first thing the doctor or patient says is not lost.
+  const early: string[] = [];
   let ended = false;
   let maxTimer: ReturnType<typeof setTimeout> | null = null;
   let claimTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
@@ -119,7 +125,11 @@ export function runInterpreterStream(ws: InterpreterSocket, deps: InterpreterStr
         })
         .then((s) => {
           session = s;
-          if (ended) s.close();
+          if (ended) {
+            s.close();
+            return;
+          }
+          for (const payload of early.splice(0)) s.appendAudio(payload);
         })
         .catch((e) => {
           log(`[ON-CALL] ${req.callerCallSid}: interpreter session could not open: ${(e as Error)?.message ?? e}`);
@@ -128,7 +138,12 @@ export function runInterpreterStream(ws: InterpreterSocket, deps: InterpreterStr
       return;
     }
     if (frame.event === "media") {
-      session?.appendAudio(frame.media.payload);
+      if (session) session.appendAudio(frame.media.payload);
+      else if (callerCallSid) {
+        early.push(frame.media.payload);
+        // Bounded: a session that takes this long to open drops its oldest audio.
+        if (early.length > INTERPRETER_EARLY_FRAMES) early.shift();
+      }
       return;
     }
     if (frame.event === "stop") finish();

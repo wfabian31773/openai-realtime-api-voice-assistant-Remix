@@ -60,6 +60,8 @@ export const INTERPRETER_CLAIM_MS = 120_000;
 export const INTERPRETER_RING_S = 30;
 /** How often a second request checks whether the line is free. */
 export const INTERPRETER_TURN_POLL_MS = 2_000;
+/** Further looks for the doctor's conference before deciding it has ended (about 20 s). */
+export const INTERPRETER_CONFERENCE_TRIES = 10;
 /** The longest an interpreter stays on one call. */
 export const INTERPRETER_MAX_MS = 30 * 60_000;
 
@@ -249,7 +251,14 @@ export async function startOnCallInterpreter(
   try {
     // The doctor and the patient may have finished while this call waited its
     // turn: dial only into their conference, and only while it is still live.
-    const conferenceSid = await (deps.findConference ?? ((n) => findLiveConferenceWithTwilio(deps.env, n)))(input.conferenceName);
+    // Just after the transfer the conference may not be in progress yet, so
+    // look again for a short while before deciding it has ended.
+    const find = deps.findConference ?? ((n: string) => findLiveConferenceWithTwilio(deps.env, n));
+    let conferenceSid = await find(input.conferenceName);
+    for (let i = 0; !conferenceSid && i < INTERPRETER_CONFERENCE_TRIES; i++) {
+      await sleep(INTERPRETER_TURN_POLL_MS);
+      conferenceSid = await find(input.conferenceName);
+    }
     if (!conferenceSid) {
       desk.cancel(input.callerCallSid);
       log(`[ON-CALL] ${input.callerCallSid}: the doctor's call had already ended; no interpreter dialled`);

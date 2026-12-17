@@ -117,11 +117,24 @@ describe("two Spanish acceptances at once never share a leg", () => {
     const dial = vi.fn(async () => {});
     const out = await startOnCallInterpreter(
       { callerCallSid: "CA2", conferenceName: "c2", from: FROM },
-      { env: ENV, desk, dial, findConference: async () => null, log: () => {} },
+      { env: ENV, desk, dial, findConference: async () => null, log: () => {}, sleep: async () => {} },
     );
     expect(out).toBe("ended");
     expect(dial).not.toHaveBeenCalled();
     expect(desk.pending()).toBe(0);
+  });
+
+  it("looks again while the doctor's conference is still starting", async () => {
+    const desk = new InterpreterDesk();
+    const dial = vi.fn(async () => {});
+    let looks = 0;
+    const findConference = async (name: string) => (++looks < 3 ? null : `CF-${name}`);
+    const out = await startOnCallInterpreter(
+      { callerCallSid: "CA2", conferenceName: "c2", from: FROM },
+      { env: ENV, desk, dial, findConference, log: () => {}, sleep: async () => {} },
+    );
+    expect(out).toBe("dialled");
+    expect(dial).toHaveBeenCalledWith({ conferenceSid: "CF-c2", to: "+15550002000", from: FROM });
   });
 
   it("goes without an interpreter rather than wait past the claim window", async () => {
@@ -226,6 +239,29 @@ describe("the interpreter's stream", () => {
     expect(delivered).toEqual([
       ["CA1", [{ kind: "heard", text: "Me duele el ojo derecho" }, { kind: "said", text: "My right eye hurts" }]],
     ]);
+  });
+
+  it("keeps, in order, what is said while the voice session is still opening", async () => {
+    const desk = new InterpreterDesk();
+    desk.request({ callerCallSid: "CA1", conferenceName: "c", from: FROM });
+    const token = desk.issueToken(desk.claim(FROM)!);
+    const ws = new FakeSocket();
+    const session = { appendAudio: vi.fn(), speak: vi.fn(), close: vi.fn() };
+    let open!: (s: typeof session) => void;
+    runInterpreterStream(ws as never, {
+      desk,
+      openSession: () => new Promise((r) => (open = r)),
+      deliver: async () => {},
+      log: () => {},
+    });
+    ws.emit("message", JSON.stringify({ event: "start", streamSid: "MZ1", start: { streamSid: "MZ1", callSid: "CA9", customParameters: { token } } }));
+    ws.emit("message", JSON.stringify({ event: "media", streamSid: "MZ1", media: { payload: "F1" } }));
+    ws.emit("message", JSON.stringify({ event: "media", streamSid: "MZ1", media: { payload: "F2" } }));
+    expect(session.appendAudio).not.toHaveBeenCalled();
+    open(session);
+    await settle();
+    ws.emit("message", JSON.stringify({ event: "media", streamSid: "MZ1", media: { payload: "F3" } }));
+    expect(session.appendAudio.mock.calls.map((c) => c[0])).toEqual(["F1", "F2", "F3"]);
   });
 
   it("refuses a socket with no valid token and delivers nothing", async () => {
