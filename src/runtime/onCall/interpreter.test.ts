@@ -153,6 +153,18 @@ describe("two Spanish acceptances at once never share a leg", () => {
     expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA10" }), { env: ENV, desk }).body).toContain("<Stream");
   });
 
+  it("never dials on a reservation that expired while the conference was looked up", async () => {
+    let t = 0;
+    const desk = new InterpreterDesk(() => t);
+    const dial = vi.fn(async () => {});
+    const findConference = async (name: string) => {
+      t += INTERPRETER_CLAIM_MS + 1;
+      return `CF-${name}`;
+    };
+    expect(await startOnCallInterpreter({ callerCallSid: "CA2", conferenceName: "c2", from: FROM }, { env: ENV, desk, dial, findConference, log: () => {} })).toBe("busy");
+    expect(dial).not.toHaveBeenCalled();
+  });
+
   it("goes without an interpreter rather than wait past the claim window", async () => {
     let t = 0;
     const desk = new InterpreterDesk(() => t);

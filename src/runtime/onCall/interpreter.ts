@@ -126,8 +126,13 @@ export class InterpreterDesk {
   }
 
   /** Makes a held request claimable: called only as its own dial starts. */
-  arm(callerCallSid: string): void {
-    for (const r of this.waiting) if (r.callerCallSid === callerCallSid) r.armed = true;
+  arm(callerCallSid: string): boolean {
+    this.prune();
+    const r = this.waiting.find((w) => w.callerCallSid === callerCallSid);
+    if (!r) return false; // expired while the conference was looked up: the line may be another's now
+    r.armed = true;
+    r.at = this.now(); // the claim window runs from the dial, not from the wait
+    return true;
   }
 
   /**
@@ -284,7 +289,10 @@ export async function startOnCallInterpreter(
       log(`[ON-CALL] ${input.callerCallSid}: the doctor's call had already ended; no interpreter dialled`);
       return "ended";
     }
-    desk.arm(input.callerCallSid);
+    if (!desk.arm(input.callerCallSid)) {
+      log(`[ON-CALL] ${input.callerCallSid}: interpreter reservation expired before the dial; none dialled`);
+      return "busy";
+    }
     dialStarted = true;
     await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceSid, to, from: input.from });
     log(`[ON-CALL] ${input.callerCallSid}: interpreter dialled into the doctor's call`);
