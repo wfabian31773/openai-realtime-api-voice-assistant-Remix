@@ -483,7 +483,7 @@ registerTool({
     // v336: a booking redirected to the HVA Hub asks for the office once when
     // neither the caller nor the record holds one (hubBookingOffice.ts).
     const hubOfficeAsk = hubBookingOfficeAsk({
-      callSid, tool: 'file_tech_ticket', filedDepartmentId, redirected: Boolean(redirect),
+      callSid, tool: 'file_tech_ticket', filedDepartmentId, redirected: Boolean(redirect), reasonId: redirect?.requestReasonId,
       namedOffice: cleanLocation, first, last, dob,
     });
     if (hubOfficeAsk) return hubOfficeAsk;

@@ -28,6 +28,13 @@ import { usualOfficeFor } from './verifiedIdentity';
 
 export const HVA_HUB_DEPARTMENT_ID = 9;
 export const HUB_OFFICE_ASK = 'Which of our offices would be easiest for you to come to?';
+/**
+ * The Hub reasons that book a new visit (hubTaxonomy.ts): 146 New Appointment
+ * Request, 151 Same-Day, 152 Specialist Referral Appointment. A cancellation,
+ * confirmation, reschedule or eligibility question is not asked for an office
+ * (Codex P2 on #616).
+ */
+export const HUB_BOOKING_REASON_IDS: ReadonlySet<number> = new Set([146, 151, 152]);
 /** Its own counter: the optical-destination `location` count means something else. */
 export const HUB_OFFICE_FIELD = 'hub_office';
 
@@ -38,6 +45,8 @@ export interface HubOfficeInput {
   filedDepartmentId: number;
   /** True only when `detectCrossQueue` sent it there (not an urgent filing). */
   redirected: boolean;
+  /** The Hub reason the redirect chose. */
+  reasonId: number | undefined;
   /** The office the caller named, sanitised. */
   namedOffice: string | undefined;
   first: string;
@@ -58,6 +67,7 @@ export function recordOfficeFor(callSid: string | undefined, first: string, last
 /** The one-time office ask, or null to file. */
 export function hubBookingOfficeAsk(input: HubOfficeInput): MissingFields | null {
   if (!input.redirected || input.filedDepartmentId !== HVA_HUB_DEPARTMENT_ID) return null;
+  if (input.reasonId === undefined || !HUB_BOOKING_REASON_IDS.has(input.reasonId)) return null;
   if (input.namedOffice) return null;
   if (recordOfficeFor(input.callSid, input.first, input.last, input.dob)) return null;
   if (gateRefusalsSoFar(input.callSid, input.tool, HUB_OFFICE_FIELD) > 0) return null;

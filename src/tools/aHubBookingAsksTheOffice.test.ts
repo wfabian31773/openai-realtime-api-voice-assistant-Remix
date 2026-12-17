@@ -153,6 +153,17 @@ describe('GUARDS', () => {
     expect(filed.departmentId).not.toBe(HUB);
   });
 
+  it.each([
+    ['a cancellation', 'Patient needs to cancel her appointment next week.'],
+    ['a confirmation', 'Patient wants to confirm the time of her appointment tomorrow.'],
+    ['a reschedule', 'Patient needs to reschedule his eye exam.'],
+  ])('%s sent to the Hub is not asked (booking reasons only, Codex P2 on #616)', async (_label, words) => {
+    const sid = 'CAa1b2c3d4e5f60718293a4b5c6d7e8f93';
+    const { asks, filed } = await play('file_surgery_ticket', sid, words, null);
+    expect(filed.departmentId).toBe(HUB);
+    expect(asks).not.toContain(HUB_OFFICE_ASK);
+  });
+
   it('a redirect to another team (Optical) is not this ask', async () => {
     const sid = 'CAa1b2c3d4e5f60718293a4b5c6d7e8f92';
     const { asks, filed } = await play('file_tech_ticket', sid, 'Patient wants to know if her new glasses are ready for pickup.', null);
