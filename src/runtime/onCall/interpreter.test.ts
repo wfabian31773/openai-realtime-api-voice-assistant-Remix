@@ -178,14 +178,24 @@ describe("the interpreter number's webhook answers only the leg we dialled", () 
     expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA10" }), { env: ENV, desk }).body).toContain("<Hangup/>");
   });
 
+  it("a retried or late webhook for a leg already answered never claims the next patient's request", () => {
+    const desk = new InterpreterDesk();
+    desk.request({ callerCallSid: "CA1", conferenceName: "c1", from: FROM });
+    expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA9" }), { env: ENV, desk }).body).toContain("<Stream");
+    desk.request({ callerCallSid: "CA2", conferenceName: "c2", from: FROM });
+    expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA9" }), { env: ENV, desk }).body).toContain("<Hangup/>");
+    expect(handleInterpreterVoice(signed({ From: FROM }), { env: ENV, desk }).body).toContain("<Hangup/>");
+    expect(desk.pending()).toBe(1);
+  });
+
   it("hangs up on a stranger, a stale request, or a bad signature", () => {
     let t = 0;
     const desk = new InterpreterDesk(() => t);
     desk.request({ callerCallSid: "CA1", conferenceName: "c", from: FROM });
-    expect(handleInterpreterVoice(signed({ From: "+15557777777" }), { env: ENV, desk }).body).toContain("<Hangup/>");
+    expect(handleInterpreterVoice(signed({ From: "+15557777777", CallSid: "CA77" }), { env: ENV, desk }).body).toContain("<Hangup/>");
     expect(handleInterpreterVoice({ ...signed({ From: FROM }), headers: { host: HOST, "x-twilio-signature": "bad" } }, { env: ENV, desk }).status).toBe(403);
     t = INTERPRETER_CLAIM_MS + 1;
-    expect(handleInterpreterVoice(signed({ From: FROM }), { env: ENV, desk }).body).toContain("<Hangup/>");
+    expect(handleInterpreterVoice(signed({ From: FROM, CallSid: "CA9" }), { env: ENV, desk }).body).toContain("<Hangup/>");
   });
 });
 

@@ -114,6 +114,8 @@ export interface InterpreterRequest {
 export class InterpreterDesk {
   private waiting: InterpreterRequest[] = [];
   private tokens = new Map<string, { req: InterpreterRequest; at: number }>();
+  /** Inbound legs already answered: a retried or late webhook for one never claims again. */
+  private seenLegs = new Map<string, number>();
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
@@ -143,8 +145,12 @@ export class InterpreterDesk {
   }
 
   /** The oldest live request dialled from `from`, taken off the desk. */
-  claim(from: string): InterpreterRequest | null {
+  claim(from: string, legSid?: string): InterpreterRequest | null {
     this.prune();
+    if (legSid) {
+      if (this.seenLegs.has(legSid)) return null;
+      this.seenLegs.set(legSid, this.now());
+    }
     // Only a request whose dial has started: nothing can claim one that is
     // still waiting for its conference.
     const i = this.waiting.findIndex((r) => r.from === from && r.armed);
@@ -181,6 +187,9 @@ export class InterpreterDesk {
     const cutoff = this.now() - INTERPRETER_CLAIM_MS;
     this.waiting = this.waiting.filter((r) => r.at >= cutoff);
     for (const [t, v] of this.tokens) if (v.at < cutoff) this.tokens.delete(t);
+    // A leg never outlives the interpreter's longest call.
+    const legCutoff = this.now() - INTERPRETER_MAX_MS;
+    for (const [sid, at] of this.seenLegs) if (at < legCutoff) this.seenLegs.delete(sid);
   }
 }
 
@@ -298,7 +307,9 @@ export function handleInterpreterVoice(
   if (sig === "invalid") return { status: 403, contentType: "text/plain", body: "invalid signature" };
   if (sig === "no_auth_token") return twimlResponse(200, "<Hangup/>");
   const desk = deps.desk ?? interpreterDesk;
-  const claimed = desk.claim(String(req.body.From ?? "").trim());
+  const leg = String(req.body.CallSid ?? "").trim();
+  if (!leg) return twimlResponse(200, "<Hangup/>");
+  const claimed = desk.claim(String(req.body.From ?? "").trim(), leg);
   if (!claimed) return twimlResponse(200, "<Hangup/>");
   const token = desk.issueToken(claimed);
   const { host } = resolveRequestBase(req);
