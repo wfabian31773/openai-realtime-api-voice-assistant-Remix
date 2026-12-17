@@ -522,7 +522,8 @@ export async function actOnTheAppointment(
   // From here every refusal names the appointment it was about, so the call's
   // record can tell a failed second cancel from a first one that worked.
   const refuseThese = (reason: LiveActionRefusal) => refuse(reason, { appointmentIds: ids });
-  if (targets.some((t) => isProcedureVisit(t.eventName))) return refuseThese('procedure_appointment');
+  // A surgery-center or hospital booking is the surgery team's, and its time is a placeholder: never matched or written.
+  if (targets.some((t) => isProcedureVisit(t.eventName) || isSurgeryFact(t))) return refuseThese('procedure_appointment');
 
   // Read each back: still this person's, still that day, not a block.
   let alreadyAll = true;
