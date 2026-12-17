@@ -298,7 +298,11 @@ describe('what the descriptions cost on the wire', () => {
     // 2026-12-08: a cancel or confirm is done on the call, routing table
     // R-030). Measured 15,469 with one-sentence descriptions; each tool's
     // skeleton is most of it.
-    ['no-ivr', 15_550],
+    // v340 RAISED no-ivr once, 15,550 -> 15,650: escalate_to_human gained
+    // caller_language (Wayne, 2026-12-17: the interpreter takes "any language
+    // that it hears"; naming the language is the model's job, not a regex's).
+    // Measured 15,596 with its description cut to one short sentence.
+    ['no-ivr', 15_650],
     // v197 RAISED pcp once, 7,000 -> 7,500: handle_patient_medical_records_request
     // gained the eight fields it asks for (operator, 2026-11-10, on PCP-82755:
     // the answers had nowhere to land). Measured 7,422 after cutting every new

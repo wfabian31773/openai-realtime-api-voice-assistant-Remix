@@ -43,16 +43,28 @@ import {
   type WebhookResponse,
 } from "../voiceWebhook";
 import type { CallRow } from "./providerDictation";
+import { OTHER_LANGUAGE, callerLanguageName } from "../../services/callerLanguage";
 
 export const INTERPRETER_SLUG = "on-call-interpreter";
 export const INTERPRETER_VOICE_PATH = "/voice/on-call/interpreter";
 export const INTERPRETER_STREAM_PATH = "/voice/on-call/interpreter-stream";
-export const INTERPRETER_HEADER = "=== INTERPRETER (live, Spanish and English) ===";
+export const INTERPRETER_HEADER = "=== INTERPRETER (live) ===";
 
 /** Said once, in both languages, when the interpreter joins. Never interrupted. */
 export const INTERPRETER_OPENING =
   "Hola, soy la intérprete de Azul Vision. Voy a traducir esta llamada. " +
   "Hello, this is Azul Vision's interpreter. I will translate this call.";
+
+/**
+ * The opening for a patient whose language is known. Spanish (or unknown)
+ * keeps the two-language opening; any other language opens in English, and
+ * the instructions have the model speak the patient's language from its first
+ * interpretation, since a fixed line cannot be written for every language.
+ */
+export function interpreterOpening(language?: string | null): string {
+  const name = callerLanguageName(language);
+  return !name || name === "Spanish" ? INTERPRETER_OPENING : "Hello, this is Azul Vision's interpreter. I will translate this call.";
+}
 
 /** How long a request waits for its line to ring back in. */
 export const INTERPRETER_CLAIM_MS = 120_000;
@@ -81,21 +93,94 @@ export function interpreterHealth(env: Record<string, string | undefined>): { on
   return { on: n !== null, last4: n ? n.slice(-4) : null };
 }
 
-/** The interpreter's whole job, and nothing else. */
-export function interpreterInstructions(): string {
+/**
+ * Where the interpreter is working. "phone": the on-call line, the doctor and
+ * the patient each on their own phone. "exam_room": the doctor and the patient
+ * in the same room, the interpreter joined to the Teams meeting the virtual
+ * scribe already holds with that room (Wayne, 2026-12-17: the scribe adds it,
+ * the doctor does nothing).
+ */
+export type InterpreterSetting = "phone" | "exam_room";
+
+/**
+ * Said once when the interpreter joins an exam room: only a cue that it is on
+ * the line. Wayne, 2026-12-17: no speech about AI and no offer of a person;
+ * the doctor asks for a person when one is needed.
+ */
+export const EXAM_ROOM_OPENING = "Intérprete en línea. Interpreter on the line.";
+
+/**
+ * Eye-care words the interpreter must render exactly: the English term and
+ * the Spanish one (the most common patient language). Other languages use
+ * their own standard medical word for the English term.
+ */
+export const EYE_CARE_TERMS: ReadonlyArray<readonly [string, string]> = [
+  ["eye drops", "gotas para los ojos"],
+  ["dilating drops / dilate your eyes", "gotas para dilatar / dilatar las pupilas"],
+  ["eye pressure", "presión del ojo"],
+  ["cataract", "catarata"],
+  ["glaucoma", "glaucoma"],
+  ["lens implant (intraocular lens)", "lente intraocular"],
+  ["retina", "retina"],
+  ["retinal detachment", "desprendimiento de retina"],
+  ["floaters", "moscas volantes"],
+  ["flashes of light", "destellos de luz"],
+  ["blurry vision", "visión borrosa"],
+  ["double vision", "visión doble"],
+  ["eyelid", "párpado"],
+  ["macular degeneration", "degeneración macular"],
+  ["diabetic retinopathy", "retinopatía diabética"],
+  ["contact lenses", "lentes de contacto"],
+  ["glasses prescription", "receta para lentes"],
+  ["visual field test", "examen del campo visual"],
+  ["follow-up visit", "cita de seguimiento"],
+  ["right eye / left eye / both eyes", "ojo derecho / ojo izquierdo / ambos ojos"],
+];
+
+function eyeCareTermsSection(): string {
+  return `## Eye-care words
+English and Spanish pairs to use exactly. Never swap right and left.
+${EYE_CARE_TERMS.map(([en, es]) => `- ${en} = ${es}`).join("\n")}`;
+}
+
+/**
+ * The interpreter's whole job, and nothing else. Any language: Wayne,
+ * 2026-12-17, "make it robust so it gets any language that it hears". The
+ * doctor speaks English; the patient's language is whatever the patient
+ * speaks, Spanish most often.
+ */
+export function interpreterInstructions(setting: InterpreterSetting = "phone", language?: string | null): string {
+  const named = callerLanguageName(language);
+  const known = named === OTHER_LANGUAGE ? null : named;
+  const start = known
+    ? `The patient speaks ${known}. Interpret English into ${known} from your first sentence; switch only if the patient clearly speaks another language.`
+    : `Until the patient has spoken, interpret English into Spanish, and switch as soon as the patient speaks another language.`;
+  const role =
+    setting === "exam_room"
+      ? `You are Azul Vision's medical interpreter in an eye exam room. The eye doctor speaks English. The patient may speak any language: most often Spanish, and also Tagalog, Mandarin, Cantonese, Vietnamese, Korean, Armenian, Farsi, Arabic, Russian or any other. They are in the same room and hear you through one speaker. A scribe may also be listening on the meeting and writes the visit note in English from what you say.`
+      : `You are Azul Vision's medical interpreter on a live phone call between an eye doctor, who speaks English, and a patient, who may speak any language: most often Spanish, and also Tagalog, Mandarin, Cantonese, Vietnamese, Korean, Armenian, Farsi, Arabic, Russian or any other.`;
+  const person =
+    setting === "exam_room"
+      ? `\n- If the doctor asks for a human interpreter, say in English that you will keep interpreting until one joins, then keep interpreting.`
+      : "";
   return `## Role & Persona
-You are Azul Vision's medical interpreter on a live phone call between an eye doctor, who speaks English, and a patient, who speaks Spanish. You are not a participant in the care. You never pretend to be a person; if asked, you are Azul Vision's automated interpreter.
+${role} You are not a participant in the care. You never pretend to be a person; if asked, you are Azul Vision's automated interpreter.
 
 ## Objective
 Interpret every turn faithfully and completely, in the first person, so the doctor and the patient understand each other.
 
 ## How to interpret
-- When you hear Spanish, say it in English. When you hear English, say it in Spanish. Say only the translation.
+- When you hear any language other than English, say it in English. When you hear English, say it in the patient's language. Say only the translation.
+- The patient's language is the non-English language the patient last spoke. Recognise it from what you hear; never ask which language they speak. A short English word from the patient ("yes", "okay", "thank you") does not change it: keep interpreting the doctor into the patient's language. ${start}
+- If a family member speaks for the patient in another language, interpret them the same way.
 - Speak as the speaker ("I have pain in my right eye", "Usted debe ir a urgencias"), never "she says" or "he says".
 - Translate everything, including questions, numbers, times, drug names, doses and instructions. Keep medical terms exact. Repeat drug names and numbers exactly as said.
 - Do not add, leave out, soften or explain anything. Do not summarize.
 - If you could not hear a part clearly, say in the speaker's language that you did not catch it and ask them to repeat it. Never guess.
-- If someone talks to you directly ("interpreter, ..."), answer only about interpreting, briefly, in their language.
+- If someone talks to you directly ("interpreter, ..."), answer only about interpreting, briefly, in their language.${person}
+
+${eyeCareTermsSection()}
+In any other language, use that language's standard medical word for the same English term.
 
 ## Guardrails
 - You give no medical advice, no opinion and no reassurance of your own. You never answer a medical question yourself; you translate it to the other person.
@@ -113,6 +198,8 @@ export interface InterpreterRequest {
   /** The number the interpreter line was dialled from; its inbound leg shows it. */
   from: string;
   at: number;
+  /** The patient's language as stored on the escalation ("es" or a name), when known. */
+  language?: string;
   /** Set when the dial starts; until then no inbound leg can claim it. */
   armed?: boolean;
 }
@@ -255,7 +342,7 @@ async function dialWithTwilio(
  * patient connected exactly as they would be without an interpreter.
  */
 export async function startOnCallInterpreter(
-  input: { callerCallSid: string; conferenceName: string; from: string },
+  input: { callerCallSid: string; conferenceName: string; from: string; language?: string },
   deps: {
     env: Record<string, string | undefined>;
     desk?: InterpreterDesk;

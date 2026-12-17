@@ -2866,9 +2866,17 @@ import { callEnvironment } from "./callRecord";
  * v339 interpreter-health (2026-12-17): /voice/health reports
  * onCallInterpreter { on, last4 }, so a publish shows whether
  * ON_CALL_INTERPRETER_NUMBER took. No migration. Above v338 (main).
+ *
+ * v340 interpreter-any-language (Wayne, 2026-12-17: "make it robust so it
+ * gets any language that it hears"): the interpreter takes any language into
+ * English and English into the patient's own; the on-call hand-off brings it
+ * for any non-English caller (the agent names the language on
+ * escalate_to_human), and the doctor's text and briefing name that language.
+ * Adds an eye-care word list and an exam-room setting for the coming Teams
+ * interpreter. No migration. Above v339 (main).
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v339-interpreter-health-20261217";
+  "voice-runtime-v340-interpreter-any-language-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

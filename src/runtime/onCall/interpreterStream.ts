@@ -6,10 +6,10 @@
 import { parseTwilioInboundFrame } from "../twilioFrames";
 import {
   INTERPRETER_MAX_MS,
-  INTERPRETER_OPENING,
   INTERPRETER_SLUG,
   interpreterDesk,
   interpreterInstructions,
+  interpreterOpening,
   type InterpreterDesk,
   type InterpreterLine,
 } from "./interpreter";
@@ -31,7 +31,10 @@ export interface InterpreterSessionHandlers {
   onClosed(): void;
 }
 
-export type OpenInterpreterSession = (handlers: InterpreterSessionHandlers) => Promise<InterpreterSession>;
+export type OpenInterpreterSession = (
+  handlers: InterpreterSessionHandlers,
+  opts?: { language?: string },
+) => Promise<InterpreterSession>;
 
 /** The socket surface used: `ws`'s WebSocket satisfies it. */
 export interface InterpreterSocket {
@@ -111,18 +114,19 @@ export function runInterpreterStream(ws: InterpreterSocket, deps: InterpreterStr
       streamSid = frame.start.streamSid;
       callerCallSid = req.callerCallSid;
       maxTimer = setTimeout(finish, deps.maxMs ?? INTERPRETER_MAX_MS);
+      const opening = interpreterOpening(req.language);
       deps
         .openSession({
-          onConfigured: () => session?.speak(INTERPRETER_OPENING, { interruptible: false }),
+          onConfigured: () => session?.speak(opening, { interruptible: false }),
           onAudioDelta: (payload) => {
             if (!ended && streamSid) ws.send(JSON.stringify({ event: "media", streamSid, media: { payload } }));
           },
           onHeard: (text) => lines.push({ kind: "heard", text }),
           onSaid: (text) => {
-            if (text.trim() && text.trim() !== INTERPRETER_OPENING) lines.push({ kind: "said", text });
+            if (text.trim() && text.trim() !== opening) lines.push({ kind: "said", text });
           },
           onClosed: finish,
-        })
+        }, req.language ? { language: req.language } : undefined)
         .then((s) => {
           session = s;
           if (ended) {
@@ -152,14 +156,14 @@ export function runInterpreterStream(ws: InterpreterSocket, deps: InterpreterStr
 
 /** The production session: the same xAI voice the lanes use, with no tools. */
 export function grokInterpreterSession(env: Record<string, string | undefined>): OpenInterpreterSession {
-  return async (handlers) => {
+  return async (handlers, opts) => {
     const [{ GrokVoiceSession, WebSocketGrokTransport, buildSessionConfig }, { loadGrokRuntimeVoiceConfig }] =
       await Promise.all([import("../grokSession"), import("../config")]);
     const voice = loadGrokRuntimeVoiceConfig(env, INTERPRETER_SLUG);
     const transport = new WebSocketGrokTransport(voice.apiKey, voice.model);
     await transport.connect();
     // No language hint: the line hears both languages.
-    const config = buildSessionConfig({ ...voice, languageExplicit: false, language: "en" }, interpreterInstructions(), []);
+    const config = buildSessionConfig({ ...voice, languageExplicit: false, language: "en" }, interpreterInstructions("phone", opts?.language), []);
     const session = new GrokVoiceSession(transport, config, {
       onToolCall: () => {},
       onConfigured: handlers.onConfigured,
