@@ -9,6 +9,7 @@ import { appointmentAccess } from './appointmentAccess';
 import { pickTheAppointments, type ActionableAppointment } from './afterHoursAppointmentActions';
 import { isSurgeryAppointment, SURGERY_TIME_NOTE } from './surgeryTime';
 import { visitsTheAskCanMean } from '../tools/heldAppointmentAsk';
+import { hubOfficeType } from './consoleScheduleFacts';
 
 /**
  * Wayne, 2026-12-17: a patient complained the voice agent gave out a surgery
@@ -87,6 +88,22 @@ describe('a surgery time is never read to a caller', () => {
     const picked = pickTheAppointments('confirm', [fact], { day: SURGERY_DAY }) as any;
     expect(picked.readBackTime).toBeUndefined();
     expect(picked.refusal).toBe('procedure_appointment');
+  });
+
+  it('a surgery center or hospital booking with a plain visit type is a surgery too (Codex on #623)', () => {
+    expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: hubOfficeType('surgery_center') })).toBe(true);
+    expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: hubOfficeType('hospital') })).toBe(true);
+    expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: hubOfficeType('clinic') })).toBe(false);
+    const fact = {
+      appointmentId: 'a2', personId: person.personId, isoDate: SURGERY_DAY, begin: '0730',
+      cancelled: false, rescheduled: false, kept: false, eventName: 'Follow Up', officeLocationType: hubOfficeType('hospital'),
+    } as ActionableAppointment;
+    const picked = pickTheAppointments('confirm', [fact], { day: SURGERY_DAY }) as any;
+    expect(picked.readBackTime).toBeUndefined();
+    expect(picked.refusal).toBe('procedure_appointment');
+    // The same clinic visit is still read back with its real time.
+    const clinic = pickTheAppointments('confirm', [{ ...fact, officeLocationType: hubOfficeType('clinic') }], { day: SURGERY_DAY }) as any;
+    expect(clinic.readBackTime).toBe('7:30 AM');
   });
 
   it('"what time is my surgery" is still answered on the call (by the note), not filed', () => {
