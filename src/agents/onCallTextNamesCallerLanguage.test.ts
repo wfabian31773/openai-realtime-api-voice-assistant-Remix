@@ -102,6 +102,8 @@ describe("Codex on #621, round 3", () => {
     expect(callerLanguageName("zh-TW")).toBe("Mandarin");
     expect(callerLanguageName("zh-Hant-TW")).toBe("Mandarin");
     expect(callerLanguageName("en-Latn-US")).toBeNull();
+    expect(callerLanguageName("zh-yue")).toBe("Cantonese");
+    expect(callerLanguageName("zh_HK")).toBe("Cantonese");
   });
 
   it("never sends a voice interpreter for a signed language", () => {
@@ -109,5 +111,6 @@ describe("Codex on #621, round 3", () => {
     expect(callerLanguageName("American Sign Language")).toBeNull();
     expect(callerLanguageName("American Sign Language (ASL)")).toBeNull();
     expect(callerLanguageName("BSL")).toBeNull();
+    expect(escalationCallerLanguage(["Hola, buenas noches", "Tengo mucho dolor en el ojo y no puedo ver bien"], "ASL")).toBeUndefined();
   });
 });
