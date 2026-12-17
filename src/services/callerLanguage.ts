@@ -87,11 +87,11 @@ export const OTHER_LANGUAGE = "Other";
 export function callerLanguageName(language: string | null | undefined): string | null {
   let key = (language ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
   // A locale code is its language: en-US is English, es-MX Spanish, zh-TW Chinese.
-  const locale = /^([a-z]{2,3})[-_][a-z0-9]{2,8}$/.exec(key);
+  const locale = /^([a-z]{2,3})(?:[-_][a-z0-9]{2,8})+$/.exec(key);
   if (locale) key = locale[1];
   if (!key || /^(en|eng|english|ingl[eé]s|unknown|none|n\/?a)$/.test(key)) return null;
   // A signed language is not for a voice interpreter on a phone line.
-  if (/^(asl|.*sign language)$/.test(key)) return null;
+  if (/sign language|^(asl|bsl|lsm|lsf|auslan)$|\((asl|bsl)\)/.test(key)) return null;
   if (key === OTHER_LANGUAGE.toLowerCase()) return OTHER_LANGUAGE;
   return BY_KEY.get(key) ?? OTHER_LANGUAGE;
 }

@@ -100,10 +100,14 @@ describe("Codex on #621, round 3", () => {
     expect(callerLanguageName("en_GB")).toBeNull();
     expect(callerLanguageName("es-MX")).toBe("Spanish");
     expect(callerLanguageName("zh-TW")).toBe("Mandarin");
+    expect(callerLanguageName("zh-Hant-TW")).toBe("Mandarin");
+    expect(callerLanguageName("en-Latn-US")).toBeNull();
   });
 
   it("never sends a voice interpreter for a signed language", () => {
     expect(callerLanguageName("ASL")).toBeNull();
     expect(callerLanguageName("American Sign Language")).toBeNull();
+    expect(callerLanguageName("American Sign Language (ASL)")).toBeNull();
+    expect(callerLanguageName("BSL")).toBeNull();
   });
 });
