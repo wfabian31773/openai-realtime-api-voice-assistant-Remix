@@ -51,6 +51,15 @@ const GLAUCOMA_REFILL_REASON = 155;
 const GENERIC_REFILL_REASONS = new Set([153, 154, 542]);
 /** The per-call value holding the priority this call's ticket was filed at. */
 const FILED_PRIORITY = 'tech_filed_priority';
+/**
+ * What the agent hears when a medication ticket went in with no prescriber.
+ * One ask, never a second: a caller who already said they do not know is not
+ * asked again, and the team finds the prescriber from the chart.
+ */
+export const PRESCRIBER_NOTE =
+  'No prescriber captured. Only if you have not asked yet, ask once who prescribed it. ' +
+  'If the caller already said they do not know or cannot remember, do not ask again: ' +
+  'say the team will find it from their chart.';
 
 // ---------------------------------------------------------------- what kind
 
@@ -253,7 +262,8 @@ registerTool({
     const { sanitizeProviderName, sanitizeLocationName } = await import(
       '../services/ticketFieldSanitizers'
     );
-    const cleanProvider = sanitizeProviderName(str(input.provider)).value;
+    const providerVerdict = sanitizeProviderName(str(input.provider));
+    const cleanProvider = providerVerdict.value;
     const cleanLocation = sanitizeLocationName(str(input.location)).value;
 
     const { ticketingApiClient, lookupWasUnavailable } = await import(
@@ -598,7 +608,15 @@ registerTool({
       // Only when the ticket actually stayed on the medication queue. A
       // glasses request routed to Optical does not need a prescriber, and the
       // live curl on 2026-08-13 returned that note on exactly that.
-      ...(cleanProvider || redirect ? {} : { note: 'No prescriber captured — ask who prescribed it if there is still time.' }),
+      //
+      // ASK ONCE (Observatory tech:question_repetition, 2026-12-17). The old
+      // note told the agent to "ask who prescribed it if there is still time"
+      // on every ticket without a prescriber, including the ones where it had
+      // asked and the caller said they did not know, so the agent asked again
+      // after reading the ticket number: 14 tech calls in the 14 days to
+      // 2026-12-17 (src/tools/prescriberAskedOnce20261217.test.ts). A provider
+      // the agent passed as "unknown" means it asked: no note at all.
+      ...(cleanProvider || redirect || providerVerdict.dropped ? {} : { note: PRESCRIBER_NOTE }),
       ...(redirect
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),
