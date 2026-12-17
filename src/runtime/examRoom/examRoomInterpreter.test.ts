@@ -72,8 +72,10 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(instructions).toMatch(/exam room/);
     expect(instructions).toMatch(/any language other than English, say it in English/);
 
-    await call("room", { op: "line", kind: "heard", text: "Me arden los ojos" });
-    await call("room", { op: "line", kind: "said", text: "My eyes burn" });
+    const v = JSON.parse(s.body).visit;
+    expect(v).toBeGreaterThan(0);
+    await call("room", { op: "line", kind: "heard", text: "Me arden los ojos", visit: v });
+    await call("room", { op: "line", kind: "said", text: "My eyes burn", visit: v });
     const view = JSON.parse((await call("scribe", { op: "state", since: 0 })).body);
     expect(view.on).toBe(true);
     expect(view.lines.map((l: { text: string }) => l.text)).toEqual(["Me arden los ojos", "My eyes burn"]);
@@ -84,7 +86,7 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect((await call("scribe", { op: "session" })).status).toBe(403);
 
     await call("scribe", { op: "stop" });
-    expect(JSON.parse((await call("room", { op: "line", kind: "heard", text: "late" })).body)).toEqual({ kept: false });
+    expect(JSON.parse((await call("room", { op: "line", kind: "heard", text: "late", visit: v })).body)).toEqual({ kept: false });
     expect(JSON.parse((await call("scribe", { op: "state", since: 0 })).body).lines).toHaveLength(2);
     c.advance(EXAM_ROOM_KEEP_MS + 1);
     expect(JSON.parse((await call("scribe", { op: "state", since: 0 })).body).lines).toEqual([]);
@@ -93,7 +95,7 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
   it("a new visit starts with an empty page", () => {
     const store = new ExamRoomStore(clock().now);
     store.start("r1");
-    store.add("r1", "heard", "uno");
+    store.add("r1", "heard", "uno", store.view("r1", 0).visit);
     store.stop("r1");
     store.start("r1");
     expect(store.view("r1", 0).lines).toEqual([]);
@@ -112,6 +114,26 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     store.stop("r1");
     c.advance(EXAM_ROOM_KEEP_MS + 1);
     expect(store.view("r1", 0).visit).toBe(0);
+  });
+
+  it("drops a late line from the last visit", () => {
+    const store = new ExamRoomStore(clock().now);
+    store.start("r1");
+    const old = store.view("r1", 0).visit;
+    store.stop("r1");
+    store.start("r1");
+    expect(store.add("r1", "heard", "late", old)).toBe(false);
+    expect(store.add("r1", "heard", "now", store.view("r1", 0).visit)).toBe(true);
+    expect(store.view("r1", 0).lines.map((l) => l.text)).toEqual(["now"]);
+  });
+
+  it("an abandoned visit expires from its cutoff, not from the next request", () => {
+    const c = clock();
+    const store = new ExamRoomStore(c.now);
+    store.start("r1");
+    store.add("r1", "heard", "uno", store.view("r1", 0).visit);
+    c.advance(EXAM_ROOM_MAX_ON_MS + EXAM_ROOM_KEEP_MS + 1);
+    expect(store.view("r1", 0)).toMatchObject({ on: false, visit: 0, lines: [] });
   });
 
   it("the pages clear on a visit change, keep one poll loop, and hang up without the server", () => {
@@ -160,7 +182,8 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     const lines: string[] = [];
     const call = (body: unknown) => examRoomApiPost(ENV, "room", room(), body, { store, log: (l) => lines.push(l) });
     await call({ op: "start" });
-    await call({ op: "line", kind: "heard", text: "Me duele el ojo derecho" });
+    const kept = await call({ op: "line", kind: "heard", text: "Me duele el ojo derecho", visit: store.view("encinitas-1", 0).visit });
+    expect(JSON.parse(kept.body)).toEqual({ kept: true });
     expect(lines.join("\n")).not.toMatch(/duele/);
   });
 });

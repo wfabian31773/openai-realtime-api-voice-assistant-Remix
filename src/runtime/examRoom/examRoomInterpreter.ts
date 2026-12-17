@@ -153,10 +153,11 @@ export class ExamRoomStore {
     return this.get(room).on;
   }
 
-  add(room: string, kind: "heard" | "said", text: string): boolean {
+  /** Keeps a line only for the visit it was heard in, so a late line is dropped. */
+  add(room: string, kind: "heard" | "said", text: string, visit: number): boolean {
     const r = this.get(room);
     const t = text.trim().slice(0, EXAM_ROOM_MAX_LINE);
-    if (!r.on || !t) return false;
+    if (!r.on || !t || visit !== r.visit) return false;
     r.seq += 1;
     r.lines.push({ seq: r.seq, kind, text: t, at: this.now() });
     if (r.lines.length > EXAM_ROOM_MAX_LINES) r.lines.splice(0, r.lines.length - EXAM_ROOM_MAX_LINES);
@@ -181,12 +182,14 @@ export class ExamRoomStore {
     return true;
   }
 
-  private prune(): void {
+  /** Runs on every request and on a timer (examRoomStore), so words expire unread. */
+  prune(): void {
     const now = this.now();
     for (const [name, r] of this.rooms) {
       if (r.on && now - r.onAt > EXAM_ROOM_MAX_ON_MS) {
         r.on = false;
-        r.offAt = now;
+        // Off from the cutoff, not from whenever it was noticed.
+        r.offAt = r.onAt + EXAM_ROOM_MAX_ON_MS;
       }
       if (!r.on && r.visit && now - r.offAt > EXAM_ROOM_KEEP_MS) {
         r.lines = [];
@@ -198,6 +201,7 @@ export class ExamRoomStore {
 }
 
 export const examRoomStore = new ExamRoomStore();
+setInterval(() => examRoomStore.prune(), 60_000).unref();
 
 const json = (status: number, body: unknown): ExamRoomResponse => ({
   status,
@@ -270,8 +274,8 @@ function parseBody(raw: unknown): Record<string, unknown> {
  * POST EXAM_ROOM_PATH/:role/:token — the pages' only API. `op`:
  *   state   {since}         both roles: on/off and the lines after `since`
  *   start / stop            both roles: turn the room's interpreter on or off
- *   line    {kind, text}    room only: what was heard or said
- *   session                 room only, while on: a short-lived voice key
+ *   line    {kind, text, visit}  room only: what was heard or said in that visit
+ *   session                 room only, while on: a short-lived voice key and its visit
  */
 export async function examRoomApiPost(
   env: Record<string, string | undefined>,
@@ -304,8 +308,11 @@ export async function examRoomApiPost(
     case "line": {
       if (role !== "room") return json(403, { error: "room only" });
       const kind = body.kind === "said" ? "said" : body.kind === "heard" ? "heard" : null;
-      if (!kind || typeof body.text !== "string") return json(400, { error: "kind and text" });
-      return json(200, { kept: store.add(room, kind, body.text) });
+      const visit = Number(body.visit);
+      if (!kind || typeof body.text !== "string" || !Number.isInteger(visit)) {
+        return json(400, { error: "kind, text and visit" });
+      }
+      return json(200, { kept: store.add(room, kind, body.text, visit) });
     }
     case "session": {
       if (role !== "room") return json(403, { error: "room only" });
@@ -321,7 +328,8 @@ export async function examRoomApiPost(
           instructions: interpreterInstructions("exam_room"),
         });
         log(`[EXAM-ROOM] ${room}: voice session opened`);
-        return json(200, { key: key.value, model, expiresAt: key.expiresAt });
+        const visit = store.view(room, Infinity).visit;
+        return json(200, { key: key.value, model, visit, expiresAt: key.expiresAt });
       } catch (e) {
         log(`[EXAM-ROOM] ${room}: voice session failed: ${(e as Error)?.message ?? "error"}`);
         return json(502, { error: "voice unavailable" });
