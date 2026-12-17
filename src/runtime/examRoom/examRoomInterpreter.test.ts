@@ -202,6 +202,7 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     // Only the server's answer to Stop ends a pending Stop, never a poll.
     expect(scribePage).not.toMatch(/if\(stopping&&[^)]*!s\.on\)stopping=false/);
     expect(page).toContain("t.onended");
+    expect(page).toContain('catch{$("micNote").hidden=false;return;}');
     // Stop names no visit (it means "off now") and retries only on no answer.
     for (const html of [page, scribePage]) {
       expect(html).toContain('inOrder({op:"stop"})');

@@ -28,7 +28,8 @@ export function roomPageHtml(room: string, api: string): string {
 <body><main>
 <h1>Azul Interpreter</h1><p class="room">Room: ${room}</p>
 <div id="ready"><button class="go" id="enable">Tap once to get the interpreter ready</button>
-<p class="note">Needed once each time this page is opened, so it can use the microphone and speaker.</p></div>
+<p class="note">Needed once each time this page is opened, so it can use the microphone and speaker.</p>
+<p class="status off" id="micNote" hidden>No microphone. Allow the microphone for this page (the icon at the left of the address bar), check one is plugged in, then tap again.</p></div>
 <div id="panel" hidden>
 <div class="status off" id="status">Interpreter off</div>
 <button class="go" id="start">Start interpreter</button><button class="stop" id="stop">Stop</button>
@@ -108,7 +109,7 @@ async function tick(){
 }
 // A watchdog apart from the poll, in case a request never settles.
 setInterval(()=>{if((pc||connecting)&&lastOk&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}},2000);
-$("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{} $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
+$("enable").onclick=async()=>{try{const m=await navigator.mediaDevices.getUserMedia({audio:true});m.getTracks().forEach(t=>t.stop());}catch{$("micNote").hidden=false;return;} $("micNote").hidden=true; $("voice").play().catch(()=>{}); $("ready").hidden=true; $("panel").hidden=false; if(!polling){polling=true;tick();}};
 $("start").onclick=()=>{held=false;heldVisit=0;sendStart().catch(()=>{});};
 // Stop means "off now", whatever visit is running: it names no visit. It is
 // retried only when no answer came back, for STOP_RETRY_MS after the press.
