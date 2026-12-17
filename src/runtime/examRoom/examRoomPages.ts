@@ -6,6 +6,8 @@
  * neither needs escaping beyond what is done here.
  */
 
+import { EXAM_ROOM_MAX_LINES } from "./examRoomInterpreter";
+
 const STYLE = `
   body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#0f1b2d;color:#f2f5f9}
   main{max-width:900px;margin:0 auto;padding:24px}
@@ -88,7 +90,8 @@ async function tick(){
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
     // After a local Stop the mic stays off until the server agrees or Start is pressed.
     // ...or a different visit has begun since (someone started a new patient).
-    if(held&&(!on||(heldVisit>0&&s.visit&&s.visit!==heldVisit))){held=false;heldVisit=0;}
+    // (Not while the Stop is still waiting on Start: only Start clears that.)
+    if(held&&heldVisit!==-1&&(!on||(heldVisit>0&&s.visit&&s.visit!==heldVisit))){held=false;heldVisit=0;}
     if(on&&!held&&!pc)connect(); if((!on||held)&&(pc||connecting))disconnect();}
   catch{}
   if((pc||connecting)&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}
@@ -128,25 +131,27 @@ function clearLines(){$("lines").textContent="";since=0;visit=null;}
 // changes (a new patient, or the words expired) the page clears.
 async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.now();
   if(s.visit)target=s.visit;
-  if(stopping&&!s.on)stopping=false;
+  if(stopping&&!stopWaiting&&!s.on)stopping=false;
   const st=$("status");
   st.textContent=stopping?"Stopping... (not confirmed yet)":!s.on?"Interpreter off":s.room==="live"?"Interpreter ON":s.room==="waiting"?"Starting... (room computer connecting)":"Room computer not open";
   st.className="status "+(s.on&&s.room==="live"&&!stopping?"on":"off");
   // On a change, clear and read the new visit from its start on the next poll.
   if(s.visit!==visit){$("lines").textContent="";since=0;visit=s.visit;s.lines=[];}
   for(const l of s.lines){if(l.seq<=since)continue;const d=document.createElement("div");d.className=l.kind;d.textContent=l.text;$("lines").appendChild(d);since=l.seq;}
+  // Show no more than the server keeps.
+  while($("lines").children.length>${EXAM_ROOM_MAX_LINES})$("lines").firstChild.remove();
   if(s.lines.length)$("lines").scrollTop=$("lines").scrollHeight;
  }catch{}
  // Out of touch with the server for LOST_MS: the words come off this screen.
  if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
  setTimeout(tick,1500);}
-let starting=Promise.resolve();
-$("start").onclick=()=>{stopping=false;starting=post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
+let starting=Promise.resolve(), stopWaiting=false;
+$("start").onclick=()=>{stopping=false;stopWaiting=false;starting=post({op:"start"}).then(r=>{if(r.visit)target=r.visit;}).catch(()=>{});};
 // Stop keeps trying until the server confirms the interpreter is off.
 // Stop the visit last known (from Start or a poll, kept apart from the
 // transcript); retry while unconfirmed, never a visit started after the press.
 // A Stop pressed while Start is still on its way waits for Start's visit.
-$("stop").onclick=async()=>{stopping=true;await starting;if(!stopping)return;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else if(r.on)stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
+$("stop").onclick=async()=>{stopping=true;stopWaiting=true;await starting;stopWaiting=false;if(!stopping)return;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else if(r.on)stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;

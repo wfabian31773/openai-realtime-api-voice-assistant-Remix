@@ -200,6 +200,9 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     expect(page).toContain("s.visit!==heldVisit");
     const scribePage = examRoomPageGet(env, "scribe", examRoomToken(env, "scribe", "r1")!).body;
     expect(scribePage).toContain("await starting");
+    expect(scribePage).toContain("children.length>600");
+    expect(scribePage).toContain("stopping&&!stopWaiting&&!s.on");
+    expect(page).toContain("heldVisit!==-1");
   });
 
   it("drops a late line from the last visit", () => {
