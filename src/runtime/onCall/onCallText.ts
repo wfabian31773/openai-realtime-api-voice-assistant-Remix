@@ -19,7 +19,7 @@
  *     number, urgency and the taken link are never cut.
  */
 
-import { callerLanguageName } from "../../services/callerLanguage";
+import { OTHER_LANGUAGE, callerLanguageName } from "../../services/callerLanguage";
 
 /** The segments a text may use at most. The carrier refused 11 and up. */
 export const MAX_SEGMENTS = 5;
@@ -196,7 +196,7 @@ function lines(i: OnCallTextInput, caps: Caps): string[] {
   if (from && from !== callback) out.push(`From: ${from}`);
   if (!callback && !from) out.push("Callback: unknown");
   const language = callerLanguageName(d?.callerLanguage);
-  if (language) out.push(`Caller speaks ${toGsm7(language.toUpperCase())}`);
+  if (language) out.push(language === OTHER_LANGUAGE ? "Caller does not speak ENGLISH" : `Caller speaks ${toGsm7(language.toUpperCase())}`);
   if (i.note) out.push(clip(toGsm7(i.note), caps.note));
   if (d) {
     if (d.callerType === "healthcare_provider" && d.providerInfo) {

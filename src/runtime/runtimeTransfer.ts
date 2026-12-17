@@ -56,7 +56,14 @@ import { handleTransferAccept, handleTransferStatus } from "./transferAcceptWebh
 import { dictationTwimlAfterDial, providerDictationOn } from "./onCall/providerDictation";
 import type { LaneCallMetadata } from "./laneRegistry";
 import type { WebhookRequest, WebhookResponse } from "./voiceWebhook";
-import { callerLanguageName } from "../services/callerLanguage";
+import { OTHER_LANGUAGE, callerLanguageName } from "../services/callerLanguage";
+
+/** The briefing's language line: a recognised name, or only that it is not English. */
+function spokenLanguageLine(language: string | undefined): string | null {
+  const name = callerLanguageName(language);
+  if (!name) return null;
+  return name === OTHER_LANGUAGE ? "The caller does not speak English." : `The caller speaks ${name}.`;
+}
 
 /** The path the office leg's <Gather> posts to. Mounted by voiceRuntime. */
 export const TRANSFER_ACCEPT_PATH = "/voice/transfer-accept";
@@ -785,7 +792,7 @@ export function briefingFor(
   return [
     "This is the Azul Vision assistant with a live caller transfer.",
     last4 ? `Caller number ending ${last4}.` : null,
-    callerLanguageName(details?.callerLanguage) ? `The caller speaks ${callerLanguageName(details?.callerLanguage)}.` : null,
+    spokenLanguageLine(details?.callerLanguage),
     details?.reason ? `Reason: ${details.reason}.` : null,
   ]
     .filter(Boolean)

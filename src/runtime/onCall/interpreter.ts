@@ -43,7 +43,7 @@ import {
   type WebhookResponse,
 } from "../voiceWebhook";
 import type { CallRow } from "./providerDictation";
-import { callerLanguageName } from "../../services/callerLanguage";
+import { OTHER_LANGUAGE, callerLanguageName } from "../../services/callerLanguage";
 
 export const INTERPRETER_SLUG = "on-call-interpreter";
 export const INTERPRETER_VOICE_PATH = "/voice/on-call/interpreter";
@@ -150,7 +150,8 @@ ${EYE_CARE_TERMS.map(([en, es]) => `- ${en} = ${es}`).join("\n")}`;
  * speaks, Spanish most often.
  */
 export function interpreterInstructions(setting: InterpreterSetting = "phone", language?: string | null): string {
-  const known = callerLanguageName(language);
+  const named = callerLanguageName(language);
+  const known = named === OTHER_LANGUAGE ? null : named;
   const start = known
     ? `The patient speaks ${known}. Interpret English into ${known} from your first sentence; switch only if the patient clearly speaks another language.`
     : `Until the patient has spoken, interpret English into Spanish, and switch as soon as the patient speaks another language.`;

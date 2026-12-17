@@ -28,7 +28,7 @@ import { AFTER_HOURS_DEPARTMENT_ID } from '../tools/afterHoursTaxonomy';
 import { preferredCallbackNumber } from './handoffPolicy';
 import { nameOrStandIn, STAND_IN_FIRST_NAME, STAND_IN_LAST_NAME, STAND_IN_NAME_NOTE } from './standInName';
 import { normalizeDobParts } from '../tools/dobParts';
-import { callerLanguageName } from './callerLanguage';
+import { OTHER_LANGUAGE, callerLanguageName } from './callerLanguage';
 
 export interface UrgentTransferSmsOptions {
   callerNumber?: string;
@@ -82,7 +82,7 @@ export function buildUrgentTransferSms(opts: UrgentTransferSmsOptions, callTime:
       : `📞 INCOMING TRANSFER - ${callTime}\n`;
   smsBody += `From: ${opts.callerNumber || 'Unknown'}\n`;
   const language = callerLanguageName(d?.callerLanguage);
-  if (language) smsBody += `🗣 CALLER SPEAKS ${language.toUpperCase()}\n`;
+  if (language) smsBody += language === OTHER_LANGUAGE ? `🗣 CALLER DOES NOT SPEAK ENGLISH\n` : `🗣 CALLER SPEAKS ${language.toUpperCase()}\n`;
   if (opts.note) {
     smsBody += `\n⚠️ ${opts.note}\n`;
   }
