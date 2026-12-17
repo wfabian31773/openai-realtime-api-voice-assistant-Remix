@@ -175,15 +175,30 @@ export class InterpreterDesk {
 export const interpreterDesk = new InterpreterDesk();
 
 /** Adds the interpreter to a conference: a participant dialled to our interpreter number. */
-export type DialInterpreter = (input: { conferenceName: string; to: string; from: string }) => Promise<void>;
+export type DialInterpreter = (input: { conferenceSid: string; to: string; from: string }) => Promise<void>;
+
+/** The SID of the doctor's conference while it is still live, else null. */
+export type FindLiveConference = (conferenceName: string) => Promise<string | null>;
+
+async function twilioClient(env: Record<string, string | undefined>) {
+  const twilio = (await import("twilio")).default;
+  return twilio(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN);
+}
+
+async function findLiveConferenceWithTwilio(env: Record<string, string | undefined>, conferenceName: string): Promise<string | null> {
+  const client = await twilioClient(env);
+  const live = await client.conferences.list({ friendlyName: conferenceName, status: "in-progress", limit: 1 });
+  return live[0]?.sid ?? null;
+}
 
 async function dialWithTwilio(
   env: Record<string, string | undefined>,
-  input: { conferenceName: string; to: string; from: string },
+  input: { conferenceSid: string; to: string; from: string },
 ): Promise<void> {
-  const twilio = (await import("twilio")).default;
-  const client = twilio(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN);
-  await client.conferences(input.conferenceName).participants.create({
+  const client = await twilioClient(env);
+  // By SID, never by name: adding a participant by friendly name can start a
+  // fresh conference, leaving the interpreter alone on a billable line.
+  await client.conferences(input.conferenceSid).participants.create({
     from: input.from,
     to: input.to,
     beep: "false",
@@ -209,10 +224,11 @@ export async function startOnCallInterpreter(
     env: Record<string, string | undefined>;
     desk?: InterpreterDesk;
     dial?: DialInterpreter;
+    findConference?: FindLiveConference;
     log?: (line: string) => void;
     sleep?: (ms: number) => Promise<void>;
   },
-): Promise<"dialled" | "off" | "busy" | "failed"> {
+): Promise<"dialled" | "off" | "busy" | "ended" | "failed"> {
   const log = deps.log ?? ((l: string) => console.log(l));
   const to = interpreterNumber(deps.env);
   if (!to || !input.from) return "off";
@@ -231,7 +247,15 @@ export async function startOnCallInterpreter(
     return "busy";
   }
   try {
-    await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceName: input.conferenceName, to, from: input.from });
+    // The doctor and the patient may have finished while this call waited its
+    // turn: dial only into their conference, and only while it is still live.
+    const conferenceSid = await (deps.findConference ?? ((n) => findLiveConferenceWithTwilio(deps.env, n)))(input.conferenceName);
+    if (!conferenceSid) {
+      desk.cancel(input.callerCallSid);
+      log(`[ON-CALL] ${input.callerCallSid}: the doctor's call had already ended; no interpreter dialled`);
+      return "ended";
+    }
+    await (deps.dial ?? ((i) => dialWithTwilio(deps.env, i)))({ conferenceSid, to, from: input.from });
     log(`[ON-CALL] ${input.callerCallSid}: interpreter dialled into the doctor's call`);
     return "dialled";
   } catch (e) {

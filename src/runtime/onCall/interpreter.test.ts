@@ -25,6 +25,7 @@ const AUTH = "synthetic-auth-token";
 const FROM = "+15550000000";
 const ENV = { TWILIO_AUTH_TOKEN: AUTH, ON_CALL_INTERPRETER_NUMBER: "+15550002000" };
 const HOST = "voice.example.test";
+const live = async (name: string) => `CF-${name}`;
 
 function signed(body: Record<string, string>) {
   const url = `https://${HOST}${INTERPRETER_VOICE_PATH}`;
@@ -57,9 +58,9 @@ describe("joining the doctor's call", () => {
   it("dials the interpreter number into the conference from the rotation's number", async () => {
     const desk = new InterpreterDesk();
     const dial = vi.fn(async () => {});
-    const out = await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "conf-CA1", from: FROM }, { env: ENV, desk, dial, log: () => {} });
+    const out = await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "conf-CA1", from: FROM }, { env: ENV, desk, dial, findConference: live, log: () => {} });
     expect(out).toBe("dialled");
-    expect(dial).toHaveBeenCalledWith({ conferenceName: "conf-CA1", to: "+15550002000", from: FROM });
+    expect(dial).toHaveBeenCalledWith({ conferenceSid: "CF-conf-CA1", to: "+15550002000", from: FROM });
     expect(desk.pending()).toBe(1);
   });
 
@@ -68,9 +69,9 @@ describe("joining the doctor's call", () => {
     const dial = vi.fn(async () => {
       throw new Error("twilio said no");
     });
-    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c", from: FROM }, { env: {}, desk, dial })).toBe("off");
+    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c", from: FROM }, { env: {}, desk, dial, findConference: live })).toBe("off");
     expect(dial).not.toHaveBeenCalled();
-    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c", from: FROM }, { env: ENV, desk, dial, log: () => {} })).toBe("failed");
+    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c", from: FROM }, { env: ENV, desk, dial, findConference: live, log: () => {} })).toBe("failed");
     expect(desk.pending()).toBe(0);
   });
 });
@@ -80,7 +81,7 @@ describe("two Spanish acceptances at once never share a leg", () => {
     let t = 0;
     const desk = new InterpreterDesk(() => t);
     const dial = vi.fn(async () => {});
-    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c1", from: FROM }, { env: ENV, desk, dial, log: () => {} })).toBe("dialled");
+    expect(await startOnCallInterpreter({ callerCallSid: "CA1", conferenceName: "c1", from: FROM }, { env: ENV, desk, dial, findConference: live, log: () => {} })).toBe("dialled");
     let slept = 0;
     const second = startOnCallInterpreter(
       { callerCallSid: "CA2", conferenceName: "c2", from: FROM },
@@ -88,6 +89,7 @@ describe("two Spanish acceptances at once never share a leg", () => {
         env: ENV,
         desk,
         dial,
+        findConference: live,
         log: () => {},
         sleep: async (ms) => {
           slept++;
@@ -104,10 +106,22 @@ describe("two Spanish acceptances at once never share a leg", () => {
     );
     expect(await second).toBe("dialled");
     expect(dial).toHaveBeenCalledTimes(2);
-    expect(dial).toHaveBeenLastCalledWith({ conferenceName: "c2", to: "+15550002000", from: FROM });
+    expect(dial).toHaveBeenLastCalledWith({ conferenceSid: "CF-c2", to: "+15550002000", from: FROM });
     const leg = handleInterpreterVoice(signed({ From: FROM, CallSid: "CA10" }), { env: ENV, desk });
     const token = /name="token" value="([^"]+)"/.exec(leg.body)![1];
     expect(desk.takeToken(token)).toMatchObject({ callerCallSid: "CA2" });
+  });
+
+  it("dials nothing when the doctor's call ended while it waited, and frees the line", async () => {
+    const desk = new InterpreterDesk();
+    const dial = vi.fn(async () => {});
+    const out = await startOnCallInterpreter(
+      { callerCallSid: "CA2", conferenceName: "c2", from: FROM },
+      { env: ENV, desk, dial, findConference: async () => null, log: () => {} },
+    );
+    expect(out).toBe("ended");
+    expect(dial).not.toHaveBeenCalled();
+    expect(desk.pending()).toBe(0);
   });
 
   it("goes without an interpreter rather than wait past the claim window", async () => {
@@ -120,7 +134,7 @@ describe("two Spanish acceptances at once never share a leg", () => {
       if (desk.pending() === 0) desk.request({ callerCallSid: "CA3", conferenceName: "c3", from: FROM });
     };
     const dial = vi.fn(async () => {});
-    expect(await startOnCallInterpreter({ callerCallSid: "CA2", conferenceName: "c2", from: FROM }, { env: ENV, desk, dial, log: () => {}, sleep })).toBe("busy");
+    expect(await startOnCallInterpreter({ callerCallSid: "CA2", conferenceName: "c2", from: FROM }, { env: ENV, desk, dial, findConference: live, log: () => {}, sleep })).toBe("busy");
     expect(dial).not.toHaveBeenCalled();
   });
 });
