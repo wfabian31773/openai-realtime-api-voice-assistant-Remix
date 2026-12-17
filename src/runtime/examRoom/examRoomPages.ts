@@ -62,6 +62,8 @@ async function connect(){
     m=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     if(stale())return;
     m.getTracks().forEach(t=>p.addTrack(t,m));
+    // Mic unplugged or permission taken away: hang up; the next poll reconnects.
+    const ownMic=m; ownMic.getTracks().forEach(t=>{t.onended=()=>{if(mic===ownMic)disconnect();};});
     const dc=p.createDataChannel("oai-events");
     dc.onmessage=(ev)=>{let e;try{e=JSON.parse(ev.data);}catch{return;}
       if(e.type==="conversation.item.input_audio_transcription.completed"&&e.transcript)post({op:"line",kind:"heard",text:e.transcript,visit:v}).catch(()=>{});
@@ -88,10 +90,9 @@ async function tick(){
     // so nothing from the last patient carries over.
     if(s.visit)target=s.visit;
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
-    // After a local Stop the mic stays off until the server agrees or Start is pressed.
-    // ...or a different visit has begun since (someone started a new patient).
-    // (Not while the Stop is still waiting on Start: only Start clears that.)
-    if(held&&heldVisit!==-1&&(!on||(heldVisit>0&&s.visit&&s.visit!==heldVisit))){held=false;heldVisit=0;}
+    // After a local Stop the mic stays off until Start is pressed here or a
+    // different visit begins (someone started the next patient).
+    if(held&&heldVisit>0&&s.visit&&s.visit!==heldVisit){held=false;heldVisit=0;}
     if(on&&!held&&!pc)connect(); if((!on||held)&&(pc||connecting))disconnect();}
   catch{}
   if((pc||connecting)&&Date.now()-lastOk>STALE_MS){on=false;disconnect();}
@@ -131,7 +132,6 @@ function clearLines(){$("lines").textContent="";since=0;visit=null;}
 // changes (a new patient, or the words expired) the page clears.
 async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.now();
   if(s.visit)target=s.visit;
-  if(stopping&&!stopWaiting&&!s.on)stopping=false;
   const st=$("status");
   st.textContent=stopping?"Stopping... (not confirmed yet)":!s.on?"Interpreter off":s.room==="live"?"Interpreter ON":s.room==="waiting"?"Starting... (room computer connecting)":"Room computer not open";
   st.className="status "+(s.on&&s.room==="live"&&!stopping?"on":"off");
@@ -151,7 +151,7 @@ $("start").onclick=()=>{stopping=false;stopWaiting=false;starting=post({op:"star
 // Stop the visit last known (from Start or a poll, kept apart from the
 // transcript); retry while unconfirmed, never a visit started after the press.
 // A Stop pressed while Start is still on its way waits for Start's visit.
-$("stop").onclick=async()=>{stopping=true;stopWaiting=true;await starting;stopWaiting=false;if(!stopping)return;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else if(r.on)stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
+$("stop").onclick=async()=>{stopping=true;stopWaiting=true;await starting;stopWaiting=false;if(!stopping)return;const v=target;const go=()=>{if(!stopping)return;post({op:"stop",visit:v}).then(r=>{if(r.on&&r.visit===v)setTimeout(go,2000);else stopping=false;}).catch(()=>setTimeout(go,2000));};go();};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;

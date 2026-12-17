@@ -201,8 +201,10 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     const scribePage = examRoomPageGet(env, "scribe", examRoomToken(env, "scribe", "r1")!).body;
     expect(scribePage).toContain("await starting");
     expect(scribePage).toContain("children.length>600");
-    expect(scribePage).toContain("stopping&&!stopWaiting&&!s.on");
-    expect(page).toContain("heldVisit!==-1");
+    // Only the server's answer to Stop ends a pending Stop, never a poll.
+    expect(scribePage).not.toMatch(/if\(stopping&&[^)]*!s\.on\)stopping=false/);
+    expect(page).toContain("t.onended");
+    expect(page).toContain("held&&heldVisit>0&&s.visit&&s.visit!==heldVisit");
   });
 
   it("drops a late line from the last visit", () => {
