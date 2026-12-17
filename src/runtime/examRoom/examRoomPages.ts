@@ -41,13 +41,15 @@ const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/js
 // The microphone stays connected only while the server keeps saying "on":
 // with no fresh answer for STALE_MS it hangs up on its own.
 const STALE_MS=8000;
-let pc=null, mic=null, on=false, gen=0, connecting=0, lastOk=0, polling=false, visit=0, live=0, held=false;
+let pc=null, mic=null, on=false, gen=0, connecting=0, lastOk=0, polling=false, visit=0, live=0, held=false, pending=null;
 const $=(id)=>document.getElementById(id);
 function show(){const s=$("status");s.textContent=pc?"Interpreter ON":(held&&on?"Stopping... (not confirmed yet)":on?"Interpreter starting...":"Interpreter off");s.className="status "+(pc||(on&&!held)?"on":"off");}
 async function connect(){
   if(pc||connecting)return;
   const my=++gen; connecting=my;
   let p=null, m=null;
+  // What is being set up, so Stop can release it at once.
+  pending={close(){try{p&&p.close();}catch{} if(m)m.getTracks().forEach(t=>t.stop()); p=null; m=null;}};
   const stale=()=>my!==gen;
   try{
     const s=await post({op:"session"}); if(stale())return;
@@ -73,12 +75,12 @@ async function connect(){
   finally{
     // Anything not handed over (stopped, failed or superseded) is released now.
     try{p&&p.close();}catch{} if(m)m.getTracks().forEach(t=>t.stop());
-    if(connecting===my)connecting=0; show();
+    if(connecting===my){connecting=0;pending=null;} show();
   }
 }
-function disconnect(){gen++; connecting=0; live=0; try{pc&&pc.close();}catch{} pc=null; if(mic){mic.getTracks().forEach(t=>t.stop());mic=null;} show();}
+function disconnect(){gen++; connecting=0; live=0; if(pending){pending.close();pending=null;} try{pc&&pc.close();}catch{} pc=null; if(mic){mic.getTracks().forEach(t=>t.stop());mic=null;} show();}
 async function tick(){
-  try{const s=await post({op:"state",since:1e12}); lastOk=Date.now(); on=s.on;
+  try{const s=await post({op:"state",since:1e12,live:!!pc}); lastOk=Date.now(); on=s.on;
     // A new visit (stopped and started between polls) gets a fresh session,
     // so nothing from the last patient carries over.
     if(s.visit!==visit){visit=s.visit; if((pc||connecting)&&live!==visit)disconnect();}
@@ -111,13 +113,16 @@ export function scribePageHtml(room: string, api: string): string {
 <script>
 const API=${JSON.stringify(api)};
 const post=(b)=>fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():Promise.reject(r.status));
-const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now();
+const $=(id)=>document.getElementById(id); let since=0, visit=null, lastOk=Date.now(), stopping=false;
 const LOST_MS=30000;
 function clearLines(){$("lines").textContent="";since=0;visit=null;}
 // The server names the visit its words belong to (0 = none kept). When that
 // changes (a new patient, or the words expired) the page clears.
 async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.now();
-  const st=$("status"); st.textContent=s.on?"Interpreter ON":"Interpreter off"; st.className="status "+(s.on?"on":"off");
+  if(stopping&&!s.on)stopping=false;
+  const st=$("status");
+  st.textContent=stopping?"Stopping... (not confirmed yet)":!s.on?"Interpreter off":s.room==="live"?"Interpreter ON":s.room==="waiting"?"Starting... (room computer connecting)":"Room computer not open";
+  st.className="status "+(s.on&&s.room==="live"&&!stopping?"on":"off");
   // On a change, clear and read the new visit from its start on the next poll.
   if(s.visit!==visit){$("lines").textContent="";since=0;visit=s.visit;s.lines=[];}
   for(const l of s.lines){if(l.seq<=since)continue;const d=document.createElement("div");d.className=l.kind;d.textContent=l.text;$("lines").appendChild(d);since=l.seq;}
@@ -126,8 +131,9 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
  // Out of touch with the server for LOST_MS: the words come off this screen.
  if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
  setTimeout(tick,1500);}
-$("start").onclick=()=>post({op:"start"}).catch(()=>{});
-$("stop").onclick=()=>post({op:"stop"}).catch(()=>{});
+$("start").onclick=()=>{stopping=false;post({op:"start"}).catch(()=>{});};
+// Stop keeps trying until the server confirms the interpreter is off.
+$("stop").onclick=()=>{stopping=true;const go=()=>{if(stopping)post({op:"stop"}).catch(()=>setTimeout(go,2000));};go();};
 $("copy").onclick=()=>navigator.clipboard.writeText([...$("lines").children].map(d=>(d.className==="heard"?"HEARD: ":"INTERPRETER: ")+d.textContent).join("\\n")).catch(()=>{});
 tick();
 </script></body></html>`;

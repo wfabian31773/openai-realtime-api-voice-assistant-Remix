@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EXAM_ROOM_KEEP_MS,
   EXAM_ROOM_MAX_ON_MS,
+  EXAM_ROOM_HEARTBEAT_MS,
   EXAM_ROOM_SESSION_GAP_MS,
   ExamRoomStore,
   examRoomApiPost,
@@ -114,6 +115,21 @@ describe("the scribe turns a room on, the room interprets, the scribe reads alon
     store.stop("r1");
     c.advance(EXAM_ROOM_KEEP_MS + 1);
     expect(store.view("r1", 0).visit).toBe(0);
+  });
+
+  it("tells the scribe whether the room computer is connected", async () => {
+    const c = clock();
+    const store = new ExamRoomStore(c.now);
+    const call = (role: "room" | "scribe", body: unknown) =>
+      examRoomApiPost(ENV, role, role === "room" ? room() : scribe(), body, { store, log: () => {} });
+    const scribeSees = async () => JSON.parse((await call("scribe", { op: "state", since: 0 })).body).room;
+    expect(await scribeSees()).toBe("absent");
+    await call("room", { op: "state", since: 0, live: false });
+    expect(await scribeSees()).toBe("waiting");
+    await call("room", { op: "state", since: 0, live: true });
+    expect(await scribeSees()).toBe("live");
+    c.advance(EXAM_ROOM_HEARTBEAT_MS + 1);
+    expect(await scribeSees()).toBe("absent");
   });
 
   it("visit ids don't repeat after a restart", () => {

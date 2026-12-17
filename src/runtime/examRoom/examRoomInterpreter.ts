@@ -42,6 +42,8 @@ export type ExamRoomRole = "room" | "scribe";
 
 /** The longest a room stays on without being turned on again. */
 export const EXAM_ROOM_MAX_ON_MS = 2 * 60 * 60_000;
+/** The room page polls every 1.5 s; silent this long, it counts as closed. */
+export const EXAM_ROOM_HEARTBEAT_MS = 6_000;
 /** How long the words stay for the scribe after the room is turned off. */
 export const EXAM_ROOM_KEEP_MS = 15 * 60_000;
 /** The most lines a room keeps; older ones drop first. */
@@ -113,6 +115,9 @@ interface RoomState {
   visit: number;
   lines: ExamRoomLine[];
   lastSessionAt: number;
+  /** When the room page last polled, and whether its audio was connected. */
+  roomSeenAt: number;
+  roomLive: boolean;
 }
 
 /** One per process, like the on-call interpreter desk. */
@@ -125,7 +130,7 @@ export class ExamRoomStore {
     this.prune();
     let r = this.rooms.get(room);
     if (!r) {
-      r = { on: false, onAt: 0, offAt: 0, seq: 0, visit: 0, lines: [], lastSessionAt: 0 };
+      r = { on: false, onAt: 0, offAt: 0, seq: 0, visit: 0, lines: [], lastSessionAt: 0, roomSeenAt: 0, roomLive: false };
       this.rooms.set(room, r);
     }
     return r;
@@ -175,6 +180,20 @@ export class ExamRoomStore {
     return { on: r.on, visit: r.visit, seq: r.seq, lines: r.lines.filter((l) => l.seq > since) };
   }
 
+  /** The room page's heartbeat, sent with each of its polls. */
+  roomHeartbeat(room: string, live: boolean): void {
+    const r = this.get(room);
+    r.roomSeenAt = this.now();
+    r.roomLive = live;
+  }
+
+  /** What the scribe sees of the room page: connected, open but not connected, or not open. */
+  roomStatus(room: string): "live" | "waiting" | "absent" {
+    const r = this.get(room);
+    if (this.now() - r.roomSeenAt > EXAM_ROOM_HEARTBEAT_MS) return "absent";
+    return r.roomLive ? "live" : "waiting";
+  }
+
   /** True when the room may mint a voice key now (and records it). */
   takeSessionSlot(room: string): boolean {
     const r = this.get(room);
@@ -197,7 +216,8 @@ export class ExamRoomStore {
         r.lines = [];
         r.visit = 0;
       }
-      if (!r.on && !r.visit && now - r.offAt > EXAM_ROOM_KEEP_MS) this.rooms.delete(name);
+      const idle = now - Math.max(r.offAt, r.roomSeenAt) > EXAM_ROOM_KEEP_MS;
+      if (!r.on && !r.visit && idle) this.rooms.delete(name);
     }
   }
 }
@@ -274,7 +294,9 @@ function parseBody(raw: unknown): Record<string, unknown> {
 
 /**
  * POST EXAM_ROOM_PATH/:role/:token — the pages' only API. `op`:
- *   state   {since}         both roles: on/off and the lines after `since`
+ *   state   {since, live?}  both roles: on/off and the lines after `since`;
+ *                           the room says whether its audio is live, the
+ *                           scribe hears back `room`: live | waiting | absent
  *   start / stop            both roles: turn the room's interpreter on or off
  *   line    {kind, text, visit}  room only: what was heard or said in that visit
  *   session                 room only, while on: a short-lived voice key and its visit
@@ -297,7 +319,9 @@ export async function examRoomApiPost(
   switch (op) {
     case "state": {
       const since = Number(body.since);
-      return json(200, store.view(room, Number.isFinite(since) ? since : 0));
+      if (role === "room") store.roomHeartbeat(room, body.live === true);
+      const view = store.view(room, Number.isFinite(since) ? since : 0);
+      return json(200, role === "scribe" ? { ...view, room: store.roomStatus(room) } : view);
     }
     case "start":
       store.start(room);
