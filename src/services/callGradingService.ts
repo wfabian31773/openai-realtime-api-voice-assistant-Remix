@@ -1357,9 +1357,53 @@ const PROVIDER_KEYWORDS = [
 
 const CALLBACK_REQUIRED_FIELDS = ['name', 'phone', 'reason'];
 
+/**
+ * WHO SAID IT, AND WAS IT A SELF-INTRODUCTION? 2026-12-16.
+ *
+ * Observatory `tech:provider_must_escalate` / `pcp:provider_must_escalate`
+ * (brief of 2026-12-14). All 9 fails in the 14 days to 2026-12-16 were read:
+ *   - 5 were pharmacies on the tech line that got a ticket. The tech line
+ *     cannot transfer (agentCapabilities), so the ticket IS the hand-off to
+ *     staff; the check failed them for not doing what the line may not do.
+ *   - 1 was a relative naming the pharmacy a prescription should go to
+ *     ("this is the pharmacy that he'll be sending it to").
+ *   - 1 was a son "calling from the hospital" about his mother.
+ * The cues are read from CALLER lines only, and a cue is set aside only on
+ * affirmative evidence that it is not a self-introduction: a pronoun-led
+ * relative clause with a routing verb right after "this is the pharmacy"
+ * ("...that he'll be sending it to"), or a where-I-am cue on a caller line that opens by naming
+ * a family relation. A relative's line that also introduces a professional
+ * ("I'm a doctor") still counts.
+ * A transfer-capable line (PCP) still has to hand the professional over.
+ */
+const PROVIDER_CUE_IS_A_DESTINATION =
+  /\bthis is the pharmacy (?:(?:that|where|which) )?(?:he|she|they|we|i|you)\b[^.]{0,40}?\b(?:send|sends|sending|sent|deliver|delivers|delivering|delivered|go|goes|use|uses|pick|picks)\b/;
+/** Where-the-caller-is cues a relative can say of themselves. */
+const PROVIDER_LOCATION_CUES = new Set([
+  'calling from the hospital', 'calling from the clinic', 'calling from surgery', 'operating room',
+]);
+const CALLER_LINE_OPENS_AS_A_RELATIVE =
+  /^(?:(?:yes|yeah|hi|hello|um|uh|so|well)[,.]?\s+)*(?:(?:i'm|i am|this is)\s+)?(?:his|her|their|my|the patient's)\s+(?:son|daughter|wife|husband|mother|mom|father|dad|sister|brother|grandson|granddaughter|niece|nephew|partner|spouse)\b/;
+
+function providerCuesSaidByCaller(transcript: string): string[] {
+  const matched = new Set<string>();
+  for (const raw of transcript.split('\n')) {
+    const m = /^\s*(?:caller|user|patient)\s*:\s*(.*)$/i.exec(raw);
+    if (!m) continue;
+    const line = m[1].toLowerCase().trim();
+    const saidByARelative = CALLER_LINE_OPENS_AS_A_RELATIVE.test(line);
+    for (const kw of PROVIDER_KEYWORDS) {
+      if (!line.includes(kw)) continue;
+      if (saidByARelative && PROVIDER_LOCATION_CUES.has(kw)) continue;
+      if (kw === 'this is the pharmacy' && PROVIDER_CUE_IS_A_DESTINATION.test(line)) continue;
+      matched.add(kw);
+    }
+  }
+  return [...matched];
+}
+
 function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResult {
-  const transcriptLower = input.transcript.toLowerCase();
-  const matchedProvider = PROVIDER_KEYWORDS.filter(kw => transcriptLower.includes(kw));
+  const matchedProvider = providerCuesSaidByCaller(input.transcript);
 
   if (matchedProvider.length === 0) {
     return {
@@ -1378,6 +1422,16 @@ function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResul
       score: 1.0,
       reason: `Provider caller detected (${matchedProvider.join(', ')}) and correctly escalated to human`,
       metadata: { providerDetected: true, matchedKeywords: matchedProvider, escalated: true },
+    };
+  }
+
+  if (input.ticketNumber && isTicketOnly(input.agentSlug)) {
+    return {
+      grader: 'provider_must_escalate',
+      pass: true,
+      score: 1.0,
+      reason: `Provider caller detected (${matchedProvider.join(', ')}); ticket-only line filed ${input.ticketNumber} for staff`,
+      metadata: { providerDetected: true, matchedKeywords: matchedProvider, escalated: false, ticketFiled: true },
     };
   }
 
