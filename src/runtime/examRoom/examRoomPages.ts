@@ -125,7 +125,7 @@ export function scribePageHtml(room: string, api: string): string {
 <meta name="robots" content="noindex"><title>Interpreter - ${room}</title><style>${STYLE}</style></head>
 <body><main>
 <h1>Azul Interpreter, scribe view</h1><p class="room">Room: ${room}</p>
-<div class="status off" id="status">Interpreter off</div>
+<div class="status off" id="status">Connecting...</div>
 <button class="go" id="start">Start interpreter</button><button class="stop" id="stop">Stop</button><button class="quiet" id="copy">Copy transcript</button>
 <div id="lines"></div>
 <p class="note">Grey is what was heard, white is the interpretation. The words are not saved: they clear 15 minutes after the interpreter is stopped. Need a person? Add OCS to your Teams meeting as usual; the interpreter keeps going.</p>
@@ -159,7 +159,7 @@ async function tick(){try{const s=await post({op:"state",since}); lastOk=Date.no
   if(s.lines.length)$("lines").scrollTop=$("lines").scrollHeight;
  }catch{}
  // Out of touch with the server for LOST_MS: the words come off this screen.
- if(Date.now()-lastOk>LOST_MS&&visit!==null){clearLines();const st=$("status");st.textContent="Not connected";st.className="status off";}
+ if(Date.now()-lastOk>LOST_MS){if(visit!==null)clearLines();const st=$("status");st.textContent="Not connected: the room may still be on";st.className="status off";}
  setTimeout(tick,1500);}
 $("start").onclick=()=>{stopping=false;stopFailed=false;sendStart().catch(()=>{});};
 // Stop means "off now", whatever visit is running: it names no visit, and is
