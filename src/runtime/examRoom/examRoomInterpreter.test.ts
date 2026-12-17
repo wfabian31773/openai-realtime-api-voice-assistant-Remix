@@ -1,0 +1,138 @@
+/**
+ * The exam room interpreter (Wayne, 2026-12-17): the room page and the
+ * scribe page, signed links, words kept in memory only. Synthetic words only.
+ */
+import { describe, expect, it, vi } from "vitest";
+import {
+  EXAM_ROOM_KEEP_MS,
+  EXAM_ROOM_MAX_ON_MS,
+  EXAM_ROOM_SESSION_GAP_MS,
+  ExamRoomStore,
+  examRoomApiPost,
+  examRoomFromToken,
+  examRoomPageGet,
+  examRoomToken,
+  type MintVoiceKey,
+} from "./examRoomInterpreter";
+
+const ENV = { EXAM_ROOM_INTERPRETER_SECRET: "s".repeat(40), OPENAI_API_KEY: "sk-test-not-a-key" };
+const room = (r = "encinitas-1") => examRoomToken(ENV, "room", r)!;
+const scribe = (r = "encinitas-1") => examRoomToken(ENV, "scribe", r)!;
+
+function clock(start = 1_000_000) {
+  let t = start;
+  return { now: () => t, advance: (ms: number) => (t += ms) };
+}
+
+describe("links", () => {
+  it("a room link opens only that room, only as that role", () => {
+    expect(examRoomFromToken(ENV, "room", room())).toBe("encinitas-1");
+    expect(examRoomFromToken(ENV, "scribe", room())).toBeNull();
+    expect(examRoomFromToken(ENV, "room", scribe())).toBeNull();
+    const forged = room().replace("encinitas-1", "encinitas-2");
+    expect(examRoomFromToken(ENV, "room", forged)).toBeNull();
+    expect(examRoomFromToken({ ...ENV, EXAM_ROOM_INTERPRETER_SECRET: "t".repeat(40) }, "room", room())).toBeNull();
+  });
+
+  it("is off without a long secret or an OpenAI key, and refuses odd room names", () => {
+    expect(examRoomToken({ EXAM_ROOM_INTERPRETER_SECRET: "short" }, "room", "a")).toBeNull();
+    expect(examRoomToken(ENV, "room", "Room 1")).toBeNull();
+    expect(examRoomPageGet({ EXAM_ROOM_INTERPRETER_SECRET: ENV.EXAM_ROOM_INTERPRETER_SECRET }, "room", room()).status).toBe(404);
+  });
+
+  it("serves the room and scribe pages to their links and 404 to anything else", () => {
+    const r = examRoomPageGet(ENV, "room", room());
+    expect(r.status).toBe(200);
+    expect(r.body).toContain("Room: encinitas-1");
+    expect(r.body).toContain("getUserMedia");
+    const s = examRoomPageGet(ENV, "scribe", scribe());
+    expect(s.status).toBe(200);
+    expect(s.body).toContain("scribe view");
+    expect(s.body).toContain("not saved");
+    expect(examRoomPageGet(ENV, "scribe", room()).status).toBe(404);
+    expect(examRoomPageGet(ENV, "admin", room()).status).toBe(404);
+  });
+});
+
+describe("the scribe turns a room on, the room interprets, the scribe reads along", () => {
+  it("runs a visit end to end", async () => {
+    const c = clock();
+    const store = new ExamRoomStore(c.now);
+    const mint = vi.fn<MintVoiceKey>(async () => ({ value: "ek_test", expiresAt: 123 }));
+    const call = (role: "room" | "scribe", body: unknown) =>
+      examRoomApiPost(ENV, role, role === "room" ? room() : scribe(), Buffer.from(JSON.stringify(body)), { store, mint, log: () => {} });
+
+    expect(JSON.parse((await call("room", { op: "session" })).body)).toEqual({ error: "off" });
+    expect((await call("scribe", { op: "start" })).status).toBe(200);
+
+    const s = await call("room", { op: "session" });
+    expect(s.status).toBe(200);
+    expect(JSON.parse(s.body)).toMatchObject({ key: "ek_test", model: "gpt-realtime" });
+    const instructions = mint.mock.calls[0][0].instructions;
+    expect(instructions).toMatch(/exam room/);
+    expect(instructions).toMatch(/any language other than English, say it in English/);
+
+    await call("room", { op: "line", kind: "heard", text: "Me arden los ojos" });
+    await call("room", { op: "line", kind: "said", text: "My eyes burn" });
+    const view = JSON.parse((await call("scribe", { op: "state", since: 0 })).body);
+    expect(view.on).toBe(true);
+    expect(view.lines.map((l: { text: string }) => l.text)).toEqual(["Me arden los ojos", "My eyes burn"]);
+    const later = JSON.parse((await call("scribe", { op: "state", since: view.seq })).body);
+    expect(later.lines).toEqual([]);
+
+    expect((await call("scribe", { op: "line", kind: "said", text: "x" })).status).toBe(403);
+    expect((await call("scribe", { op: "session" })).status).toBe(403);
+
+    await call("scribe", { op: "stop" });
+    expect(JSON.parse((await call("room", { op: "line", kind: "heard", text: "late" })).body)).toEqual({ kept: false });
+    expect(JSON.parse((await call("scribe", { op: "state", since: 0 })).body).lines).toHaveLength(2);
+    c.advance(EXAM_ROOM_KEEP_MS + 1);
+    expect(JSON.parse((await call("scribe", { op: "state", since: 0 })).body).lines).toEqual([]);
+  });
+
+  it("a new visit starts with an empty page", () => {
+    const store = new ExamRoomStore(clock().now);
+    store.start("r1");
+    store.add("r1", "heard", "uno");
+    store.stop("r1");
+    store.start("r1");
+    expect(store.view("r1", 0).lines).toEqual([]);
+  });
+
+  it("turns itself off after the longest visit, and paces new voice keys", () => {
+    const c = clock();
+    const store = new ExamRoomStore(c.now);
+    store.start("r1");
+    expect(store.takeSessionSlot("r1")).toBe(true);
+    expect(store.takeSessionSlot("r1")).toBe(false);
+    c.advance(EXAM_ROOM_SESSION_GAP_MS);
+    expect(store.takeSessionSlot("r1")).toBe(true);
+    c.advance(EXAM_ROOM_MAX_ON_MS + 1);
+    expect(store.isOn("r1")).toBe(false);
+  });
+
+  it("never leaks the voice error, and says so in one line", async () => {
+    const store = new ExamRoomStore(clock().now);
+    store.start("encinitas-1");
+    const lines: string[] = [];
+    const r = await examRoomApiPost(ENV, "room", room(), { op: "session" }, {
+      store,
+      mint: async () => {
+        throw new Error("OpenAI client secret 401");
+      },
+      log: (l) => lines.push(l),
+    });
+    expect(r.status).toBe(502);
+    expect(r.body).not.toMatch(/401|OpenAI/);
+    expect(lines.join("\n")).toMatch(/voice session failed/);
+  });
+
+  it("logs only the room and what happened, never the words", async () => {
+    const store = new ExamRoomStore(clock().now);
+    const lines: string[] = [];
+    const call = (body: unknown) => examRoomApiPost(ENV, "room", room(), body, { store, log: (l) => lines.push(l) });
+    await call({ op: "start" });
+    await call({ op: "line", kind: "heard", text: "Me duele el ojo derecho" });
+    expect(lines.join("\n")).not.toMatch(/duele/);
+  });
+});

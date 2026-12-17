@@ -366,6 +366,7 @@ import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
 import { INTERPRETER_STREAM_PATH, INTERPRETER_VOICE_PATH, deliverInterpreterRecord, handleInterpreterVoice, interpreterHealth } from "./onCall/interpreter";
+import { EXAM_ROOM_PATH, examRoomApiPost, examRoomPageGet } from "./examRoom/examRoomInterpreter";
 import { grokInterpreterSession, runInterpreterStream } from "./onCall/interpreterStream";
 import {
   callPatientPageGet,
@@ -1020,6 +1021,16 @@ export function mountVoiceRuntime(
     // The on-call interpreter's own number rings in here (onCall/interpreter.ts).
     app.post(INTERPRETER_VOICE_PATH, (req: Request, res: Response) => {
       send(res, handleInterpreterVoice(toWebhookRequest(req), { env: onCallSlot.env }));
+    });
+    // The exam room interpreter's room and scribe pages and their one API
+    // (examRoom/examRoomInterpreter.ts). The signed link is the credential.
+    app.get(`${EXAM_ROOM_PATH}/:role/:token`, (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      send(res, examRoomPageGet(onCallSlot.env, String(req.params.role ?? ""), String(req.params.token ?? "")));
+    });
+    app.post(`${EXAM_ROOM_PATH}/:role/:token`, async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      send(res, await examRoomApiPost(onCallSlot.env, String(req.params.role ?? ""), String(req.params.token ?? ""), req.body));
     });
     // The "Call patient" link (onCall/patientCallback.ts): GET shows a button,
     // its POST takes the patient and calls them from the clinic number; the

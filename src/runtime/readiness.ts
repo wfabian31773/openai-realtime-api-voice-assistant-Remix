@@ -2874,9 +2874,17 @@ import { callEnvironment } from "./callRecord";
  * escalate_to_human), and the doctor's text and briefing name that language.
  * Adds an eye-care word list and an exam-room setting for the coming Teams
  * interpreter. No migration. Above v339 (main).
+ *
+ * v341 exam-room-interpreter (Wayne, 2026-12-17): a browser page left open on
+ * the exam-room computer (/voice/interpreter/room/<link>) interprets any
+ * language through the room's own mic and speaker; the scribe starts and
+ * stops it from /voice/interpreter/scribe/<link> and reads the live English
+ * transcript. Signed links per room, words held in memory only (15 min after
+ * stop). Off unless EXAM_ROOM_INTERPRETER_SECRET (32+ chars) and
+ * OPENAI_API_KEY are set. No migration. Above v340 (main).
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v340-interpreter-any-language-20261217";
+  "voice-runtime-v341-exam-room-interpreter-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
