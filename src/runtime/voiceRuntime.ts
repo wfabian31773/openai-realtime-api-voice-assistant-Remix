@@ -365,6 +365,8 @@ import { handleTextReply, textReplyPath } from "./outbound/textReplies";
 import { createTwilioSmsSender, type SmsSender } from "../plugin/sms";
 import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
+import { INTERPRETER_STREAM_PATH, INTERPRETER_VOICE_PATH, deliverInterpreterRecord, handleInterpreterVoice } from "./onCall/interpreter";
+import { grokInterpreterSession, runInterpreterStream } from "./onCall/interpreterStream";
 import {
   callPatientPageGet,
   callPatientPagePost,
@@ -1015,6 +1017,10 @@ export function mountVoiceRuntime(
       const tap = onCallSlot.runner.onProviderTap?.bind(onCallSlot.runner);
       send(res, await takePagePost(onCallSlot.env, String(req.params.token ?? ""), tap));
     });
+    // The on-call interpreter's own number rings in here (onCall/interpreter.ts).
+    app.post(INTERPRETER_VOICE_PATH, (req: Request, res: Response) => {
+      send(res, handleInterpreterVoice(toWebhookRequest(req), { env: onCallSlot.env }));
+    });
     // The "Call patient" link (onCall/patientCallback.ts): GET shows a button,
     // its POST takes the patient and calls them from the clinic number; the
     // provider is rung only once a person answers. Without a clinic number
@@ -1283,6 +1289,7 @@ export function mountVoiceRuntime(
   // still. 64 KiB is orders of magnitude of headroom; anything larger is
   // not Twilio and the socket is closed by ws itself (1009).
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const interpreterWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   server.on("upgrade", (req, socket, head) => {
     let path = "";
@@ -1290,6 +1297,28 @@ export function mountVoiceRuntime(
       path = new URL(req.url ?? "", "http://localhost").pathname;
     } catch {
       return; // malformed URL — not ours
+    }
+    if (path === INTERPRETER_STREAM_PATH) {
+      // The on-call interpreter's stream: its own small bridge, claimed by a
+      // single-use token from INTERPRETER_VOICE_PATH (onCall/interpreterStream.ts).
+      interpreterWss.handleUpgrade(req, socket as never, head, (ws) => {
+        // Before anything else: a bad or oversized frame from anyone must
+        // close this socket, never surface as an unhandled 'error' that takes
+        // the runtime (and every live call) down.
+        ws.on("error", (e) => {
+          console.warn(`[voice-runtime] interpreter stream socket error: ${(e as Error)?.message ?? e}`);
+          try {
+            ws.terminate();
+          } catch {
+            /* already gone */
+          }
+        });
+        runInterpreterStream(ws as never, {
+          openSession: grokInterpreterSession(env),
+          deliver: (sid, lines) => deliverInterpreterRecord(sid, lines, productionDeliveryDeps(env)),
+        });
+      });
+      return;
     }
     if (path !== VOICE_STREAM_PATH) return; // another handler owns it, or nobody does
     wss.handleUpgrade(req, socket as never, head, (ws) => wss.emit("connection", ws));

@@ -2854,9 +2854,17 @@ import { callEnvironment } from "./callRecord";
  * no longer sends the agent back for a prescriber the caller already said they
  * do not know (tools/techTools.ts PRESCRIBER_NOTE). No migration. Above v336
  * (main); v326 is held by an open PR.
+ *
+ * v338 on-call-interpreter (Wayne, 2026-12-12: "an internal solution to this
+ * language barrier"): when the on-call doctor accepts a caller who spoke
+ * Spanish, our own agent joins the conference as a translate-only
+ * interpreter (onCall/interpreter.ts, interpreterStream.ts) and its words go
+ * on the call record under INTERPRETER. Off unless ON_CALL_INTERPRETER_NUMBER
+ * is set and that number's Voice URL is /voice/on-call/interpreter. Above
+ * v337 (main). No migration. (Was v326 on its PR.)
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v337-prescriber-ask-once-20261217";
+  "voice-runtime-v338-on-call-interpreter-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
