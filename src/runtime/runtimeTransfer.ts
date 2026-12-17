@@ -36,7 +36,8 @@ import {
 import { ACCEPT_WINDOW_MS, conferenceNameFor, handoffFailure, performWarmTransfer } from "./warmTransfer";
 import { performBlindTransfer } from "./blindTransfer";
 import { defaultUrgentTransferAlerts, type UrgentTransferAlerts } from "./urgentTransferAlerts";
-import { URGENT_TRANSFER_NOT_ANSWERED, buildUrgentTransferSms, urgentAlertTime } from "../services/urgentTransferAlert";
+import { URGENT_TRANSFER_NOT_ANSWERED, urgentAlertTime } from "../services/urgentTransferAlert";
+import { buildOnCallSms } from "./onCall/onCallText";
 import { verifiedIdentityFor } from "../tools/verifiedIdentity";
 import { decideRoute } from "./onCall/routing";
 import type { OnCallConfig } from "./onCall/config";
@@ -195,7 +196,9 @@ export interface OnCallTransferWiring {
   consoleQuery: Query | null;
   /** The call's CERTAIN identity's person_id. Default: the identity store. */
   personIdFor?: (callSid: string) => string | undefined;
-  sendSms(input: { to: string; from: string; body: string }): Promise<{ sid: string }>;
+  sendSms(input: { to: string; from: string; body: string; callSid?: string }): Promise<{ sid: string }>;
+  /** The ticket the call already holds, for the first text. Best effort. */
+  ticketNumberFor?: (callSid: string) => Promise<string | undefined>;
   now?: () => Date;
   /**
    * Where a held second escalation is recorded (`on_call_second_request_held`,
@@ -264,6 +267,8 @@ function defaultNoteHeldRequest(callSid: string, data: { why: "pending" | "activ
 
 /** How long the dial waits for the full-details text to be accepted before it rings. */
 export const PRE_DIAL_SMS_WAIT_MS = 2_000;
+/** How long the first text waits for the call's ticket id before it goes without. */
+export const PRE_DIAL_TICKET_WAIT_MS = 500;
 /**
  * How long the runner hand-off waits for that text's answer before recording
  * it as unknown, counted from the hand-off, not from the send.
@@ -449,12 +454,27 @@ export async function startOnCallRoute(
   const routing: RoutingFacts = alertNote ? { ...decision.routing, note: alertNote } : decision.routing;
   const first = plan.levels[0];
   const note = [onCall.config.mode === "test" ? "[TEST MODE]" : "", alertNote ?? ""].filter(Boolean).join(" ");
-  const body = buildUrgentTransferSms(
-    { callerNumber: input.callerPhone, escalationDetails: input.details, ...(note ? { note } : {}) },
-    urgentAlertTime(now()),
-  );
+  // The ticket id, when the call already holds one (a refused first try files
+  // it before the dial). Waited for briefly: the dial never waits on it.
+  let ticketNumber: string | undefined;
+  if (onCall.ticketNumberFor) {
+    try {
+      ticketNumber =
+        (await settleWithin(onCall.ticketNumberFor(input.callSid), PRE_DIAL_TICKET_WAIT_MS)) || undefined;
+    } catch {
+      ticketNumber = undefined;
+    }
+  }
+  const body = buildOnCallSms({
+    kind: "transfer",
+    time: urgentAlertTime(now()),
+    callerNumber: input.callerPhone,
+    details: input.details,
+    ...(ticketNumber ? { ticketNumber } : {}),
+    ...(note ? { note } : {}),
+  });
   const sent: Promise<{ ok: boolean; sid: string | null; at: Date }> = onCall
-    .sendSms({ to: first.phone, from: onCall.config.callerId, body })
+    .sendSms({ to: first.phone, from: onCall.config.callerId, body, callSid: input.callSid })
     .then(
       (r) => ({ ok: true, sid: r.sid ?? null, at: now() }),
       (e) => {

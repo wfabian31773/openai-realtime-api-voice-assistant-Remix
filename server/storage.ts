@@ -88,7 +88,8 @@ export interface IStorage {
   
   // Call logs
   createCallLog(callLog: InsertCallLog): Promise<CallLog>;
-  updateCallLog(id: string, updates: Partial<InsertCallLog>): Promise<CallLog>;
+  /** opts.signal: a cancelled caller gets no UPDATE, including on a DB retry. */
+  updateCallLog(id: string, updates: Partial<InsertCallLog>, opts?: { signal?: AbortSignal }): Promise<CallLog>;
   /** Same, but a reconciled provider cost is never overwritten — see the impl. */
   updateCallLogPreservingReconciledCost(
     id: string,
@@ -445,8 +446,10 @@ export class DatabaseStorage implements IStorage {
     }, `createCallLog(${callLogData.callSid?.slice(-8) || 'new'})`);
   }
 
-  async updateCallLog(id: string, updates: Partial<InsertCallLog>): Promise<CallLog> {
+  async updateCallLog(id: string, updates: Partial<InsertCallLog>, opts?: { signal?: AbortSignal }): Promise<CallLog> {
     return await withRetry(async () => {
+      // Checked before every UPDATE, retries included.
+      opts?.signal?.throwIfAborted();
       const [callLog] = await db
         .update(callLogs)
         .set(updates)

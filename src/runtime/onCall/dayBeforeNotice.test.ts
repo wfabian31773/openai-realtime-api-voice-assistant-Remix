@@ -23,6 +23,8 @@ import {
   type NoticeSenders,
 } from "./dayBeforeNotice";
 import { createFakeNoticeStore } from "./noticeStore.fake";
+import { isGsm7, smsSegments } from "./onCallText";
+import { patientCallerId } from "./patientCallback";
 import type { OnCallProvider, RotationData } from "./rotation";
 
 // Synthetic providers and 555 numbers only.
@@ -280,9 +282,9 @@ describe("the words", () => {
     expect(formatUsPhone(CALLER)).toBe("(555) 555-0199");
   });
 
-  it("the text says when, the number to save as On Call Service, and Wayne's number, and nothing else", () => {
+  it("the text says when, the number to save as On Call Service, how it works, and Wayne's number, and nothing else", () => {
     expect(noticeSms(content)).toBe(
-      'Azul Vision On-Call: Hi Dr. Test Alpha, you\'re on call starting Tue Dec 1, 5:00 PM PT. Calls and texts from the on-call service will come from (555) 555-0199. Please save it as a contact named "On Call Service". Need anything? Wayne Fabian: (845) 531-7471.',
+      'Azul Vision On-Call: Hi Dr. Test Alpha, you\'re on call starting Tue Dec 1, 5:00 PM PT. Calls and texts from the on-call service will come from (555) 555-0199. Please save it as a contact named "On Call Service". How it works: we text the patient details, then call you. Press any key on our call to take the patient. Need anything? Wayne Fabian: (845) 531-7471.',
     );
     expect(noticeSms({ ...content, providerName: "Test Delta" })).toContain("Hi Dr. Test Delta,");
     expect(noticeSms({ ...content, test: true })).toMatch(/^\[TEST\] /);
@@ -760,5 +762,111 @@ describe("review of #539, round 6", () => {
     expect(f.sms).toHaveLength(1);
     expect(f.email).toHaveLength(1);
     expect(noticeKey(1, new Date("2026-12-01T11:00:00Z"), "live")).toBe(noticeKey(1, new Date("2026-12-02T01:00:00Z"), "live"));
+  });
+});
+
+describe("how it works (v333)", () => {
+  const PATIENT_CALLER = "+15555550160";
+  const content = {
+    providerName: "Dr. Test Alpha",
+    startsAt: new Date("2026-12-02T01:00:00Z"),
+    callNumber: CALLER,
+    textNumber: CALLER,
+    contactName: "Wayne Fabian",
+    contactPhone: "+18455317471",
+    test: false,
+  };
+  const COMMON = [
+    "press any key to take the patient",
+    "any key counts, including # and *",
+    "counts as declined",
+    "the next provider is paged",
+    "up to 2 minutes",
+    'the text says "Caller speaks SPANISH"',
+    "short backup text",
+    "reads you the callback number after you press a key",
+  ];
+
+  it('with "Call patient" on, the email explains the Call patient link and never "Taken? Tap"', () => {
+    const e = noticeEmail({ ...content, callPatient: true });
+    expect(e.text).toContain("\n\nHow it works\n1. When a patient needs you,");
+    expect(e.text).toContain('3. Texts after the first one (a reminder, or when a patient is passed on to you) carry a "Call patient" link.');
+    expect(e.text).toContain("press any key to join");
+    expect(e.text).toContain("Your own number is never shown to the patient.");
+    expect(e.text).toContain("so you do not need to press a key on the call too");
+    expect(e.html).toContain("<b>How it works</b>");
+    expect(e.html).toContain("&quot;Call patient&quot; link");
+    expect(e.html).toContain("press any key to join");
+    for (const s of [e.text, e.html]) expect(s).not.toContain("Taken? Tap");
+  });
+
+  it.each([false, undefined])('with "Call patient" off (%s), the email explains the Taken? Tap link and never Call patient', (callPatient) => {
+    const e = noticeEmail({ ...content, callPatient });
+    expect(e.text).toContain('3. Texts after the first one carry a "Taken? Tap" link. If you call the patient back yourself, tap it so nobody else is paged.');
+    expect(e.html).toContain("&quot;Taken? Tap&quot; link");
+    for (const s of [e.text, e.html]) {
+      expect(s).not.toContain("Call patient");
+      expect(s).not.toContain("press any key to join");
+    }
+  });
+
+  it.each([true, false])("both states carry the common items, in order, before Need anything? (callPatient %s)", (callPatient) => {
+    const e = noticeEmail({ ...content, callPatient });
+    for (const c of COMMON) {
+      expect(e.text).toContain(c);
+      expect(e.html).toContain(c.replace(/"/g, "&quot;"));
+    }
+    const at = (s: string) => e.text.indexOf(s);
+    expect(at("Please save it")).toBeLessThan(at("How it works"));
+    const items = [1, 2, 3, 4, 5, 6].map((i) => at(`\n${i}. `));
+    expect(items[0]).toBeGreaterThan(at("How it works"));
+    expect(items).toEqual([...items].sort((a, b) => a - b));
+    expect(items[5]).toBeLessThan(at("Need anything?"));
+    expect(e.text).not.toContain("\n7. ");
+  });
+
+  it.each([
+    ["a very long name", `Test ${"Verylongname-".repeat(5)}Hyphenated Surname Example`],
+    ["accents and a curly apostrophe", "José María O’Connor-Núñez"],
+  ])("the text with %s is GSM-7, says how it works, and stays within 4 segments", (_label, providerName) => {
+    expect(providerName.length >= 60 || /[^\x00-\x7f]/.test(providerName)).toBe(true);
+    for (const test of [false, true]) {
+      const sms = noticeSms({ ...content, providerName, test });
+      expect(sms).toContain("Press any key on our call to take the patient.");
+      expect(sms.indexOf("How it works:")).toBeLessThan(sms.indexOf("Need anything?"));
+      expect(isGsm7(sms)).toBe(true);
+      expect(smsSegments(sms)).toBeLessThanOrEqual(4);
+      expect(sms.startsWith("[TEST] ")).toBe(test);
+    }
+    expect(noticeSms({ ...content, providerName: "José María O’Connor-Núñez" })).toContain("Hi Dr. Jose Maria O'Connor-Nunez,");
+  });
+
+  it("readNoticeConfig sets callPatient from ON_CALL_PATIENT_CALLER_ID in every mode, as patientCallerId reads it", () => {
+    const envs = [ENV, { ...ENV, ON_CALL_NOTICE_MODE: "test" }, { ...ENV, ON_CALL_NOTICE_MODE: "live" }, { ON_CALL_NOTICE_MODE: "live" }];
+    for (const env of envs) {
+      expect(readNoticeConfig(env).callPatient).toBe(false);
+      expect(readNoticeConfig({ ...env, ON_CALL_PATIENT_CALLER_ID: "555-555-0160" }).callPatient).toBe(true);
+      expect(readNoticeConfig({ ...env, ON_CALL_PATIENT_CALLER_ID: "not a number" }).callPatient).toBe(false);
+      const operator = { ...env, ON_CALL_PATIENT_CALLER_ID: PATIENT_CALLER, OPERATOR_LINE_FROM_NUMBER: PATIENT_CALLER };
+      expect(readNoticeConfig(operator).callPatient).toBe(false);
+      expect(patientCallerId(operator)).toBeNull();
+    }
+  });
+
+  it.each([
+    [true, { ON_CALL_PATIENT_CALLER_ID: PATIENT_CALLER }],
+    [false, {}],
+  ])("sendShiftNotice's email follows the config (callPatient %s)", async (callPatient, extra) => {
+    const store = createFakeNoticeStore(rotation());
+    const f = fakeSenders();
+    const config = readNoticeConfig({ ...ENV, ON_CALL_NOTICE_MODE: "live", ...extra });
+    expect(config.callPatient).toBe(callPatient);
+    const shift = shiftsStartingOn("2026-12-01", rotation()).shifts[0];
+    expect((await sendShiftNotice(shift, { config, store, senders: f.senders, trigger: "daily", log: () => {} })).status).toBe("sent");
+    const sent = f.email[0] as unknown as { text: string; html: string };
+    expect(sent.text).toContain(callPatient ? '"Call patient" link' : '"Taken? Tap" link');
+    expect(sent.text).not.toContain(callPatient ? "Taken? Tap" : "Call patient");
+    expect(sent.html).toContain("<b>How it works</b>");
+    expect(f.sms[0].body).toContain("Press any key on our call to take the patient.");
   });
 });

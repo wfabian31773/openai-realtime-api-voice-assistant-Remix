@@ -281,6 +281,7 @@ import { identityStoreProbe, rememberVerifiedIdentity } from "../tools/verifiedI
 import { logRuntimeIdentity } from "./identityTelemetry";
 import { logTicketToolOutcomes } from "./ticketToolTelemetry";
 import { runProductionSweep } from "./sweepRunner";
+import { isProofCall } from "./proofCall";
 import { runLaneTeardownFloor } from "./pcpFloor";
 import { persistRuntimeTurns } from "./runtimeTurns";
 import { makeRecordingStarter } from "./callRecording";
@@ -366,6 +367,18 @@ import { defaultDialerLock } from "./outbound/defaultLock";
 import { ON_CALL_TAKE_PATH, takePageGet, takePagePost } from "./onCall/providerTakeLink";
 import { INTERPRETER_STREAM_PATH, INTERPRETER_VOICE_PATH, deliverInterpreterRecord, handleInterpreterVoice } from "./onCall/interpreter";
 import { grokInterpreterSession, runInterpreterStream } from "./onCall/interpreterStream";
+import {
+  callPatientPageGet,
+  callPatientPagePost,
+  ON_CALL_CALL_PATIENT_PATH,
+  PATIENT_ANSWER_PATH,
+  PATIENT_BRIDGE_DONE_PATH,
+  PATIENT_STATUS_PATH,
+  PROVIDER_WHISPER_ACK_PATH,
+  PROVIDER_WHISPER_PATH,
+  type PatientCallback,
+} from "./onCall/patientCallback";
+import { handleOnCallSmsStatus, ON_CALL_SMS_STATUS_PATH } from "./onCall/smsStatus";
 import {
   DICTATION_DONE_PATH,
   DICTATION_RECORDING_PATH,
@@ -729,6 +742,8 @@ export function publicTransferDomain(
 
 /** The on-call runner the latest mount started (see `mountVoiceRuntime`). */
 let liveOnCallRunner: { stop(): void } | null = null;
+/** The "Call patient" engine the latest mount built; a re-mount stops the last one's retries. */
+let livePatientCallback: PatientCallback | null = null;
 
 /**
  * What an app's on-call webhooks answer with. The two routes are registered
@@ -736,7 +751,8 @@ let liveOnCallRunner: { stop(): void } | null = null;
  * them to its runner; registering them again would leave Express answering
  * with the first mount's, already stopped (review of #514, round 15).
  */
-const onCallWebhookSlots = new WeakMap<object, ProviderCallWebhookDeps>();
+type OnCallWebhookSlot = ProviderCallWebhookDeps & { patientCallback: PatientCallback | null };
+const onCallWebhookSlots = new WeakMap<object, OnCallWebhookSlot>();
 const CLOSED_ON_CALL_RUNNER: ProviderCallWebhookDeps["runner"] = {
   onProviderAck: async () => "closed",
   onProviderStatus: async () => {},
@@ -823,6 +839,8 @@ export function mountVoiceRuntime(
       options.persistBeforeSweepMs ?? PERSIST_BEFORE_SWEEP_MS,
     );
     if (record.slug === OPERATOR_SLUG) return;
+    // A proof call is a test: its setup failure files nothing either.
+    if (isProofCall(record.callerPhone, env)) return;
     await fileSetupFailure(record, ctx).catch(() => undefined);
   };
   /** Lanes proven available at least once, so the webhook's own check does
@@ -906,9 +924,15 @@ export function mountVoiceRuntime(
   liveOnCallRunner?.stop();
   liveOnCallRunner = onCall.runner ?? null;
   onCall.runner?.start();
+  // Likewise the Call patient engine: the last mount's pending retries are
+  // cancelled, so a switched-off or replaced engine calls nobody (Codex review).
+  livePatientCallback?.stop();
+  livePatientCallback = onCall.patientCallback ?? null;
   server.once("close", () => {
     onCall.runner?.stop();
     if (liveOnCallRunner === onCall.runner) liveOnCallRunner = null;
+    onCall.patientCallback?.stop();
+    if (livePatientCallback === onCall.patientCallback) livePatientCallback = null;
   });
   console.log(
     transfer.unavailableReason
@@ -957,11 +981,16 @@ export function mountVoiceRuntime(
   // wiring's draining runner still takes a key press and ends a ringing call's
   // attempt on a chain that was open before (review of #514, round 15); only
   // a wiring with no runner at all answers that the call is closed.
-  const onCallSlot: ProviderCallWebhookDeps = { env, runner: onCall.runner ?? CLOSED_ON_CALL_RUNNER };
+  const onCallSlot: OnCallWebhookSlot = {
+    env,
+    runner: onCall.runner ?? CLOSED_ON_CALL_RUNNER,
+    patientCallback: onCall.patientCallback ?? null,
+  };
   const mountedSlot = onCallWebhookSlots.get(app);
   if (mountedSlot) {
     mountedSlot.env = onCallSlot.env;
     mountedSlot.runner = onCallSlot.runner;
+    mountedSlot.patientCallback = onCallSlot.patientCallback;
   } else {
     onCallWebhookSlots.set(app, onCallSlot);
     // The slot is read at each request, so a later mount's runner answers.
@@ -970,6 +999,11 @@ export function mountVoiceRuntime(
     });
     app.post(ON_CALL_STATUS_PATH, async (req: Request, res: Response) => {
       send(res, await handleOnCallStatus(toWebhookRequest(req), onCallSlot));
+    });
+    // The delivery status of the on-call texts (onCall/smsStatus.ts): a text the
+    // carrier refused is followed by one short fallback text.
+    app.post(ON_CALL_SMS_STATUS_PATH, async (req: Request, res: Response) => {
+      send(res, await handleOnCallSmsStatus(toWebhookRequest(req), onCallSlot));
     });
     // The "Taken" link in the on-call text (onCall/providerTakeLink.ts). The
     // GET only shows a button (link previews open links on their own); the
@@ -987,6 +1021,36 @@ export function mountVoiceRuntime(
     app.post(INTERPRETER_VOICE_PATH, (req: Request, res: Response) => {
       send(res, handleInterpreterVoice(toWebhookRequest(req), { env: onCallSlot.env }));
     });
+    // The "Call patient" link (onCall/patientCallback.ts): GET shows a button,
+    // its POST takes the patient and calls them from the clinic number; the
+    // provider is rung only once a person answers. Without a clinic number
+    // (ON_CALL_PATIENT_CALLER_ID) the texts carry no such link.
+    app.get(`${ON_CALL_CALL_PATIENT_PATH}/:token`, (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      send(res, callPatientPageGet(onCallSlot.env, String(req.params.token ?? "")));
+    });
+    app.post(`${ON_CALL_CALL_PATIENT_PATH}/:token`, async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      const cb = onCallSlot.patientCallback;
+      send(res, await callPatientPagePost(onCallSlot.env, String(req.params.token ?? ""), cb ? cb.onCallPatient.bind(cb) : undefined));
+    });
+    const patientHook =
+      (pick: (cb: PatientCallback) => (r: ReturnType<typeof toWebhookRequest>) => Promise<WebhookResponse>, idle: WebhookResponse) =>
+      async (req: Request, res: Response) => {
+        const cb = onCallSlot.patientCallback;
+        send(res, cb ? await pick(cb).call(cb, toWebhookRequest(req)) : idle);
+      };
+    const hangUp: WebhookResponse = {
+      status: 200,
+      contentType: "text/xml",
+      body: `<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`,
+    };
+    const emptyOk: WebhookResponse = { status: 200, contentType: "text/plain", body: "" };
+    app.post(PATIENT_ANSWER_PATH, patientHook((cb) => cb.answer, hangUp));
+    app.post(PATIENT_STATUS_PATH, patientHook((cb) => cb.status, emptyOk));
+    app.post(PATIENT_BRIDGE_DONE_PATH, patientHook((cb) => cb.bridgeDone, hangUp));
+    app.post(PROVIDER_WHISPER_PATH, patientHook((cb) => cb.whisper, hangUp));
+    app.post(PROVIDER_WHISPER_ACK_PATH, patientHook((cb) => cb.whisperAck, hangUp));
     // The on-call doctor's spoken summary after the patient hangs up
     // (onCall/providerDictation.ts). Mounted once, reading the slot's env.
     app.post(DICTATION_DONE_PATH, (req: Request, res: Response) => {
@@ -2262,7 +2326,11 @@ export function mountVoiceRuntime(
               persistCall(record, identity),
               options.persistBeforeSweepMs ?? PERSIST_BEFORE_SWEEP_MS,
             );
-            await sweepCall(record).catch(() => undefined);
+            // A proof call (FROM the operator line) is a test: no teardown
+            // filer runs (Wayne, card 2026-12-13, src/runtime/proofCall.ts).
+            const proofCall = record.slug !== OPERATOR_SLUG && isProofCall(record.callerPhone, env);
+            if (proofCall) console.info(`[proof-call] ${record.callSid}: test call, teardown filers skipped`);
+            if (!proofCall) await sweepCall(record).catch(() => undefined);
             /**
              * AND THE REGISTERED FLOORS (PCP and after-hours), which the
              * sweep above declines by design.
@@ -2284,7 +2352,14 @@ export function mountVoiceRuntime(
              * needs an `ok` from OpenAI's SIP hangup endpoint and got 400 on 94
              * of 94 PCP calls on 2026-09-22.
              */
-            await sweepPcpFloor(record).catch(() => undefined);
+            if (!proofCall) await sweepPcpFloor(record).catch(() => undefined);
+            // The floor's cleanup still has to happen on a proof call, through
+            // the registration (never an import() of the agent module).
+            else {
+              await laneSource()
+                .then((s) => s.getAgentConfig(record.slug)?.releaseCallState?.(record.callSid))
+                .catch(() => undefined);
+            }
             /**
              * AND THE SETUP-FAILURE FLOOR (v91). A call that never reached
              * a configured session used to persist provider_failure and
@@ -2292,7 +2367,7 @@ export function mountVoiceRuntime(
              * runs when they do not. Gated inside the helper — a call
              * that already spoke or hung up during the factory is a no-op.
              */
-            await fileSetupFailure(record).catch(() => undefined);
+            if (!proofCall) await fileSetupFailure(record).catch(() => undefined);
             // v297: every teardown filer above has read the call's language.
             releaseCallLanguage(entry.callSid);
             // Telemetry last: the per-turn record lights up the Observatory's

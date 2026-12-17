@@ -39,6 +39,9 @@ describe('the rules that cost a real call', () => {
     ['only "confirmed" means booked', 'booking_status "confirmed"'],
     ['say what the system did', 'SAY WHAT THE SYSTEM DID, NOT WHAT YOU HOPE IT DID'],
     ['never tell a patient to call the office themselves', 'NEVER TELL A PATIENT TO CALL THE OFFICE THEMSELVES'],
+    ['except when a tool answers ask_caller_to_call_office', 'The one exception: a tool answers next_action\n   ask_caller_to_call_office'],
+    ['the office number comes only from sage_info', 'The\n   office number comes only from sage_info, never from memory'],
+    ['a callback is promised only when a tool says one was recorded', 'Promise a callback only\n   when a tool says one was recorded'],
     ['months are the most mis-heard part of a date of birth', 'MONTHS ARE THE MOST MIS-HEARD PART'],
     ['a retry must change something', 'A RETRY MUST CHANGE SOMETHING THE CALLER RE-SUPPLIED'],
     ['never re-send a call that failed on its own input', 'NEVER RE-SEND A CALL THAT FAILED ON ITS OWN INPUT'],
@@ -95,6 +98,15 @@ describe('the urgent screen', () => {
 
   it('still requires a callback when an urgent transfer does not connect', () => {
     expect(has('An urgent caller is the last person who can be left with nothing')).toBe(true);
+  });
+
+  it('keeps the 911 / emergency room advice when the hand-off recorded nothing', () => {
+    expect(has('If sage_handoff answers ask_caller_to_call_office, no callback exists')).toBe(true);
+    expect(has('go to the nearest emergency room or call 911')).toBe(true);
+  });
+
+  it('no longer says a callback exists after a booking came back unknown', () => {
+    expect(P).not.toMatch(/callback has already been created/i);
   });
 });
 

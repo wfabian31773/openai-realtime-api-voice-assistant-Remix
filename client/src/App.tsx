@@ -1,3 +1,4 @@
+import { reportClientEvent } from '@/lib/clientEvents'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from '@/lib/queryClient'
@@ -33,7 +34,20 @@ import { SdPilotPage } from '@/pages/SdPilotPage'
 import { OnCallPage } from '@/pages/OnCallPage'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, error, refetch } = useAuth()
+
+  // The server could not be reached (restart, timeout): that is not a sign-out,
+  // so stay on this page and offer a retry instead of bouncing to /welcome.
+  if (!isAuthenticated && error) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="text-center">
+          <p className="mb-4 text-muted-foreground">Can't reach the server right now. It may be restarting.</p>
+          <button className="rounded border px-3 py-1 text-sm" onClick={() => void refetch()}>Try again</button>
+        </div>
+      </div>
+    )
+  }
 
   if (isLoading) {
     return (
@@ -47,6 +61,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
+    reportClientEvent('redirect', { from: window.location.pathname, to: '/welcome', reason: 'not_signed_in' })
     return <Navigate to="/welcome" replace />
   }
 
@@ -68,6 +83,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (isAuthenticated) {
+    reportClientEvent('redirect', { from: window.location.pathname, to: '/', reason: 'already_signed_in' })
     return <Navigate to="/" replace />
   }
 
@@ -95,6 +111,7 @@ function RoleProtectedRoute({
   }
 
   if (!user?.role || !allowedRoles.includes(user.role)) {
+    reportClientEvent('redirect', { from: window.location.pathname, to: '/', reason: user ? 'role' : 'no_user' })
     return <Navigate to="/" replace />
   }
 

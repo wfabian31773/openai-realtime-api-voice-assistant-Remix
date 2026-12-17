@@ -43,6 +43,7 @@ import { onsetClarifyResult, urgentSymptomOnLine, URGENT_FILING_REASON } from '.
 import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { callValue, noteCallValue } from './gateAttempts';
 import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
+import { hubBookingOfficeAsk } from './hubBookingOffice';
 
 /** Reason 155, Glaucoma Medication Refill: the one reason that files high. */
 const GLAUCOMA_REFILL_REASON = 155;
@@ -50,6 +51,18 @@ const GLAUCOMA_REFILL_REASON = 155;
 const GENERIC_REFILL_REASONS = new Set([153, 154, 542]);
 /** The per-call value holding the priority this call's ticket was filed at. */
 const FILED_PRIORITY = 'tech_filed_priority';
+/**
+ * What the agent hears when a medication ticket went in with no prescriber.
+ * One ask, never a second: a caller who already said they do not know is not
+ * asked again, and the team finds the prescriber from the chart.
+ */
+/** A provider value that is the caller saying they do not know who it was. */
+const CALLER_DOES_NOT_KNOW =
+  /^\s*(?:unknown|unspecified|not (?:known|sure|specified|provided|identified|remembered)|(?:caller )?(?:does ?n[o']t|do ?n[o']t) (?:know|remember)|can'?t remember|cannot remember|desconocido|no recuerda|no especificado)\b/i;
+export const PRESCRIBER_NOTE =
+  'No prescriber captured. Only if you have not asked yet, ask once who prescribed it. ' +
+  'If the caller already said they do not know or cannot remember, do not ask again: ' +
+  'say the team will find it from their chart.';
 
 // ---------------------------------------------------------------- what kind
 
@@ -252,7 +265,15 @@ registerTool({
     const { sanitizeProviderName, sanitizeLocationName } = await import(
       '../services/ticketFieldSanitizers'
     );
-    const cleanProvider = sanitizeProviderName(str(input.provider)).value;
+    const providerVerdict = sanitizeProviderName(str(input.provider));
+    const cleanProvider = providerVerdict.value;
+    // Only an explicit "not known" answer means the caller was asked. A
+    // schedule word dropped as not-a-provider ("A-Scan", "technician") says
+    // nothing about the prescriber (Codex review of #618).
+    // "First available", "on-call", "any doctor" are scheduling wishes, not an
+    // answer to who prescribed it (Codex round 2, #618).
+    const callerDoesNotKnowPrescriber =
+      providerVerdict.dropped && CALLER_DOES_NOT_KNOW.test(str(input.provider));
     const cleanLocation = sanitizeLocationName(str(input.location)).value;
 
     const { ticketingApiClient, lookupWasUnavailable } = await import(
@@ -479,6 +500,13 @@ registerTool({
 
     // v313: the callback number is read back before the ticket files, and a
     // number the caller stated beats the caller ID (callbackConfirm.ts).
+    // v336: a booking redirected to the HVA Hub asks for the office once when
+    // neither the caller nor the record holds one (hubBookingOffice.ts).
+    const hubOfficeAsk = hubBookingOfficeAsk({
+      callSid, tool: 'file_tech_ticket', filedDepartmentId, redirected: Boolean(redirect), reasonId: redirect?.requestReasonId,
+      namedOffice: cleanLocation, first, last, dob,
+    });
+    if (hubOfficeAsk) return hubOfficeAsk;
     const callback = decideCallback('file_tech_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
     const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
@@ -590,7 +618,15 @@ registerTool({
       // Only when the ticket actually stayed on the medication queue. A
       // glasses request routed to Optical does not need a prescriber, and the
       // live curl on 2026-08-13 returned that note on exactly that.
-      ...(cleanProvider || redirect ? {} : { note: 'No prescriber captured — ask who prescribed it if there is still time.' }),
+      //
+      // ASK ONCE (Observatory tech:question_repetition, 2026-12-17). The old
+      // note told the agent to "ask who prescribed it if there is still time"
+      // on every ticket without a prescriber, including the ones where it had
+      // asked and the caller said they did not know, so the agent asked again
+      // after reading the ticket number: 14 tech calls in the 14 days to
+      // 2026-12-17 (src/tools/prescriberAskedOnce20261217.test.ts). A provider
+      // the agent passed as "unknown" means it asked: no note at all.
+      ...(cleanProvider || redirect || callerDoesNotKnowPrescriber ? {} : { note: PRESCRIBER_NOTE }),
       ...(redirect
         ? { routed_to: redirect.departmentName, routed_department_id: redirect.departmentId }
         : {}),

@@ -220,7 +220,7 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     expect(h.calls).toHaveLength(2);
     expect(h.calls[1].to).toBe(phoneOf(IE_DIRECTOR));
     expect(h.texts[1].to).toBe(phoneOf(IE_DIRECTOR));
-    expect(h.texts[1].body).toMatch(/ESCALATED — Provider 1 did not take this urgent call/);
+    expect(h.texts[1].body).toMatch(/ESCALATED: Provider 1 did not take it/);
     expect(h.texts[1].body).toContain(DETAILS.reason);
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     await h.runner.tick();
@@ -246,7 +246,7 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     // nobody took it: closed, and the urgent number told to call the patient
     expect(h.escalation()).toMatchObject({ status: "exhausted", details: null, callerNumber: null });
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toMatch(/NOBODY TOOK THIS URGENT CALL — all 3 on-call levels were tried/);
+    expect(h.urgent[0]).toMatch(/NOBODY TOOK THIS URGENT CALL - all 3 on-call levels were tried/);
     expect(h.urgentModes).toEqual(["live"]);
     expect(h.urgent[0]).toContain(DETAILS.reason);
     await h.runner.tick();
@@ -358,7 +358,7 @@ describe("the cadence (success criterion: retry plus nudge within 5 minutes, the
     h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
     expect(h.calls[1].to).toBe(phoneOf(FINAL_DIRECTOR));
-    expect(h.texts[1].body).toMatch(/ESCALATED — Provider 3/);
+    expect(h.texts[1].body).toMatch(/ESCALATED: Provider 3/);
   });
 });
 
@@ -382,7 +382,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     h.at(esc!.nextAt!);
     await h.runner.tick();
     const id = h.lastCallAttempt().id;
-    expect(await h.runner.onProviderAck(id, "5")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(id, "5"))).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: 1, details: null, callerNumber: null });
     expect(h.store.attempts.get(id)?.outcome).toBe("accepted");
     // the call's own status arrives afterwards and moves nothing
@@ -401,7 +401,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     await h.runner.onProviderStatus(h.lastCallAttempt().id, "no-answer");
     h.advance(NEXT_LEVEL_GAP_MS);
     await h.runner.tick();
-    expect(await h.runner.onProviderAck(h.lastCallAttempt().id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(h.lastCallAttempt().id, "1"))).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: IE_DIRECTOR, levelIndex: 1 });
     h.advance(RETRY_GAP_MS * 10);
     await h.runner.tick();
@@ -491,7 +491,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
       h.runner.onProviderAck(taking.id, "1"),
       new Promise((r) => setTimeout(() => r("held"), 200)),
     ]);
-    expect(reply).toBe("accepted");
+    expect(ackResultOf(reply as AckReply)).toBe("accepted");
     expect(h.store.attempts.get(stray.id)?.outcome).toBe("taken_elsewhere");
     // the hang-up was still asked for, only not awaited
     expect(never).toHaveBeenCalledWith("CA8".padEnd(34, "0"));
@@ -516,7 +516,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
       dialedTo: phoneOf(1),
     });
     await h.store.setAttemptCallSid(stray.id, "CA8".padEnd(34, "0"));
-    expect(await h.runner.onProviderAck(taking.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(taking.id, "1"))).toBe("accepted");
     expect(h.store.attempts.get(stray.id)?.outcome).toBe("taken_elsewhere");
     expect(h.hungUp).toEqual(["CA8".padEnd(34, "0")]);
     // the hung-up call's own status then arrives and moves nothing
@@ -553,7 +553,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     await h.runner.tick();
     const taking = h.lastCallAttempt();
     const stray = await strayCall(h, esc!.id);
-    expect(await h.runner.onProviderAck(taking.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(taking.id, "1"))).toBe("accepted");
     expect(endCall).toHaveBeenCalledWith("CA8".padEnd(34, "0"));
     expect(h.store.attempts.get(stray.id)?.outcome).toBe("taken_elsewhere");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: 1 });
@@ -582,7 +582,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
       return row;
     });
     expect(await h.runner.onProviderAck(stray.id, "1")).toBe("already_taken");
-    expect(takingAnswer).toBe("accepted");
+    expect(ackResultOf(takingAnswer as AckReply)).toBe("accepted");
     expect(h.store.attempts.get(stray.id)?.outcome).toBe("taken_elsewhere");
   });
 
@@ -663,8 +663,8 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     h.at(esc!.nextAt!);
     await h.runner.tick();
     const taking = h.lastCallAttempt();
-    expect(await h.runner.onProviderAck(taking.id, "1")).toBe("accepted");
-    expect(await h.runner.onProviderAck(taking.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(taking.id, "1"))).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(taking.id, "1"))).toBe("accepted");
     const other = await strayCall(h, esc!.id, 1, wedPlan().levels[1].providerId);
     expect(await h.runner.onProviderAck(other.id, "1")).toBe("already_taken");
   });
@@ -691,7 +691,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     const answer = await h.runner.onProviderAck(taking.id, "1");
     expect(raced).toBe(true);
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: taking.providerId });
-    expect(answer).toBe("accepted");
+    expect(ackResultOf(answer)).toBe("accepted");
   });
 
   it("hangs up nothing when the call that was taken was the only one", async () => {
@@ -699,7 +699,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     const esc = await h.runner.afterInCallTransfer(inCall(wedPlan(), "no_answer"));
     h.at(esc!.nextAt!);
     await h.runner.tick();
-    expect(await h.runner.onProviderAck(h.lastCallAttempt().id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(h.lastCallAttempt().id, "1"))).toBe("accepted");
     expect(h.hungUp).toEqual([]);
   });
 
@@ -711,7 +711,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     const id = h.lastCallAttempt().id;
     const real = h.store.closeEscalation.bind(h.store);
     const spy = vi.spyOn(h.store, "closeEscalation").mockResolvedValue(null);
-    expect(await h.runner.onProviderAck(id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(id, "1"))).toBe("accepted");
     expect(h.store.attempts.get(id)?.outcome).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "active" });
     // brought due now, not left for the ringing guard
@@ -768,7 +768,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     const id = h.lastCallAttempt().id;
     vi.spyOn(h.store, "closeEscalation").mockResolvedValue(null);
     vi.spyOn(h.store, "updateEscalation").mockRejectedValue(new Error("hub down"));
-    expect(await h.runner.onProviderAck(id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(id, "1"))).toBe("accepted");
     expect(h.log.mock.calls.some(([l]) => String(l).includes("could not bring the taken chain due"))).toBe(true);
   });
 
@@ -811,7 +811,7 @@ describe("a pickup at any step stops the chain (success criterion)", () => {
     await h.runner.tick(); // rings the director
     const next = [...h.store.attempts.values()].filter((a) => a.kind === "call" && a.outcome === "in_progress");
     expect(next.map((a) => a.providerId)).toEqual([IE_DIRECTOR]);
-    expect(await h.runner.onProviderAck(stale, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(stale, "1"))).toBe("accepted");
     expect(h.store.attempts.get(stale)?.outcome).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedAttemptId: stale });
     for (const a of next) expect(h.store.attempts.get(a.id)?.outcome).toBe("taken_elsewhere");
@@ -868,7 +868,7 @@ describe("a call placed while another provider takes the patient (review of #514
     await dial.dialStarted;
     const dialling = h.lastCallAttempt();
     const taking = await otherCall(h, esc!.id);
-    expect(await h.runner.onProviderAck(taking.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(taking.id, "1"))).toBe("accepted");
     // the taken close ended the dialling attempt, but it had no sid to hang up
     expect(h.store.attempts.get(dialling.id)?.outcome).toBe("taken_elsewhere");
     expect(h.hungUp).toEqual([]);
@@ -919,7 +919,7 @@ describe("a call placed while another provider takes the patient (review of #514
     const ticking = h.runner.tick();
     await dial.dialStarted;
     const dialling = h.lastCallAttempt();
-    expect(await h.runner.onProviderAck(dialling.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(dialling.id, "1"))).toBe("accepted");
     dial.answer(PLACED);
     await ticking;
     await new Promise((r) => setTimeout(r, 0));
@@ -974,7 +974,7 @@ describe("a call placed while another provider takes the patient (review of #514
     const lines = h.log.mock.calls.map((c) => String(c[0])).join("\n");
     expect(lines).toMatch(/calling level 0/);
     // and the call it placed can still take the patient
-    expect(await h.runner.onProviderAck(dialling.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(dialling.id, "1"))).toBe("accepted");
   });
 
   it("leaves the call ringing when the check cannot be read, and logs why", async () => {
@@ -1029,7 +1029,7 @@ describe("a key press on a call we had marked over (review of #514, round 10)", 
     });
     await h.store.setAttemptCallSid(ringing.id, "CA7".padEnd(34, "0"));
 
-    expect(await h.runner.onProviderAck(placed.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(placed.id, "1"))).toBe("accepted");
     expect(h.store.attempts.get(placed.id)?.outcome).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: 1, acceptedAttemptId: placed.id, details: null });
     expect(h.store.attempts.get(ringing.id)?.outcome).toBe("taken_elsewhere");
@@ -1049,7 +1049,7 @@ describe("a key press on a call we had marked over (review of #514, round 10)", 
       await h.runner.tick();
       const id = h.lastCallAttempt().id;
       await h.store.endAttempt(id, outcome, h.now());
-      expect(await h.runner.onProviderAck(id, "1")).toBe("accepted");
+      expect(ackResultOf(await h.runner.onProviderAck(id, "1"))).toBe("accepted");
       expect(h.escalation()).toMatchObject({ status: "accepted", acceptedAttemptId: id });
     }
   });
@@ -1176,7 +1176,7 @@ describe("a key press on a call we had marked over (review of #514, round 10)", 
     // The first press recorded the accept; its close of the chain failed.
     await h.store.endAttempt(id, "accepted", h.now());
     expect(h.escalation()).toMatchObject({ status: "active" });
-    expect(await h.runner.onProviderAck(id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(id, "1"))).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedAttemptId: id });
   });
 
@@ -1585,7 +1585,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     h.store.setAttemptCallSid = realSave;
     await h.runner.tick();
     expect(h.calls).toHaveLength(1);
-    expect(await h.runner.onProviderAck(ringing.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(ringing.id, "1"))).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted" });
   });
 
@@ -1863,7 +1863,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     }
     expect(h.escalation()).toMatchObject({ status: "exhausted" });
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toContain("[TEST MODE] NOBODY TOOK THIS URGENT CALL");
+    expect(h.urgent[0]).toContain("(TEST MODE) NOBODY TOOK THIS URGENT CALL");
     expect(h.urgentModes).toEqual(["test"]);
     // The chain's own plan goes with it, so a process switched to live in the
     // meantime still has a test number to send it to (review of #514, round 6).
@@ -1875,7 +1875,7 @@ describe("what keeps the chain moving when something goes wrong", () => {
     const esc = await h.runner.afterInCallTransfer(inCall(syntheticTestPlan(TEST), "no_answer", { mode: "test" }));
     h.at(new Date(esc!.createdAt.getTime() + STALE_ESCALATION_MS + 1));
     await h.runner.tick();
-    expect(h.urgent[0]).toContain("[TEST MODE] THE ON-CALL ESCALATION STOPPED");
+    expect(h.urgent[0]).toContain("(TEST MODE) THE ON-CALL ESCALATION STOPPED");
     expect(h.urgentModes).toEqual(["test"]);
     expect(h.urgentPlans[0]?.levels.map((l) => l.phone)).toEqual(syntheticTestPlan(TEST).levels.map((l) => l.phone));
   });
@@ -2150,7 +2150,7 @@ describe("test mode", () => {
     h.at(esc!.nextAt!);
     await h.runner.tick();
     for (const a of h.store.attempts.values()) expect(a.providerId).toBeNull();
-    expect(await h.runner.onProviderAck(h.lastCallAttempt().id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(h.lastCallAttempt().id, "1"))).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedBy: null });
   });
 
@@ -2182,7 +2182,7 @@ describe("test mode", () => {
     const esc = await h.runner.afterInCallTransfer(inCall(syntheticTestPlan(TEST), "no_answer", { mode: "test" }));
     h.at(esc!.nextAt!);
     await h.runner.tick();
-    expect(h.texts[0].body).toMatch(/\[TEST MODE\] REMINDER/);
+    expect(h.texts[0].body).toMatch(/\(TEST MODE\) REMINDER/);
   });
 
   it("cancels rather than ring a number outside the test list", async () => {
@@ -2197,7 +2197,7 @@ describe("test mode", () => {
     // The urgent number is told the chain stopped, in the chain's own mode.
     expect(h.urgent).toHaveLength(1);
     expect(h.urgent[0]).toContain(
-      "[TEST MODE] THE ON-CALL ESCALATION STOPPED — the rotation is in test mode and the next level is not a test number",
+      "(TEST MODE) THE ON-CALL ESCALATION STOPPED - the rotation is in test mode and the next level is not a test number",
     );
     expect(h.urgent[0]).toContain(DETAILS.reason);
     expect(h.urgentModes).toEqual(["test"]);
@@ -2213,7 +2213,7 @@ describe("test mode", () => {
     // A live chain's patient is real: the real urgent number hears it stopped.
     expect(h.urgent).toHaveLength(1);
     expect(h.urgent[0]).toMatch(/THE ON-CALL ESCALATION STOPPED/);
-    expect(h.urgent[0]).not.toMatch(/\[TEST MODE\]/);
+    expect(h.urgent[0]).not.toMatch(/\(TEST MODE\)/);
     expect(h.urgentModes).toEqual(["live"]);
   });
 
@@ -2227,7 +2227,7 @@ describe("test mode", () => {
     expect(h.texts).toHaveLength(0);
     expect(h.escalation()?.status).toBe("cancelled");
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toContain("[TEST MODE] THE ON-CALL ESCALATION STOPPED");
+    expect(h.urgent[0]).toContain("(TEST MODE) THE ON-CALL ESCALATION STOPPED");
     expect(h.urgentModes).toEqual(["test"]);
     // The wiring sends a test chain's text to a number its own plan rang once
     // the test list is gone (review of #514, round 6), so the plan must come
@@ -2256,7 +2256,7 @@ describe("a level that is not in the plan", () => {
     expect(h.texts).toHaveLength(0);
     expect(h.escalation()).toMatchObject({ status: "failed", details: null });
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toMatch(/THE ON-CALL ESCALATION STOPPED — its next level could not be read, so nobody else will be called/);
+    expect(h.urgent[0]).toMatch(/THE ON-CALL ESCALATION STOPPED - its next level could not be read, so nobody else will be called/);
     expect(h.urgent[0]).toContain(DETAILS.reason);
     expect(h.urgentModes).toEqual(["live"]);
   });
@@ -2270,7 +2270,7 @@ describe("a level that is not in the plan", () => {
     expect(h.calls).toHaveLength(0);
     expect(h.escalation()).toMatchObject({ status: "failed", details: null });
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toContain("[TEST MODE] THE ON-CALL ESCALATION STOPPED — its next level could not be read");
+    expect(h.urgent[0]).toContain("(TEST MODE) THE ON-CALL ESCALATION STOPPED - its next level could not be read");
     expect(h.urgentModes).toEqual(["test"]);
     // The chain's own plan goes with the text, so a test chain still open
     // after a switch to live can send it to a number that plan rang
@@ -2290,14 +2290,14 @@ describe("the notes on the texts", () => {
       [1, 2],
       [2, 1],
     ]) {
-      expect(attemptNote({ ...base, levelIndex, attemptNo })).toMatch(/Press any key on the call we are placing to you now/);
+      expect(attemptNote({ ...base, levelIndex, attemptNo })).toMatch(/Press any key on our call, or tap Taken below/);
     }
   });
 
   it("says on level 0's reminder that the patient is still waiting and we are calling again", () => {
     const note = attemptNote({ ...base, levelIndex: 0, attemptNo: 2 });
-    expect(note).toMatch(/this patient is still waiting for a provider/);
-    expect(note).toMatch(/We are calling you again now/);
+    expect(note).toMatch(/patient still waiting/);
+    expect(note).toMatch(/Calling you again/);
   });
 
   it("makes no claim on level 0's reminder about how the in-call transfer went (review of #514, round 14)", () => {
@@ -2321,7 +2321,7 @@ describe("the notes on the texts", () => {
   });
 
   it("names who did not take it on a new level", () => {
-    expect(attemptNote({ ...base, levelIndex: 2, attemptNo: 1 })).toMatch(/ESCALATED — Provider 91 did not take/);
+    expect(attemptNote({ ...base, levelIndex: 2, attemptNo: 1 })).toMatch(/ESCALATED: Provider 91 did not take/);
   });
 
   it("never says a level it passed over for having no number did not take the call", () => {
@@ -2331,7 +2331,7 @@ describe("the notes on the texts", () => {
     const skippedPlan = { ...plan, levels: plan.levels.map((l, i) => (i === 1 ? { ...l, phone: "" } : l)) };
     const note = attemptNote({ ...base, plan: skippedPlan, levelIndex: 2, attemptNo: 1 });
     const [rung, skipped] = skippedPlan.levels;
-    expect(note).toContain(`ESCALATED — ${rung.name} did not take this urgent call.`);
+    expect(note).toContain(`ESCALATED: ${rung.name} did not take it.`);
     expect(note).toContain(`${levelLabel(skipped)} has no dialable number on file and was not called.`);
     expect(note).not.toContain(`${skipped.name} did not take`);
   });
@@ -2340,7 +2340,7 @@ describe("the notes on the texts", () => {
     const four = { ...plan, levels: [...plan.levels, { ...plan.levels[2], providerId: 92, name: "Provider 92" }] };
     const skippedPlan = { ...four, levels: four.levels.map((l, i) => (i === 1 || i === 2 ? { ...l, phone: "" } : l)) };
     const note = attemptNote({ ...base, plan: skippedPlan, levelIndex: 3, attemptNo: 1 });
-    expect(note).toContain(`ESCALATED — ${skippedPlan.levels[0].name} did not take this urgent call.`);
+    expect(note).toContain(`ESCALATED: ${skippedPlan.levels[0].name} did not take it.`);
     expect(note).toContain(
       `${levelLabel(skippedPlan.levels[1])} and ${levelLabel(skippedPlan.levels[2])} have no dialable number on file and were not called.`,
     );
@@ -2804,7 +2804,7 @@ describe("a provider call whose text did not send (review of #514, round 12)", (
     const twiml = h.calls[0].twiml;
     expect(twiml).toContain(PROVIDER_CALL_OPENING);
     expect(twiml).not.toContain(`${NO_TEXT_PARAM}=0`);
-    expect(await h.runner.onProviderAck(h.lastCallAttempt().id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(h.lastCallAttempt().id, "1"))).toBe("accepted");
   });
 
   it("uses the no-text opening when the pre-dial text and the reminder both failed", async () => {
@@ -2849,7 +2849,7 @@ describe("a provider call whose text did not send (review of #514, round 12)", (
     );
     expect(nudge?.outcome).toBe("sent");
     expect(h.calls[h.calls.length - 1].twiml).toContain(PROVIDER_CALL_OPENING);
-    expect(await h.runner.onProviderAck(second.id, "1")).toBe("accepted");
+    expect(ackResultOf(await h.runner.onProviderAck(second.id, "1"))).toBe("accepted");
   });
 
   it("reads the callback number the caller gave before the caller ID", async () => {
@@ -3152,7 +3152,7 @@ describe("the rotation switched off while a chain was open (review of #514, roun
     expect(d.placeCall).not.toHaveBeenCalled();
     expect(h.escalation()).toMatchObject({ status: "cancelled", nextAt: null, details: null, callerNumber: null });
     expect(h.urgent).toHaveLength(1);
-    expect(h.urgent[0]).toContain(`THE ON-CALL ESCALATION STOPPED — ${SWITCHED_OFF_REASON}`);
+    expect(h.urgent[0]).toContain(`THE ON-CALL ESCALATION STOPPED - ${SWITCHED_OFF_REASON}`);
     expect(h.urgent[0]).toContain(DETAILS.reason);
     expect(h.urgentModes).toEqual(["live"]);
     await d.runner.tick();
@@ -3165,7 +3165,7 @@ describe("the rotation switched off while a chain was open (review of #514, roun
     const d = drainerFor(h);
     h.at(esc!.nextAt!);
     await d.runner.tick();
-    expect(h.urgent[0]).toContain(`[TEST MODE] THE ON-CALL ESCALATION STOPPED — ${SWITCHED_OFF_REASON}`);
+    expect(h.urgent[0]).toContain(`(TEST MODE) THE ON-CALL ESCALATION STOPPED - ${SWITCHED_OFF_REASON}`);
     expect(h.urgentModes).toEqual(["test"]);
   });
 
@@ -3231,7 +3231,7 @@ describe("the rotation switched off while a chain was open (review of #514, roun
     await h.runner.tick();
     const id = h.lastCallAttempt().id;
     const d = drainerFor(h);
-    expect(await d.runner.onProviderAck(id, "1")).toBe("accepted");
+    expect(ackResultOf(await d.runner.onProviderAck(id, "1"))).toBe("accepted");
     expect(h.store.attempts.get(id)?.outcome).toBe("accepted");
     expect(h.escalation()).toMatchObject({ status: "accepted", acceptedAttemptId: id });
     expect(h.urgent).toHaveLength(0);

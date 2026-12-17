@@ -31,8 +31,9 @@
  * is ended by the ringing guard (RING_GUARD_MS) and the chain carries on.
  */
 import { preferredCallbackNumber } from "../../services/handoffPolicy";
-import { buildUrgentTransferSms, urgentAlertTime } from "../../services/urgentTransferAlert";
-import { takeLine, takeLink, type TapResult } from "./providerTakeLink";
+import { urgentAlertTime } from "../../services/urgentTransferAlert";
+import { buildFallbackSms, buildOnCallSms } from "./onCallText";
+import { takeLink, type TapResult } from "./providerTakeLink";
 import { NO_TEXT_PARAM, ON_CALL_ACK_PATH, ON_CALL_STATUS_PATH, providerCallTwiml, type AckReply } from "./providerCall";
 import type { OnCallConfig } from "./config";
 import { ABSENT_RECHECK_MS } from "./store";
@@ -146,11 +147,15 @@ export const STALE_ESCALATION_MS = 2 * 3_600_000;
  * active has nothing left that would move it.
  */
 export const DRAIN_WINDOW_MS = STALE_ESCALATION_MS + RING_GUARD_MS + 10 * 60_000;
+/** How long a text waits for the ticket id before it goes without. */
+const TICKET_LOOKUP_MS = 1500;
 /** What the urgent number is told when a draining runner stops a chain. */
 export const SWITCHED_OFF_REASON = "the on-call rotation was switched off while it was running";
 
-const PRESS_A_KEY =
-  "Press any key on the call we are placing to you now to take this patient (that stops the escalation), then call the patient back.";
+/** Short on purpose: the text's budget is 4 segments (onCallText.ts), and the taken link below it does the same job. */
+const PRESS_A_KEY = "Press any key on our call, or tap Taken below, to stop the escalation.";
+/** The same, when the text carries Call patient in place of Taken (patientCallback.ts). */
+export const PRESS_A_KEY_OR_CALL = "Press any key on our call, or tap Call patient below, to stop the escalation.";
 
 /** A synthetic test level's id is negative; the foreign keys take a real one or nothing. */
 function storedProviderId(id: number): number | null {
@@ -196,7 +201,21 @@ export interface OnCallRunnerDeps {
   host: string;
   /** The env the "Taken" link is signed from (providerTakeLink.ts). Absent: texts carry no link. */
   linkEnv?: Record<string, string | undefined>;
-  sendSms(input: { to: string; from: string; body: string }): Promise<{ sid: string }>;
+  /**
+   * The "Call patient" link for one level (patientCallback.ts), or null when
+   * no clinic number is set. Absent: texts carry no such link.
+   */
+  callPatientLink?: (escalationId: number, levelIndex: number) => string | null;
+  /**
+   * `callSid` names the caller's call: the wiring puts it on the text's
+   * delivery-status callback, so a text the carrier refuses can be found again.
+   */
+  sendSms(input: { to: string; from: string; body: string; callSid?: string }): Promise<{ sid: string }>;
+  /**
+   * The ticket the call already holds, when there is one: the texts carry its
+   * id. Best effort: a failure or a slow read sends the text without it.
+   */
+  ticketNumberFor?(callSid: string): Promise<string | undefined>;
   placeCall(input: {
     to: string;
     from: string;
@@ -241,6 +260,12 @@ export interface OnCallRunner {
   tick(): Promise<void>;
   onProviderAck(attemptId: number, digits: string): Promise<AckReply>;
   onProviderStatus(attemptId: number, callStatus: string): Promise<void>;
+  /**
+   * Twilio's delivery status for one of our texts (smsStatus.ts). A text that
+   * came back failed or undelivered, on a chain that is still looking for a
+   * provider, is followed by one short fallback text.
+   */
+  onSmsStatus(callSid: string, messageSid: string, status: string, errorCode: string): Promise<void>;
   /** The "Taken" button from the link in a level's text (providerTakeLink.ts). */
   onProviderTap(escalationId: number, levelIndex: number): Promise<TapResult>;
   start(): void;
@@ -278,8 +303,8 @@ export function attemptNote(e: Pick<EscalationRow, "levelIndex" | "attemptNo" | 
   if (e.attemptNo > 1) {
     parts.push(
       e.levelIndex === 0
-        ? "REMINDER — this patient is still waiting for a provider. We are calling you again now."
-        : "REMINDER — we are calling you again now.",
+        ? "REMINDER: patient still waiting. Calling you again."
+        : "REMINDER: calling you again.",
     );
   } else if (e.levelIndex > 0) {
     // The level rung before this one, and any between that were passed over
@@ -297,10 +322,10 @@ export function attemptNote(e: Pick<EscalationRow, "levelIndex" | "attemptNo" | 
       skipped.unshift(l);
     }
     const said: string[] = [];
-    if (rung || skipped.length === 0) said.push(`${rung?.name ?? "the on-call provider"} did not take this urgent call.`);
+    if (rung || skipped.length === 0) said.push(`${rung?.name ?? "On-call provider"} did not take it.`);
     const skip = noNumberNote(skipped);
     if (skip) said.push(skip);
-    parts.push(`ESCALATED — ${said.join(" ")}`);
+    parts.push(`ESCALATED: ${said.join(" ")}`);
   }
   parts.push(PRESS_A_KEY);
   if (e.routing.note) parts.push(e.routing.note);
@@ -395,12 +420,21 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     } catch (err) {
       log(`[ON-CALL] ${a.callSid}: could not read whether the details text was sent: ${(err as Error)?.message ?? err}`);
     }
-    if (reached) return "accepted";
+    // A text the API accepted is not a text that arrived: the carrier can still
+    // refuse it (2026-12-13, error 30019). So the callback number is read on
+    // every accepted call, whether or not a text was sent.
+    if (reached) log(`[ON-CALL] ${a.callSid}: level ${a.levelIndex} took the patient; the callback number is read aloud as well as texted`);
     const details = e.details as { callbackNumber?: string } | null;
     const callbackNumber =
       preferredCallbackNumber({ collected: details?.callbackNumber, callerId: e.callerNumber }) ?? null;
     return { result: "accepted", noText: true, callbackNumber };
   }
+
+  // Texts whose status already drew a fallback (or are one), and the recipients
+  // that already had one on an escalation: bounded, oldest first.
+  const fallbackSent = new Set<string>();
+  const fallbackSids = new Set<string>();
+  const fallbackTo = new Set<string>();
 
   // Attempts whose late key press has already told the urgent number, so a
   // press that reaches us twice sends one update. Bounded, oldest first.
@@ -436,20 +470,52 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     return reached ? "too_late" : { result: "too_late", noText: true };
   }
 
-  const textFor = (e: EscalationRow, note: string, withTakeLink = false) => {
-    const body = buildUrgentTransferSms(
-      {
-        callerNumber: e.callerNumber ?? undefined,
-        escalationDetails: (e.details ?? undefined) as any,
-        note,
-        kind: "callback",
-      },
-      urgentAlertTime(now()),
-    );
-    // Wayne, 2026-12-12: one tap says "I have this patient" and stops the chain.
-    // Only a level's own text carries it; notices about a closed chain do not.
-    const link = withTakeLink && deps.linkEnv && !deps.draining ? takeLink(deps.linkEnv, deps.host, e.id, e.levelIndex) : null;
-    return link ? body + takeLine(link) : body;
+  /**
+   * The ticket the call already holds, for the text. Raced against a short
+   * wait: a slow or failing read sends the text without the id, never later.
+   */
+  const ticketFor = async (callSid: string): Promise<string | undefined> => {
+    if (!deps.ticketNumberFor) return undefined;
+    try {
+      let timer: NodeJS.Timeout | undefined;
+      const found = await Promise.race([
+        deps.ticketNumberFor(callSid).finally(() => timer && clearTimeout(timer)),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), TICKET_LOOKUP_MS);
+        }),
+      ]);
+      return found || undefined;
+    } catch (err) {
+      log(`[ON-CALL] ${callSid}: the ticket id for the text could not be read: ${(err as Error)?.message ?? err}`);
+      return undefined;
+    }
+  };
+
+  /** The link a level's text carries, or null (draining runner, no key, no host). */
+  const linkFor = (e: Pick<EscalationRow, "id" | "levelIndex">) =>
+    deps.linkEnv && !deps.draining ? takeLink(deps.linkEnv, deps.host, e.id, e.levelIndex) : null;
+
+  /** The "Call patient" link a level's text carries, or null. Never from a draining runner. */
+  const callLinkFor = (e: Pick<EscalationRow, "id" | "levelIndex">) =>
+    deps.callPatientLink && !deps.draining ? deps.callPatientLink(e.id, e.levelIndex) : null;
+
+  const textFor = (e: EscalationRow, note: string, withTakeLink = false, ticketNumber?: string) => {
+    // Wayne, 2026-12-15: call the patient from a clinic number, provider joined
+    // only once they answer. "There is no need for a taken button any longer":
+    // once the clinic number is set, Call patient replaces Taken (it takes the
+    // patient the same way). Without it, the Taken link stays (2026-12-12).
+    // Only a level's own text carries either; notices about a closed chain do not.
+    const callLink = withTakeLink ? callLinkFor(e) : null;
+    return buildOnCallSms({
+      kind: "callback",
+      time: urgentAlertTime(now()),
+      ...(ticketNumber ? { ticketNumber } : {}),
+      callerNumber: e.callerNumber ?? undefined,
+      details: (e.details ?? undefined) as any,
+      note: callLink ? note.replace(PRESS_A_KEY, PRESS_A_KEY_OR_CALL) : note,
+      link: withTakeLink && !callLink ? linkFor(e) : null,
+      callLink,
+    });
   };
 
   /**
@@ -885,7 +951,12 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
     let smsOk = false;
     try {
       smsSid = (
-        await deps.sendSms({ to: level.phone, from: config.callerId, body: textFor(row, attemptNote(row), true) })
+        await deps.sendSms({
+          to: level.phone,
+          from: config.callerId,
+          body: textFor(row, attemptNote(row), true, await ticketFor(row.callSid)),
+          callSid: row.callSid,
+        })
       ).sid;
       smsOk = true;
     } catch (err) {
@@ -1257,15 +1328,14 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
             "THE ON-CALL ESCALATION COULD NOT START — the transfer was not taken and nobody else will be called. " +
             "Please call this patient back now.";
           await notifyQuietly(
-            buildUrgentTransferSms(
-              {
-                callerNumber: r.callerNumber ?? undefined,
-                escalationDetails: (r.details ?? undefined) as any,
-                note,
-                kind: "callback",
-              },
-              urgentAlertTime(now()),
-            ),
+            buildOnCallSms({
+              kind: "callback",
+              time: urgentAlertTime(now()),
+              ticketNumber: await ticketFor(r.callSid),
+              callerNumber: r.callerNumber ?? undefined,
+              details: (r.details ?? undefined) as any,
+              note,
+            }),
             r.callSid,
             r.mode,
             r.plan,
@@ -1479,6 +1549,86 @@ export function createOnCallRunner(deps: OnCallRunnerDeps): OnCallRunner {
       // accepted, and the next move closes the escalation on it.
       log(`[ON-CALL] ${a.callSid}: taken at level ${a.levelIndex} (${a.role}), attempt ${a.attemptNo}`);
       return await acceptedReply(e, a);
+    },
+
+    async onSmsStatus(callSid, messageSid, status, errorCode) {
+      const s = status.trim().toLowerCase();
+      if (s !== "undelivered" && s !== "failed") return;
+      if (fallbackSids.has(messageSid)) {
+        // The fallback itself came back refused: logged, and never followed by another.
+        log(`[ON-CALL] ${callSid}: the fallback text ${messageSid} came back ${s} (${errorCode || "no code"}); no further text`);
+        try {
+          await store.logSmsEvent?.({
+            callSid,
+            escalationId: null,
+            eventType: "sms_fallback_undelivered",
+            detail: { messageSid, status: s, errorCode: errorCode || null },
+          });
+        } catch {
+          /* logged above */
+        }
+        return;
+      }
+      const sms = (await store.attemptsFor(callSid)).find(
+        (x) => x.smsSid === messageSid && (x.kind === "sms" || x.kind === "nudge_sms"),
+      );
+      const event = async (type: string, detail: Record<string, unknown>) => {
+        try {
+          await store.logSmsEvent?.({
+            callSid,
+            escalationId: sms?.escalationId ?? null,
+            eventType: type,
+            detail: { messageSid, status: s, errorCode: errorCode || null, ...detail },
+          });
+        } catch (err) {
+          log(`[ON-CALL] ${callSid}: could not log ${type}: ${(err as Error)?.message ?? err}`);
+        }
+      };
+      if (!sms || !sms.dialedTo) {
+        log(`[ON-CALL] ${callSid}: text ${messageSid} came back ${s} (${errorCode || "no code"}) and matches no logged attempt; no fallback`);
+        await event("sms_undelivered_unmatched", {});
+        return;
+      }
+      log(
+        `[ON-CALL] ${callSid}: the text to level ${sms.levelIndex} (${sms.role}) came back ${s} (${errorCode || "no code"})`,
+      );
+      await event("sms_undelivered", { level: sms.levelIndex, role: sms.role, attemptNo: sms.attemptNo, kind: sms.kind });
+      if (fallbackSent.has(messageSid)) return;
+      fallbackSent.add(messageSid);
+      if (fallbackSent.size > 500) fallbackSent.delete(fallbackSent.values().next().value as string);
+      const e = await store.getEscalation(sms.escalationId);
+      // One fallback per recipient on this escalation: a reminder that failed
+      // after the first text already got its short text adds nothing.
+      if (!e || e.status !== "active") {
+        await event("sms_fallback_skipped", { why: "chain_not_active", status: e?.status ?? "missing" });
+        return;
+      }
+      const fallbackKey = `${e.id}:${sms.dialedTo}`;
+      if (fallbackTo.has(fallbackKey)) {
+        await event("sms_fallback_skipped", { why: "already_sent_to_this_number" });
+        return;
+      }
+      fallbackTo.add(fallbackKey);
+      if (fallbackTo.size > 500) fallbackTo.delete(fallbackTo.values().next().value as string);
+      const callback = preferredCallbackNumber({ collected: e.details?.callbackNumber, callerId: e.callerNumber }) ?? undefined;
+      const body = buildFallbackSms({
+        ticketNumber: await ticketFor(callSid),
+        callbackNumber: callback,
+        // Signed for the level the refused text went to, not the level the
+        // chain has moved on to since (Codex review).
+        link: callLinkFor({ id: e.id, levelIndex: sms.levelIndex }) ? null : linkFor({ id: e.id, levelIndex: sms.levelIndex }),
+        callLink: callLinkFor({ id: e.id, levelIndex: sms.levelIndex }),
+      });
+      try {
+        const sent = await deps.sendSms({ to: sms.dialedTo, from: config.callerId, body, callSid });
+        // Its own status is logged when it comes back; it is never followed by another fallback.
+        fallbackSids.add(sent.sid);
+        log(`[ON-CALL] ${callSid}: fallback text sent to level ${sms.levelIndex} (${sent.sid})`);
+        await event("sms_fallback_sent", { fallbackSid: sent.sid, level: sms.levelIndex, role: sms.role });
+      } catch (err) {
+        log(`[ON-CALL] ${callSid}: the fallback text to level ${sms.levelIndex} failed: ${(err as Error)?.message ?? err}`);
+        await event("sms_fallback_failed", { level: sms.levelIndex, role: sms.role });
+      }
     },
 
     async onProviderStatus(attemptId, callStatus) {

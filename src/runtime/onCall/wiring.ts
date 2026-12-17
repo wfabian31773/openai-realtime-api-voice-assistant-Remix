@@ -17,11 +17,15 @@ import { e164, onCallHealth, readOnCallConfig, rotationCallerId, type OnCallConf
 import { createRotationCache } from "./routing";
 import { createOnCallRunner, type OnCallRunner, type OnCallRunnerDeps } from "./runner";
 import { createPgOnCallStore, type OnCallStore, type Query } from "./store";
+import { smsStatusUrl } from "./smsStatus";
+import { callPatientLink, createPatientCallback, patientCallerId, type PatientCallback } from "./patientCallback";
 
 type Env = Record<string, string | undefined>;
 
 interface MinimalTwilio {
-  messages: { create(opts: { body: string; from: string; to: string }): Promise<{ sid: string }> };
+  messages: {
+    create(opts: { body: string; from: string; to: string; statusCallback?: string }): Promise<{ sid: string }>;
+  };
   calls: {
     (sid: string): { update(opts: { status: "completed" }): Promise<unknown> };
     create(opts: {
@@ -36,6 +40,19 @@ interface MinimalTwilio {
   };
 }
 
+/** The patient callback's call: Twilio fetches its TwiML from `url` once machine detection has answered. */
+interface PatientCallCreate {
+  to: string;
+  from: string;
+  url: string;
+  method: "POST";
+  statusCallback: string;
+  statusCallbackMethod: "POST";
+  timeout: number;
+  timeLimit: number;
+  machineDetection: "Enable";
+}
+
 export interface OnCallWiringDeps {
   /** Injected for tests; production opens a Twilio client on first use. */
   twilio?: () => Promise<MinimalTwilio>;
@@ -45,6 +62,8 @@ export interface OnCallWiringDeps {
   hubQuery?: Query;
   /** Injected for tests; production uses the Console pool when it is configured. */
   consoleQuery?: Query | null;
+  /** Injected for tests; production reads the call's ticket from the call log. */
+  ticketNumberFor?: (callSid: string) => Promise<string | undefined>;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -61,6 +80,11 @@ export interface OnCallWiring {
    * switch-off (review of #514, round 15): it opens none and rings nobody.
    */
   runner: OnCallRunner | null;
+  /**
+   * The "Call patient" button's engine (patientCallback.ts). Null when the
+   * rotation is not running or ON_CALL_PATIENT_CALLER_ID is not set.
+   */
+  patientCallback: PatientCallback | null;
 }
 
 /**
@@ -87,9 +111,24 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
       return client;
     });
 
+  // Every on-call text asks Twilio to report whether it was delivered
+  // (smsStatus.ts): the API accepting a text is not the phone getting it.
   const sendSms: OnCallRunnerDeps["sendSms"] = async (input) => {
-    const m = await (await twilio()).messages.create({ body: input.body, from: input.from, to: input.to });
+    const statusCallback = smsStatusUrl(host, input.callSid);
+    const m = await (await twilio()).messages.create({
+      body: input.body,
+      from: input.from,
+      to: input.to,
+      ...(statusCallback ? { statusCallback } : {}),
+    });
     return { sid: m.sid };
+  };
+
+  // The ticket the call already holds, for the texts. Loaded on first use (the
+  // storage module validates the database URL when it loads).
+  const ticketNumberFor = async (callSid: string): Promise<string | undefined> => {
+    const { storage } = await import("../../../server/storage");
+    return (await storage.getCallLogBySid(callSid))?.ticketNumber ?? undefined;
   };
 
   // The text that says nobody took the call goes where today's urgent text
@@ -173,18 +212,58 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
       health: { ...onCallHealth(config), running: false, ...(blockedBy ? { blockedBy } : {}) },
       transfer: null,
       runner,
+      patientCallback: null,
     };
   }
 
   const store = deps.store ?? createPgOnCallStore(deps.hubQuery, { log, now: () => now().getTime() });
   const rotation = createRotationCache(store, () => now().getTime());
 
-  const runner = createOnCallRunner({
+  // Wayne, 2026-12-15: "Call patient" calls the patient from a clinic number
+  // and rings the provider only once they answer. Offered only once Wayne has
+  // picked that number (ON_CALL_PATIENT_CALLER_ID).
+  const clinicNumber = patientCallerId(env);
+  const patientCallback: PatientCallback | null = clinicNumber
+    ? createPatientCallback({
+        env,
+        host,
+        clinicNumber,
+        providerCallerId: config.callerId,
+        rotationMode: config.mode,
+        testPhones: config.testPhones,
+        getEscalation: (id) => store.getEscalation(id),
+        take: (id, level) => runner.onProviderTap(id, level),
+        placeCall: async (input) => {
+          const client = (await twilio()) as unknown as {
+            calls: { create(o: PatientCallCreate): Promise<{ sid: string }> };
+          };
+          const call = await client.calls.create({
+            ...input,
+            method: "POST",
+            statusCallbackMethod: "POST",
+          });
+          return { sid: call.sid };
+        },
+        sendSms: async ({ to, from, body }) => {
+          const m = await (await twilio()).messages.create({ body, from, to });
+          return { sid: m.sid };
+        },
+        logEvent: store.logSmsEvent
+          ? (e) => store.logSmsEvent!({ ...e, escalationId: e.escalationId })
+          : undefined,
+        now: () => now().getTime(),
+        log,
+      })
+    : null;
+
+  const runner: OnCallRunner = createOnCallRunner({
     store,
     config,
     host,
     linkEnv: env,
+    ...(patientCallback ? { callPatientLink: (id: number, level: number) => callPatientLink(env, host, id, level) } : {}),
     sendSms,
+    ticketNumberFor: deps.ticketNumberFor ?? ticketNumberFor,
     placeCall: async (input) => {
       let client: Awaited<ReturnType<typeof twilio>>;
       try {
@@ -222,7 +301,8 @@ export function buildOnCallWiring(env: Env, host: string | undefined, deps: OnCa
   return {
     config,
     health: { ...onCallHealth(config), running: true },
-    transfer: { runner, config, store, rotation, consoleQuery, sendSms, now },
+    transfer: { runner, config, store, rotation, consoleQuery, sendSms, ticketNumberFor: deps.ticketNumberFor ?? ticketNumberFor, now },
     runner,
+    patientCallback,
   };
 }

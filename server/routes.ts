@@ -284,6 +284,115 @@ export async function registerRoutes(app: Express): Promise<Server> {
   void import('./observatory/dailyBrief').then((m) => m.scheduleDailyBriefCron()).catch(() => {});
   // ?date=YYYY-MM-DD reads one stored day, read only (400 malformed, 404 absent);
   // no date keeps the latest-brief behaviour, generate-if-missing included.
+  // Proof (Wayne 2026-12-13: evaluate, adjust, prove). A finding's own calls
+  // replayed in text against the live agent; read tools real, the rest simulated.
+  app.get('/api/observatory/proofs', isAuthenticated, async (_req, res) => {
+    try {
+      const { latestProofs, proofConfigured, phoneProofConfigured } = await import('./observatory/proof');
+      const cfg = proofConfigured();
+      const phone = phoneProofConfigured();
+      res.json({
+        configured: cfg.ok, off: cfg.ok ? null : cfg.why,
+        phoneConfigured: phone.ok, phoneOff: phone.ok ? null : phone.why,
+        // Checks a test call cannot judge (it files and transfers nothing): no phone button.
+        phoneUnprovable: [...(await import('./observatory/proof.logic')).PHONE_UNPROVABLE_CHECK],
+        byKind: await latestProofs(),
+      });
+    } catch (error) {
+      res.status(500).json({ message: 'Proofs read failed', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.post('/api/observatory/proofs/text', isAuthenticated, async (req, res) => {
+    try {
+      const key = typeof req.body?.categoryKey === 'string' ? req.body.categoryKey : '';
+      const { runTextProof, proofConfigured, reserveProof, releaseProof } = await import('./observatory/proof');
+      const cfg = proofConfigured();
+      if (!cfg.ok) return res.status(409).json({ message: `Proofs are off: ${cfg.why}` });
+      if (!reserveProof(key)) return res.status(409).json({ message: 'A replay for this finding is already running.' });
+      let started = false;
+      try {
+      // The calls come from the stored brief, never from the request body.
+      const { rows } = await pool.query(
+        `SELECT c->'exampleCallIds' AS ids
+           FROM observatory_daily_briefs b, jsonb_array_elements(b.payload->'categories') c
+          WHERE c->>'key' = $1 ORDER BY b.brief_date DESC LIMIT 1`,
+        [key],
+      );
+      const ids: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
+      if (!ids.length) return res.status(404).json({ message: 'No example calls for this finding' });
+      started = true;
+      void runTextProof(key, ids).catch((err) => console.warn('[proof] text proof failed:', err));
+      res.status(202).json({ message: `Replaying ${Math.min(ids.length, 5)} call(s) in text; results in a few minutes.` });
+      } finally {
+        if (!started) releaseProof(key);
+      }
+    } catch (error) {
+      res.status(500).json({ message: 'Text proof failed to start', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // Phone proof: the operator line dials the finding's lane and repeats one of
+  // its conversations. The lane treats it as a test (no ticket, no page).
+  app.post('/api/observatory/proofs/call', isAuthenticated, async (req, res) => {
+    try {
+      const key = typeof req.body?.categoryKey === 'string' ? req.body.categoryKey : '';
+      const { startPhoneProof, phoneProofConfigured, reserveProof, releaseProof } = await import('./observatory/proof');
+      const cfg = phoneProofConfigured();
+      if (!cfg.ok) return res.status(409).json({ message: `Proof calls are off: ${cfg.why}` });
+      const lock = `call:${key}`;
+      if (!reserveProof(lock)) return res.status(409).json({ message: 'A proof call for this finding is already being placed.' });
+      let started = false;
+      try {
+        const { rows } = await pool.query(
+          `SELECT c->'exampleCallIds' AS ids
+             FROM observatory_daily_briefs b, jsonb_array_elements(b.payload->'categories') c
+            WHERE c->>'key' = $1 ORDER BY b.brief_date DESC LIMIT 1`,
+          [key],
+        );
+        const briefIds: string[] = Array.isArray(rows[0]?.ids) ? rows[0].ids.filter((x: unknown) => typeof x === 'string') : [];
+        // Optional: replay one named real call from the same lane instead.
+        const wanted = typeof req.body?.callLogId === 'string' ? req.body.callLogId.trim() : '';
+        let requested: { id: string; lane: string | null } | null = null;
+        if (wanted) {
+          const lane = /^[0-9a-f-]{36}$/i.test(wanted)
+            ? (await pool.query(`SELECT agent_used FROM call_logs WHERE id::text = $1`, [wanted])).rows[0]?.agent_used ?? null
+            : null;
+          requested = { id: wanted, lane };
+        }
+        const { proofSourceIds } = await import('./observatory/proof.logic');
+        const source = proofSourceIds(key, briefIds, requested);
+        if (!source.ok) return res.status(briefIds.length ? 400 : 404).json({ message: source.error });
+        started = true;
+        const placed = await startPhoneProof(key, source.ids);
+        if (!placed.ok) return res.status(503).json({ message: `Proof call not placed: ${placed.error}` });
+        res.status(202).json({
+          message: placed.uncertain
+            ? 'The call may be underway (Twilio did not confirm). It is graded if it connects; do not press again.'
+            : 'Proof call placed. The result shows once the call is graded.',
+        });
+      } finally {
+        if (!started) releaseProof(lock);
+      }
+    } catch (error) {
+      res.status(500).json({ message: 'Proof call failed to start', error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // Fix tracker: per work-list category, the PR fixing it and how far along it
+  // is (Codex majors, conflicts, CI, merged, live). Wayne 2026-12-13: every
+  // finding gets a fix PR with a live status. Needs OBSERVATORY_GITHUB_TOKEN.
+  app.get('/api/observatory/fix-tracker', isAuthenticated, async (_req, res) => {
+    try {
+      const { fixTracker, recentCategoryKeys } = await import('./observatory/fixTracker');
+      res.json(await fixTracker(await recentCategoryKeys()));
+    } catch (error) {
+      console.error('[observatory] fix-tracker failed:', error);
+      res.status(500).json({
+        message: 'Observatory fix tracker failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
   app.get('/api/observatory/daily-brief', isAuthenticated, async (req, res) => {
     try {
       const { dailyBriefResponse, scheduleDailyBriefCron } = await import('./observatory/dailyBrief');
@@ -454,6 +563,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ==================== Legacy Auth Routes (Replit Auth compatibility) ====================
+  (await import('./clientEvents')).mountClientEvents(app);
   app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
     try {
       // Support both custom auth and Replit Auth

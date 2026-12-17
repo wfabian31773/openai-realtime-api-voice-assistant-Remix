@@ -228,6 +228,12 @@ export interface OnCallStore {
   acceptLate(attemptId: number, at: Date): Promise<AttemptRow | null>;
   getAttempt(attemptId: number): Promise<AttemptRow | null>;
   attemptsFor(callSid: string): Promise<AttemptRow[]>;
+  /**
+   * One PHI-free fact about a text (its delivery status, a fallback sent) in
+   * on_call_call_events, the table the admin page already reads for these.
+   * Ids, statuses and error codes only. Optional: a store without it logs nothing.
+   */
+  logSmsEvent?(e: { callSid: string; escalationId: number | null; eventType: string; detail: Record<string, unknown> }): Promise<void>;
 }
 
 // ── Table presence ──────────────────────────────────────────────────────────
@@ -432,6 +438,8 @@ export const SQL = {
     returning *`,
   attempt: `select * from on_call_attempts where id = $1::integer`,
   attemptsFor: `select * from on_call_attempts where call_sid = $1::text order by started_at, id`,
+  logSmsEvent: `insert into on_call_call_events (call_sid, escalation_id, at, source, event_type, detail)
+                values ($1::text, $2::integer, now(), $3::text, $4::text, $5::jsonb)`,
 } as const;
 
 function updateParams(id: number, version: number, p: EscalationPatch, terminal: boolean): unknown[] {
@@ -576,6 +584,9 @@ export function createPgOnCallStore(
     async attemptsFor(callSid) {
       const { rows } = await query(SQL.attemptsFor, [callSid]);
       return rows.map(attemptFromRow);
+    },
+    async logSmsEvent(e) {
+      await query(SQL.logSmsEvent, [e.callSid, e.escalationId, "twilio_sms_status", e.eventType, JSON.stringify(e.detail)]);
     },
   };
 }

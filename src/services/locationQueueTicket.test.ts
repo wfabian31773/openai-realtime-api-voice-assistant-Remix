@@ -200,3 +200,64 @@ describe('the ticket-number writeback', () => {
     expect(r.ticketNumber).toBeUndefined();
   });
 });
+
+describe('a caller cancel reaches both legs and skips the writeback', () => {
+  it('passes the caller signal to the POST and to the 422 re-file', async () => {
+    const abort = new AbortController();
+    const seen: AbortSignal[] = [];
+    fetchMock.mockImplementation(async (url: string, init?: { signal?: AbortSignal }) => {
+      if (isProbe(url)) return res(200, { ok: true });
+      seen.push(init!.signal!);
+      return seen.length === 1 ? res(422, 'no queue') : res(200, { ticketNumber: 'VA-53001' });
+    });
+    await call({ signal: abort.signal });
+    expect(seen).toHaveLength(2);
+    abort.abort();
+    expect(seen.every((s) => s.aborted)).toBe(true);
+  });
+
+  it('an attempt cancelled mid-flight writes nothing back to the call log', async () => {
+    const abort = new AbortController();
+    fetchMock.mockImplementation(async (url: string) => {
+      if (isProbe(url)) return res(200, { ok: true });
+      abort.abort();
+      return res(200, { ticketNumber: 'VA-53002' });
+    });
+    await expect(call({ signal: abort.signal })).rejects.toThrow();
+    expect(updateCallLog).not.toHaveBeenCalled();
+  });
+
+  it('a cancel during the call-log lookup stops the write', async () => {
+    const abort = new AbortController();
+    getCallLogByCallSid.mockImplementation(async () => {
+      abort.abort();
+      return { id: 'log-1', ticketNumber: null };
+    });
+    await expect(call({ signal: abort.signal })).rejects.toThrow();
+    expect(updateCallLog).not.toHaveBeenCalled();
+    await expect(
+      ticketingApiClient.createTicketExplicit({ body: { ...BODY }, callSid: 'CAtest', signal: abort.signal }),
+    ).rejects.toThrow();
+  });
+
+  it('the urgent explicit filing takes the same cancel', async () => {
+    const abort = new AbortController();
+    let signal: AbortSignal | undefined;
+    fetchMock.mockImplementation(async (url: string, init?: { signal?: AbortSignal }) => {
+      if (isProbe(url)) return res(200, { ok: true });
+      signal = init?.signal;
+      return res(200, { ticketNumber: 'VA-53003' });
+    });
+    await ticketingApiClient.createTicketExplicit({ body: { ...BODY }, callSid: 'CAtest', signal: abort.signal });
+    abort.abort();
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe('the writeback passes the cancel to the call-log update', () => {
+  it('so a DB retry after the cancel makes no UPDATE (see server/updateCallLogCancel.test.ts)', async () => {
+    const abort = new AbortController();
+    await call({ signal: abort.signal });
+    expect(updateCallLog).toHaveBeenCalledWith('log-1', { ticketNumber: 'VA-53000' }, { signal: abort.signal });
+  });
+});

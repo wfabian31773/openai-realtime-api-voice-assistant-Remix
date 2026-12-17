@@ -1104,6 +1104,36 @@ describe("one whole call, end to end, offline", () => {
     await h.close();
   });
 
+  it("a proof call whose setup fails files no setup-failure ticket (Wayne, card 2026-12-13)", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const filed: string[] = [];
+      const failing: LaneSource = {
+        getAgentConfig: () => ({
+          id: "optical",
+          enabled: true,
+          agentType: "inbound",
+          factory: (async () => {
+            throw new Error("agent tree exploded");
+          }) as unknown as LaneConfig["factory"],
+        }),
+      };
+      const h = await harness({
+        laneSource: failing,
+        env: { ...ENV, OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+        fileSetupFailure: async (record) => { filed.push(record.callSid); },
+      });
+      const answered = await post(h, "/voice/optical", { CallSid: "CA-proof-fail", From: "+15550100000", To: "+2" });
+      await openStream(h, "CA-proof-fail", tokenFrom(answered.text));
+      await settle(8);
+      expect(h.persisted.find((r) => r.callSid === "CA-proof-fail")).toBeDefined();
+      expect(filed).toEqual([]);
+      await h.close();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("a setup failure BEFORE the bridge exists still leaves a durable failed record", async () => {
     // The registry copy is consumed by the post-stream redirect — without
     // this row, lane-resolution and agent-binding failures (exactly the
@@ -1573,6 +1603,39 @@ describe("one whole call, end to end, offline", () => {
     await settle(8);
     expect(h.persisted).toHaveLength(1);
     expect(h.persisted[0]).toMatchObject({ callSid: "CA-floor-boom" });
+  });
+
+  it("a proof call FROM the operator line runs no teardown filer (Wayne, card 2026-12-13)", async () => {
+    const filers: string[] = [];
+    const h = await harness({
+      env: { ...ENV, OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+      sweepCall: async () => { filers.push("sweep"); return undefined as never; },
+      sweepPcpFloor: async () => { filers.push("floor"); },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CA-proof", From: "+15550100000", To: "+2" });
+    const { ws } = await openStream(h, "CA-proof", tokenFrom(answered.text));
+    await settle(2);
+    ws.close();
+    await settle(8);
+    expect(h.persisted).toHaveLength(1);
+    expect(filers).toEqual([]);
+  });
+
+  it("a proof call skips the filer but still frees the lane's per-call state", async () => {
+    const released: string[] = [];
+    const filers: string[] = [];
+    const h = await harness({
+      env: { ...ENV, OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+      laneSource: laneSource({ releaseCallState: (id: string) => { released.push(id); } }),
+      sweepPcpFloor: async () => { filers.push("floor"); },
+    });
+    const answered = await post(h, "/voice/optical", { CallSid: "CA-proof-free", From: "+15550100000", To: "+2" });
+    const { ws } = await openStream(h, "CA-proof-free", tokenFrom(answered.text));
+    await settle(2);
+    ws.close();
+    await settle(8);
+    expect(filers).toEqual([]);
+    expect(released).toEqual(["CA-proof-free"]);
   });
 
   it("finishes teardown even when the sweep rejects", async () => {
@@ -3787,6 +3850,7 @@ describe("the after-hours on-call chain at the runtime (src/runtime/onCall/)", (
         r.taps.push([escalationId, levelIndex]);
         return "taken" as const;
       },
+      onSmsStatus: async () => {},
       start: () => {
         r.started += 1;
       },

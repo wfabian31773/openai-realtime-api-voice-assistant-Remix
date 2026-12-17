@@ -61,6 +61,36 @@ export function deployedBuildSha(read: () => Partial<BuildInfo> = getBuildInfo):
 }
 
 /**
+ * Which GitHub commit to compare a merged PR against: the build SHA when it is
+ * on origin/main, otherwise the newest commit the build shares with origin/main
+ * (a Replit workspace commit, or a dirty build). null = unknown.
+ */
+export interface GithubRef {
+  sha: string;
+  /** true: the build IS this commit. false: the build contains it (base), so "not contained" proves nothing. */
+  exact: boolean;
+  /** When the build SHA itself may be unknown to GitHub: the origin/main base to fall back on. */
+  fallback?: { sha: string; exact: false };
+}
+export function deployedGithubRef(read: () => Partial<BuildInfo> = getBuildInfo): GithubRef | null {
+  return githubRefFrom(buildSnapshot(read));
+}
+export function githubRefFrom(b: Partial<BuildInfo>): GithubRef | null {
+  // A dirty or unreadable tree may have reverted anything: unknown (Codex, #597).
+  if (b.dirty === true || (b.reason != null && b.reason !== undefined)) return null;
+  const isSha = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{40}$/.test(v);
+  if (!isSha(b.gitShaFull)) return null;
+  if (b.traceable === false) {
+    // The local origin/main may just be stale: try the build SHA first (GitHub
+    // may know it), and fall back to the base when GitHub cannot resolve it.
+    return isSha(b.mainBaseShaFull)
+      ? { sha: b.gitShaFull, exact: true, fallback: { sha: b.mainBaseShaFull, exact: false } }
+      : { sha: b.gitShaFull, exact: true };
+  }
+  return { sha: b.gitShaFull, exact: true };
+}
+
+/**
  * What /voice/health says about the build beside its SHA (v255). From v144 to
  * v254 every publish read buildSha null and nothing said why. `builtAt` null
  * means the running process could not read build-info.json at all (the build

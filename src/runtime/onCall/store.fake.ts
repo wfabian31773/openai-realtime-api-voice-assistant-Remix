@@ -24,6 +24,8 @@ export interface FakeOnCallStore extends OnCallStore {
   /** Make every write after this throw (a Hub outage). */
   failWrites: boolean;
   tablesPresent: boolean;
+  /** The text facts the runner logged (logSmsEvent). */
+  smsEvents: { callSid: string; escalationId: number | null; eventType: string; detail: Record<string, unknown> }[];
 }
 
 export function createFakeOnCallStore(rotation: RotationData, now: () => Date = () => new Date()): FakeOnCallStore {
@@ -66,6 +68,7 @@ export function createFakeOnCallStore(rotation: RotationData, now: () => Date = 
     attempts,
     rotation,
     failWrites: false,
+    smsEvents: [],
     tablesPresent: true,
     async available() {
       return store.tablesPresent;
@@ -194,6 +197,9 @@ export function createFakeOnCallStore(rotation: RotationData, now: () => Date = 
     },
     async attemptsFor(callSid) {
       return [...attempts.values()].filter((a) => a.callSid === callSid).map((a) => ({ ...a }));
+    },
+    async logSmsEvent(e) {
+      store.smsEvents.push({ ...e });
     },
   };
   return store;

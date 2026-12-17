@@ -281,6 +281,9 @@ function summarizeResult(tool: string, resultJson: string): Record<string, unkno
   const out: Record<string, unknown> = {};
   for (const k of [
     'decision', 'reason', 'booking_status', 'appointmentId', 'matchSignal',
+    // The sweep reads this to catch a cancelled-but-not-rebooked reschedule
+    // (and a confirmed one); without it neither was ever visible.
+    'reschedule_status',
     'callback_id', 'error', 'cancelled', 'rules_version',
     'status', 'verified', 'identityVerified', 'matchCount', 'recentSurgicalContext',
     'earliest_bookable_date', 'eligibility_due_date', 'intakeId', 'new_patient_earliest_date',

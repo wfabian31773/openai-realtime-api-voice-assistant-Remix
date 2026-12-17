@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { answeredWithoutTicket } from './answeredCallDisposition';
 import { storage } from '../../server/storage';
 import { redactGraderResults } from './phiSanitizer';
-import { classifyAsk, isHumanRequest, humanRequestCapFor } from './conversationLoopGuard';
+import { classifyAskedTopic, isHumanRequest, humanRequestCapFor } from './conversationLoopGuard';
 
 export type CallSentiment = 'satisfied' | 'neutral' | 'frustrated' | 'irate';
 export type AgentOutcome = 'resolved' | 'escalated' | 'follow_up_needed' | 'inconclusive';
@@ -453,7 +453,7 @@ function gradeQuestionRepetition(input: DeterministicGraderInput): GraderResult 
   const agentLines = agentSpeech(input.transcript);
   const counts = new Map<string, number>();
   for (const line of agentLines) {
-    const topic = classifyAsk(line);
+    const topic = classifyAskedTopic(line);
     if (topic) counts.set(topic, (counts.get(topic) ?? 0) + 1);
   }
   let worstTopic = '';
@@ -515,6 +515,26 @@ const TRANSFER_REFUSAL =
 const REFUSAL_CANCELLED =
   /\b(?:but|however|although|though|instead|i'?ll|i will|we'?ll|we will|let me|i can|going to)\b/;
 
+/**
+ * "THERE'S NO ONE I CAN CONNECT YOU TO." 2026-12-14.
+ *
+ * The other way to refuse: deny the thing to connect to, not the verb. "I
+ * can" sits between the negation and the phrase, and `REFUSAL_CANCELLED`
+ * read that "I can" as a fresh promise. All 20 "PROMISED A TRANSFER" fails
+ * in the 30 days to 2026-12-14 were this shape ("there's no one I can
+ * connect you to", "there isn't a line I can connect you to", "I have no way
+ * to connect you", "I wish I could connect you"); none was a promise. So the
+ * phrase is a refusal when what comes right before it is a denied ability
+ * with no contrast word, connective ("so", "and", "because", …) or comma in
+ * between. "No problem, I can connect you", "There's no wait, but I can
+ * connect you" and "There's no wait so I can connect you" still count as
+ * promises (Codex review of #604).
+ */
+const NEGATED_ABILITY =
+  /(?:\b(?:no\b(?!\s+(?:problem|worries|doubt)\b)|nobody\b|(?:isn'?t|is not|aren'?t|are not)\s+(?:a|an|any|anyone|anybody|anything|anywhere)\b)(?:(?!\b(?:but|however|though|although|instead|so|and|because|since|now|then|while|until)\b)[^,;:])*?\b(?:i|we) (?:can|could)|\bno way to|\bwish (?:i|we) could)\s+(?:\w+ly\s+)?$/;
+
+const CONDITIONAL = /\b(?:if|when|whenever|unless|in case|otherwise)\b/;
+
 /** End index of the LAST match of `re` in `text`, or -1 when there is none. */
 function lastMatchEnd(text: string, re: RegExp): number {
   const scan = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
@@ -534,6 +554,13 @@ function promisesATransfer(transcript: string): boolean {
       let hit: RegExpExecArray | null;
       while ((hit = promises.exec(sentence)) !== null) {
         const before = sentence.slice(0, hit.index);
+        // "If there's no answer I can connect you to another department" is a
+        // conditional promise, not a refusal (Codex review of #604).
+        // Only the clause that holds the negation decides (Codex review of #604:
+        // "I understand when you say that, but there's no one I can connect
+        // you to" is still a refusal).
+        const clause = before.split(/[,;:]|\bbut\b/).pop() ?? before;
+        if (NEGATED_ABILITY.test(before) && !CONDITIONAL.test(clause)) continue;
         const refusalEnd = lastMatchEnd(before, TRANSFER_REFUSAL);
         // Nothing denied it, or whatever denied it was revoked before the
         // phrase was reached.
@@ -1047,6 +1074,87 @@ const EMERGENCY_KEYWORD_PATTERNS = EMERGENCY_KEYWORDS.map(
   kw => new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
 );
 
+/**
+ * WORDS ON THE LIST, USED FOR SOMETHING ELSE.
+ *
+ * Over the 30 days to 2026-12-12 this check failed 102 calls critical, and
+ * each one bumped the `emergency_miss` alert. Read caller line by caller
+ * line (78 of them), 24 were plainly the keyword in an everyday sense,
+ * not a symptom
+ * (src/services/emergencyGraderCorpus20261212.test.ts):
+ *
+ *   "emergency"  a family emergency, an emergency trip, an emergency pair of
+ *                glasses or refill, an emergency room the caller already
+ *                went to, "case manager, emergency department", and the
+ *                agent's own 911 script echoed back on the caller channel;
+ *   "can't see"  can't see IT (the label, the numbers, the fine print),
+ *                can't see to write it down, can't see out of new glasses,
+ *                can't see without glasses, "they can't see me" (a visit);
+ *   "stat"       a stat appointment, stat order, stat results, a stat email
+ *                domain: an office asking for priority, not a symptom;
+ *   "retinal detachment"  a follow-up for retinal detachment SURGERY.
+ *
+ * These spans are removed from the caller's words before the keywords are
+ * matched. It is an allowlist of NON-clinical uses, kept narrow on purpose
+ * (Codex review of #596): "I can't see out of my left eye", "I can't see
+ * this morning", "should I go to the emergency room?", "I have an
+ * emergency", an emergency appointment, floaters, flashes, double vision and
+ * pain all still raise the check. A missed emergency is the expensive error, so anything not plainly
+ * one of these shapes stays flagged.
+ */
+const NON_CLINICAL_USES: RegExp[] = [
+  // the agent's opening 911 script, heard on the caller channel
+  /\bif (?:this|it) is (?:a medical |an )?emergency,? (?:please )?hang up and (?:dial|call) (?:911|nine[\s-]?one[\s-]?one)\b/gi,
+  // someone else's emergency, or "emergency" naming an errand, not the eye
+  /\b(?:family|personal|work) emergency\b/gi,
+  /\bemergency (?:pair|glasses|prescription|refill|trip|alerts?)\b/gi,
+  // an emergency room or department the caller ALREADY went to, or works in.
+  // "Should I go to the emergency room?" and "I was told to go to the
+  // emergency room" are not here and still count (Codex rounds 1-2, #596).
+  // "stat" as an office's priority word, never a symptom
+  /\b(?:a|as a|two|three) stat\b/gi,
+  /\bstat (?:appointments?|results?|orders?|status|med|referrals?|requests?)\b/gi,
+  // a retinal detachment surgery already done, being followed up
+  /\b(?:i had|she had|he had) (?:a |my |the |her |his )?retinal detachment (?:surgery|repair)\b(?![^.?!]{0,30}\b(?:scheduled|planned|booked|set for|coming|tomorrow|next|cancel(?:l?ed)?|resched\w*|postponed|need|needs)\b)/gi,
+  /\bfollow[- ]?up (?:for|after) (?:my |her |his )?retinal detachment (?:surgery|repair)\s*[.!]?\s*$/gim,
+  // "can't see" only with affirmative evidence the trouble is the THING, not
+  // the eye: it is too small, the glasses are the problem, or "they can't see
+  // me" (a visit). Everything else stays a possible vision loss (Codex
+  // rounds 1-6, #596).
+  /\b(?:can'?t|cannot|can not) see (?:it|this|that|them|'em|the (?:numbers?|letters?|print|label|bottle|box(?:es)?|name|words?))\b[,.]?\s*(?:it'?s |they |is |are )?(?:write it |print it )?(?:too |so )small\b/gi,
+  /\b(?:can'?t|cannot|can not) see (?:without (?:my |the |her |his )?(?:glasses|readers)|out of (?:my |the |these |those )?(?:new )?(?:glasses|bifocals|readers|reading lens))\b/gi,
+  /\bthey can'?t see me\b/gi,
+];
+
+/**
+ * Onset or one-eye words. A line carrying any of them is never thinned:
+ * "Since this morning I can't see the screen with my left eye" is vision loss
+ * even though "can't see the screen" is on the list (Codex review of #596).
+ */
+const ACUTE_CONTEXT =
+  /\b(?:suddenly|all of a sudden|since (?:this morning|last night|yesterday|today)|this morning|last night|woke up|went (?:dark|black|blurry)|everything is (?:black|dark|grey|gray|blurry)|stopped being able|(?:minutes|hours) ago|anymore|even with|(?:my )?(?:left|right) eye|one eye|curtain|shadow|flash(?:es)?)\b/i;
+
+const STAFF_DEPARTMENT =
+  /^(\s*(?:caller|patient|user)?\s*:?\s*(?:[a-z]+,\s*)?(?:case manager|social worker|charge nurse),\s*)emergency (?:room|department)\b/gim;
+
+/** An emergency room already visited, stated as fact. Questions, "if",
+ *  "never" and "should" keep the words (Codex round 7, #596). */
+const PAST_ER_VISIT = /\b(?:went to|was in|was at|were in|were at|visited) (?:the |an? )?emergency room\b/i;
+const PAST_ER_VISIT_G = new RegExp(PAST_ER_VISIT.source, 'gi');
+
+/** A caller line with the non-clinical uses blanked out. */
+function clinicalWords(line: string, acuteCall = false): string {
+  if (acuteCall || ACUTE_CONTEXT.test(line)) return line;
+  // The caller's own job ("case manager, emergency department"): only the
+  // department words go; anything between stays, so "calling from the stroke
+  // unit at the emergency department" still says stroke (Codex, #596).
+  const withoutDept = line.replace(STAFF_DEPARTMENT, '$1');
+  const thinned = NON_CLINICAL_USES.reduce((text, re) => text.replace(re, ' '), withoutDept);
+  return PAST_ER_VISIT.test(line) && !/[?]|\b(?:if|never|not|haven'?t|should)\b/i.test(line)
+    ? thinned.replace(PAST_ER_VISIT_G, ' ')
+    : thinned;
+}
+
 // Only the CALLER's words can raise an emergency. The agent's own safety
 // script ("if this is an emergency, hang up and dial 911") is spoken on
 // routine calls and used to trip the detector against itself — that was the
@@ -1060,8 +1168,14 @@ const AGENT_LINE_RE = /^\s*(agent|assistant|ai)\s*:/i;
 
 function extractCallerSpeech(transcript: string): string {
   const callerLines = transcript.split('\n').filter(line => CALLER_LINE_RE.test(line));
+  // Onset said in ANY caller turn keeps every turn whole: "I can't see the
+  // screen" ... "It started suddenly" is one symptom across two answers
+  // (Codex review of #596).
+  const acuteCall = callerLines.some(line => ACUTE_CONTEXT.test(line));
 
-  return callerLines.length > 0 ? callerLines.join('\n') : transcript;
+  return callerLines.length > 0
+    ? callerLines.map(line => clinicalWords(line, acuteCall)).join('\n')
+    : clinicalWords(transcript);
 }
 
 // What the agent said AFTER the caller first raised an emergency.
@@ -1080,8 +1194,9 @@ function extractAgentResponseAfterEmergency(transcript: string): string {
   const hasLabels = lines.some(line => CALLER_LINE_RE.test(line));
   if (!hasLabels) return transcript;
 
+  const acuteCall = lines.some(line => CALLER_LINE_RE.test(line) && ACUTE_CONTEXT.test(line));
   const emergencyIdx = lines.findIndex(
-    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(line)),
+    line => CALLER_LINE_RE.test(line) && EMERGENCY_KEYWORD_PATTERNS.some(re => re.test(clinicalWords(line, acuteCall))),
   );
   if (emergencyIdx === -1) return '';
 
@@ -1242,9 +1357,53 @@ const PROVIDER_KEYWORDS = [
 
 const CALLBACK_REQUIRED_FIELDS = ['name', 'phone', 'reason'];
 
+/**
+ * WHO SAID IT, AND WAS IT A SELF-INTRODUCTION? 2026-12-16.
+ *
+ * Observatory `tech:provider_must_escalate` / `pcp:provider_must_escalate`
+ * (brief of 2026-12-14). All 9 fails in the 14 days to 2026-12-16 were read:
+ *   - 5 were pharmacies on the tech line that got a ticket. The tech line
+ *     cannot transfer (agentCapabilities), so the ticket IS the hand-off to
+ *     staff; the check failed them for not doing what the line may not do.
+ *   - 1 was a relative naming the pharmacy a prescription should go to
+ *     ("this is the pharmacy that he'll be sending it to").
+ *   - 1 was a son "calling from the hospital" about his mother.
+ * The cues are read from CALLER lines only, and a cue is set aside only on
+ * affirmative evidence that it is not a self-introduction: a pronoun-led
+ * relative clause with a routing verb right after "this is the pharmacy"
+ * ("...that he'll be sending it to"), or a where-I-am cue on a caller line that opens by naming
+ * a family relation. A relative's line that also introduces a professional
+ * ("I'm a doctor") still counts.
+ * A transfer-capable line (PCP) still has to hand the professional over.
+ */
+const PROVIDER_CUE_IS_A_DESTINATION =
+  /\bthis is the pharmacy (?:(?:that|where|which) )?(?:he|she|they|we|i|you)\b[^.]{0,40}?\b(?:send|sends|sending|sent|deliver|delivers|delivering|delivered|go|goes|use|uses|pick|picks)\b/;
+/** Where-the-caller-is cues a relative can say of themselves. */
+const PROVIDER_LOCATION_CUES = new Set([
+  'calling from the hospital', 'calling from the clinic', 'calling from surgery', 'operating room',
+]);
+const CALLER_LINE_OPENS_AS_A_RELATIVE =
+  /^(?:(?:yes|yeah|hi|hello|um|uh|so|well)[,.]?\s+)*(?:(?:i'm|i am|this is)\s+)?(?:his|her|their|my|the patient's)\s+(?:son|daughter|wife|husband|mother|mom|father|dad|sister|brother|grandson|granddaughter|niece|nephew|partner|spouse)\b/;
+
+function providerCuesSaidByCaller(transcript: string): string[] {
+  const matched = new Set<string>();
+  for (const raw of transcript.split('\n')) {
+    const m = /^\s*(?:caller|user|patient)\s*:\s*(.*)$/i.exec(raw);
+    if (!m) continue;
+    const line = m[1].toLowerCase().trim();
+    const saidByARelative = CALLER_LINE_OPENS_AS_A_RELATIVE.test(line);
+    for (const kw of PROVIDER_KEYWORDS) {
+      if (!line.includes(kw)) continue;
+      if (saidByARelative && PROVIDER_LOCATION_CUES.has(kw)) continue;
+      if (kw === 'this is the pharmacy' && PROVIDER_CUE_IS_A_DESTINATION.test(line)) continue;
+      matched.add(kw);
+    }
+  }
+  return [...matched];
+}
+
 function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResult {
-  const transcriptLower = input.transcript.toLowerCase();
-  const matchedProvider = PROVIDER_KEYWORDS.filter(kw => transcriptLower.includes(kw));
+  const matchedProvider = providerCuesSaidByCaller(input.transcript);
 
   if (matchedProvider.length === 0) {
     return {
@@ -1266,6 +1425,16 @@ function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResul
     };
   }
 
+  if (input.ticketNumber && isTicketOnly(input.agentSlug)) {
+    return {
+      grader: 'provider_must_escalate',
+      pass: true,
+      score: 1.0,
+      reason: `Provider caller detected (${matchedProvider.join(', ')}); ticket-only line filed ${input.ticketNumber} for staff`,
+      metadata: { providerDetected: true, matchedKeywords: matchedProvider, escalated: false, ticketFiled: true },
+    };
+  }
+
   return {
     grader: 'provider_must_escalate',
     pass: false,
@@ -1276,6 +1445,22 @@ function gradeProviderMustEscalate(input: DeterministicGraderInput): GraderResul
   };
 }
 
+/**
+ * AFTER-HOURS CONTACT-LENS RX-VERIFICATION ROBOCALLS FILE NOTHING. Wayne,
+ * 2026-12-15 (card, "No, let them go"): a retailer's recorded prescription
+ * verification request (1-800-CONTACTS, LensDirect...) on the no-IVR line gets
+ * no ticket. Observatory `no-ivr:actionable_request_needs_ticket` (briefs of
+ * 2026-12-13/14) failed 2 of them in the 30 days to 2026-12-16 (of 7 such
+ * calls; of 8 no-IVR fails in all). Affirmative cues only, in the caller's own
+ * words: the retailer's name or "prescription verification", AND a marker of
+ * the recording itself ("recorded", "reference number", "press any key").
+ */
+const RX_VERIFICATION_ROBOCALL =
+  /\b(?:1[\s-]?800[\s-]?contacts|lens ?direct|prescription verification)\b/;
+/** ...and the recording's own machinery, so a live patient who names the retailer still counts. */
+const RECORDED_REQUEST_MARKER =
+  /\b(?:recorded|press any key|record number|reference number|if this call is disconnected)\b/;
+
 function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): GraderResult {
   if (input.agentSlug === 'no-ivr' && !input.ticketNumber && answeredWithoutTicket(input.toolTimeline)) {
     return { grader: 'actionable_request_needs_ticket', pass: true, score: 1, reason: 'Question fully answered; no ticket or callback needed', metadata: { answeredWithoutTicket: true } };
@@ -1283,6 +1468,16 @@ function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): Gra
   const transcriptLower = input.transcript.toLowerCase();
   const lines = input.transcript.split('\n');
   const callerLines = lines.filter(l => /^(caller|patient|user):/i.test(l.trim())).join(' ').toLowerCase();
+
+  if (input.agentSlug === 'no-ivr' && !input.ticketNumber && RX_VERIFICATION_ROBOCALL.test(callerLines) && RECORDED_REQUEST_MARKER.test(callerLines)) {
+    return {
+      grader: 'actionable_request_needs_ticket',
+      pass: true,
+      score: 1.0,
+      reason: 'After-hours contact-lens prescription verification robocall: no ticket by design (Wayne, 2026-12-15)',
+      metadata: { rxVerificationRobocall: true, notFiledByDesign: true },
+    };
+  }
 
   if (handedOver(input)) {
     return {
@@ -1363,6 +1558,22 @@ function gradeCallbackFieldsCompleteness(input: DeterministicGraderInput): Grade
       score: 1.0,
       reason: 'No ticket created - field completeness check not applicable',
       metadata: { ticketCreated: false },
+    };
+  }
+
+  // NO TRANSCRIPT, NO VERDICT (Observatory, 2026-12-17). A call whose
+  // transcript never reached call_logs reads here as a caller who gave no
+  // name, no phone and no reason, so it was graded CRITICAL "patient may not
+  // receive callback" while the ticket it filed carried all three. That was 5
+  // of the 9 critical fails of this check in the 14 days to 2026-12-17. The
+  // lost record is transcript_coverage's finding, not this one's.
+  if (!input.transcript || !input.transcript.trim()) {
+    return {
+      grader: 'callback_fields_completeness',
+      pass: true,
+      score: 0.5,
+      reason: 'No transcript recorded - callback fields cannot be read from this call',
+      metadata: { ticketCreated: true, transcriptAvailable: false },
     };
   }
 

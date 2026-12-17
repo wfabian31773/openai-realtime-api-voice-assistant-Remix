@@ -50,3 +50,68 @@ export class BriefNotFoundError extends Error {
     this.name = 'BriefNotFoundError';
   }
 }
+
+/**
+ * SAGE TOOL ROWS → BRIEF CATEGORIES.
+ *
+ * `sage_tool_calls.outcome = 'report_rejected'` is NOT a tool error. 5Star
+ * writes it (server/grok-tool-telemetry.ts) when the scheduling core refuses
+ * a report the model sent out of turn — "pending action was OFFER_SLOTS" —
+ * and says in so many words that it is "not a service failure". The brief
+ * used to count every non-success row as a tool error, so `sage:tool_errors`
+ * read 13 on 2026-12-11/12 with zero service errors among them (the last real
+ * one was a 25s NextGen timeout on 2026-12-04), and its proposal — retry
+ * eyecare timeouts — pointed at a failure that was not happening.
+ *
+ * So the two are separate categories: `sage:tool_errors` counts only real
+ * errors, and `sage:report_rejected` counts the model reporting out of turn,
+ * with the pending step in its sample reasons, where it can be watched and
+ * fixed on its own terms.
+ */
+export interface SageToolRow {
+  tool: string;
+  calls: number;
+  /** Rows that failed: any non-success outcome other than report_rejected. */
+  errors: number;
+  /** Rows the scheduling core refused because the model reported out of turn. */
+  rejected: number;
+}
+
+export interface SageToolCategory {
+  key: 'sage:tool_errors' | 'sage:report_rejected';
+  grader: string;
+  fails: number;
+  totalGraded: number;
+  sampleReasons: string[];
+}
+
+/** Sample reasons shown per card. Totals always count every tool (Codex review of #595). */
+const MAX_SAMPLES = 8;
+
+export function sageToolCategories(rows: SageToolRow[]): SageToolCategory[] {
+  const total = rows.reduce((a, t) => a + t.calls, 0);
+  const out: SageToolCategory[] = [];
+  const errored = rows.filter((t) => t.errors > 0).sort((a, b) => b.errors - a.errors);
+  const errors = errored.reduce((a, t) => a + t.errors, 0);
+  if (errors > 0) {
+    out.push({
+      key: 'sage:tool_errors',
+      grader: 'tool errors',
+      fails: errors,
+      totalGraded: total,
+      sampleReasons: errored.slice(0, MAX_SAMPLES).map((t) => `${t.tool}: ${t.errors}/${t.calls}`),
+    });
+  }
+  const refused = rows.filter((t) => t.rejected > 0).sort((a, b) => b.rejected - a.rejected);
+  const rejected = refused.reduce((a, t) => a + t.rejected, 0);
+  if (rejected > 0) {
+    out.push({
+      key: 'sage:report_rejected',
+      grader: 'reports refused out of turn',
+      fails: rejected,
+      totalGraded: total,
+      sampleReasons: refused.slice(0, MAX_SAMPLES).map((t) => `${t.tool}: ${t.rejected}/${t.calls}`),
+    });
+  }
+  return out;
+}

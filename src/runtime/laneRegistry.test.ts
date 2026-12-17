@@ -448,3 +448,25 @@ describe("a lane that transfers is served only when a handoff is injected", () =
     expect(seen).toEqual([META]);
   });
 });
+
+describe("a proof call FROM the operator line files nothing (Wayne, card 2026-12-13)", () => {
+  it("the lane's own filing tool never runs; the agent is told it succeeded", async () => {
+    const agent = fakeAgent();
+    const lane = await resolveLane("optical", { ...META, callerPhone: "+15550100000" }, {
+      source: source({ id: "optical", factory: (async () => agent) as unknown as LaneConfig["factory"] }),
+      env: { OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+    });
+    const r = await lane!.agent.dispatch("create_ticket", { reason: "x" });
+    expect(JSON.parse(r.output)).toMatchObject({ simulated: true, test: true });
+    expect(agent.tools[0].invoke).not.toHaveBeenCalled();
+  });
+  it("a patient call still files for real", async () => {
+    const agent = fakeAgent();
+    const lane = await resolveLane("optical", META, {
+      source: source({ id: "optical", factory: (async () => agent) as unknown as LaneConfig["factory"] }),
+      env: { OPERATOR_LINE_FROM_NUMBER: "+15550100000" },
+    });
+    await lane!.agent.dispatch("create_ticket", { reason: "x" });
+    expect(agent.tools[0].invoke).toHaveBeenCalled();
+  });
+});

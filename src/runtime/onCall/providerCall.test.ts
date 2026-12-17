@@ -139,7 +139,7 @@ describe("a call whose text did not send (review of #514, round 12)", () => {
     expect(spokenDigits("(714) 555-0100")).toBe("7 1 4, 5 5 5, 0 1 0 0");
     const line = acceptedWithNumberLine("+17145550100")!;
     expect(line.match(/7 1 4, 5 5 5, 0 1 0 0/g)).toHaveLength(2);
-    expect(line).toContain("We could not text you the details");
+    expect(line).not.toMatch(/text/);
     const out = ackReplyTwiml({ result: "accepted", noText: true, callbackNumber: "+17145550100" });
     expect(out.body).toContain(line);
     expect(out.body).not.toContain(PROVIDER_ACCEPTED_LINE);
@@ -237,7 +237,7 @@ describe("a call whose text did not send (review of #514, round 12)", () => {
         expect(line).toMatch(/no longer calling other providers for this patient/);
         expect(line).not.toMatch(/keep trying|patient is yours|has been taken/);
       }
-      expect(PROVIDER_ACK_FAILED_STOPPED_LINE).toMatch(/please call the patient from the number in the text message/);
+      expect(PROVIDER_ACK_FAILED_STOPPED_LINE).toMatch(/please call the patient back now/);
     });
   });
 
@@ -325,7 +325,7 @@ describe("the key-press webhook", () => {
     const { d, log } = deps(new Error("hub down"));
     const out = await handleOnCallAck(req(ON_CALL_ACK_PATH, "?attempt=42", { Digits: "1" }), d);
     expect(out.status).toBe(200);
-    expect(out.body).toContain("please call the patient from the number in the text message");
+    expect(out.body).toContain("please call the patient back now");
     expect(out.body).toContain("we will keep trying to reach a provider for this patient");
     expect(out.body).not.toContain(PROVIDER_ACCEPTED_LINE);
     expect(out.body).not.toContain(PROVIDER_CLOSED_LINE);
@@ -373,7 +373,7 @@ describe("a key press after the chain ended (review of #514, round 13)", () => {
   it("tells the provider nobody was reached in time, and asks them to call if they can", () => {
     const out = ackReplyTwiml("too_late");
     expect(out.body).toContain(PROVIDER_TOO_LATE_LINE);
-    expect(out.body).toContain("call the patient from the number in the text message");
+    expect(out.body).toContain("call the patient back now");
     expect(out.body).not.toContain(PROVIDER_CLOSED_LINE);
     expect(out.body).toMatch(/<Hangup\/>/);
   });

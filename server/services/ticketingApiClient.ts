@@ -440,6 +440,12 @@ function nextClaimChecked(text: string, recordNext: ValidatedPatient['nextAppoin
   return out;
 }
 
+/** The 15s POST timeout, plus the caller's own cancel when it passes one. */
+function withCallerSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(15_000);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
 export class TicketingApiClient {
   private baseUrl: string | null = null;
   // Direct-to-app base for post-call enrichment; falls back to baseUrl (n8n) when unset.
@@ -999,6 +1005,8 @@ export class TicketingApiClient {
     defaultLocationName: string;
     body: Record<string, unknown>;
     callSid?: string;
+    /** Caller's cancel, combined with the 15s timeout (both legs, writeback skipped once aborted). */
+    signal?: AbortSignal;
   }): Promise<{ ok: boolean; status: number; text: string; ticketNumber?: string; refiled?: boolean }> {
     this.ensureInitialized();
     if (!this.baseUrl || !this.apiKey) {
@@ -1018,7 +1026,7 @@ export class TicketingApiClient {
         method: 'POST',
         headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15_000),
+        signal: withCallerSignal(params.signal),
       });
 
     let r = await post(params.body);
@@ -1042,8 +1050,9 @@ export class TicketingApiClient {
       });
       text = await r.text();
     }
+    params.signal?.throwIfAborted();
 
-    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
+    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid, params.signal);
 
     console.log(
       `[TICKETING API] location-queue ticket ${r.ok ? `created${refiled ? ' (re-filed)' : ''}` : `FAILED ${r.status}`}: ${text.slice(0, 200)}`,
@@ -1063,6 +1072,8 @@ export class TicketingApiClient {
   async createTicketExplicit(params: {
     body: Record<string, unknown>;
     callSid?: string;
+    /** Caller's cancel, combined with the 15s timeout (writeback skipped once aborted). */
+    signal?: AbortSignal;
   }): Promise<{ ok: boolean; status: number; text: string; ticketNumber?: string }> {
     this.ensureInitialized();
     if (!this.baseUrl || !this.apiKey) {
@@ -1074,17 +1085,18 @@ export class TicketingApiClient {
       method: 'POST',
       headers: { 'X-API-Key': this.apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(params.body),
-      signal: AbortSignal.timeout(15_000),
+      signal: withCallerSignal(params.signal),
     });
     const text = await r.text();
-    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid);
+    params.signal?.throwIfAborted();
+    const ticketNumber = await this.writeBackRawTicket(r.ok, text, params.callSid, params.signal);
     console.log(`[TICKETING API] explicit ticket ${r.ok ? 'created' : `FAILED ${r.status}`}: ${text.slice(0, 200)}`);
     if (r.ok) noteTicketFiled();
     return { ok: r.ok, status: r.status, text, ticketNumber };
   }
 
   /** The ticket number off a raw create-ticket response, written onto the call log. */
-  private async writeBackRawTicket(ok: boolean, text: string, callSid?: string): Promise<string | undefined> {
+  private async writeBackRawTicket(ok: boolean, text: string, callSid?: string, signal?: AbortSignal): Promise<string | undefined> {
     let ticketNumber: string | undefined;
     if (ok) {
       try {
@@ -1101,10 +1113,15 @@ export class TicketingApiClient {
       try {
         const { storage } = await import('../storage');
         const log = await storage.getCallLogByCallSid(callSid);
+        // A caller that cancelled during the lookup gets no write.
+        signal?.throwIfAborted();
         if (log && !log.ticketNumber) {
-          await storage.updateCallLog(log.id, { ticketNumber: String(ticketNumber) });
+          const update = { ticketNumber: String(ticketNumber) };
+          if (signal) await storage.updateCallLog(log.id, update, { signal });
+          else await storage.updateCallLog(log.id, update);
         }
       } catch (e) {
+        if (signal?.aborted) throw e;
         console.warn('[TICKETING API] raw-ticket writeback failed:', e);
       }
     }

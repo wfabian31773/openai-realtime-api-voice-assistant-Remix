@@ -56,12 +56,17 @@ export interface UrgentTransferSmsOptions {
 
 /** The time line at the top of the text, in the practice's own time zone. */
 export function urgentAlertTime(now: Date = new Date()): string {
-  return now.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: 'America/Los_Angeles',
-  });
+  // Node's ICU puts a NARROW NO-BREAK SPACE (U+202F) before AM/PM. It is not in
+  // the GSM-7 alphabet, so one such character turns a whole text into UCS-2:
+  // 67 characters a segment instead of 153 (on-call texts, 2026-12-13).
+  return now
+    .toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'America/Los_Angeles',
+    })
+    .replace(/[\u202F\u00A0]/g, ' ');
 }
 
 /** The text the operator reads. Moved verbatim from `voiceAgentRoutes.ts`. */

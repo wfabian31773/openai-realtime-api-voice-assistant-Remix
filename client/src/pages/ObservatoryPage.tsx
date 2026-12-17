@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import apiClient from '@/lib/apiClient'
 import { describePipeline } from '@/lib/pipelineSplit'
 import { briefCorrectionNotice, briefNeighbours } from '@/lib/briefDayPicker'
@@ -220,6 +220,142 @@ interface BriefCategory {
   sampleReasons: string[]
   exampleCallIds: string[]
   proposal: string
+}
+type FixStage = 'none' | 'draft' | 'blocked' | 'clean_merge' | 'clean_wayne' | 'merged' | 'merged_unknown' | 'live' | 'closed'
+interface FixStatusRow {
+  stage: FixStage
+  pr: { number: number; title: string; url: string } | null
+  blockers: string[]
+  summary: string
+  mergedAt: string | null
+  effect: { before: number; after: number; daysBefore: number; daysAfter: number } | null
+}
+interface FixTrackerResponse {
+  configured: boolean
+  checkedAt: string
+  error?: string
+  partial?: boolean
+  byCategory: Record<string, FixStatusRow>
+}
+const FIX_STAGE_STYLE: Record<FixStage, { label: string; cls: string }> = {
+  none: { label: 'No fix yet', cls: 'bg-red-500/15 text-red-600' },
+  closed: { label: 'Fix closed', cls: 'bg-red-500/15 text-red-600' },
+  draft: { label: 'Fix drafting', cls: 'bg-slate-500/15 text-muted-foreground' },
+  blocked: { label: 'Fix in review', cls: 'bg-amber-500/15 text-amber-600' },
+  clean_merge: { label: 'Clean, merging', cls: 'bg-emerald-500/15 text-emerald-600' },
+  clean_wayne: { label: 'Clean, your call', cls: 'bg-blue-500/15 text-blue-600' },
+  merged: { label: 'Merged, not live', cls: 'bg-blue-500/15 text-blue-600' },
+  merged_unknown: { label: 'Merged, live unknown', cls: 'bg-slate-500/15 text-muted-foreground' },
+  live: { label: 'Live', cls: 'bg-emerald-500/15 text-emerald-600' },
+}
+interface ProofSummary {
+  kind: 'text' | 'call'
+  buildSha: string | null
+  finishedAt: string
+  passes: number
+  stillFails: number
+  notReplayable: number
+  pending?: number
+}
+interface ProofsResponse {
+  configured: boolean
+  off: string | null
+  phoneConfigured?: boolean
+  phoneOff?: string | null
+  phoneUnprovable?: string[]
+  byKind: Record<string, ProofSummary>
+}
+function proofText(p: ProofSummary | undefined, kind: 'text' | 'call'): string {
+  const how = kind === 'text' ? 'Text replay' : 'Proof call'
+  if (!p) return `${how}: not run yet`
+  if (p.pending) return `${how}: placed, waiting for the call to be graded`
+  const graded = p.passes + p.stillFails
+  const build = p.buildSha ? ` (live ${p.buildSha.slice(0, 7)}, ${new Date(p.finishedAt).toLocaleDateString()})` : ''
+  if (!graded) return `${how}${build}: calls could not be replayed`
+  const missed = p.notReplayable ? `, ${p.notReplayable} could not be replayed` : ''
+  return `${how}${build}: passes ${p.passes} of ${graded}${missed}`
+}
+/** Evaluate, adjust, PROVE (Wayne 2026-12-13): the finding's own calls replayed against the live agent. */
+function errorMessage(e: unknown): string {
+  const m = (e as { response?: { data?: { message?: string } } })?.response?.data?.message
+  return m ?? 'could not place the call'
+}
+function ProofLine({ categoryKey, proofs, hasCalls }: { categoryKey: string; proofs: ProofsResponse | undefined; hasCalls: boolean }) {
+  const qc = useQueryClient()
+  const run = useMutation({
+    mutationFn: async () => (await apiClient.post('/observatory/proofs/text', { categoryKey })).data,
+    // A replay takes a few minutes: refresh then, and give the button back.
+    onSettled: () =>
+      setTimeout(() => {
+        void qc.invalidateQueries({ queryKey: ['obs-proofs'] })
+        run.reset()
+      }, 3 * 60 * 1000),
+  })
+  // One real call on the operator line; the lane treats it as a test.
+  const dial = useMutation({
+    mutationFn: async () => (await apiClient.post('/observatory/proofs/call', { categoryKey })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['obs-proofs'] }),
+  })
+  // Give the button back once the placed call has been graded.
+  const callPending = Boolean(proofs?.byKind[`${categoryKey}|call`]?.pending)
+  const wasPending = useRef(false)
+  useEffect(() => {
+    // Only on the pending -> graded edge, never before the refetch shows it pending.
+    if (wasPending.current && !callPending && dial.isSuccess) dial.reset()
+    wasPending.current = callPending
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [callPending])
+  if (!proofs) return null
+  const text = proofs.byKind[`${categoryKey}|text`]
+  const call = proofs.byKind[`${categoryKey}|call`]
+  const ok = (p: ProofSummary | undefined) => (p && p.passes + p.stillFails > 0 ? (p.stillFails ? 'text-red-600' : p.notReplayable ? 'text-amber-600' : 'text-green-700') : 'text-muted-foreground')
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      <span className="font-medium">Proof:</span>
+      <span className={ok(text)}>{proofText(text, 'text')}</span>
+      <span className="text-muted-foreground">·</span>
+      <span className={ok(call)}>{proofText(call, 'call')}</span>
+      {!hasCalls ? null : proofs.configured ? (
+        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={run.isPending || run.isSuccess} onClick={() => run.mutate()}>
+          {run.isPending ? 'Starting…' : run.isSuccess ? 'Replaying…' : 'Replay in text'}
+        </Button>
+      ) : (
+        <span className="text-muted-foreground">(off: {proofs.off})</span>
+      )}
+      {run.isError && <span className="text-red-600">could not start</span>}
+      {hasCalls && proofs.phoneConfigured && !proofs.phoneUnprovable?.includes(categoryKey.slice(categoryKey.indexOf(':') + 1)) ? (
+        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={dial.isPending || dial.isSuccess || Boolean(call?.pending)} onClick={() => dial.mutate()}>
+          {dial.isPending ? 'Dialing…' : dial.isSuccess || call?.pending ? 'Call placed' : 'Prove by phone'}
+        </Button>
+      ) : null}
+      {dial.isError && <span className="text-red-600">{errorMessage(dial.error)}</span>}
+      {dial.isSuccess && typeof dial.data?.message === 'string' && <span className="text-muted-foreground">{dial.data.message}</span>}
+    </p>
+  )
+}
+function FixLine({ fix, tracker }: { fix: FixStatusRow | undefined; tracker: FixTrackerResponse | undefined }) {
+  if (!tracker) return null
+  if (!tracker.configured)
+    return <p className="mt-1.5 text-xs text-muted-foreground">Fix status: GitHub link not set up (OBSERVATORY_GITHUB_TOKEN).</p>
+  if (tracker.error) return <p className="mt-1.5 text-xs text-red-600">Fix status unavailable: {tracker.error}</p>
+  const f: FixStatusRow = fix ?? { stage: 'none', pr: null, blockers: [], summary: 'No fix PR yet. The fix loop owes one.', mergedAt: null, effect: null }
+  const st = FIX_STAGE_STYLE[f.stage]
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+      <span className={`rounded px-1.5 py-0.5 font-medium ${st.cls}`}>{st.label}</span>
+      {f.pr ? (
+        <a href={f.pr.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+          PR #{f.pr.number} →
+        </a>
+      ) : null}
+      <span className="text-muted-foreground">{f.summary}</span>
+      {f.effect && (
+        <span className="font-medium">
+          Fails/day {f.effect.before} before → {f.effect.after} after ({f.effect.daysAfter}d)
+        </span>
+      )}
+    </p>
+  )
 }
 interface DailyBriefPayload {
   briefDate: string
@@ -2079,6 +2215,17 @@ function DailyBriefTab() {
     staleTime: 5 * 60 * 1000,
     placeholderData: keepPreviousData,
   })
+  const proofs = useQuery<ProofsResponse>({
+    queryKey: ['obs-proofs'],
+    queryFn: async () => (await apiClient.get('/observatory/proofs')).data,
+    refetchInterval: 2 * 60 * 1000,
+  })
+  const fixes = useQuery<FixTrackerResponse>({
+    queryKey: ['obs-fix-tracker'],
+    queryFn: async () => (await apiClient.get('/observatory/fix-tracker')).data,
+    refetchInterval: 2 * 60 * 1000,
+    staleTime: 60 * 1000,
+  })
   if (brief.isLoading)
     return <p className="text-sm text-muted-foreground">Generating the brief (first view of the day computes it)…</p>
   if (brief.isError)
@@ -2208,8 +2355,17 @@ function DailyBriefTab() {
       {/* Categorized failures with proposals */}
       <div>
         <h3 className="mb-1.5 text-sm font-medium">
-          The work list — every critical-fail category, studied, with its proposed fix
+          The work list — every critical-fail category, studied, with its fix and where that fix stands
         </h3>
+        {fixes.data?.configured && !fixes.data.error && (
+          <p className="mb-1.5 text-xs text-muted-foreground">
+            {(() => {
+              const stages = t.categories.map((c) => fixes.data!.byCategory[c.key]?.stage ?? 'none')
+              const n = (xs: FixStage[]) => stages.filter((s) => xs.includes(s)).length
+              return `${n(['none', 'closed'])} with no fix PR · ${n(['draft', 'blocked'])} in progress · ${n(['clean_merge', 'clean_wayne'])} clean · ${n(['merged', 'merged_unknown'])} merged, not confirmed live · ${n(['live'])} live. Checked ${new Date(fixes.data!.checkedAt).toLocaleTimeString()}.${fixes.data!.partial ? ' Some older PRs were not read: a few old fixes may be missing.' : ''}`
+            })()}
+          </p>
+        )}
         <div className="space-y-2">
           {t.categories.map((c) => {
             const bC = catFrom(base, c.key)
@@ -2231,6 +2387,8 @@ function DailyBriefTab() {
                   <span className="font-medium text-primary">Proposal: </span>
                   {c.proposal}
                 </p>
+                <FixLine fix={fixes.data?.byCategory[c.key]} tracker={fixes.data} />
+                <ProofLine categoryKey={c.key} proofs={proofs.data} hasCalls={c.exampleCallIds.length > 0} />
                 {c.sampleReasons.length > 0 && (
                   <div className="mt-1.5 text-xs text-muted-foreground">
                     {c.sampleReasons.map((r, i) => (

@@ -14,6 +14,14 @@
  * notice can never name a number the rotation does not use), to save it as
  * "On Call Service", and Wayne's number. The email carries a vCard.
  *
+ * HOW IT WORKS (v333). The email has a "How it works" section and the text one
+ * how-to sentence, so the provider knows how to operate the on-call system
+ * before the first page: the text comes first, then the call; any key takes
+ * the patient; a hang-up without a key is a decline. Item 3 follows the "Call
+ * patient" button: offered when patientCallerId(env) (ON_CALL_PATIENT_CALLER_ID,
+ * read at boot) names a number, otherwise the "Taken? Tap" link. The text is
+ * GSM-7 (toGsm7) and at most 4 segments: AT&T rejects long texts (30019).
+ *
  *   ON_CALL_NOTICE_MODE          off (default) | test | live. Independent of
  *                                ON_CALL_ROTATION_MODE, so a notice can be
  *                                tested before the rotation goes live.
@@ -53,6 +61,8 @@
  * Nothing here carries patient data: the notice is about a shift.
  */
 import { e164, callerIdFrom } from "./config";
+import { toGsm7 } from "./onCallText";
+import { patientCallerId } from "./patientCallback";
 import {
   activeOverride,
   addDays,
@@ -101,6 +111,8 @@ export interface NoticeConfig {
   /** Levers read with a default because what was set could not be used. */
   warnings: string[];
   disabledBecause?: string;
+  /** The on-call texts offer "Call patient" (patientCallerId names a number); always set by readNoticeConfig. */
+  callPatient?: boolean;
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -121,7 +133,8 @@ export function readNoticeConfig(env: Env = process.env): NoticeConfig {
     if (p) contactPhone = p;
     else warnings.push(`ON_CALL_NOTICE_CONTACT_PHONE is not a phone number; using the default`);
   }
-  const base = { sendHourPt, contactName, contactPhone, warnings };
+  const callPatient = Boolean(patientCallerId(env));
+  const base = { sendHourPt, contactName, contactPhone, warnings, callPatient };
   const off = (disabledBecause?: string): NoticeConfig => ({
     mode: "off",
     callNumber: "",
@@ -368,6 +381,8 @@ export interface NoticeContent {
   contactName: string;
   contactPhone: string;
   test: boolean;
+  /** The on-call texts carry "Call patient" rather than "Taken? Tap". */
+  callPatient?: boolean;
 }
 
 /** "Dr. Name": the name as on file, with "Dr." in front when it has none. */
@@ -382,13 +397,32 @@ function numbersSentence(c: Pick<NoticeContent, "callNumber" | "textNumber">): s
     : `Calls from the on-call service will come from ${formatUsPhone(c.callNumber)} and texts from ${formatUsPhone(c.textNumber)}.`;
 }
 
+export const SMS_HOW_IT_WORKS = "How it works: we text the patient details, then call you. Press any key on our call to take the patient.";
+
+/** GSM-7 throughout (a name with an accent or a curly apostrophe would make it UCS-2); the [TEST] tag is added after, as toGsm7 would turn its brackets into parentheses. */
 export function noticeSms(c: NoticeContent): string {
   const save = c.callNumber === c.textNumber ? "Please save it" : "Please save both";
-  return (
-    `${c.test ? "[TEST] " : ""}Azul Vision On-Call: Hi ${greetingName(c.providerName)}, you're on call starting ${formatShiftStart(c.startsAt)}. ` +
-    `${numbersSentence(c)} ${save} as a contact named "${CONTACT_LABEL}". ` +
-    `Need anything? ${c.contactName}: ${formatUsPhone(c.contactPhone)}.`
+  const body = toGsm7(
+    `Azul Vision On-Call: Hi ${greetingName(c.providerName)}, you're on call starting ${formatShiftStart(c.startsAt)}. ` +
+      `${numbersSentence(c)} ${save} as a contact named "${CONTACT_LABEL}". ` +
+      `${SMS_HOW_IT_WORKS} ` +
+      `Need anything? ${c.contactName}: ${formatUsPhone(c.contactPhone)}.`,
   );
+  return `${c.test ? "[TEST] " : ""}${body}`;
+}
+
+/** The email's "How it works" items; only item 3 depends on "Call patient". */
+export function howItWorksItems(callPatient: boolean): string[] {
+  return [
+    `When a patient needs you, "${CONTACT_LABEL}" texts you first with the ticket number, the callback number and the patient's details. Then the service calls you from the same number.`,
+    "On the call, press any key to take the patient (any key counts, including # and *). If you pick up and do not press a key, it counts as declined and the next provider is paged.",
+    callPatient
+      ? 'Texts after the first one (a reminder, or when a patient is passed on to you) carry a "Call patient" link. Tap it and the service calls the patient from the clinic number. When the patient answers, the service calls you; press any key to join. Your own number is never shown to the patient. Tapping the link also takes the patient and stops further paging, so you do not need to press a key on the call too.'
+      : 'Texts after the first one carry a "Taken? Tap" link. If you call the patient back yourself, tap it so nobody else is paged.',
+    "If you take a live transfer and the patient hangs up first, stay on the line. After the tone, say anything staff need to do for the patient (up to 2 minutes). It is added to the ticket. If there is nothing to add, just hang up.",
+    'If the caller speaks Spanish, the text says "Caller speaks SPANISH".',
+    "If a text does not reach you, we send a short backup text with the ticket number and callback number. If no text reaches you, the call says so and reads you the callback number after you press a key.",
+  ].map((item, i) => `${i + 1}. ${item}`);
 }
 
 /** vCard 3.0, CRLF line ends, for the On Call Service contact. */
@@ -421,6 +455,8 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 }
 
+const HOW_IT_WORKS_HEADING = "How it works";
+
 export function noticeEmail(c: NoticeContent): NoticeEmail {
   const when = formatShiftStart(c.startsAt);
   const tag = c.test ? "[TEST] " : "";
@@ -434,13 +470,20 @@ export function noticeEmail(c: NoticeContent): NoticeEmail {
     numbersSentence(c),
     `Please save ${c.callNumber === c.textNumber ? "it" : "both"} as a contact named "${CONTACT_LABEL}" so you recognise the on-call service when it calls or texts. The attached card (${VCARD_FILENAME}) adds it in one tap.`,
     "",
+    HOW_IT_WORKS_HEADING,
+    ...howItWorksItems(c.callPatient === true),
+    "",
     `Need anything? ${c.contactName}: ${formatUsPhone(c.contactPhone)}.`,
     "",
     "Azul Vision",
   ];
   const html =
     `<div style="font-family: Arial, sans-serif; font-size: 15px; line-height: 1.5;">` +
-    lines.map((l) => (l ? `<p style="margin: 0 0 4px;">${escapeHtml(l)}</p>` : "<br>")).join("") +
+    lines
+      .map((l) =>
+        !l ? "<br>" : l === HOW_IT_WORKS_HEADING ? `<p style="margin: 0 0 4px;"><b>${escapeHtml(l)}</b></p>` : `<p style="margin: 0 0 4px;">${escapeHtml(l)}</p>`,
+      )
+      .join("") +
     `</div>`;
   return {
     subject,
@@ -637,6 +680,7 @@ export async function sendShiftNotice(shift: ShiftStart, o: SendNoticeOptions): 
     contactName: cfg.contactName,
     contactPhone: cfg.contactPhone,
     test,
+    callPatient: cfg.callPatient === true,
   };
 
   // Where each channel goes, decided before anything is locked or sent.

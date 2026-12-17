@@ -2795,16 +2795,76 @@ import { callEnvironment } from "./callRecord";
  * warm transfer briefing say when the caller speaks Spanish. Above v324
  * (main). MIGRATION: migrations/add_on_call_take_link.sql (adds kind 'link').
  *
- * v326 on-call-interpreter (Wayne, 2026-12-12: "an internal solution to this
+ * v327 on-call-text-short (Wayne, 2026-12-13, after Dr. Pabalan got the calls
+ * but none of the texts): every on-call text is plain GSM-7, one short line
+ * per fact, at most 4 segments (onCall/onCallText.ts); Twilio refused all five
+ * of his texts at 11 or more segments (error 30019, AT&T). Each text carries a
+ * delivery-status callback (onCall/smsStatus.ts) and a refused one is followed
+ * by one short fallback text; the provider call reads the callback number
+ * aloud instead of saying the details are in a text. No migration. Above v325
+ * (live); v326 is held by an open PR.
+ *
+ * v328 visit-readout-not-diagnosis (Observatory, 2026-12-14): the live "No
+ * Medical Diagnoses" guardrail stops cutting appointment readouts such as
+ * "You have a cataract consult with Dr. …" (a condition word followed by a
+ * visit noun), and "it sounds like you have a question about …". No
+ * migration. Above v327 (main); v326 is held by an open PR.
+ *
+ * v330 not-known-before-the-ask (overnight pass, 2026-12-15): a refill the
+ * surgery or optical line files into Technicians with "not known" for the
+ * drug or the pharmacy is asked once, as an empty field is; after that one
+ * ask "not known" files (tools/medicationAsk.ts). No migration. Above v328
+ * (main); v326 and v329 are held by open PRs.
+ *
+ * v331 on-call-call-patient (Wayne, 2026-12-15): the on-call text carries a
+ * "Call patient" link in place of "Taken" (onCall/patientCallback.ts). A tap takes
+ * the patient as Taken does, then calls the PATIENT from the clinic number
+ * (ON_CALL_PATIENT_CALLER_ID) with machine detection; only a live answer rings
+ * the provider, who presses a key to join. 3 patient calls, then the patient
+ * is texted to call back. Dormant until ON_CALL_PATIENT_CALLER_ID is set. No
+ * migration. Above v330 (main); v326 is held by an open PR. (Was v329 on its PR.)
+ *
+ * v332 callback-yes-in-the-sentence (Observatory fix loop, 2026-12-15): a yes
+ * to the sentence that reads the callback number back confirms it, even when
+ * another sentence of the same turn names an office, a ticket or an order
+ * (tools/spokenCallback.ts). The
+ * filing gate stops asking for a number the caller already confirmed. No
+ * migration. Above v331 (main); v326 is held by an open PR.
+ *
+ * v333 day-before-howto (Wayne, 2026-12-15): the day-before on-call notice
+ * tells the provider how the on-call system works (onCall/dayBeforeNotice.ts):
+ * the email gets a "How it works" section, the text one how-to sentence and
+ * stays GSM-7 within 4 segments. Item 3 names the "Call patient" link when
+ * ON_CALL_PATIENT_CALLER_ID is set, the "Taken? Tap" link otherwise. No
+ * migration. Above v332 (main); v326 is held by an open PR.
+ *
+ * v335 records-nameless-close (Wayne, 2026-12-16): a records request refused
+ * for no patient name ends on a fixed close and never tells the caller to call
+ * back with the name (tools/medicalRecordsTools.ts NAMELESS_RECORDS_CLOSE).
+ * Still no ticket. No migration. Above v333 (main); v334 is claimed by the
+ * overnight pass's unpushed patch, v326 by an open PR.
+ *
+ * v336 hub-booking-office (overnight pass, 2026-12-17): a booking the surgery
+ * or tech line redirects to the HVA Hub asks once for the office when neither
+ * the caller nor the record holds one, then files whatever it has
+ * (tools/hubBookingOffice.ts). No migration. Above v335 (main); v326 is held
+ * by an open PR.
+ *
+ * v337 prescriber-ask-once (Observatory fix loop, 2026-12-17): file_tech_ticket
+ * no longer sends the agent back for a prescriber the caller already said they
+ * do not know (tools/techTools.ts PRESCRIBER_NOTE). No migration. Above v336
+ * (main); v326 is held by an open PR.
+ *
+ * v338 on-call-interpreter (Wayne, 2026-12-12: "an internal solution to this
  * language barrier"): when the on-call doctor accepts a caller who spoke
  * Spanish, our own agent joins the conference as a translate-only
  * interpreter (onCall/interpreter.ts, interpreterStream.ts) and its words go
  * on the call record under INTERPRETER. Off unless ON_CALL_INTERPRETER_NUMBER
  * is set and that number's Voice URL is /voice/on-call/interpreter. Above
- * v325 (main). No migration.
+ * v337 (main). No migration. (Was v326 on its PR.)
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v326-on-call-interpreter-20261212";
+  "voice-runtime-v338-on-call-interpreter-20261217";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
