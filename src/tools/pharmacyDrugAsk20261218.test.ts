@@ -94,6 +94,8 @@ describe('who is a pharmacy caller', () => {
   it.each([
     'The caller is a CVS pharmacist asking about a prescription',
     'Caller is from the pharmacy about a prior authorization',
+    'Caller is a pharmacy technician calling about a refill',
+    'The caller is the pharmacy.',
     'La farmacia esta llamando por una receta',
   ])('%s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(true);
@@ -140,6 +142,9 @@ describe('who is not asked', () => {
     // Codex P2 on #624 r4: only pharmacy roles stand between the pharmacy and "calling".
     'A pharmacy customer is calling about insurance coverage',
     'Pharmacy delivery driver calling about a missed drop-off',
+    // Codex P2 on #624 r5: the same patient in the "caller is" form.
+    'Caller is a pharmacy customer calling about insurance coverage',
+    'The caller is a CVS pharmacy patient asking about a refill',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });

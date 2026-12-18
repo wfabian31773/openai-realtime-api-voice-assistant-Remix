@@ -228,6 +228,10 @@ const PHARMACY_SAYS_IT_IS_CALLING =
   String.raw`(?:\s+(?:staff|team|desk|department|line))?` +
   String.raw`(?:\s+(?:technician|tech|pharmacist|representative|rep)(?:\s+[\w'’-]+)?)?` +
   String.raw`(?:\s+(?:is|are|was))?(?:\s+(?:also|again|now|currently|back))?\s+calling\b`;
+/** The pharmacy (or its staff) as the whole noun: not "a pharmacy customer". */
+const PHARMACY_ROLE_ENDS =
+  String.raw`(?:pharmacist|pharmacy(?:\s+(?:staff|technician|tech|representative|rep|team))?)` +
+  String.raw`(?=\s*(?:[.,;:!?]|$)|\s+(?:about|regarding|calling|asking|on|for|with|who|and|to)\b)`;
 const A_PHARMACY_CALLER = new RegExp(
   [
     // "Walmart pharmacy calling", "CVS Pharmacy pharmacist Sam calling", "RX Advocate calling",
@@ -236,8 +240,9 @@ const A_PHARMACY_CALLER = new RegExp(
     String.raw`${OPENING}${PHARMACY_SAYS_IT_IS_CALLING}`,
     // "Calling from CVS pharmacy about ..."
     String.raw`${OPENING}calling\s+from\s+(?:\w+\s+){0,4}pharmac(?:y|ies)\b`,
-    // "The caller is a CVS pharmacist", "Caller is from the pharmacy".
-    String.raw`\bthe\s+caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}pharmac(?:y|ist)\b|^[^\p{L}]*caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}pharmac(?:y|ist)\b`,
+    // "The caller is a CVS pharmacist", "Caller is from the pharmacy about ...": the
+    // pharmacy word must end the phrase, so "caller is a pharmacy customer" is not one (Codex #624 r5).
+    String.raw`(?:\bthe\s+|^[^\p{L}]*)caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}${PHARMACY_ROLE_ENDS}`,
     // "La farmacia esta llamando ..."
     String.raw`${OPENING}farmacia(?:\s+(?:esta|estan))?\s+llamando\b`,
   ].join('|'),
