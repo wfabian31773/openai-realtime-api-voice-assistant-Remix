@@ -132,6 +132,11 @@ describe('who is not asked', () => {
     'Patient spoke with a pharmacy technician about insurance coverage',
     'Patient spoke with a pharmacy advocate about insurance coverage',
     'Patient spoke with an RX advocate about insurance coverage',
+    // Codex P2 on #624 r3: a reported call is not the current caller.
+    'Patient received a call from CVS pharmacy about insurance coverage',
+    'Patient says the pharmacy is calling her every day about the drops',
+    'She was calling from the pharmacy parking lot about her refill',
+    'Wants the drops refilled. CVS pharmacy calling her has not helped',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });
