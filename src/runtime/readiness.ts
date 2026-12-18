@@ -2892,9 +2892,17 @@ import { callEnvironment } from "./callRecord";
  * done at our facilities but blephs are done at the surgery center"): a LASIK
  * visit's schedule time is read again; blephs stay date-only. No migration.
  * Above v343 (main).
+ *
+ * v345 exam-room-interpreter (Wayne, 2026-12-17): a browser page left open on
+ * the exam-room computer (/voice/interpreter/room/<link>) interprets any
+ * language through the room's own mic and speaker; the scribe starts and
+ * stops it from /voice/interpreter/scribe/<link> and reads the live English
+ * transcript. Signed links per room, words held in memory only (15 min after
+ * stop). Off unless EXAM_ROOM_INTERPRETER_SECRET (32+ chars) and
+ * OPENAI_API_KEY are set. No migration. Above v344 (main). (Was v341 on its PR.)
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v344-lasik-time-is-real-20261218";
+  "voice-runtime-v345-exam-room-interpreter-20261218";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

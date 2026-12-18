@@ -68,6 +68,8 @@ const ALLOWED_OPEN_GETS: Record<string, string> = {
     'The texted booking page; the 256-bit token is the credential and nothing from the record shows before the date of birth matches (v211).',
   '${ON_CALL_TAKE_PATH}/:token':
     'The "Taken" button page from the on-call text; the HMAC-signed token names only an escalation id and level, the page shows no call, caller or patient data, and only its POST takes the patient (v325).',
+  '${EXAM_ROOM_PATH}/:role/:token':
+    'The exam room interpreter\'s room and scribe pages; the HMAC-signed link names only a room and is the credential, the page itself carries no call, caller or patient data, and the words heard come only through its POST to holders of the same link (2026-12-17).',
   '${ON_CALL_CALL_PATIENT_PATH}/:token':
     'The "Call patient" button page from the on-call text; the HMAC-signed token names only an escalation id and level, the page shows no call, caller or patient data, and only its POST takes the patient and starts the clinic-line call (v329).',
 };
