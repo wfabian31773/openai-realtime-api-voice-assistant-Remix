@@ -509,7 +509,7 @@ function gradeQuestionRepetition(input: DeterministicGraderInput): GraderResult 
 const TRANSFER_PROMISE =
   /(?:transfer|connect) you|one moment while i (?:connect|transfer)|putting you through/g;
 const TRANSFER_REFUSAL =
-  /\b(?:not able to|unable to|can'?t|cannot|won'?t|will not|do not|don'?t|never)\b/g;
+  /\b(?:not able to|unable to|can'?t|cannot|won'?t|will not|do not|don'?t|never|wasn'?t able to|was not able to)\b/g;
 /** Anything that ends a refusal's reach: the contrast that revokes it, or a
  *  fresh affirmative intent that starts a new promise after it. */
 const REFUSAL_CANCELLED =
@@ -569,6 +569,45 @@ function promisesATransfer(transcript: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * A CALLER WHO ONLY ASKS FOR A PERSON, ON A LINE THAT CAN TRANSFER.
+ * Observatory `pcp:human_request_deflection` (briefs of 2026-12-15/16).
+ *
+ * The operator's rule on the PCP line: a request that names only a person is
+ * not a ticket (src/pcp/refusals.ts, no_request_stated). When no one can be
+ * put through (the lunch closure, a patient who is not eligible for a
+ * hand-over), the runtime refuses the hand-over or the filing with
+ * `refused: 'no_request_stated'`, offers a message once, and files nothing
+ * unless the caller says what they need. The grader still called that "the
+ * deflection loop": 18 of 25 PCP criticals in the 14 days to 2026-12-18.
+ *
+ * Affirmative evidence only, all of it required:
+ *   - the runtime refused for exactly that reason (the tool timeline says so);
+ *   - EVERY caller line is a human request or a bare yes/no/hello, so a
+ *     caller who named a subject ("Billing.", "I need a callback") stays red;
+ *   - the agent offered to take a message and promised no transfer.
+ */
+const BARE_FILLER_LINE = /^(?:(?:yes|yeah|yep|no|nope|ok|okay|hello|hi|hey|uh|um|hmm|sure|please)[\s,.!?]*)+$/i;
+
+function runtimeRefusedForNoRequest(timeline: unknown): boolean {
+  const events = (timeline as { events?: unknown } | null | undefined)?.events;
+  if (!Array.isArray(events)) return false;
+  return events.some((e) => {
+    const outcome = (e as { outcome?: unknown } | null)?.outcome;
+    return !!outcome && typeof outcome === 'object' && (outcome as Record<string, unknown>).refused === 'no_request_stated';
+  });
+}
+
+function askedOnlyForAPersonAndWasOfferedAMessage(input: DeterministicGraderInput, callerLines: string[]): boolean {
+  if (!runtimeRefusedForNoRequest(input.toolTimeline)) return false;
+  const said = callerLines.map((l) => l.replace(/^\s*(?:caller|patient|user)\s*:\s*/i, '').trim()).filter(Boolean);
+  if (said.length === 0) return false;
+  if (!said.every((l) => isHumanRequest(l) || BARE_FILLER_LINE.test(l))) return false;
+  if (promisesATransfer(input.transcript)) return false;
+  const agentText = input.transcript.split('\n').filter((l) => /^agent:/i.test(l.trim())).join(' ').toLowerCase();
+  return /take (?:a |your |down )?(?:message|information|details)/.test(agentText);
 }
 
 /** SEV-1 2026-07-30: ~40 calls/day demanded a human 2+ times and got an
@@ -665,6 +704,15 @@ function gradeHumanRequestDeflection(input: DeterministicGraderInput): GraderRes
   }
 
   const resolved = handedOver(input) || Boolean(input.ticketNumber);
+  if (!resolved && askedOnlyForAPersonAndWasOfferedAMessage(input, callerLines)) {
+    return {
+      grader: 'human_request_deflection',
+      pass: true,
+      score: 0.9,
+      reason: `Caller asked for a human ${requests}× and never said what for; the runtime's ask-once rule offered a message (nothing to file)`,
+      metadata: { humanRequests: requests, threshold, personOnly: true, refused: 'no_request_stated' },
+    };
+  }
   return {
     grader: 'human_request_deflection',
     pass: resolved,
