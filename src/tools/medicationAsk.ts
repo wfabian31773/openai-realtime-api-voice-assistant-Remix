@@ -219,7 +219,6 @@ const A_PHARMACY_CALLER = new RegExp(
     // "Walmart pharmacy calling", "a pharmacy is calling"; never "the pharmacy has not called her".
     String.raw`\bpharmac(?:y|ies|ist)${UP_TO_3_PLAIN_WORDS}\s+calling\b`,
     String.raw`\b(?:calling|calls?|called)\s+from\s+(?:\w+\s+){0,4}pharmac(?:y|ies)\b`,
-    String.raw`\bpharmac(?:y|ies)\s+(?:technician|tech|staff|representative|rep)\b`,
     // "the caller is a CVS pharmacist", "caller is from the pharmacy"; never "she is going to the pharmacy".
     String.raw`\bcaller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}pharmac(?:y|ist)\b`,
     String.raw`\b(?:rx|pharmacy)\s+advocate\b`,

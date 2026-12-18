@@ -123,6 +123,8 @@ describe('who is not asked', () => {
     'She is going to the pharmacy tomorrow and needs the refill sent',
     'The pharmacy is not calling her back about the drops',
     'La farmacia no me ha llamado',
+    // Codex P2 on #624: a pharmacy's staff named only as someone the patient spoke to.
+    'Patient spoke with a pharmacy technician about insurance coverage',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });
