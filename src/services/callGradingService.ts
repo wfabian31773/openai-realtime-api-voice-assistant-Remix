@@ -604,7 +604,9 @@ const PERSON_ASK_WORDS =
 function isPersonOnlyLine(line: string): boolean {
   if (BARE_FILLER_LINE.test(line)) return true;
   if (!isHumanRequest(line)) return false;
-  return line.replace(PERSON_ASK_WORDS, ' ').replace(/[^a-z0-9]+/gi, '') === '';
+  // Any letter or digit left, in any script, is something the caller said
+  // beyond asking for a person (Codex review of #626: "Representative, 我要预约").
+  return line.replace(PERSON_ASK_WORDS, ' ').replace(/[^\p{L}\p{N}]+/gu, '') === '';
 }
 
 /**

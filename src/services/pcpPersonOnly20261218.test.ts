@@ -102,6 +102,10 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
     expect(grade(t).pass).toBe(false);
   });
 
+  it('a reason in another script stays red', () => {
+    expect(grade(said('Representative, 我要预约', 'Representative.')).pass).toBe(false);
+  });
+
   it('without the runtime refusal in the timeline it stays red', () => {
     const r = grade(said('Representative.', 'Representative.'), { events: [] });
     expect(r.pass).toBe(false);
