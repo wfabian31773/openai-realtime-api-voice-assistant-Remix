@@ -155,6 +155,9 @@ describe('who is not asked', () => {
     // Codex P2s on #624 r7.
     'Calling from the pharmacy parking lot about my refill',
     'Patient says the caller is a CVS pharmacist asking about insurance',
+    // Codex P2 on #624 r8.
+    'Pharmacist not calling me back about my refill',
+    'Pharmacy technician never calling back about the drops',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });

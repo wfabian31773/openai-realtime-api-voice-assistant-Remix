@@ -231,10 +231,12 @@ const PHARMACY_NAME_WORDS =
  * calling", "Patient says ...") cannot come first (Codex #624 r6).
  */
 const OPENING = String.raw`^[^\p{L}\p{N}]*(?:(?!${NOT_A_PHARMACY_SUBJECT}\b)[\w'’-]+\s+)?(?:${PHARMACY_NAME_WORDS}\s+){0,5}?`;
+/** A staff member's name, never a negation ("pharmacist not calling", Codex #624 r8). */
+const A_NAME = String.raw`(?:\s+(?!(?:not|never|no|isn|isnt|wasn|wasnt|hasn|hasnt|didn|didnt|doesn|doesnt|won|wont|stopped)\b)[\w'’-]+)?`;
 const PHARMACY_SAYS_IT_IS_CALLING =
-  String.raw`(?:pharmac(?:y|ies)|pharmacist(?:\s+[\w'’-]+)?|rx\s+advocate)` +
+  String.raw`(?:pharmac(?:y|ies)|pharmacist${A_NAME}|rx\s+advocate)` +
   String.raw`(?:\s+(?:staff|team|desk|department|line))?` +
-  String.raw`(?:\s+(?:technician|tech|pharmacist|representative|rep)(?:\s+[\w'’-]+)?)?` +
+  String.raw`(?:\s+(?:technician|tech|pharmacist|representative|rep)${A_NAME})?` +
   String.raw`(?:\s+(?:is|are|was))?(?:\s+(?:also|again|now|currently|back))?\s+calling\b`;
 /** The pharmacy (or its staff) as the whole noun: not "a pharmacy customer". */
 const PHARMACY_ROLE_ENDS =
