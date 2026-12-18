@@ -125,6 +125,11 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
     expect(grade(t).pass).toBe(false);
   });
 
+  it('"I\'ll put you through" is a promise; the runtime\'s "not able to put you through" is not', () => {
+    const promised = said('Representative.', 'Representative.') + "\nAGENT: Sure, I'll put you through now.";
+    expect(grade(promised).pass).toBe(false);
+  });
+
   it('"I wasn\'t able to connect you" is a refusal, not a promise, on a ticket-only line too', () => {
     const results = callGradingService.runDeterministicGraders({
       callLogId: 'corpus',

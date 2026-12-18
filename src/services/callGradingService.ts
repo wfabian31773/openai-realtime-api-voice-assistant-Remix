@@ -507,7 +507,7 @@ function gradeQuestionRepetition(input: DeterministicGraderInput): GraderResult 
  * made later in the call.
  */
 const TRANSFER_PROMISE =
-  /(?:transfer|connect) you|one moment while i (?:connect|transfer)|putting you through/g;
+  /(?:transfer|connect) you|one moment while i (?:connect|transfer)|put(?:ting)? you through/g;
 const TRANSFER_REFUSAL =
   /\b(?:not able to|unable to|can'?t|cannot|won'?t|will not|do not|don'?t|never|wasn'?t able to|was not able to)\b/g;
 /** Anything that ends a refusal's reach: the contrast that revokes it, or a
