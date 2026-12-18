@@ -599,7 +599,7 @@ const BARE_FILLER_LINE = /^(?:(?:yes|yeah|yep|no|nope|ok|okay|hello|hi|hey|uh|um
  * review of #626).
  */
 const PERSON_ASK_WORDS =
-  /\b(?:i|i'm|i'd|we|need|want|wanna|would|like|can|could|may|please|just|to|with|a|an|the|me|get|let|speak|speaking|talk|talking|connect|transfer|put|through|someone|somebody|anyone|anybody|person|human|real|live|actual|representative|rep|operator|receptionist|front|desk|customer|service|agent|doctor|speaker|or|hi|hello|uh|um|yes|yeah|no|ok|okay)\b/gi;
+  /\b(?:i'm|i'd|i|we|need|trying|want|wanna|would|like|can|could|may|please|just|to|with|a|an|the|me|get|let|speak|speaking|talk|talking|connect|transfer|put|through|someone|somebody|anyone|anybody|person|human|real|live|actual|representative|rep|operator|receptionist|front|desk|customer|service|agent|doctor|speaker|or|hi|hello|uh|um|yes|yeah|no|ok|okay)\b/gi;
 
 function isPersonOnlyLine(line: string): boolean {
   if (BARE_FILLER_LINE.test(line)) return true;

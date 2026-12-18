@@ -102,6 +102,10 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
     expect(grade(t).pass).toBe(false);
   });
 
+  it("contractions are person-ask words (\"I'd like to speak to a representative\")", () => {
+    expect(grade(said("I'd like to speak to a representative.", "I'm trying to talk to a person.")).pass).toBe(true);
+  });
+
   it('a reason in another script stays red', () => {
     expect(grade(said('Representative, 我要预约', 'Representative.')).pass).toBe(false);
   });
