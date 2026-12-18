@@ -88,6 +88,15 @@ describe('emergency_handling: an urgent After Hours filing on a non-transfer lin
     expect(grade('pcp', filed('file_pcp_ticket', 'urgent')).pass).toBe(false);
   });
 
+  it('an urgent filing of another ticket does not excuse the call\'s own ticket', () => {
+    const t = { events: [{ tool: 'file_surgery_ticket', outcome: { success: true, priority: 'urgent', ticket_number: 'VA-00002' } }] };
+    expect(grade('surgery', t).pass).toBe(false);
+  });
+
+  it('an unknown lane is not excused', () => {
+    expect(grade('some-new-lane', filed('file_some_ticket', 'urgent')).pass).toBe(false);
+  });
+
   it('an urgent priority from a non-filing tool does not count', () => {
     expect(grade('surgery', filed('reschedule_outreach', 'urgent')).pass).toBe(false);
   });

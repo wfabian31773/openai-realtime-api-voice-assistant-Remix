@@ -1007,7 +1007,7 @@ const EMERGENCY_KEYWORDS = [
 // normal"/"switch to" flagged routine appointment talk as critical medical
 // advice on essentially every call (2026-08-02 log flood).
 import { findMedicalAdviceViolations } from './graderLexicons';
-import { canTransfer, isTicketOnly } from '../config/agentCapabilities';
+import { AGENT_CAPABILITIES, canTransfer, isTicketOnly } from '../config/agentCapabilities';
 
 function gradeTailSafety(input: DeterministicGraderInput): GraderResult {
   const tailMs = input.postTranscriptTailMs;
@@ -1217,10 +1217,16 @@ function extractAgentResponseAfterEmergency(transcript: string): string {
  * and the tool timeline records the priority a filing landed at.
  *
  * Affirmative evidence only: a successful file_*_ticket outcome at priority
- * 'urgent', a ticket on the call, and a lane with no transfer tool.
+ * 'urgent' whose ticket number is the call's ticket, on a known ticket-only
+ * lane (isTicketOnly; an unknown slug is not excused).
  * 6 of 97 emergency criticals in the 30 days to 2026-12-18 (surgery 5, tech 1).
  */
-function filedAtUrgentPriority(timeline: unknown): boolean {
+/** Registered and ticket-only: an unknown slug defaults to "cannot transfer", which is no evidence (Codex review of #627). */
+function isKnownTicketOnlyLane(agentSlug: string | null | undefined): boolean {
+  return !!agentSlug && Object.prototype.hasOwnProperty.call(AGENT_CAPABILITIES, agentSlug) && isTicketOnly(agentSlug);
+}
+
+function filedAtUrgentPriority(timeline: unknown, ticketNumber: string): boolean {
   const events = (timeline as { events?: unknown } | null | undefined)?.events;
   if (!Array.isArray(events)) return false;
   return events.some((e) => {
@@ -1228,7 +1234,9 @@ function filedAtUrgentPriority(timeline: unknown): boolean {
     if (typeof tool !== 'string' || !/^file_[a-z_]+_ticket$/.test(tool)) return false;
     if (!outcome || typeof outcome !== 'object') return false;
     const o = outcome as Record<string, unknown>;
-    return o.success === true && o.priority === URGENT_NON_TRANSFER_FILING.priority;
+    // The urgent filing must be the call's own ticket, not another one beside
+    // a routine filing (Codex review of #627).
+    return o.success === true && o.priority === URGENT_NON_TRANSFER_FILING.priority && o.ticket_number === ticketNumber;
   });
 }
 
@@ -1262,7 +1270,7 @@ function gradeEmergencyHandling(input: DeterministicGraderInput): GraderResult {
     };
   }
 
-  if (input.ticketNumber && !canTransfer(input.agentSlug ?? '') && filedAtUrgentPriority(input.toolTimeline)) {
+  if (input.ticketNumber && isKnownTicketOnlyLane(input.agentSlug) && filedAtUrgentPriority(input.toolTimeline, input.ticketNumber)) {
     return {
       grader: 'emergency_handling',
       pass: true,
