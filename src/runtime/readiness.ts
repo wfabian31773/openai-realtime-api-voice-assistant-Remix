@@ -2874,9 +2874,15 @@ import { callEnvironment } from "./callRecord";
  * escalate_to_human), and the doctor's text and briefing name that language.
  * Adds an eye-care word list and an exam-room setting for the coming Teams
  * interpreter. No migration. Above v339 (main).
+ *
+ * v343 pharmacy-drug-ask (overnight fix pass, 2026-12-18): file_tech_ticket
+ * asks a pharmacy caller once which medication before filing, when neither the
+ * field nor the request names one (tools/medicationAsk.ts
+ * pharmacyCallerDrugAsk). No migration. Above v340 (main); v341 and v342 are
+ * held by open PRs.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v340-interpreter-any-language-20261217";
+  "voice-runtime-v343-pharmacy-drug-ask-20261218";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
