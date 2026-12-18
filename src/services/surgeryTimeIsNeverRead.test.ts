@@ -48,7 +48,9 @@ function build(rows: unknown[]) {
 describe('a surgery time is never read to a caller', () => {
   it('knows a surgery by its visit type or by a surgery center booking', () => {
     expect(isSurgeryAppointment({ eventName: 'Surgery' })).toBe(true);
-    expect(isSurgeryAppointment({ eventName: 'Lasik Surgery' })).toBe(true);
+    // Wayne 2026-12-18: LASIK is done in our offices, its time is real; blephs are at the surgery center.
+    expect(isSurgeryAppointment({ eventName: 'Lasik Surgery' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Lasik Enhancement' })).toBe(false);
     expect(isSurgeryAppointment({ eventName: 'Bleph Procedure' })).toBe(true);
     expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'ASC - Prof' })).toBe(true);
     expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'Clinic' })).toBe(false);
