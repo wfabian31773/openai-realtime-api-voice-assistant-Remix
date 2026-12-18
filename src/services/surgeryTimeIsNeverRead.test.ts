@@ -51,6 +51,7 @@ describe('a surgery time is never read to a caller', () => {
     // Wayne 2026-12-18: LASIK is done in our offices, its time is real; blephs are at the surgery center.
     expect(isSurgeryAppointment({ eventName: 'Lasik Surgery' })).toBe(false);
     expect(isSurgeryAppointment({ eventName: 'Lasik Enhancement' })).toBe(false);
+    expect(isSurgeryAppointment({ eventName: 'Lasik Surgery', officeLocationType: 'ASC - Prof' })).toBe(true);
     expect(isSurgeryAppointment({ eventName: 'Bleph Procedure' })).toBe(true);
     expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'ASC - Prof' })).toBe(true);
     expect(isSurgeryAppointment({ eventName: 'Follow Up', officeLocationType: 'Clinic' })).toBe(false);
@@ -75,6 +76,15 @@ describe('a surgery time is never read to a caller', () => {
     expect(text).not.toMatch(/7:30|8:30/);
     expect(text).toMatch(/48 hours/);
     expect(text).toMatch(/10:15 AM/);
+  });
+
+  it('LASIK keeps its time beside a date-only bleph, and the instruction says so (Codex on #625)', () => {
+    const bleph = { ...SURGERY_ROW, serviceCategory1: 'Bleph Procedure' };
+    const lasik = { ...EXAM_ROW, serviceCategory1: 'Lasik Surgery', officeLocationType: 'Clinic' };
+    const out = appointmentAccess(build([bleph, lasik]), true) as any;
+    expect(out.upcoming_appointments[0].time).toBeNull();
+    expect(out.upcoming_appointments[1].time).toBe('10:15 AM');
+    expect(out.appointment_instruction).toMatch(/LASIK included, keeps its listed time/);
   });
 
   it('the appointment tool shows no surgery time and says who sets it', () => {

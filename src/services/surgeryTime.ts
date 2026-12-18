@@ -23,8 +23,9 @@ export const SURGERY_TIME_NOTE =
 
 /** What the model is told whenever it is shown a surgery. */
 export const SURGERY_TIME_INSTRUCTION =
-  'A surgery shows its DATE only. Its time on our schedule is a placeholder: never say or write a surgery time or arrival time. ' +
-  'If asked, say the surgery center sets the time and calls about 48 hours before the surgery date.';
+  'An appointment shown with no time and the surgery-center note is date-only: its time on our schedule is a placeholder, so never say ' +
+  'or write a time or arrival time for it. If asked, say the surgery center sets the time and calls about 48 hours before the surgery date. ' +
+  'Every other appointment, LASIK included, keeps its listed time.';
 
 const AROUND_THE_OPERATION = /\b(?:consult\w*|evaluat\w*|eval|pre[- ]?op\w*|post[- ]?op\w*|clearance|counsel\w*|h\s*&\s*p)\b/i;
 
@@ -38,10 +39,11 @@ export function isSurgeryAppointment(a: {
   const event = (a.eventName ?? '').trim();
   // Wayne, 2026-12-18: "LASIK is accurate because it's done at our facilities
   // but blephs are done at the surgery center so those don't get times."
-  if (LASIK.test(event)) return false;
+  const atSurgeryCenter = /^asc\b/i.test((a.officeLocationType ?? '').trim());
+  if (LASIK.test(event)) return atSurgeryCenter;
   if (event && SURGERY_EVENTS.some((e) => e.toLowerCase() === event.toLowerCase())) return true;
   // "Surgery Consultation", "Surgical Evaluation", "Pre-Op Surgery Visit" are
   // clinic visits with real times, not the operation (Codex on #623).
   if (/\bsurg(?:ery|ical)\b/i.test(event) && !AROUND_THE_OPERATION.test(event)) return true;
-  return /^asc\b/i.test((a.officeLocationType ?? '').trim());
+  return atSurgeryCenter;
 }
