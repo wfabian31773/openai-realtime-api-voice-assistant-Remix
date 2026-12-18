@@ -44,6 +44,7 @@ import { URGENT_NON_TRANSFER_FILING } from '../config/urgentSymptomList';
 import { callValue, noteCallValue } from './gateAttempts';
 import { decideCallback, callbackAlternateLine, PHONE_NOT_PROVIDED } from './callbackConfirm';
 import { hubBookingOfficeAsk } from './hubBookingOffice';
+import { pharmacyCallerDrugAsk } from './medicationAsk';
 
 /** Reason 155, Glaucoma Medication Refill: the one reason that files high. */
 const GLAUCOMA_REFILL_REASON = 155;
@@ -507,6 +508,11 @@ registerTool({
       namedOffice: cleanLocation, first, last, dob,
     });
     if (hubOfficeAsk) return hubOfficeAsk;
+    // v343: a pharmacy on the line is asked once which medication, before filing.
+    const pharmacyDrugAsk = urgentSymptom
+      ? null
+      : pharmacyCallerDrugAsk(callSid, 'file_tech_ticket', { departmentId: filedDepartmentId, text: description, medication });
+    if (pharmacyDrugAsk) return pharmacyDrugAsk;
     const callback = decideCallback('file_tech_ticket', callSid, callbackBase);
     if (callback.kind === 'ask') return callback.result;
     const filedCallback = callback.reason === 'not_read' ? normalizePhone(callbackBase) : callback.digits || PHONE_NOT_PROVIDED;
