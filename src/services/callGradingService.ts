@@ -607,9 +607,13 @@ function isPersonOnlyLine(line: string): boolean {
   return line.replace(PERSON_ASK_WORDS, ' ').replace(/[^a-z0-9]+/gi, '') === '';
 }
 
-/** "I can take a message" counts; "I can't take a message" does not (Codex review of #626). */
-const MESSAGE_OFFER = /take (?:a |your |down )?(?:message|information|details)/;
-const NEGATED_MESSAGE_OFFER = /\b(?:can'?t|cannot|not able to|unable to|won'?t|will not|don'?t)\s+take\b/;
+/**
+ * An affirmative offer only: "I can take a message", "I'll take your
+ * details", "let me take a message". A refusal in any wording ("I can't take
+ * a message", "I do not take messages") is not one (Codex review of #626).
+ */
+const MESSAGE_OFFER =
+  /\b(?:i can|i could|i'?ll|i will|let me|i'?d be happy to|i'?m happy to)\s+(?:also\s+|gladly\s+|still\s+)?take (?:a |your |down )?(?:message|information|details)/;
 
 function runtimeRefusedForNoRequest(timeline: unknown): boolean {
   const events = (timeline as { events?: unknown } | null | undefined)?.events;
@@ -627,7 +631,7 @@ function askedOnlyForAPersonAndWasOfferedAMessage(input: DeterministicGraderInpu
   if (!said.every(isPersonOnlyLine)) return false;
   if (promisesATransfer(input.transcript)) return false;
   return agentSpeech(input.transcript).some((line) =>
-    line.toLowerCase().split(/[.!?]+/).some((sentence) => MESSAGE_OFFER.test(sentence) && !NEGATED_MESSAGE_OFFER.test(sentence)));
+    line.toLowerCase().split(/[.!?]+/).some((sentence) => MESSAGE_OFFER.test(sentence)));
 }
 
 /** SEV-1 2026-07-30: ~40 calls/day demanded a human 2+ times and got an

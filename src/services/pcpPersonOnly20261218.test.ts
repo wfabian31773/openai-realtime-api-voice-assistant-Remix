@@ -93,8 +93,12 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
     expect(r.pass).toBe(false);
   });
 
-  it('an agent that refused to take a message stays red', () => {
-    const t = [GREETING, 'CALLER: Representative.', "AGENT: I can't take a message right now.", 'CALLER: Representative.', "AGENT: I can't take a message right now."].join('\n');
+  it.each([
+    "I can't take a message right now.",
+    'I do not take messages.',
+    "I can't actually take a message.",
+  ])('an agent that refused to take a message stays red (%s)', (refusal) => {
+    const t = [GREETING, 'CALLER: Representative.', `AGENT: ${refusal}`, 'CALLER: Representative.', `AGENT: ${refusal}`].join('\n');
     expect(grade(t).pass).toBe(false);
   });
 
