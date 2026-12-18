@@ -23,6 +23,7 @@
 import { and, desc, asc, gte, lt, ne, sql } from 'drizzle-orm';
 import { schedule } from '../../shared/schema';
 import { currentClinicName } from '../config/azulVisionKnowledge';
+import { isSurgeryAppointment } from './surgeryTime';
 
 /**
  * PersonID is a uuid COLUMN and the id we hold is a string, so the comparison
@@ -93,7 +94,10 @@ export function speakDate(iso: string, today = new Date()): string {
 function toFact(r: Record<string, any>): AppointmentFact {
   return {
     date: String(r.appointmentDate),
-    time: speakTime(r.appointmentStart),
+    // A surgery's time is the surgery center's to give (surgeryTime.ts).
+    time: isSurgeryAppointment({ eventName: r.serviceCategory1, officeLocationType: r.officeLocationType })
+      ? null
+      : speakTime(r.appointmentStart),
     provider: (r.renderingPhysician ?? r.providerFromAppt ?? null) || null,
     office: currentClinicName(r.officeLocation),
   };

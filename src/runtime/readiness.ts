@@ -2875,16 +2875,34 @@ import { callEnvironment } from "./callRecord";
  * Adds an eye-care word list and an exam-room setting for the coming Teams
  * interpreter. No migration. Above v339 (main).
  *
- * v341 exam-room-interpreter (Wayne, 2026-12-17): a browser page left open on
+ * v342 surgery-date-not-time (Wayne, 2026-12-17: "times are set by the
+ * surgery center, not what's on our schedule. That's just a filler."): a
+ * surgery's clock time never reaches a model. The schedule read, the
+ * appointment tool and the after-hours confirm read-back give its date only
+ * and say the surgery center calls about 48 hours before with the time
+ * (services/surgeryTime.ts). No migration. Above v340 (main); v341 is #622.
+ *
+ * v343 pharmacy-drug-ask (overnight fix pass, 2026-12-18): file_tech_ticket
+ * asks a pharmacy caller once which medication before filing, when neither the
+ * field nor the request names one (tools/medicationAsk.ts
+ * pharmacyCallerDrugAsk). No migration. Above v342 (main); v341 is
+ * held by #622.
+ *
+ * v344 lasik-time-is-real (Wayne, 2026-12-18: "LASIK is accurate because it's
+ * done at our facilities but blephs are done at the surgery center"): a LASIK
+ * visit's schedule time is read again; blephs stay date-only. No migration.
+ * Above v343 (main).
+ *
+ * v345 exam-room-interpreter (Wayne, 2026-12-17): a browser page left open on
  * the exam-room computer (/voice/interpreter/room/<link>) interprets any
  * language through the room's own mic and speaker; the scribe starts and
  * stops it from /voice/interpreter/scribe/<link> and reads the live English
  * transcript. Signed links per room, words held in memory only (15 min after
  * stop). Off unless EXAM_ROOM_INTERPRETER_SECRET (32+ chars) and
- * OPENAI_API_KEY are set. No migration. Above v340 (main).
+ * OPENAI_API_KEY are set. No migration. Above v344 (main). (Was v341 on its PR.)
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v341-exam-room-interpreter-20261217";
+  "voice-runtime-v345-exam-room-interpreter-20261218";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can

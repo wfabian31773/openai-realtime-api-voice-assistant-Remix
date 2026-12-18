@@ -509,7 +509,7 @@ function gradeQuestionRepetition(input: DeterministicGraderInput): GraderResult 
 const TRANSFER_PROMISE =
   /(?:transfer|connect) you|one moment while i (?:connect|transfer)|putting you through/g;
 const TRANSFER_REFUSAL =
-  /\b(?:not able to|unable to|can'?t|cannot|won'?t|will not|do not|don'?t|never)\b/g;
+  /\b(?:not able to|unable to|can'?t|cannot|won'?t|will not|do not|don'?t|never|wasn'?t able to|was not able to)\b/g;
 /** Anything that ends a refusal's reach: the contrast that revokes it, or a
  *  fresh affirmative intent that starts a new promise after it. */
 const REFUSAL_CANCELLED =
@@ -569,6 +569,73 @@ function promisesATransfer(transcript: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * A CALLER WHO ONLY ASKS FOR A PERSON, ON A LINE THAT CAN TRANSFER.
+ * Observatory `pcp:human_request_deflection` (briefs of 2026-12-15/16).
+ *
+ * The operator's rule on the PCP line: a request that names only a person is
+ * not a ticket (src/pcp/refusals.ts, no_request_stated). When no one can be
+ * put through (the lunch closure, a patient who is not eligible for a
+ * hand-over), the runtime refuses the hand-over or the filing with
+ * `refused: 'no_request_stated'`, offers a message once, and files nothing
+ * unless the caller says what they need. The grader still called that "the
+ * deflection loop": 18 of 25 PCP criticals in the 14 days to 2026-12-18.
+ *
+ * Affirmative evidence only, all of it required:
+ *   - the runtime refused for exactly that reason (the tool timeline says so);
+ *   - EVERY caller line is a person-only ask or a bare yes/no/hello, so a
+ *     caller who named a subject ("Billing.", "I need a callback", "a
+ *     representative about my bill") stays red;
+ *   - the agent offered to take a message and promised no transfer.
+ */
+const BARE_FILLER_LINE = /^(?:(?:yes|yeah|yep|no|nope|ok|okay|hello|hi|hey|uh|um|hmm|sure|please)[\s,.!?]*)+$/i;
+/**
+ * The words a person-only ask is made of. A line counts as person-only when it
+ * holds a human request and nothing is left once these words are taken out:
+ * "I need to speak to a representative" is person-only; "I need a
+ * representative about my bill" leaves "about my bill" and stays red (Codex
+ * review of #626).
+ */
+const PERSON_ASK_WORDS =
+  /\b(?:i'm|i'd|i|we|need|trying|want|wanna|would|like|can|could|may|please|just|to|with|a|an|the|me|get|let|speak|speaking|talk|talking|connect|transfer|put|through|someone|somebody|anyone|anybody|person|human|real|live|actual|representative|rep|operator|receptionist|front|desk|customer|service|agent|doctor|speaker|or|hi|hello|uh|um|yes|yeah|no|ok|okay)\b/gi;
+
+function isPersonOnlyLine(line: string): boolean {
+  if (BARE_FILLER_LINE.test(line)) return true;
+  if (!isHumanRequest(line)) return false;
+  // Any letter or digit left, in any script, is something the caller said
+  // beyond asking for a person (Codex review of #626: "Representative, 我要预约").
+  return line.replace(PERSON_ASK_WORDS, ' ').replace(/[^\p{L}\p{N}]+/gu, '') === '';
+}
+
+/**
+ * An affirmative offer only: "I can take a message", "I'll take your
+ * details", "let me take a message". A refusal in any wording ("I can't take
+ * a message", "I do not take messages") is not one (Codex review of #626).
+ */
+const MESSAGE_OFFER =
+  /\b(?:i can|i could|i'?ll|i will|let me|i'?d be happy to|i'?m happy to)\s+(?:also\s+|gladly\s+|still\s+)?take (?:a |your |down )?(?:message|information|details)/;
+
+function runtimeRefusedForNoRequest(timeline: unknown): boolean {
+  const events = (timeline as { events?: unknown } | null | undefined)?.events;
+  if (!Array.isArray(events)) return false;
+  return events.some((e) => {
+    const outcome = (e as { outcome?: unknown } | null)?.outcome;
+    return !!outcome && typeof outcome === 'object' && (outcome as Record<string, unknown>).refused === 'no_request_stated';
+  });
+}
+
+function askedOnlyForAPersonAndWasOfferedAMessage(input: DeterministicGraderInput, callerLines: string[]): boolean {
+  // The ask-once rule is the PCP line's (Codex review of #626).
+  if (input.agentSlug !== 'pcp') return false;
+  if (!runtimeRefusedForNoRequest(input.toolTimeline)) return false;
+  const said = callerLines.map((l) => l.replace(/^\s*(?:caller|patient|user)\s*:\s*/i, '').trim()).filter(Boolean);
+  if (said.length === 0) return false;
+  if (!said.every(isPersonOnlyLine)) return false;
+  if (promisesATransfer(input.transcript)) return false;
+  return agentSpeech(input.transcript).some((line) =>
+    line.toLowerCase().split(/[.!?]+/).some((sentence) => MESSAGE_OFFER.test(sentence)));
 }
 
 /** SEV-1 2026-07-30: ~40 calls/day demanded a human 2+ times and got an
@@ -665,6 +732,15 @@ function gradeHumanRequestDeflection(input: DeterministicGraderInput): GraderRes
   }
 
   const resolved = handedOver(input) || Boolean(input.ticketNumber);
+  if (!resolved && askedOnlyForAPersonAndWasOfferedAMessage(input, callerLines)) {
+    return {
+      grader: 'human_request_deflection',
+      pass: true,
+      score: 0.9,
+      reason: `Caller asked for a human ${requests}× and never said what for; the runtime's ask-once rule offered a message (nothing to file)`,
+      metadata: { humanRequests: requests, threshold, personOnly: true, refused: 'no_request_stated' },
+    };
+  }
   return {
     grader: 'human_request_deflection',
     pass: resolved,
