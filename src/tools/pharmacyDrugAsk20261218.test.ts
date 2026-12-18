@@ -76,12 +76,17 @@ describe('file_tech_ticket asks a pharmacy caller which medication, once, before
 
   it('the drug the pharmacy names goes on its own line', async () => {
     const [call_sid, , request_description] = CORPUS[10];
-    await runTool('file_tech_ticket', { ...BASE, call_sid, request_description });
     const api = await client();
     const create = vi.spyOn(api, 'createTicket');
-    await runTool('file_tech_ticket', { ...BASE, call_sid, request_description, medication: 'latanoprost' });
-    // The callback read-back may still come first; the drug is on whatever files.
-    for (const c of create.mock.calls) expect(String((c[0] as { description: string }).description)).toMatch(/Medication: latanoprost/);
+    await runTool('file_tech_ticket', { ...BASE, call_sid, request_description });
+    // Then the callback read-back, then the same call again once the caller says yes.
+    let out: Record<string, unknown> = {};
+    for (let i = 0; i < 3 && out.success !== true; i++) {
+      out = (await runTool('file_tech_ticket', { ...BASE, call_sid, request_description, medication: 'latanoprost' })) as Record<string, unknown>;
+    }
+    expect(out.success).toBe(true);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(String((create.mock.calls[0][0] as { description: string }).description)).toMatch(/Medication: latanoprost/);
   });
 });
 
@@ -125,6 +130,8 @@ describe('who is not asked', () => {
     'La farmacia no me ha llamado',
     // Codex P2 on #624: a pharmacy's staff named only as someone the patient spoke to.
     'Patient spoke with a pharmacy technician about insurance coverage',
+    'Patient spoke with a pharmacy advocate about insurance coverage',
+    'Patient spoke with an RX advocate about insurance coverage',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });

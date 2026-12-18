@@ -221,7 +221,8 @@ const A_PHARMACY_CALLER = new RegExp(
     String.raw`\b(?:calling|calls?|called)\s+from\s+(?:\w+\s+){0,4}pharmac(?:y|ies)\b`,
     // "the caller is a CVS pharmacist", "caller is from the pharmacy"; never "she is going to the pharmacy".
     String.raw`\bcaller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}pharmac(?:y|ist)\b`,
-    String.raw`\b(?:rx|pharmacy)\s+advocate\b`,
+    // "RX Advocate calling on behalf of a plan"; never "spoke with a pharmacy advocate" (Codex #624 r2).
+    String.raw`\brx\s+advocate${UP_TO_3_PLAIN_WORDS}\s+calling\b`,
     String.raw`\bfarmacia${UP_TO_3_PLAIN_WORDS}\s+llamando\b`,
   ].join('|'),
 );
