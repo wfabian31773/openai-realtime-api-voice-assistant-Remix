@@ -222,7 +222,15 @@ export function medicationLines(departmentId: number, medication: string, pharma
  * "she says the pharmacy keeps calling") is not the caller, so nothing said
  * by or about the patient may come first (Codex #624, rounds 1 to 3).
  */
-const OPENING = String.raw`^[^\p{L}\p{N}]*(?:(?!(?:patient|patients|pt|she|he|they|i|says|said|told|tells|her|his|their|my|wife|husband|son|daughter|mother|father|mom|dad|received|got|spoke|talked|wants|needs|asked|asking|caller's)\b)[\w'’-]+\s+){0,5}?`;
+const NOT_A_PHARMACY_SUBJECT = String.raw`(?:patient|patients|pt|caller|callers|she|he|they|i|her|his|their|my|wife|husband|son|daughter|mother|father|mom|dad)`;
+const PHARMACY_NAME_WORDS =
+  String.raw`(?:cvs|walgreens?|walmart|wal-mart|rite|aid|costco|target|vons|ralphs|albertsons|kaiser|optum|express|scripts|caremark|blinkrx|blink|rx|mail|order|mail-order|specialty|compounding|local|retail|hospital|independent|outpatient|pharmacy|pharmacist|technician|tech|from|a|an|the)`;
+/**
+ * At most one free word (a pharmacy's own name: "Bond", "Finleys"), then only
+ * pharmacy-name words. A reporting clause ("Caller reports the pharmacy is
+ * calling", "Patient says ...") cannot come first (Codex #624 r6).
+ */
+const OPENING = String.raw`^[^\p{L}\p{N}]*(?:(?!${NOT_A_PHARMACY_SUBJECT}\b)[\w'’-]+\s+)?(?:${PHARMACY_NAME_WORDS}\s+){0,5}?`;
 const PHARMACY_SAYS_IT_IS_CALLING =
   String.raw`(?:pharmac(?:y|ies)|pharmacist(?:\s+[\w'’-]+)?|rx\s+advocate)` +
   String.raw`(?:\s+(?:staff|team|desk|department|line))?` +
