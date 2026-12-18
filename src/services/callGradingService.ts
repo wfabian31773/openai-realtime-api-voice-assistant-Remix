@@ -585,11 +585,31 @@ function promisesATransfer(transcript: string): boolean {
  *
  * Affirmative evidence only, all of it required:
  *   - the runtime refused for exactly that reason (the tool timeline says so);
- *   - EVERY caller line is a human request or a bare yes/no/hello, so a
- *     caller who named a subject ("Billing.", "I need a callback") stays red;
+ *   - EVERY caller line is a person-only ask or a bare yes/no/hello, so a
+ *     caller who named a subject ("Billing.", "I need a callback", "a
+ *     representative about my bill") stays red;
  *   - the agent offered to take a message and promised no transfer.
  */
 const BARE_FILLER_LINE = /^(?:(?:yes|yeah|yep|no|nope|ok|okay|hello|hi|hey|uh|um|hmm|sure|please)[\s,.!?]*)+$/i;
+/**
+ * The words a person-only ask is made of. A line counts as person-only when it
+ * holds a human request and nothing is left once these words are taken out:
+ * "I need to speak to a representative" is person-only; "I need a
+ * representative about my bill" leaves "about my bill" and stays red (Codex
+ * review of #626).
+ */
+const PERSON_ASK_WORDS =
+  /\b(?:i|i'm|i'd|we|need|want|wanna|would|like|can|could|may|please|just|to|with|a|an|the|me|get|let|speak|speaking|talk|talking|connect|transfer|put|through|someone|somebody|anyone|anybody|person|human|real|live|actual|representative|rep|operator|receptionist|front|desk|customer|service|agent|doctor|speaker|or|hi|hello|uh|um|yes|yeah|no|ok|okay)\b/gi;
+
+function isPersonOnlyLine(line: string): boolean {
+  if (BARE_FILLER_LINE.test(line)) return true;
+  if (!isHumanRequest(line)) return false;
+  return line.replace(PERSON_ASK_WORDS, ' ').replace(/[^a-z0-9]+/gi, '') === '';
+}
+
+/** "I can take a message" counts; "I can't take a message" does not (Codex review of #626). */
+const MESSAGE_OFFER = /take (?:a |your |down )?(?:message|information|details)/;
+const NEGATED_MESSAGE_OFFER = /\b(?:can'?t|cannot|not able to|unable to|won'?t|will not|don'?t)\s+take\b/;
 
 function runtimeRefusedForNoRequest(timeline: unknown): boolean {
   const events = (timeline as { events?: unknown } | null | undefined)?.events;
@@ -604,10 +624,10 @@ function askedOnlyForAPersonAndWasOfferedAMessage(input: DeterministicGraderInpu
   if (!runtimeRefusedForNoRequest(input.toolTimeline)) return false;
   const said = callerLines.map((l) => l.replace(/^\s*(?:caller|patient|user)\s*:\s*/i, '').trim()).filter(Boolean);
   if (said.length === 0) return false;
-  if (!said.every((l) => isHumanRequest(l) || BARE_FILLER_LINE.test(l))) return false;
+  if (!said.every(isPersonOnlyLine)) return false;
   if (promisesATransfer(input.transcript)) return false;
-  const agentText = input.transcript.split('\n').filter((l) => /^agent:/i.test(l.trim())).join(' ').toLowerCase();
-  return /take (?:a |your |down )?(?:message|information|details)/.test(agentText);
+  return agentSpeech(input.transcript).some((line) =>
+    line.toLowerCase().split(/[.!?]+/).some((sentence) => MESSAGE_OFFER.test(sentence) && !NEGATED_MESSAGE_OFFER.test(sentence)));
 }
 
 /** SEV-1 2026-07-30: ~40 calls/day demanded a human 2+ times and got an

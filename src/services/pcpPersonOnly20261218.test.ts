@@ -88,6 +88,16 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
     expect(r.pass).toBe(false);
   });
 
+  it('a person-ask that also names a reason stays red ("a representative about my bill")', () => {
+    const r = grade(said('I need a representative about my bill.', 'Representative.'));
+    expect(r.pass).toBe(false);
+  });
+
+  it('an agent that refused to take a message stays red', () => {
+    const t = [GREETING, 'CALLER: Representative.', "AGENT: I can't take a message right now.", 'CALLER: Representative.', "AGENT: I can't take a message right now."].join('\n');
+    expect(grade(t).pass).toBe(false);
+  });
+
   it('without the runtime refusal in the timeline it stays red', () => {
     const r = grade(said('Representative.', 'Representative.'), { events: [] });
     expect(r.pass).toBe(false);
