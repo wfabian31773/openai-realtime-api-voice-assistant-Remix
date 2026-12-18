@@ -2881,9 +2881,15 @@ import { callEnvironment } from "./callRecord";
  * appointment tool and the after-hours confirm read-back give its date only
  * and say the surgery center calls about 48 hours before with the time
  * (services/surgeryTime.ts). No migration. Above v340 (main); v341 is #622.
+ *
+ * v343 pharmacy-drug-ask (overnight fix pass, 2026-12-18): file_tech_ticket
+ * asks a pharmacy caller once which medication before filing, when neither the
+ * field nor the request names one (tools/medicationAsk.ts
+ * pharmacyCallerDrugAsk). No migration. Above v342 (main); v341 is
+ * held by #622.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v342-surgery-date-not-time-20261217";
+  "voice-runtime-v343-pharmacy-drug-ask-20261218";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
