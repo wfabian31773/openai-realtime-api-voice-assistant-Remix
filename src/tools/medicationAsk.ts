@@ -212,8 +212,6 @@ export function medicationLines(departmentId: number, medication: string, pharma
  * answer and the request names no drug. A caller who still cannot say files
  * with "not known", as `medicationAskBeforeFiling` does.
  */
-/** Up to three words with no negation in them ("is", "technician Sam"). */
-const UP_TO_3_PLAIN_WORDS = String.raw`(?:\s+(?!(?:not|never|no|hasn|hasnt|isn|isnt|wasn|wasnt|didn|didnt|doesn|doesnt|won|wont|stopped)\b)[\w'’-]+){0,3}?`;
 /**
  * The pharmacy has to be the one calling, said where the request opens: the
  * agent writes "Walmart pharmacy calling ...", "A pharmacy is calling ...",
@@ -223,16 +221,23 @@ const UP_TO_3_PLAIN_WORDS = String.raw`(?:\s+(?!(?:not|never|no|hasn|hasnt|isn|i
  * by or about the patient may come first (Codex #624, rounds 1 to 3).
  */
 const OPENING = String.raw`^[^\p{L}\p{N}]*(?:(?!(?:patient|patients|pt|she|he|they|i|says|said|told|tells|her|his|their|my|wife|husband|son|daughter|mother|father|mom|dad|received|got|spoke|talked|wants|needs|asked|asking|caller's)\b)[\w'’-]+\s+){0,5}?`;
+const PHARMACY_SAYS_IT_IS_CALLING =
+  String.raw`(?:pharmac(?:y|ies)|pharmacist(?:\s+[\w'’-]+)?|rx\s+advocate)` +
+  String.raw`(?:\s+(?:staff|team|desk|department|line))?` +
+  String.raw`(?:\s+(?:technician|tech|pharmacist|representative|rep)(?:\s+[\w'’-]+)?)?` +
+  String.raw`(?:\s+(?:is|are|was))?(?:\s+(?:also|again|now|currently|back))?\s+calling\b`;
 const A_PHARMACY_CALLER = new RegExp(
   [
-    // "Walmart pharmacy calling", "CVS Pharmacy pharmacist Sam calling", "RX Advocate calling".
-    String.raw`${OPENING}(?:pharmac(?:y|ies|ist)|rx\s+advocate)${UP_TO_3_PLAIN_WORDS}\s+calling\b`,
+    // "Walmart pharmacy calling", "CVS Pharmacy pharmacist Sam calling", "RX Advocate calling",
+    // "a pharmacy is calling". Only these words may stand between the pharmacy
+    // and "calling", so "a pharmacy customer is calling" is not one (Codex #624 r4).
+    String.raw`${OPENING}${PHARMACY_SAYS_IT_IS_CALLING}`,
     // "Calling from CVS pharmacy about ..."
     String.raw`${OPENING}calling\s+from\s+(?:\w+\s+){0,4}pharmac(?:y|ies)\b`,
     // "The caller is a CVS pharmacist", "Caller is from the pharmacy".
     String.raw`\bthe\s+caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}pharmac(?:y|ist)\b|^[^\p{L}]*caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}pharmac(?:y|ist)\b`,
     // "La farmacia esta llamando ..."
-    String.raw`${OPENING}farmacia${UP_TO_3_PLAIN_WORDS}\s+llamando\b`,
+    String.raw`${OPENING}farmacia(?:\s+(?:esta|estan))?\s+llamando\b`,
   ].join('|'),
   'u',
 );

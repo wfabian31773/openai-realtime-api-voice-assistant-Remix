@@ -137,6 +137,9 @@ describe('who is not asked', () => {
     'Patient says the pharmacy is calling her every day about the drops',
     'She was calling from the pharmacy parking lot about her refill',
     'Wants the drops refilled. CVS pharmacy calling her has not helped',
+    // Codex P2 on #624 r4: only pharmacy roles stand between the pharmacy and "calling".
+    'A pharmacy customer is calling about insurance coverage',
+    'Pharmacy delivery driver calling about a missed drop-off',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });
