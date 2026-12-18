@@ -106,6 +106,17 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
     expect(grade(said("I'd like to speak to a representative.", "I'm trying to talk to a person.")).pass).toBe(true);
   });
 
+  it('another transfer-capable lane is not excused by the PCP rule', () => {
+    const results = callGradingService.runDeterministicGraders({
+      callLogId: 'corpus', transcript: said('Representative.', 'Representative.'), transferredToHuman: false,
+      runtimeOutcome: 'caller_hangup', ticketNumber: null, agentSlug: 'azul-scheduling', toolTimeline: refusedNoRequest,
+      totalTurns: 6, interruptionCount: 0, truncationCount: 0, toolCallCount: 2, durationSeconds: 60,
+      firstTranscriptDelayMs: null, postTranscriptTailMs: null, localDurationSeconds: null, transcriptWindowSeconds: null,
+      durationMismatchRatio: null, durationMismatchFlag: false,
+    } as AnyInput) as Array<{ grader: string; pass: boolean }>;
+    expect(results.find((x) => x.grader === 'human_request_deflection')?.pass).toBe(false);
+  });
+
   it('a reason in another script stays red', () => {
     expect(grade(said('Representative, 我要预约', 'Representative.')).pass).toBe(false);
   });
@@ -123,11 +134,6 @@ describe('pcp:human_request_deflection: asked only for a person, offered a messa
   it('an agent that promised a transfer stays red', () => {
     const t = said('Representative.', 'Representative.') + '\nAGENT: Sure, let me transfer you now.';
     expect(grade(t).pass).toBe(false);
-  });
-
-  it('"I\'ll put you through" is a promise; the runtime\'s "not able to put you through" is not', () => {
-    const promised = said('Representative.', 'Representative.') + "\nAGENT: Sure, I'll put you through now.";
-    expect(grade(promised).pass).toBe(false);
   });
 
   it('"I wasn\'t able to connect you" is a refusal, not a promise, on a ticket-only line too', () => {

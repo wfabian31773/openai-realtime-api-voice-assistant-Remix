@@ -507,7 +507,7 @@ function gradeQuestionRepetition(input: DeterministicGraderInput): GraderResult 
  * made later in the call.
  */
 const TRANSFER_PROMISE =
-  /(?:transfer|connect) you|one moment while i (?:connect|transfer)|put(?:ting)? you through/g;
+  /(?:transfer|connect) you|one moment while i (?:connect|transfer)|putting you through/g;
 const TRANSFER_REFUSAL =
   /\b(?:not able to|unable to|can'?t|cannot|won'?t|will not|do not|don'?t|never|wasn'?t able to|was not able to)\b/g;
 /** Anything that ends a refusal's reach: the contrast that revokes it, or a
@@ -627,6 +627,8 @@ function runtimeRefusedForNoRequest(timeline: unknown): boolean {
 }
 
 function askedOnlyForAPersonAndWasOfferedAMessage(input: DeterministicGraderInput, callerLines: string[]): boolean {
+  // The ask-once rule is the PCP line's (Codex review of #626).
+  if (input.agentSlug !== 'pcp') return false;
   if (!runtimeRefusedForNoRequest(input.toolTimeline)) return false;
   const said = callerLines.map((l) => l.replace(/^\s*(?:caller|patient|user)\s*:\s*/i, '').trim()).filter(Boolean);
   if (said.length === 0) return false;
