@@ -1,5 +1,6 @@
 import type { PatientScheduleContext } from './scheduleLookupService';
 import { minutesOf, toIsoDate } from './nextAppointment';
+import { SURGERY_TIME_INSTRUCTION, SURGERY_TIME_NOTE } from './surgeryTime';
 
 export interface AppointmentClaim {
   provider?: string;
@@ -69,7 +70,8 @@ export function appointmentAccess(
     .sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : x.t - y.t || x.i - y.i))
     .map(({ a, d }) => ({ ...a, isoDate: d }));
   const appointments = ordered.map((a) => ({
-    date: a.isoDate, time: a.startTime || a.timeOfDay || null,
+    date: a.isoDate, time: a.surgery ? null : a.startTime || a.timeOfDay || null,
+    ...(a.surgery ? { surgery: true, time_note: SURGERY_TIME_NOTE } : {}),
     time_zone: 'America/Los_Angeles', provider: a.provider, office: a.location,
   }));
   const next_appointment = appointments[0] ?? null;
@@ -97,6 +99,7 @@ export function appointmentAccess(
       : context.scheduleTruncated ? 'request_schedule_review' : 'take_scheduling_request',
     appointment_instruction: 'You can read these appointments. They are in date order and next_appointment is the earliest: whenever you say or write "next appointment", it is that one, never a later one that fits the request better. ' +
       'Before requesting a new one, review existing bookings with the caller to avoid a duplicate. Compare the provider and office on the SAME appointment. If details differ or are unknown, explain what the record shows and clarify the intended request; never replace the record with a guess. Include the existing booking and any unresolved difference in the request. This is read-only: do not promise that anything was booked, changed or cancelled.' +
-      (context.scheduleTruncated ? ' This is a partial schedule; absence is not proof there is no booking.' : ''),
+      (context.scheduleTruncated ? ' This is a partial schedule; absence is not proof there is no booking.' : '') +
+      (appointments.some((a) => 'surgery' in a) ? ` ${SURGERY_TIME_INSTRUCTION}` : ''),
   };
 }

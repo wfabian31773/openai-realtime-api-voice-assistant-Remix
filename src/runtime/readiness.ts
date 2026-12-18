@@ -2875,11 +2875,18 @@ import { callEnvironment } from "./callRecord";
  * Adds an eye-care word list and an exam-room setting for the coming Teams
  * interpreter. No migration. Above v339 (main).
  *
+ * v342 surgery-date-not-time (Wayne, 2026-12-17: "times are set by the
+ * surgery center, not what's on our schedule. That's just a filler."): a
+ * surgery's clock time never reaches a model. The schedule read, the
+ * appointment tool and the after-hours confirm read-back give its date only
+ * and say the surgery center calls about 48 hours before with the time
+ * (services/surgeryTime.ts). No migration. Above v340 (main); v341 is #622.
+ *
  * v343 pharmacy-drug-ask (overnight fix pass, 2026-12-18): file_tech_ticket
  * asks a pharmacy caller once which medication before filing, when neither the
  * field nor the request names one (tools/medicationAsk.ts
- * pharmacyCallerDrugAsk). No migration. Above v340 (main); v341 and v342 are
- * held by open PRs.
+ * pharmacyCallerDrugAsk). No migration. Above v342 (main); v341 is
+ * held by #622.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
   "voice-runtime-v343-pharmacy-drug-ask-20261218";

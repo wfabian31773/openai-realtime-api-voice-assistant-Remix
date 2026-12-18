@@ -9,6 +9,7 @@ import { normalizePhone } from '../utils/phone';
 // reads as "this patient has no history" rather than as a bug.
 import { byPerson } from './appointmentAnswers';
 import { currentClinicName } from '../config/azulVisionKnowledge';
+import { isSurgeryAppointment, SURGERY_TIME_INSTRUCTION, SURGERY_TIME_NOTE } from './surgeryTime';
 
 /**
  * Who this lookup could have meant.
@@ -153,6 +154,8 @@ export interface AppointmentSummary {
    * A-Scan machine, and two callers of this data need to.
    */
   doctorType?: string;
+  /** A surgery: its time is withheld (see surgeryTime.ts). */
+  surgery?: boolean;
 }
 
 /**
@@ -1243,13 +1246,17 @@ export class ScheduleLookupService {
       const aptDateStr = toIsoDate(apt.appointmentDate) ?? (apt.appointmentDate || '');
       const aptDate = aptDateStr ? new Date(aptDateStr + 'T12:00:00') : new Date();
       
+      // A surgery's clock time on our schedule is a placeholder: the surgery
+      // center sets it ~48 h before (Wayne 2026-12-17). It never leaves here.
+      const surgery = isSurgeryAppointment({ eventName: apt.serviceCategory1, officeLocationType: apt.officeLocationType });
       const summary: AppointmentSummary = {
         date: formatDate(aptDateStr),
         isoDate: aptDateStr,
         dayOfWeek: aptDate.toLocaleDateString('en-US', { weekday: 'long' }),
-        timeOfDay: formatTimeString(apt.appointmentStart) || apt.sessionPartOfDay || 'Unknown',
-        startTime: formatTimeString(apt.appointmentStart),
-        endTime: formatTimeString(apt.appointmentEnd),
+        timeOfDay: surgery ? SURGERY_TIME_NOTE : formatTimeString(apt.appointmentStart) || apt.sessionPartOfDay || 'Unknown',
+        startTime: surgery ? undefined : formatTimeString(apt.appointmentStart),
+        endTime: surgery ? undefined : formatTimeString(apt.appointmentEnd),
+        ...(surgery ? { surgery: true } : {}),
         location: currentClinicName(apt.officeLocation) || 'Unknown',
         provider: apt.renderingPhysician || 'Unknown',
         status: apt.appointmentStatus || 'Unknown',
@@ -1425,6 +1432,7 @@ export class ScheduleLookupService {
         parts.push(`  ${i + 1}. ${apt.date} (${timeInfo}) at ${apt.location} with ${apt.provider}`);
         if (apt.appointmentType) parts.push(`     Appointment Type: ${apt.appointmentType}`);
       });
+      if (context.upcomingAppointments.some((a) => a.surgery)) parts.push(SURGERY_TIME_INSTRUCTION);
     } else {
       parts.push('\nNo upcoming appointments scheduled.');
     }

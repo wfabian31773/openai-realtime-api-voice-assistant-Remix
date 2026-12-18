@@ -375,6 +375,15 @@ describe('a surgery, laser, injection or pre-surgical visit is the surgery team\
     expect(r).toMatchObject({ ok: false, action: 'cancel', reason: 'procedure_appointment' });
     expect(svc.calls).toHaveLength(0);
   });
+  it.each(['cancel', 'confirm'] as const)('%s of a plain-named visit at a surgery center or hospital, with its time: refused, nothing written (Codex on #623)', async (action) => {
+    for (const officeLocationType of ['ASC - Prof']) {
+      const svc = service();
+      const r = await actOnTheAppointment({ action, personId: PERSON, day: 'today', time: '1:10 PM', now: MORNING },
+        { env: ENV, fetchImpl: svc.fetchImpl, load: async () => [fact({ eventName: 'Follow Up', officeLocationType })] });
+      expect(r).toMatchObject({ ok: false, action, reason: 'procedure_appointment' });
+      expect(svc.calls).toHaveLength(0);
+    }
+  });
   it.each(['Follow Up', '1 WK Post-Op', 'Dilated Exam', 'Visual Field', 'Cataract-Consult'])('%s: a visit, acted on', async (eventName) => {
     const svc = service();
     const r = await actOnTheAppointment({ action: 'confirm', personId: PERSON, day: 'today', time: '1:10 PM', now: MORNING }, { env: ENV, fetchImpl: svc.fetchImpl, load: async () => [fact({ eventName })] });
