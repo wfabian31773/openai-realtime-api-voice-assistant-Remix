@@ -208,6 +208,8 @@ export function medicationLines(departmentId: number, medication: string, pharma
  * of it, and Technicians cannot work the ticket without it. 13 tech-line
  * tickets in the 14 days to 2026-12-17 (pharmacyDrugAsk20261218.test.ts).
  *
+ * Only when the request OPENS with the pharmacy (or an RX advocate) as the one
+ * calling, with nothing but pharmacy roles between it and "calling".
  * Asked ONCE per call, before filing, only when the medication field holds no
  * answer and the request names no drug. A caller who still cannot say files
  * with "not known", as `medicationAskBeforeFiling` does.
