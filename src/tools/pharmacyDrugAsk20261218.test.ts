@@ -97,6 +97,7 @@ describe('who is a pharmacy caller', () => {
     'Caller is a pharmacy technician calling about a refill',
     'Bond pharmacy calling for a refill',
     'Calling from CVS pharmacy about a prior authorization',
+    'Calling from Bond pharmacy.',
     'The caller is the pharmacy.',
     'La farmacia esta llamando por una receta',
   ])('%s', (text) => {
@@ -151,6 +152,9 @@ describe('who is not asked', () => {
     'Caller reports the pharmacy is calling about a refill',
     'Daughter states CVS pharmacy is calling about the drops',
     'Husband thinks the pharmacy is calling back today',
+    // Codex P2s on #624 r7.
+    'Calling from the pharmacy parking lot about my refill',
+    'Patient says the caller is a CVS pharmacist asking about insurance',
   ])('a patient talking about the pharmacy: %s', (text) => {
     expect(aPharmacyIsCalling(text)).toBe(false);
   });

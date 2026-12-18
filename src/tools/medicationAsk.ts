@@ -247,10 +247,12 @@ const A_PHARMACY_CALLER = new RegExp(
     // and "calling", so "a pharmacy customer is calling" is not one (Codex #624 r4).
     String.raw`${OPENING}${PHARMACY_SAYS_IT_IS_CALLING}`,
     // "Calling from CVS pharmacy about ..."
-    String.raw`${OPENING}calling\s+from\s+(?:\w+\s+){0,4}pharmac(?:y|ies)\b`,
+    // The pharmacy ends the phrase: never "calling from the pharmacy parking lot" (Codex #624 r7).
+    String.raw`${OPENING}calling\s+from\s+(?:${PHARMACY_NAME_WORDS}\s+|[\w'’-]+\s+(?=(?:${PHARMACY_NAME_WORDS}\s+)*pharmac)){0,4}${PHARMACY_ROLE_ENDS}`,
     // "The caller is a CVS pharmacist", "Caller is from the pharmacy about ...": the
     // pharmacy word must end the phrase, so "caller is a pharmacy customer" is not one (Codex #624 r5).
-    String.raw`(?:\bthe\s+|^[^\p{L}]*)caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}${PHARMACY_ROLE_ENDS}`,
+    // At the start only: never "Patient says the caller is a CVS pharmacist" (Codex #624 r7).
+    String.raw`^[^\p{L}]*(?:the\s+)?caller\s+is\s+(?:a|an|the|from)\s+(?:\w+\s+){0,2}${PHARMACY_ROLE_ENDS}`,
     // "La farmacia esta llamando ..."
     String.raw`${OPENING}farmacia(?:\s+(?:esta|estan))?\s+llamando\b`,
   ].join('|'),
