@@ -2,9 +2,9 @@
  * PCP CALLS THAT FILE NOTHING BY DESIGN ARE NOT LOST REQUESTS.
  *
  * Observatory `pcp:actionable_request_needs_ticket` (brief of 2026-12-16).
- * In the 30 days to 2026-12-19 the check failed 18 PCP calls. 12 of them file
+ * In the 30 days to 2026-12-19 the check failed 18 PCP calls. 11 of them file
  * nothing by the line's own rules: an appointment question answered from the
- * schedule (5), or a caller who hung up while the intake was still asking
+ * schedule (4), or a caller who hung up while the intake was still asking
  * (7; Wayne, 2026-12-18: no ticket). The ids are the real Hub `call_logs.id`s;
  * the tool timelines carry the calls' shapes; every word is synthetic.
  * Transcripts never enter git.
@@ -71,7 +71,6 @@ const ANSWERED: Array<[id: string, events: unknown[], outcome: string]> = [
   ['4dcbf4ee-1e53-4e2c-a3e6-2f2b2a6e145b', [intake('check_patient_scheduled', null, 'AUTOMATE'), lookup(true, 1), resolution, end], 'caller_hangup'],
   ['e3c8d816-b094-4c1c-9163-0f7c5b38e9d0', [intake('check_patient_scheduled', 'patientDob', 'AUTOMATE'), intake(null, null, 'AUTOMATE'), lookup(true, 0), resolution, end], 'agent_ended'],
   ['0e6ddea0-7b6e-4ec1-865c-02cd49e21f9f', [intake('check_patient_scheduled', 'patientDob', 'AUTOMATE'), lookup(false, 0), lookup(true, 0), resolution, end], 'agent_ended'],
-  ['54943085-ec2d-4f03-b46a-d16f91d1220d', [intake('check_patient_kept_appointment', 'callerName', 'AUTOMATE'), lookup(true, 1), intake('check_patient_kept_appointment', null, 'AUTOMATE'), end], 'agent_ended'],
   ['9bc9eda4-32b1-41db-a9e5-fe83bcb560ff', [intake('check_patient_scheduled', 'callerName', 'AUTOMATE'), intake(null, 'patientDob', 'AUTOMATE'), lookup(true, 3)], 'caller_hangup'],
 ];
 
@@ -119,6 +118,14 @@ describe('what still fails', () => {
   });
   it('a lookup purpose mixed with a request purpose is not "answered"', () => {
     const r = grade({ events: [intake('check_patient_scheduled', null, 'AUTOMATE'), intake('reschedule_appointment', null), lookup(true, 2), resolution] }, 'agent_ended');
+    expect(r.pass).toBe(false);
+  });
+  it('a kept-visit question read back with no recorded resolution (54943085 shape: Codex r1)', () => {
+    const r = grade({ events: [intake('check_patient_kept_appointment', 'callerName', 'AUTOMATE'), lookup(true, 1), intake('check_patient_kept_appointment', null, 'AUTOMATE'), end] }, 'agent_ended');
+    expect(r.pass).toBe(false);
+  });
+  it('a lookup purpose the runtime marked CREATE_TASK (Codex r1)', () => {
+    const r = grade({ events: [intake('check_patient_scheduled', null, 'CREATE_TASK'), lookup(true, 2)] }, 'agent_ended');
     expect(r.pass).toBe(false);
   });
   it('another lane is untouched', () => {

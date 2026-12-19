@@ -1540,13 +1540,14 @@ const RECORDED_REQUEST_MARKER =
 /**
  * PCP CALLS THAT FILE NOTHING BY DESIGN. Observatory
  * `pcp:actionable_request_needs_ticket` (brief of 2026-12-16). In the 30 days
- * to 2026-12-19 the check failed 18 PCP calls; 12 of them file nothing by the
+ * to 2026-12-19 the check failed 18 PCP calls; 11 of them file nothing by the
  * line's own rules, read from the tool timeline only (never from words):
- *   - ANSWERED (5): the caller asked whether a patient is scheduled or kept a
- *     visit (src/pcp/policy.ts: AUTOMATE purposes), and the runtime either
- *     recorded the automated resolution (`record_automated_resolution`
- *     success, ticketCreated false) or read a found patient's appointments
- *     back. Nothing is owed to staff.
+ *   - ANSWERED (4): the caller asked whether a patient is scheduled or kept a
+ *     visit (src/pcp/policy.ts: AUTOMATE purposes), every intake step stayed
+ *     AUTOMATE, and the runtime either recorded the automated resolution
+ *     (`record_automated_resolution` success, ticketCreated false) or, for
+ *     "is the patient scheduled?" only, read a found patient's upcoming
+ *     appointments back. Nothing is owed to staff.
  *   - HUNG UP MID-INTAKE (7): Wayne, 2026-12-18 ("leave as is"): a PCP caller
  *     who hangs up while the intake is still asking gets no ticket. Proof is
  *     the runtime's own: the call ended `caller_hangup` and the last tool was
@@ -1578,18 +1579,26 @@ export function pcpNotFiledByDesign(
     .map((e) => asRecord(e.args).callPurpose)
     .filter((p): p is string => typeof p === 'string');
   const lookupOnly = purposes.length > 0 && purposes.every((p) => PCP_LOOKUP_PURPOSES.has(p));
+  // Both lookup purposes may also be CREATE_TASK; an intake the runtime marked
+  // for staff follow-up is never "answered".
+  const automatedOnly = evs
+    .filter((e) => e.tool === 'record_pcp_intake')
+    .every((e) => asRecord(e.outcome).disposition === 'AUTOMATE');
 
   const resolved = evs.some((e) => {
     if (e.tool !== 'record_automated_resolution') return false;
     const o = asRecord(e.outcome);
     return o.success === true && o.ticketCreated === false;
   });
-  const readBack = evs.some((e) => {
+  // Upcoming visits answer "is the patient scheduled?" only; whether a past
+  // visit was kept needs the runtime's own recorded resolution.
+  const scheduledOnly = purposes.every((p) => p === 'check_patient_scheduled');
+  const readBack = scheduledOnly && evs.some((e) => {
     if (e.tool !== 'lookup_patient_appointments') return false;
     const o = asRecord(e.outcome);
     return o.success === true && o.patientFound === true && typeof o.upcomingCount === 'number' && o.upcomingCount > 0;
   });
-  if (lookupOnly && (resolved || readBack)) return 'answered';
+  if (lookupOnly && automatedOnly && (resolved || readBack)) return 'answered';
 
   const last = [...evs].reverse().find((e) => !PCP_BOOKKEEPING_TOOLS.has(e.tool as string));
   if (
