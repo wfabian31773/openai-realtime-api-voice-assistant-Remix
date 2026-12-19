@@ -1537,7 +1537,85 @@ const RX_VERIFICATION_ROBOCALL =
 const RECORDED_REQUEST_MARKER =
   /\b(?:recorded|press any key|record number|reference number|if this call is disconnected)\b/;
 
+/**
+ * PCP CALLS THAT FILE NOTHING BY DESIGN. Observatory
+ * `pcp:actionable_request_needs_ticket` (brief of 2026-12-16). In the 30 days
+ * to 2026-12-19 the check failed 18 PCP calls; 12 of them file nothing by the
+ * line's own rules, read from the tool timeline only (never from words):
+ *   - ANSWERED (5): the caller asked whether a patient is scheduled or kept a
+ *     visit (src/pcp/policy.ts: AUTOMATE purposes), and the runtime either
+ *     recorded the automated resolution (`record_automated_resolution`
+ *     success, ticketCreated false) or read a found patient's appointments
+ *     back. Nothing is owed to staff.
+ *   - HUNG UP MID-INTAKE (7): Wayne, 2026-12-18 ("leave as is"): a PCP caller
+ *     who hangs up while the intake is still asking gets no ticket. Proof is
+ *     the runtime's own: the call ended `caller_hangup` and the last tool was
+ *     `record_pcp_intake` still naming a `nextField` to ask.
+ * Any filing or hand-off attempt (create_pcp_task, handoff_to_pcp,
+ * escalate_to_human, create_ticket), failed or not, keeps the check.
+ */
+const PCP_LOOKUP_PURPOSES = new Set(['check_patient_scheduled', 'check_patient_kept_appointment']);
+const PCP_FILING_TOOLS = new Set(['create_pcp_task', 'handoff_to_pcp', 'escalate_to_human', 'create_ticket']);
+const PCP_BOOKKEEPING_TOOLS = new Set([
+  'terminate_call', 'end_call', 'emit_decision', 'set_spoken_language', 'get_public_practice_information',
+]);
+
+type TimelineEvent = { tool?: unknown; args?: unknown; outcome?: unknown };
+const asRecord = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+
+export function pcpNotFiledByDesign(
+  input: Pick<DeterministicGraderInput, 'agentSlug' | 'ticketNumber' | 'toolTimeline' | 'runtimeOutcome'>,
+): 'answered' | 'hung_up_mid_intake' | null {
+  if (input.agentSlug !== 'pcp' || input.ticketNumber) return null;
+  const events = asRecord(input.toolTimeline).events;
+  if (!Array.isArray(events) || events.length === 0) return null;
+  const evs = events as TimelineEvent[];
+  if (evs.some((e) => typeof e?.tool !== 'string')) return null;
+  if (evs.some((e) => PCP_FILING_TOOLS.has(e.tool as string))) return null;
+
+  const purposes = evs
+    .map((e) => asRecord(e.args).callPurpose)
+    .filter((p): p is string => typeof p === 'string');
+  const lookupOnly = purposes.length > 0 && purposes.every((p) => PCP_LOOKUP_PURPOSES.has(p));
+
+  const resolved = evs.some((e) => {
+    if (e.tool !== 'record_automated_resolution') return false;
+    const o = asRecord(e.outcome);
+    return o.success === true && o.ticketCreated === false;
+  });
+  const readBack = evs.some((e) => {
+    if (e.tool !== 'lookup_patient_appointments') return false;
+    const o = asRecord(e.outcome);
+    return o.success === true && o.patientFound === true && typeof o.upcomingCount === 'number' && o.upcomingCount > 0;
+  });
+  if (lookupOnly && (resolved || readBack)) return 'answered';
+
+  const last = [...evs].reverse().find((e) => !PCP_BOOKKEEPING_TOOLS.has(e.tool as string));
+  if (
+    input.runtimeOutcome === 'caller_hangup' &&
+    last?.tool === 'record_pcp_intake' &&
+    typeof asRecord(last.outcome).nextField === 'string' &&
+    (asRecord(last.outcome).nextField as string).length > 0
+  ) {
+    return 'hung_up_mid_intake';
+  }
+  return null;
+}
+
 function gradeActionableRequestNeedsTicket(input: DeterministicGraderInput): GraderResult {
+  const pcpByDesign = pcpNotFiledByDesign(input);
+  if (pcpByDesign) {
+    return {
+      grader: 'actionable_request_needs_ticket',
+      pass: true,
+      score: 1.0,
+      reason: pcpByDesign === 'answered'
+        ? 'PCP appointment question answered from the schedule; no ticket owed'
+        : 'PCP caller hung up mid-intake: no ticket by design (Wayne, 2026-12-18)',
+      metadata: { pcpNotFiledByDesign: pcpByDesign },
+    };
+  }
   if (input.agentSlug === 'no-ivr' && !input.ticketNumber && answeredWithoutTicket(input.toolTimeline)) {
     return { grader: 'actionable_request_needs_ticket', pass: true, score: 1, reason: 'Question fully answered; no ticket or callback needed', metadata: { answeredWithoutTicket: true } };
   }
