@@ -100,6 +100,7 @@ describe('the 8 topic-only office filings of 2026-12-18', () => {
     expect(done.nextQuestion).toBeUndefined();
     expect(done.nextStep).toBe('connect_answer_or_file');
     expect(done.guidance).toContain(WHAT_THEY_NEED_STEP);
+    expect(done.guidance).toContain(FILING_LINE);
     // Asked before filing, never after: the question sits ahead of the filing step.
     expect(done.guidance.indexOf(WHAT_THEY_NEED_STEP)).toBeLessThan(done.guidance.indexOf(FILING_LINE));
   });
@@ -115,6 +116,8 @@ describe('guards', () => {
   it('a caller who asked for a person is still put through first', async () => {
     const done = await intakeToTheEnd('CAg100000000000000000000000000001', 'service_inquiry', true);
     const g: string = done.guidance;
+    expect(g).toContain('If the caller asked to speak to a person, call handoff_to_pcp now');
+    expect(g).toContain(WHAT_THEY_NEED_STEP);
     expect(g.indexOf('If the caller asked to speak to a person, call handoff_to_pcp now')).toBeLessThan(g.indexOf(WHAT_THEY_NEED_STEP));
   });
 
