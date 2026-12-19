@@ -128,6 +128,14 @@ describe('what still fails', () => {
     const r = grade({ events: [intake('check_patient_scheduled', null, 'CREATE_TASK'), lookup(true, 2)] }, 'agent_ended');
     expect(r.pass).toBe(false);
   });
+  it('a later lookup that found nothing is not covered by an earlier success (Codex r2)', () => {
+    const r = grade({ events: [intake('check_patient_scheduled', null, 'AUTOMATE'), lookup(true, 2), lookup(false, 0)] }, 'caller_hangup');
+    expect(r.pass).toBe(false);
+  });
+  it('a resolution recorded before a later lookup does not cover it (Codex r2)', () => {
+    const r = grade({ events: [intake('check_patient_scheduled', null, 'AUTOMATE'), lookup(true, 1), resolution, lookup(false, 0)] }, 'caller_hangup');
+    expect(r.pass).toBe(false);
+  });
   it('another lane is untouched', () => {
     const results = callGradingService.runDeterministicGraders({
       callLogId: 'x', transcript: TRANSCRIPT, transferredToHuman: false, runtimeOutcome: 'caller_hangup', ticketNumber: null,

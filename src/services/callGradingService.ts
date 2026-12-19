@@ -1585,19 +1585,22 @@ export function pcpNotFiledByDesign(
     .filter((e) => e.tool === 'record_pcp_intake')
     .every((e) => asRecord(e.outcome).disposition === 'AUTOMATE');
 
-  const resolved = evs.some((e) => {
-    if (e.tool !== 'record_automated_resolution') return false;
+  // The answer must be the call's LAST word on the schedule: a later lookup
+  // (say, for a second patient) that found nothing is not covered by an
+  // earlier success.
+  let lastLookup = -1;
+  evs.forEach((e, idx) => { if (e.tool === 'lookup_patient_appointments') lastLookup = idx; });
+  const resolved = evs.some((e, idx) => {
+    if (e.tool !== 'record_automated_resolution' || idx < lastLookup) return false;
     const o = asRecord(e.outcome);
     return o.success === true && o.ticketCreated === false;
   });
   // Upcoming visits answer "is the patient scheduled?" only; whether a past
   // visit was kept needs the runtime's own recorded resolution.
   const scheduledOnly = purposes.every((p) => p === 'check_patient_scheduled');
-  const readBack = scheduledOnly && evs.some((e) => {
-    if (e.tool !== 'lookup_patient_appointments') return false;
-    const o = asRecord(e.outcome);
-    return o.success === true && o.patientFound === true && typeof o.upcomingCount === 'number' && o.upcomingCount > 0;
-  });
+  const lastOut = lastLookup >= 0 ? asRecord(evs[lastLookup].outcome) : {};
+  const readBack = scheduledOnly && lastOut.success === true && lastOut.patientFound === true &&
+    typeof lastOut.upcomingCount === 'number' && lastOut.upcomingCount > 0;
   if (lookupOnly && automatedOnly && (resolved || readBack)) return 'answered';
 
   const last = [...evs].reverse().find((e) => !PCP_BOOKKEEPING_TOOLS.has(e.tool as string));
