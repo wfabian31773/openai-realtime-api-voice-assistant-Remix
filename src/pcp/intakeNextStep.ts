@@ -51,6 +51,32 @@ import { aboutAPatientUnread } from './whoIsTheRequestAbout';
 /** A short code for the timeline: which next step the reply named. No caller data. */
 export type PcpIntakeNextStep = 'connect_answer_or_file' | 'file';
 
+/**
+ * v346 — AN OFFICE THAT NAMED ONLY A TOPIC IS ASKED WHAT IT NEEDS, ONCE.
+ *
+ * The patient branch below has said "If you do not yet know what they need,
+ * ask that first" since #427. The professional branch never did: the intake
+ * asks "What are you calling about today?", the caller answers with a topic
+ * ("pre-op", "surgery", "a status", "billing", "a biopsy"), the model records
+ * a purpose, the director asks the patient and then says "nothing more to
+ * ask", and the model files the topic. The department reading the ticket
+ * cannot tell what to do.
+ *
+ * MEASURED, Fleet Daybook of Fri 2026-12-18: 8 PCP-line professional tickets
+ * whose request was never asked or probed reached this exact reply (the
+ * "nothing more to ask" professional branch) and then filed: PCP-99931,
+ * PCP-100087, PCP-100091, PCP-100135, PCP-100160, PCP-99856, PCP-99862,
+ * PCP-99898 (pinned in anOfficeIsAskedWhatItNeeds.test.ts). The 9th in that
+ * bucket, VA-99827, was a patient, whose branch already asks.
+ *
+ * What the request is stays the model's call (extraction is the LLM's job);
+ * this only names the question at the one place the model decides to file.
+ * Nothing is refused or gated: a model that files anyway files as on main.
+ */
+export const WHAT_THEY_NEED_STEP =
+  'If all they have said is a topic (for example "pre-op", "surgery", "a status", "billing" or "a biopsy") and not what they need us to do, ' +
+  'ask once what they need, for example "And what do you need from us on that?", and put their answer in the narrative. Never ask it twice.';
+
 /** The filing line the prompt already scripts for create_pcp_task. */
 export const FILING_LINE = 'Let me get this logged for you — one moment.';
 
@@ -113,6 +139,8 @@ export function nextStepWhenIntakeIsDone(
 
   const steps = [
     personStep,
+    // v346: a topic is not a request (see WHAT_THEY_NEED_STEP).
+    WHAT_THEY_NEED_STEP,
     mayAnswer
       ? `If what they want is something ${lookup} answers, call it (follow its description), tell them the answer, then call record_automated_resolution.`
       : undefined,

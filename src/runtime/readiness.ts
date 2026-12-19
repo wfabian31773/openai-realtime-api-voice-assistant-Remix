@@ -2892,9 +2892,16 @@ import { callEnvironment } from "./callRecord";
  * done at our facilities but blephs are done at the surgery center"): a LASIK
  * visit's schedule time is read again; blephs stay date-only. No migration.
  * Above v343 (main).
+ *
+ * v346 pcp-office-what-they-need (overnight fix pass, 2026-12-19): when the
+ * PCP intake runs out of questions for an office that named only a topic
+ * ("pre-op", "status", "billing"), record_pcp_intake's reply names one ask,
+ * "what do you need from us on that?", before filing
+ * (pcp/intakeNextStep.ts WHAT_THEY_NEED_STEP). No migration. Above v344
+ * (main); v345 is held by #622.
  */
 export const VOICE_RUNTIME_DEPLOY_MARKER =
-  "voice-runtime-v344-lasik-time-is-real-20261218";
+  "voice-runtime-v346-pcp-office-what-they-need-20261219";
 
 /**
  * The date the marker was set, parsed out of the marker itself so anyone can
